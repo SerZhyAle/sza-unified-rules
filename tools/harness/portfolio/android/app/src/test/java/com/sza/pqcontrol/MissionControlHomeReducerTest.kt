@@ -373,11 +373,35 @@ class MissionControlHomeReducerTest {
         assertEquals(50L, s3.snapshotSeq)
         assertEquals(1, s3.providerLimits.size)
         assertEquals(ProviderPoolStatus.LIMIT_HELD, s3.providerLimits.single().status)
+        assertEquals(
+            java.time.Instant.parse("2026-12-25T12:00:00Z").toEpochMilli(),
+            s3.providerLimits.single().resetAtEpochMs,
+        )
+
+        // C# DateTimeOffset.ToString("O") emits "+00:00" (and non-UTC offsets like "+01:00") with 7 fractional digits.
+        val s4 = BridgeDeltaReducer.applyStreamEvent(
+            current = s3,
+            event = WireStreamEvent(
+                seq = 51L,
+                topic = "portfolio",
+                eventType = "limits.delta",
+                dataJson = """{"providerLimits":[
+                    {"provider":"openai","pool":"codex","status":"limit-held","reason":"quota limit (log)","resetAtUtc":"2026-12-26T20:15:19.6686991+00:00"},
+                    {"provider":"gemini","pool":"gemini","status":"limit-held","reason":"quota limit (log)","resetAtUtc":"2026-12-26T21:15:19.6686991+01:00"}
+                ]}""",
+            ),
+            nowEpochMs = t0 + 2_500L,
+        )!!
+        val expectedMs = java.time.OffsetDateTime.parse("2026-12-26T20:15:19.6686991+00:00").toInstant().toEpochMilli()
+        val codexLimit = s4.providerLimits.single { it.pool == "codex" }
+        val geminiLimit = s4.providerLimits.single { it.pool == "gemini" }
+        assertEquals(expectedMs, codexLimit.resetAtEpochMs)
+        assertEquals(expectedMs, geminiLimit.resetAtEpochMs)
 
         // Stale seq is ignored.
         assertNull(
             BridgeDeltaReducer.applyStreamEvent(
-                current = s3,
+                current = s4,
                 event = WireStreamEvent(
                     seq = 49L,
                     topic = "portfolio",

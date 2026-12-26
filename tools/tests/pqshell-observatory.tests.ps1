@@ -671,7 +671,7 @@ try {
     $ctlText = [IO.File]::ReadAllText((Join-Path $src 'WorkerCardControl.cs'))
     $ctlCode = ([regex]'(?s)/\*.*?\*/|//[^\r\n]*').Replace($ctlText, '')
     $rxColor = [regex]'\bColor\.From|new\s+SolidColorBrush|\bBrushes\.|\bSystemColors\b|"#[0-9A-Fa-f]{3,8}"'
-    Assert-Case 'card control: brushes only through the resolver, no color construction, adapter and delegation used' (-not $rxColor.IsMatch($ctlCode) -and $ctlCode.Contains('resolver.ResolveBrush') -and $ctlCode.Contains('ObservatoryThemeAdapter.ForAlert') -and $ctlCode.Contains('WorkerCardActions.Dispatch') -and $ctlCode.Contains('ExpandRequested') -and $ctlCode.Contains('MouseDoubleClick') -and $ctlCode.Contains('VirtualizingPanel.SetIsVirtualizing') -and -not $ctlText.Contains('...'))
+    Assert-Case 'card control: brushes only through the resolver, no color construction, adapter and delegation used' (-not $rxColor.IsMatch($ctlCode) -and $ctlCode.Contains('resolver.ResolveBrush') -and $ctlCode.Contains('ObservatoryThemeAdapter.ForAlert') -and $ctlCode.Contains('WorkerCardActions.Dispatch') -and $ctlCode.Contains('ExpandRequested') -and $ctlCode.Contains('MouseLeftButtonDown') -and $ctlCode.Contains('e.ClickCount == 2') -and $ctlCode.Contains('OnCardDoubleClick') -and $ctlCode.Contains('source is ButtonBase || source is ComboBox') -and $ctlCode.Contains('VirtualizingPanel.SetIsVirtualizing') -and -not $ctlText.Contains('...'))
 
     # =========================================================================
     # CANONR-1014: grid calculator, navigation hooks, inspector, finished strip, empty state & view

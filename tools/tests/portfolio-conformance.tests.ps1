@@ -313,7 +313,7 @@ try {
     Assert-Equal "$(Request-PqWorkerAssignment -Slot 2 -Repo @{ key = 'p2' } -Ticket 'S0002' -Title '' -Agent 'codex' -AgentMax 1)/$script:PqAssignmentWhy" 'False/maxWorkers' 'rule 48: a second probe of the agent is refused under the lock'
     Set-PqWorkerState -Slot 1
     Assert-Equal "$(Get-PqProbeResult 1 $false $false 'limit-hit')/$(Get-PqProbeResult 0 $true $false 'ok')/$(Get-PqProbeResult 0 $false $false 'child-failed')/$(Get-PqProbeResult 0 $false $false 'ok')" 'limit/error/error/ok' 'rule 48: agent.probe result is limit, error or ok'
-    Assert-Equal ($loopText.Contains("-Ev 'agent.probe'") -and $loopText.Contains('-AgentMax (Get-PqPassAgentMax $pick)')) $true 'rule 48: the loop writes agent.probe and caps the probe assignment'
+    Assert-Equal ($loopText.Contains("-Ev 'agent.probe'") -and ($loopText.Contains('-AgentMax (Get-PqPassAgentMax $pick)') -or ($loopText.Contains('$agentMax = Get-PqPassAgentMax $pick') -and $loopText.Contains('-AgentMax $agentMax')))) $true 'rule 48: the loop writes agent.probe and caps the probe assignment'
 
     # ---- rule 59: the ledger watch wiring ----
     $lwRepo = Join-Path $scratch 'lwrepo'

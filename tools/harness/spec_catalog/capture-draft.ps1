@@ -118,6 +118,7 @@ param(
     [string] $BatchFile = '',
     [string] $BatchJson = '',
     [string] $ProjectRoot = '',
+    [switch] $Sync,
     [switch] $Help
 )
 
@@ -269,6 +270,7 @@ if ($isBatch) {
 
     . (Join-Path $PSScriptRoot '_lib.ps1')
     . (Join-Path $PSScriptRoot '_ticket-source.ps1')
+    $script:SzaWriteSync = [bool]$Sync
     Repair-PendingOverviewRefresh
     $ticketSource = Resolve-TicketSource -Explicit ''
     $specTemplate = [string](Get-SzaProfileValue 'grammar.specFileTemplate')
@@ -425,6 +427,7 @@ if (-not $PSCmdlet.ShouldProcess("ticket '$Slug'", 'create')) {
 
 $insertHash = @{ Name = $Name; Slug = $Slug; Priority = $Priority }
 if ($Tier -ge 0) { $insertHash['Tier'] = $Tier }
+if ($Sync) { $insertHash['Sync'] = $true }
 $approvalSummaryText = ''
 $approvalNote = ''
 if ($AwaitApproval) {

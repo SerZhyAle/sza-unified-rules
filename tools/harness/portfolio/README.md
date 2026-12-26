@@ -579,6 +579,24 @@ empty: wait, see Waiting
 - A pass child does not inherit the starting agent's session variables, so `pq` may be started from an agent's shell as well
   as from a shortcut.
 
+## The shared rank cache and dispatch churn
+
+- **Availability is filtered inside the rank.** A head that cannot be started now (its build or emulator token is taken, or
+  its agents are busy) is left out of that walk and the next one is offered, so a worker does not pick a ticket, refuse it
+  and rank again. A named start (`pq start -Ticket`) skips this filter. A resource refusal is still logged as
+  `dispatch.skip` and `resource.wait`.
+- **`run\rank-cache.json`** holds the candidates of the latest rank so that idle workers share one walk instead of each
+  walking the queues. A worker claims one candidate under the state lock; workers that walked at the same moment keep each
+  other's claims and take different tickets. The entry is dropped when it expires or when the
+  queue, registry or stop inputs change; the file also keeps the running counts `hits`, `misses`, `staleInvalidations` and
+  `reservations`. It is safe to delete.
+- **`rankCacheTtlSeconds`** in `repos.json` is how long an entry lives (default 10). `0` is the kill switch: the cache is
+  neither read nor written and every worker ranks for itself.
+- **`dispatchChurn`** in the report object counts `ranks`, `picks`, `launches`, `ranksPerLaunch` and `picksPerLaunch`
+  (empty when nothing launched), `silentPickReranks` (a pick followed by a new rank on the same worker with no resource
+  taken and no launch), `resourceWaits`, `collisionSkips` (`maxWorkers` or `leased`), `rankMsTotal` and `rankMsAvg`.
+  `rankCache`, present when the file reads, is the cache's own running counts and not limited to the report's window.
+
 ## New repositories join by themselves
 
 Every worker looks one level under each discovery root - `discoveryRoots` in `repos.json`, else the folders that hold the

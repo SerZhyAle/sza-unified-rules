@@ -51,7 +51,9 @@ param(
     [string] $Reason,
 
     # The release sweep's form: each id takes the reason its recorded shipment proves.
-    [switch] $FromShipment
+    [switch] $FromShipment,
+
+    [switch] $Sync
 )
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
@@ -68,6 +70,7 @@ trap {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$script:SzaWriteSync = [bool]$Sync
 $cmdTimer = Start-SzaCommandTiming -Command 'archive'
 Repair-PendingOverviewRefresh
 

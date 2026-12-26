@@ -1,5 +1,5 @@
 // Compiled hot path of filedo-cli.ps1 (CANONR-0915): probe-cache lookup, statistics row, one FileDO call and
-// the clean answers of read-text, write-text and move. PowerShell pays 1-5 ms for every cold call site, which
+// the clean answers of read-text, write-text, move and exists. PowerShell pays 1-5 ms for every cold call site, which
 // is most of the wrapper's cost in a short script. filedo-fast-build.ps1 compiles this file once per user with
 // the .NET Framework compiler, so it stays C# 5 and works on PowerShell 7 and Windows PowerShell 5.1.
 // Whatever is not a clean success goes back to the script, which owns errors, friction records and fallbacks.
@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -19,6 +20,8 @@ namespace SzaFileDo
         public int ExitCode;
         public string Raw = "";
         public string Text;
+        // One entry per asked path of an `exists` call: true, false, or null where only Test-Path can answer.
+        public object[] Answers;
         public bool Ok;
     }
 
@@ -327,7 +330,7 @@ namespace SzaFileDo
             args.Add("--json");
         }
 
-        // Each of the three returns null when it did not call FileDO, and Ok = false when the answer needs the script.
+        // Each call below returns null when it did not call FileDO, and Ok = false when the answer needs the script.
 
         public static FastRun ReadText(Hashtable cli, string cwd, string path, bool preserveEol, bool normalizeEol, bool strict)
         {
@@ -374,6 +377,94 @@ namespace SzaFileDo
             run.Ok = true;
             WriteStat(preserveEol ? "read-text-exact" : "read-text-raw", op, "filedo", sw.Elapsed.TotalMilliseconds, 0, "", null);
             return run;
+        }
+
+        // Whether full paths exist, by the rules of ConvertFrom-SzaFileDoExistsEntry (CANONR-1195). A step name
+        // writes the statistics row; the caller of a set writes its own.
+        public static FastRun Exists(Hashtable cli, string[] paths, string pathType, bool resolve, string step)
+        {
+            const string op = "exists";
+            Stopwatch sw = Stopwatch.StartNew();
+            if (!CanRun(cli, op) || (resolve && !Has(cli, op, "--resolve"))) return null;
+            List<string> args = new List<string>(paths.Length + 4);
+            args.Add(op);
+            args.AddRange(paths);
+            if (resolve) args.Add("--resolve");
+            Finish(args, cli, op);
+            FastRun run = Run((string)cli["Exe"], args.ToArray(), null);
+
+            Dictionary<string, object> answer = CleanAnswer(run);
+            if (answer == null) return run;
+            Dictionary<string, object> data = Get(answer, "data") as Dictionary<string, object>;
+            List<object> entries = data == null ? null : Get(data, "paths") as List<object>;
+            // Entries are matched by position, so an answer of another length is not used at all.
+            if (entries == null || entries.Count != paths.Length) return run;
+            object[] answers = new object[paths.Length];
+            bool known = true;
+            for (int i = 0; i < answers.Length; i++)
+            {
+                answers[i] = ExistsAnswer(entries[i] as Dictionary<string, object>, pathType);
+                if (answers[i] == null) known = false;
+            }
+            run.Answers = answers;
+            run.Ok = known;
+            if (known && step != null) WriteStat(step, op, "filedo", sw.Elapsed.TotalMilliseconds, 0, "", null);
+            return run;
+        }
+
+        // Test-SzaFileDoPath from the caller's own value to its answer: Resolve-SzaFileDoExistsTarget or
+        // Resolve-SzaFileDoDotNetTarget, the resident-server count, the call and its row. pathIntrinsics is
+        // SessionState.Path, reached by reflection because this file is built without PowerShell's assembly.
+        public static FastRun TestPath(Hashtable cli, object pathIntrinsics, object path, string pathType, bool resolve, bool dotNet, int count, int mcpAfter)
+        {
+            int after = McpThreshold(mcpAfter);
+            if (after > 0 && count >= after) return null;
+            string text = path as string;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string full;
+            try
+            {
+                if (dotNet)
+                {
+                    char end = text[text.Length - 1];
+                    if ((end == '\\' || end == '/') && string.Equals(pathType, "Leaf", StringComparison.OrdinalIgnoreCase)) return null;
+                    full = Path.GetFullPath(text);
+                }
+                else
+                {
+                    object[] args = new object[] { text, null, null };
+                    foreach (MethodInfo m in pathIntrinsics.GetType().GetMethods())
+                    {
+                        if (m.Name != "GetUnresolvedProviderPathFromPSPath" || m.GetParameters().Length != 3) continue;
+                        full = m.Invoke(pathIntrinsics, args) as string;
+                        if (args[1] == null || (string)args[1].GetType().GetProperty("Name").GetValue(args[1], null) != "FileSystem") return null;
+                        return Exact(full) ? Exists(cli, new string[] { full }, pathType, resolve, "exists") : null;
+                    }
+                    return null;
+                }
+            }
+            catch (Exception) { return null; }
+            return Exact(full) ? Exists(cli, new string[] { full }, pathType, resolve, "exists") : null;
+        }
+
+        // Whether a command line hands the path over unchanged; the script leaves the others to Test-Path.
+        static bool Exact(string full)
+        {
+            return !string.IsNullOrWhiteSpace(full) && full == full.Trim() && full.IndexOfAny(new char[] { '\r', '\n', '"' }) < 0 &&
+                !(full[full.Length - 1] == '\\' && full.IndexOf(' ') >= 0);
+        }
+
+        static object ExistsAnswer(Dictionary<string, object> entry, string pathType)
+        {
+            object exists = entry == null ? null : Get(entry, "exists");
+            if (!(exists is bool)) return null;
+            if (!(bool)exists) return false;
+            if (string.Equals(pathType, "Any", StringComparison.OrdinalIgnoreCase)) return true;
+            string kind = (Get(entry, "kind") as string ?? "").ToLowerInvariant();
+            bool leaf = string.Equals(pathType, "Leaf", StringComparison.OrdinalIgnoreCase);
+            if (kind == "file") return leaf;
+            if (kind == "folder" || kind == "dir" || kind == "directory") return !leaf;
+            return null;
         }
 
         // UTF-8 without a mark only.

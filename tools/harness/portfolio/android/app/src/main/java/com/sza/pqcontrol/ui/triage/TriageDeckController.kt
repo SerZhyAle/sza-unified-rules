@@ -79,9 +79,24 @@ class TriageDeckController(
         updateState(activeSheet = TriageSheetState.Hidden)
     }
 
+    fun applyCachedSnapshotIfEmpty(snapshot: TriageDeckSnapshot) {
+        if (_state.value.sourceSnapshot == null) {
+            updateState(
+                snapshot = snapshot,
+                isFromCache = !_state.value.isOnline,
+            )
+        }
+    }
+
     suspend fun refresh(project: String? = null) {
         val nextProject = if (project != null) project.trim().ifEmpty { null } else _state.value.selectedProject
-        updateState(isLoading = true, selectedProject = nextProject, overrideProject = true)
+        val initialSnapshot = _state.value.sourceSnapshot ?: repository.cachedTriageDeck()
+        updateState(
+            snapshot = initialSnapshot,
+            isLoading = true,
+            selectedProject = nextProject,
+            overrideProject = true,
+        )
 
         when (val result = repository.fetchTriageDeck()) {
             is TriageFetchResult.Live -> {

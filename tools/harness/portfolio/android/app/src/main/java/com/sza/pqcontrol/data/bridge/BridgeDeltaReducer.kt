@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.time.Instant
+import java.time.OffsetDateTime
 
 /**
  * Pure reducer folding CANONR-0943 command snapshots and compressed stream deltas
@@ -548,7 +549,8 @@ object BridgeDeltaReducer {
     private fun parseIsoEpochMs(raw: String): Long? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        return runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()
+        return runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }
+            .getOrElse { runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull() }
     }
 
     private fun resolveRunState(paused: Boolean, globalStop: Boolean): PortfolioRunState = when {

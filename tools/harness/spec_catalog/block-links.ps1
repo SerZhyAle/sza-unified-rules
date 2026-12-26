@@ -108,6 +108,12 @@ if (-not $Sweep -and -not $Id) {
 . (Join-Path $PSScriptRoot '_block-cycles.ps1')
 . (Join-Path $PSScriptRoot '_block-funnel.ps1')
 
+# Pending dirty markers first, so a standalone run judges current state (a no-op inside the flusher's own drain).
+if ($Check -or $Sweep -or $Link -or $Release) {
+    . (Join-Path $PSScriptRoot '_portfolio-order.ps1')
+    Invoke-SzaDirtyAutoFlush
+}
+
 $script:ActiveStatuses = @('Draft', 'Approved', 'Tactical', 'In Progress', 'Partial', 'Broken')
 $script:Failures = 0
 $script:Today = (Get-Date).ToString('yyyy-MM-dd')

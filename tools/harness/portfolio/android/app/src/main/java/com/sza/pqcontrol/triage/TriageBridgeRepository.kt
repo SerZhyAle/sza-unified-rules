@@ -88,6 +88,23 @@ class TriageBridgeRepository(
         },
     )
 
+    suspend fun cachedTriageDeck(): TriageDeckSnapshot? = cacheStore.getTriageDeck()
+
+    suspend fun cacheRawTriageDeckJson(rawJson: String): TriageDeckSnapshot? {
+        if (rawJson.isBlank()) return null
+        val parsed = runCatching {
+            AtomicJsonFileSupport.json.decodeFromString(TriageDeckSnapshot.serializer(), rawJson)
+        }.getOrNull() ?: return null
+        val normalized = TriageDeckNormalizer.normalize(
+            parsed.copy(
+                syncedAtEpochMs = clockMs(),
+                platform = ManualTestPlatformKind.ALL.wireName,
+            ),
+        )
+        cacheStore.saveTriageDeck(normalized)
+        return normalized
+    }
+
     suspend fun fetchTriageDeck(
         project: String? = null,
         platform: ManualTestPlatformKind = ManualTestPlatformKind.ALL,

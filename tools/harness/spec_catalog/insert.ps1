@@ -29,6 +29,7 @@ param(
     [string] $Source = '',
     [Alias('Note')]
     [string] $StatusNote = '',
+    [switch] $Sync,
     [switch] $Help
 )
 
@@ -54,6 +55,7 @@ trap {
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 . (Join-Path $PSScriptRoot '_ticket-source.ps1')
+$script:SzaWriteSync = [bool]$Sync
 $cmdTimer = Start-SzaCommandTiming -Command 'insert'
 Repair-PendingOverviewRefresh
 

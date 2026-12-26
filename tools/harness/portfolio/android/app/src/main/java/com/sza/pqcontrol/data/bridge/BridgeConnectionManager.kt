@@ -69,6 +69,9 @@ class BridgeConnectionManager(
     private val _streamEvents = MutableSharedFlow<WireStreamEvent>(extraBufferCapacity = 64)
     val streamEvents: SharedFlow<WireStreamEvent> = _streamEvents.asSharedFlow()
 
+    @Volatile
+    var onTriageDeckJsonReceived: (suspend (String) -> Unit)? = null
+
     private val queueFlusher = OfflineQueueFlusher(captureQueue, this)
     private val captureFlushMutex = Mutex()
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
@@ -562,6 +565,7 @@ class BridgeConnectionManager(
                 clockMs(),
             )
             snapshotCache.save(next)
+            onTriageDeckJsonReceived?.invoke(triageOutcome.dataJson)
         }
         val nightlyOutcome = sendCommand("report show", mapOf("name" to "nightly"))
         if (nightlyOutcome is BridgeCommandOutcome.Done && !nightlyOutcome.dataJson.isNullOrBlank()) {

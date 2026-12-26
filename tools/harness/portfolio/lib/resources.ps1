@@ -4,11 +4,18 @@
 # Dot-source this file after paths.ps1, ledger-watch.ps1 and loop.ps1; it defines functions only, sets no preference and
 # prints nothing.
 #
-#   Get-PqTicketVerify -RepoPath <dir> -TicketId <id>
+#   Get-PqTicketVerify -RepoPath <dir> -TicketId <id> [-Snapshots <hashtable>] [-RepoKey <key>]
 #       edit | build | emulator | device | stage from the spec's `**Verify:** <level> - <reason>` line within its first 40 lines.
 #       TASK-FLOW 0.60 rule 62: absent line defaults to `edit` between releases, and to `build` for release-type tickets
 #       (ledger `type` equals `release`, ledger `tags` contains `release`, or spec first 40 lines carry `**Type:** release`).
 #       An explicit `**Verify:**` line always wins; an explicit value outside the table counts as `build`.
+#       When -Snapshots is supplied, reuses cached ledger metadata and spec text (xrepo `spec|<path>`, cached `verifyHead|<path>`,
+#       or Add-SzaFileDoTextCache populated by Add-PqSnapshotSpecCache) instead of re-reading disk per candidate.
+#   Get-PqLiveResourceSnapshot -Registry <reg> [-TimeoutSeconds 10]
+#       read-only live snapshot of build, emulator, and stage token counts (without -ClearStale and never taking Invoke-PqStateLock),
+#       dynamic caps (registry.resources and Get-PqStageKeys), and at most one Get-PqDeviceLeases call when <root>\devices has *.json.
+#   Test-PqResourceAvailable -Snapshot <snap> -Verify <level>
+#       checks Get-PqVerifyTokens against a Get-PqLiveResourceSnapshot result; edit and device always return ok=$true.
 #   Get-PqVerifyTokens -Verify <level>
 #       the tokens that level takes: edit none, build `build`, emulator `build` and `emulator`; device none (the pass does the work and parks the ticket in BlockNeedUserTest), stage `stage`.
 #   Get-PqStageKeys
@@ -65,24 +72,91 @@ function Test-PqTicketIsRelease {
 }
 
 function Get-PqTicketVerify {
-    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId)
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$TicketId,
+        [hashtable]$Snapshots = $null,
+        [string]$RepoKey = ''
+    )
     $ticket = $null
     $headerLines = @()
     try {
-        $snap = Get-PqLedgerSnapshot -RepoPath $RepoPath
+        $snap = $null
+        $normRepo = try { [IO.Path]::GetFullPath($RepoPath).TrimEnd('\', '/') } catch { $RepoPath.TrimEnd('\', '/') }
+        $cacheKey = if ($RepoKey) { $RepoKey } else { "verifySnap|$normRepo" }
+        $isUsableSnap = {
+            param($Candidate)
+            if ($null -eq $Candidate -or $Candidate -is [string] -or $Candidate -is [ValueType] -or $Candidate -is [Collections.IDictionary]) { return $false }
+            $pComplete = $Candidate.PSObject.Properties['complete']
+            $pTickets = $Candidate.PSObject.Properties['tickets']
+            return ($null -ne $pComplete -and $pComplete.Value -eq $true -and $null -ne $pTickets -and $null -ne $pTickets.Value)
+        }
+        if ($null -ne $Snapshots) {
+            foreach ($lookupKey in @($RepoKey, $RepoPath, $normRepo, "verifySnap|$normRepo")) {
+                if (-not $lookupKey -or -not $Snapshots.ContainsKey($lookupKey)) { continue }
+                $cand = $Snapshots[$lookupKey]
+                if (& $isUsableSnap $cand) { $snap = $cand; break }
+            }
+            if ($null -eq $snap) {
+                foreach ($cand in $Snapshots.Values) {
+                    if (-not (& $isUsableSnap $cand)) { continue }
+                    $pRoot = $cand.PSObject.Properties['root']
+                    if ($null -ne $pRoot -and $pRoot.Value -and ([string]$pRoot.Value).TrimEnd('\', '/') -ieq $normRepo) {
+                        $snap = $cand
+                        break
+                    }
+                }
+            }
+        }
+        if ($null -eq $snap) {
+            $snap = Get-PqLedgerSnapshot -RepoPath $RepoPath
+            if ($null -ne $Snapshots -and (& $isUsableSnap $snap)) {
+                $Snapshots[$cacheKey] = $snap
+            }
+        }
+        if (-not $snap.tickets.Contains($TicketId)) {
+            $pAliases = $snap.PSObject.Properties['aliases']
+            if ($null -ne $pAliases -and $pAliases.Value -is [Collections.IDictionary] -and ([Collections.IDictionary]$pAliases.Value).Contains($TicketId)) {
+                $TicketId = [string]$pAliases.Value[$TicketId]
+            }
+        }
         if (-not $snap.tickets.Contains($TicketId)) { return 'edit' }
         $ticket = $snap.tickets[$TicketId]
         $file = [string]$ticket.file
         if ($file) {
             $spec = Resolve-PqRepoPathValue $snap.root $file
-            if (Test-SzaFileDoPath -Path $spec -PathType Leaf -DotNet) {
-                $headerLines = @(Get-SzaFileDoTextLines -Path $spec -Head 40)
-                foreach ($line in $headerLines) {
-                    if ($line -match '^\*\*Verify:\*\*\s*([A-Za-z]+)') {
-                        $level = $Matches[1].ToLowerInvariant()
-                        if ($script:PqVerifyLevels -ccontains $level) { return $level }
-                        return 'build'
+            $specCacheKey = "spec|$spec"
+            $headCacheKey = "verifyHead|$spec"
+            $gotHeader = $false
+            if ($null -ne $Snapshots -and $Snapshots.ContainsKey($specCacheKey)) {
+                $headerLines = @(([string]$Snapshots[$specCacheKey] -split "`r?`n") | Select-Object -First 40)
+                $gotHeader = $true
+            }
+            elseif ($null -ne $Snapshots -and $Snapshots.ContainsKey($headCacheKey)) {
+                $headerLines = @($Snapshots[$headCacheKey])
+                $gotHeader = $true
+            }
+            elseif ((Test-SzaFunction Get-SzaFileDoStoredText) -and (Test-SzaFunction ConvertTo-SzaFileDoFullPath) -and (Test-SzaFunction ConvertTo-SzaFileDoLines)) {
+                $stored = Get-SzaFileDoStoredText (ConvertTo-SzaFileDoFullPath $spec)
+                if ($null -ne $stored) {
+                    $headerLines = [string[]]@((ConvertTo-SzaFileDoLines $stored.Text) | Select-Object -First 40)
+                    if ($null -ne $Snapshots) {
+                        $Snapshots[$headCacheKey] = $headerLines
                     }
+                    $gotHeader = $true
+                }
+            }
+            if (-not $gotHeader -and (Test-SzaFileDoPath -Path $spec -PathType Leaf -DotNet)) {
+                $headerLines = @(Get-SzaFileDoTextLines -Path $spec -Head 40)
+                if ($null -ne $Snapshots) {
+                    $Snapshots[$headCacheKey] = $headerLines
+                }
+            }
+            foreach ($line in $headerLines) {
+                if ($line -match '^\*\*Verify:\*\*\s*([A-Za-z]+)') {
+                    $level = $Matches[1].ToLowerInvariant()
+                    if ($script:PqVerifyLevels -ccontains $level) { return $level }
+                    return 'build'
                 }
             }
         }
@@ -165,6 +239,89 @@ function Get-PqResourceHeld {
         }
     }
     return @{ live = @($live); stale = @($stale) }
+}
+
+# Read-only snapshot of machine-wide resource tokens and device leases. Never takes Invoke-PqStateLock and never clears stale files.
+function Get-PqLiveResourceSnapshot {
+    param(
+        [Parameter(Mandatory)]$Registry,
+        [int]$TimeoutSeconds = 10
+    )
+    $res = Get-PqValue $Registry 'resources'
+    $buildCap = [int](Get-PqValue $res 'build' 3)
+    $emuCap = [int](Get-PqValue $res 'emulator' 1)
+    $stageKeys = @(Get-PqStageKeys)
+    $stageCap = $stageKeys.Count
+
+    $tokenCounts = [ordered]@{ build = 0; emulator = 0; stage = 0 }
+    foreach ($t in @('build', 'emulator', 'stage')) {
+        $h = Get-PqResourceHeld -Token $t
+        $aliveCount = 0
+        foreach ($s in @($h.live)) {
+            if ($null -ne $s -and (Test-PqProcessAlive ([int](Get-PqValue $s 'pid' 0)) (Get-PqValue $s 'procStart'))) {
+                $aliveCount++
+            }
+        }
+        $tokenCounts[$t] = $aliveCount
+    }
+
+    $leaseRead = @{ ok = $true; why = $null; leases = @() }
+    $leaseDir = Get-PqDeviceLeaseDir
+    $hasLeaseFiles = [IO.Directory]::Exists($leaseDir) -and @(Get-SzaFileDoChildFiles -Path $leaseDir -Filter '*.json' -IncludeHidden).Count -gt 0 # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+    if ($hasLeaseFiles) {
+        try {
+            $leaseRead = Get-PqDeviceLeases -TimeoutSeconds $TimeoutSeconds
+        }
+        catch {
+            $leaseRead = @{ ok = $false; why = 'error'; leases = @() }
+        }
+    }
+    $leasesOk = [bool](Get-PqValue $leaseRead 'ok' $false)
+    $leasesWhy = Get-PqValue $leaseRead 'why' $null
+    $allLeaseIds = @(@(Get-PqValue $leaseRead 'leases' @()) | Where-Object { $null -ne $_ } | ForEach-Object { [string](Get-PqValue $_ 'id' '') } | Where-Object { $_ })
+    $emulatorLeases = @($allLeaseIds | Where-Object { Test-PqEmulatorLeaseKey $_ })
+    $stageLeases = @($allLeaseIds | Where-Object { $stageKeys -contains $_ })
+
+    $buildHeld = [int]$tokenCounts['build']
+    $emuHeld = [Math]::Max([int]$tokenCounts['emulator'], $emulatorLeases.Count)
+    $stageHeld = [Math]::Max([int]$tokenCounts['stage'], $stageLeases.Count)
+
+    return @{
+        at = [DateTimeOffset]::UtcNow
+        tokens = [ordered]@{
+            build    = @{ held = $buildHeld; cap = $buildCap; tokenCount = [int]$tokenCounts['build']; leaseCount = 0 }
+            emulator = @{ held = $emuHeld; cap = $emuCap; tokenCount = [int]$tokenCounts['emulator']; leaseCount = $emulatorLeases.Count }
+            stage    = @{ held = $stageHeld; cap = $stageCap; tokenCount = [int]$tokenCounts['stage']; leaseCount = $stageLeases.Count }
+        }
+        stageKeys = $stageKeys
+        emulatorLeases = $emulatorLeases
+        stageLeases = $stageLeases
+        leasesOk = $leasesOk
+        leasesWhy = $leasesWhy
+    }
+}
+
+function Test-PqResourceAvailable {
+    param(
+        [Parameter(Mandatory)]$Snapshot,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Verify
+    )
+    $level = if ($Verify) { $Verify } else { 'edit' }
+    $tokens = @(Get-PqVerifyTokens $level)
+    if ($tokens.Count -eq 0) {
+        return @{ ok = $true; resource = $null; held = 0; cap = 0; verify = $level; why = $null }
+    }
+    $tokenMap = Get-PqValue $Snapshot 'tokens'
+    foreach ($t in $tokens) {
+        $entry = Get-PqValue $tokenMap $t
+        $defaultCap = if ($t -ceq 'build') { 3 } elseif ($t -ceq 'emulator') { 1 } else { 0 }
+        $held = [int](Get-PqValue $entry 'held' 0)
+        $cap = [int](Get-PqValue $entry 'cap' $defaultCap)
+        if ($held -ge $cap) {
+            return @{ ok = $false; resource = $t; held = $held; cap = $cap; verify = $level; why = 'resource' }
+        }
+    }
+    return @{ ok = $true; resource = $null; held = 0; cap = 0; verify = $level; why = $null }
 }
 
 function Request-PqResources {

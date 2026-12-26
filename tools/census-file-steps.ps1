@@ -152,7 +152,7 @@ function Get-StepSite {
             $isFunction = -not $inFunction -and $p -is [Management.Automation.Language.FunctionDefinitionAst]
             if ($isFunction) { $inFunction = $true }
             if (($isFunction -or $p -is [Management.Automation.Language.IfStatementAst] -or
-                    $p -is [Management.Automation.Language.TryStatementAst]) -and $p.Extent.Text -match 'SzaFileDo') { $beside = $true }
+                    $p -is [Management.Automation.Language.TryStatementAst]) -and $p.Extent.Text -match '(?:Sza)?FileDo') { $beside = $true }
         }
 
         $first = $node.Extent.StartLineNumber

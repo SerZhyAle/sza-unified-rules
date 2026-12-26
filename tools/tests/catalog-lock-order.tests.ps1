@@ -65,6 +65,8 @@ function Invoke-Tool([string] $Root, [string] $Script, [string[]] $Arguments) {
     $psi.RedirectStandardError = $true
     $psi.WorkingDirectory = $Root
     $psi.Environment['SZA_PROJECT_ROOT'] = $Root
+    # Lock order and projection seams are properties of the inline write path.
+    $psi.Environment['SZA_SYNC_MODE'] = 'sync'
     foreach ($n in 'SZA_PROFILE_PATH', 'SZA_SPEC_CATALOG_DIR', 'SZA_PQ_IN_SYNC', 'SZA_PQ_NO_PROJECTION', 'SZA_SKIP_RELEASE_QUEUE') { [void]$psi.Environment.Remove($n) }
     $p = [Diagnostics.Process]::Start($psi)
     $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()

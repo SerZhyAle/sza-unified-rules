@@ -74,7 +74,7 @@ $harnessRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $harnessRoot '..\..'))
 $modernRoot = Join-Path $harnessRoot 'portfolio\gui\modern'
 $rbDir = Join-Path $modernRoot 'RemoteBridge'
-$fePackagePath = Join-Path $harnessRoot 'portfolio\gui\packages\fileenginekit\Sza.FileEngineKit.0.1.0.nupkg'
+$fePackagePath = Join-Path $harnessRoot 'portfolio\gui\packages\fileenginekit\Sza.FileEngineKit.0.1.1.nupkg'
 $pqScriptPath = Join-Path $harnessRoot 'portfolio\pq.ps1'
 $specDraftScriptPath = Join-Path $harnessRoot 'portfolio\spec-draft.ps1'
 $updateScriptPath = Join-Path $harnessRoot 'spec_catalog\update.ps1'
@@ -167,7 +167,7 @@ function Initialize-FileEngineAssembly([string]$NupkgPath) {
     if (-not [IO.File]::Exists($NupkgPath)) {
         throw "Vendored Sza.FileEngineKit package not found: $NupkgPath"
     }
-    $refDir = Join-Path ([IO.Path]::GetTempPath()) 'pqshell-fileenginekit-0.1.0-ref'
+    $refDir = Join-Path ([IO.Path]::GetTempPath()) 'pqshell-fileenginekit-0.1.1-ref'
     $null = [IO.Directory]::CreateDirectory($refDir)
     $dllPath = Join-Path $refDir 'Sza.FileEngineKit.dll'
     if (-not [IO.File]::Exists($dllPath)) {
@@ -301,6 +301,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using PQShell.Modern.Data;
 using PQShell.Modern.RemoteBridge;
 
 namespace PQShell.Modern.RemoteBridge.Sandbox
@@ -350,29 +351,29 @@ namespace PQShell.Modern.RemoteBridge.Sandbox
         private readonly SessionSkillRemoteHookAdapter _sessionAdapter;
         private readonly string _sandboxRoot;
         private readonly string _portfolioRoot;
-        private readonly Action<string>? _onWorkerRemoved;
-        private readonly Action? _onPortfolioMutated;
+        private readonly IPortfolioDataService? _dataService;
+        private readonly RemoteBridgeRuntime? _runtime;
 
         public SandboxHighRiskHooks(
             SessionSkillRemoteHookAdapter sessionAdapter,
             string sandboxRoot,
             string portfolioRoot,
-            Action<string>? onWorkerRemoved = null,
-            Action? onPortfolioMutated = null)
+            IPortfolioDataService? dataService = null,
+            RemoteBridgeRuntime? runtime = null)
         {
             _sessionAdapter = sessionAdapter ?? throw new ArgumentNullException(nameof(sessionAdapter));
             _sandboxRoot = sandboxRoot ?? "";
             _portfolioRoot = portfolioRoot ?? "";
-            _onWorkerRemoved = onWorkerRemoved;
-            _onPortfolioMutated = onPortfolioMutated;
+            _dataService = dataService;
+            _runtime = runtime;
         }
 
-        public Task<RemoteHookExecutionResult> ForceKillWorkerAsync(string workerId, RemoteDoubleConfirmation? doubleConfirmation, CancellationToken ct = default)
+        public async Task<RemoteHookExecutionResult> ForceKillWorkerAsync(string workerId, RemoteDoubleConfirmation? doubleConfirmation, CancellationToken ct = default)
         {
             string cleanSlot = (workerId ?? "").Trim();
             if (cleanSlot.Length == 0)
             {
-                return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "missing-arg-worker"));
+                return RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "missing-arg-worker");
             }
             string runDir = System.IO.Path.Combine(_portfolioRoot, "run");
             string workerFile = System.IO.Path.Combine(runDir, "worker-" + cleanSlot + ".json");
@@ -392,11 +393,30 @@ namespace PQShell.Modern.RemoteBridge.Sandbox
                 targetWorkerId = doubleConfirmation?.TargetWorkerId,
             });
             System.IO.File.AppendAllText(logPath, entry + "\n", new System.Text.UTF8Encoding(false));
-            _onWorkerRemoved?.Invoke(cleanSlot);
-            _onPortfolioMutated?.Invoke();
-            return Task.FromResult(RemoteHookExecutionResult.Ok(
+            if (_runtime != null && _dataService != null)
+            {
+                try
+                {
+                    var curWorkers = await _dataService.GetWorkersAsync(ct).ConfigureAwait(false);
+                    string deltaJson = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        activeCount = curWorkers.Count,
+                        changed = Array.Empty<object>(),
+                        removedSlots = new[] { cleanSlot },
+                    });
+                    _runtime.StreamHub.Publish(RemoteStreamTopics.Workers, "workers.delta", deltaJson);
+                    var refSnap = await _dataService.GetSnapshotAsync(30, ct).ConfigureAwait(false);
+                    _runtime.PublishPortfolioSnapshot(refSnap);
+                    _runtime.StreamAdapters.FlushAll();
+                }
+                catch
+                {
+                    // Best-effort live stream notification after sandbox kill.
+                }
+            }
+            return RemoteHookExecutionResult.Ok(
                 System.Text.Json.JsonSerializer.Serialize(new { worker = cleanSlot, killed = true, existed }),
-                "killed"));
+                "killed");
         }
 
         public Task<RemoteHookExecutionResult> LaunchSessionAsync(string projectKey, IReadOnlyDictionary<string, string> args, CancellationToken ct = default)
@@ -667,31 +687,12 @@ try {
     )
     $sessionBridge = [PQShell.Modern.RemoteBridge.Sandbox.SandboxSessionLabHookBridge]::new($sessionAdapter)
     $runtime.SetSessionLabHooks($sessionBridge)
-    $sandboxWorkerRemoved = [Action[string]] {
-        param($slot)
-        try {
-            $curWorkers = @($dataService.GetWorkersAsync().GetAwaiter().GetResult())
-            $deltaJson = ([ordered]@{
-                activeCount  = $curWorkers.Count
-                changed      = @()
-                removedSlots = @($slot)
-            } | ConvertTo-Json -Compress -Depth 4)
-            $null = $runtime.StreamHub.Publish([PQShell.Modern.RemoteBridge.RemoteStreamTopics]::Workers, 'workers.delta', $deltaJson)
-        } catch { }
-    }
-    $sandboxMutated = [Action] {
-        try {
-            $refSnap = $dataService.GetSnapshotAsync(30).GetAwaiter().GetResult()
-            $runtime.PublishPortfolioSnapshot($refSnap)
-            $runtime.StreamAdapters.FlushAll()
-        } catch { }
-    }
     $highRiskBridge = [PQShell.Modern.RemoteBridge.Sandbox.SandboxHighRiskHooks]::new(
         $sessionAdapter,
         $SandboxRoot,
         $sandboxPortfolioDir,
-        $sandboxWorkerRemoved,
-        $sandboxMutated
+        $dataService,
+        $runtime
     )
     $runtime.SetHighRiskHooks($highRiskBridge)
 

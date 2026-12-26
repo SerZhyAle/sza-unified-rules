@@ -4118,15 +4118,15 @@ try {
 
     Run-Case '48. Sza.FileEngineKit vendoring/SHA-256, retired FileDoCli.vb, PQSHELL_FILEDO_DISABLE fallback, and 7 migrated folder scans (CANONR-1127)' {
         $pkgDir = Join-Path $guiRoot 'packages\fileenginekit'
-        $nupkgPath = Join-Path $pkgDir 'Sza.FileEngineKit.0.1.0.nupkg'
-        $shaSidecarPath = Join-Path $pkgDir 'Sza.FileEngineKit.0.1.0.nupkg.sha256'
+        $nupkgPath = Join-Path $pkgDir 'Sza.FileEngineKit.0.1.1.nupkg'
+        $shaSidecarPath = Join-Path $pkgDir 'Sza.FileEngineKit.0.1.1.nupkg.sha256'
         $nugetCfgPath = Join-Path $guiRoot 'nuget.config'
         $vbprojPath = Join-Path $guiSrc 'PQShell.vbproj'
         $retiredPath = Join-Path $guiSrc 'FileDoCli.vb'
         $adapterPath = Join-Path $guiSrc 'FileEngineAdapter.vb'
 
-        Assert-That (Test-Path -LiteralPath $nupkgPath -PathType Leaf) 'Vendored Sza.FileEngineKit.0.1.0.nupkg is missing'
-        Assert-That (Test-Path -LiteralPath $shaSidecarPath -PathType Leaf) 'Vendored Sza.FileEngineKit.0.1.0.nupkg.sha256 sidecar is missing'
+        Assert-That (Test-Path -LiteralPath $nupkgPath -PathType Leaf) 'Vendored Sza.FileEngineKit.0.1.1.nupkg is missing'
+        Assert-That (Test-Path -LiteralPath $shaSidecarPath -PathType Leaf) 'Vendored Sza.FileEngineKit.0.1.1.nupkg.sha256 sidecar is missing'
         $sidecarHash = ((Get-Content -LiteralPath $shaSidecarPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
         $sha = [Security.Cryptography.SHA256]::Create()
         try {
@@ -4145,10 +4145,10 @@ try {
             'gui/nuget.config must add packages\fileenginekit without <clear/>'
 
         $vbproj = Get-Content -LiteralPath $vbprojPath -Raw
-        Assert-That ($vbproj.Contains('<PackageReference Include="Sza.FileEngineKit" Version="0.1.0" />') -and
+        Assert-That ($vbproj.Contains('<PackageReference Include="Sza.FileEngineKit" Version="0.1.1" />') -and
                      $vbproj.Contains('<Target Name="VerifyFileEngineKitPackageHash" BeforeTargets="BeforeBuild">') -and
                      $vbproj.Contains("<FileEngineKitPackageSha256>$actualHash</FileEngineKitPackageSha256>")) `
-            'PQShell.vbproj must reference Sza.FileEngineKit 0.1.0 and verify its exact SHA-256 before build'
+            'PQShell.vbproj must reference Sza.FileEngineKit 0.1.1 and verify its exact SHA-256 before build'
 
         Assert-That (-not (Test-Path -LiteralPath $retiredPath)) 'Legacy src/FileDoCli.vb must be retired'
         Assert-That (Test-Path -LiteralPath $adapterPath -PathType Leaf) 'src/FileEngineAdapter.vb is missing'

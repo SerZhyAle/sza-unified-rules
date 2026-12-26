@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.87, draft |
+| Version | 0.89, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -163,6 +163,23 @@
   epics that are neither in the release chain, defects, nor active blockers are skipped as `finishing-new-epic`
   (bypassed by `# pin` or explicit id / `-Ticket`). `pq finish [<repo>] [-Lift]` opens, inspects and lifts the state.
   Covered by fast suite `tools/tests/finish-release-order.tests.ps1`.
+- 0.88 (2026-12-26, CANONR-1156, section 63): the queue projection, dependency arrange and post-write block-links may be
+  deferred through a per-repo dirty spool and a debounced flusher; async by default, `-Sync` / `SZA_SYNC_MODE=sync`
+  as the escape hatch, queue and blocker readers flush first. Implemented by split children `CANONR-1189`
+  (amendment) and `CANONR-1190`..`CANONR-1194`: `spec_catalog/_sync-dirty.ps1` (spool, sync mode, default `async`),
+  `portfolio/sync-flusher.ps1` and `lib/queue-file.ps1` (flush), the `spec_catalog/` writers and
+  `portfolio/spec-draft.ps1` (`-Sync`), `spec_catalog/_portfolio-order.ps1`, `block-links.ps1` and `pq.ps1`
+  (reader auto-flush). Fast suites: `tools/tests/pq-async-queue-sync-e2e.tests.ps1`, `pq-dirty-spool`,
+  `pq-sync-flusher`, `pq-writers-async-mode`, `pq-readers-auto-flush`. Release suites that assert inline projection
+  (`block-links`, `lease-queue-visibility`, `catalog-lock-order`, `portfolio-queue`) pin `SZA_SYNC_MODE=sync`.
+- 0.89 (2026-12-26, CANONR-1159, section 64, rules 41, 46, 60 and 62, `EVENTS.md` section 27): domain-partitioned
+  parallel implementation inside a single working tree: optional repo `concurrencyMode` (`serial` | `log-only` |
+  `domain`; existing `concurrent: true` repos default to `log-only` until `CANONR-1155` lands), optional agent
+  `hookEnforced` (default `true` for Claude and Antigravity/Gemini), tactical target-file/domain resolution with
+  built-in shared-file exclusion and fail-closed `Code`, additive `run/worker-<k>.json` domain claims, atomic
+  disjoint admission (`dispatch.skip` `domainConflict`), mid-pass `PreToolUse` drift guard and post-pass diff audit
+  (`domain.drift`), and neutral `drift-requeue` (`driftRequeue`). Contract only so far: split children `CANONR-1196`
+  (this amendment) and `CANONR-1197`..`CANONR-1201` (harness and hook implementation).
 - 0.82 (2026-12-23, CANONR-0708, part B of CANONR-0707, owner approval 2026-12-23): section 57 adds `**Stage:** release-prep`,
   `**Stage:** after-release`, the single shared per-repository "release preparation" state (phases `runs`, `fixes`,
   `window-freeze`, `docs`, `gate`, shared with CANONR-0684), the `## Release note` section and opt-in closing gate,

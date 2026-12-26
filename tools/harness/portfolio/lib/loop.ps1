@@ -43,7 +43,76 @@ $script:PqCodeRetryCooldownSeconds = 30
 . (Join-Path $PSScriptRoot '..\..\spec_catalog\lib\complexity-grade.ps1')
 # The bound on automatic retries (TASK-FLOW 0.51 item D), asked by every rank.
 . (Join-Path $PSScriptRoot 'offer-limit.ps1')
+# Shared short-lived rank cache with fingerprint invalidation, TTL, and slot reservations (CANONR-1185).
+. (Join-Path $PSScriptRoot 'rank-cache.ps1')
 
+# Drain pending dirty-spool markers from the dispatcher loop (TASK-FLOW 0.88 section 63 item F).
+function Invoke-PqLoopDirtyDrain {
+    param(
+        [Parameter(Mandatory)] $Registry,
+        [string] $HarnessRoot = '',
+        [switch] $Immediate,
+        [int] $DebounceMs = 2500,
+        [int] $MaxWaitMs = 10000,
+        [switch] $Log
+    )
+    if (-not (Test-SzaFunction Invoke-PqDirtyFlush)) { return $null }
+    try {
+        $qp = Get-PqQueuePath $Registry
+        if (-not [IO.File]::Exists($qp)) { return $null } # native-guard: loop/poll fast check
+        if ($Immediate) {
+            return (Invoke-PqDirtyFlush -Path $qp -Registry $Registry -HarnessRoot $HarnessRoot -Immediate -Log:$Log)
+        }
+        return (Invoke-PqDirtyFlush -Path $qp -Registry $Registry -HarnessRoot $HarnessRoot -DebounceMs $DebounceMs -MaxWaitMs $MaxWaitMs -NoWait -Log:$Log)
+    } catch {
+        return $null
+    }
+}
+
+# While a pass runs its dispatcher does not reach the drain above, and a writer starts no flusher beside a live
+# dispatcher, so the marker would wait for the end of the pass. The pass wait loop calls this about every second and
+# starts the detached flusher itself (TASK-FLOW 0.88 section 63 item E: 10 s at most). -State is the caller's
+# hashtable, kept for the length of one pass. Workers take turns by slot, so the first flusher holds the mutex before
+# the next worker looks; a marker that does not drain backs off from 15 s to 5 min. Returns why it did or did not start.
+function Step-PqPassDirtyDrain {
+    param(
+        [Parameter(Mandatory)][hashtable] $State,
+        [int] $Slot = 1,
+        [string] $HarnessRoot = '',
+        [long] $NowMs = [Environment]::TickCount64,
+        # Test seam: replaces the start; returns an object with `spawned` and `reason`.
+        [scriptblock] $Starter = $null
+    )
+    try {
+        $root = Get-PqRoot
+        $dirty = [IO.Path]::Combine($root, 'run', 'dirty')
+        if (-not [IO.Directory]::Exists($dirty) -or # native-guard: polled every second of a pass
+            -not [Linq.Enumerable]::Any([IO.Directory]::EnumerateFiles($dirty, '*.json'))) { # native-guard: polled every second of a pass
+            $State.Clear()
+            return 'empty'
+        }
+        if (-not $State.ContainsKey('dueAt')) {
+            $State.dueAt = $NowMs + [Math]::Min(6000, 1500 * [Math]::Max(0, $Slot - 1))
+            $State.backoffMs = 15000
+        }
+        if ($NowMs -lt $State.dueAt) { return 'waiting' }
+        if (-not $HarnessRoot) { $HarnessRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')) }
+        $res = if ($null -ne $Starter) { & $Starter } else {
+            & {
+                param($Lib, $Root, $Harness)
+                . $Lib
+                Start-SzaSyncFlusherIfNeeded -PortfolioRoot $Root -HarnessRoot $Harness -DuringPass
+            } ([IO.Path]::Combine($HarnessRoot, 'spec_catalog', '_sync-dirty.ps1')) $root $HarnessRoot
+        }
+        if ($res.reason -ceq 'flusher-running') { $State.dueAt = $NowMs + 3000; return 'flusher-running' }
+        $State.dueAt = $NowMs + $State.backoffMs
+        $State.backoffMs = [Math]::Min(300000, 2 * $State.backoffMs)
+        return [string]$res.reason
+    } catch {
+        $State.dueAt = $NowMs + 60000
+        return "error: $($_.Exception.Message)"
+    }
+}
 function Get-PqNextRank {
     param(
         [Parameter(Mandatory)]$Registry,
@@ -62,6 +131,8 @@ function Get-PqNextRank {
         [scriptblock]$HeadFilter = $null,
         # Passed to Get-PqRank: offer the root of a refused ticket's blocker chain in its place (TASK-FLOW 0.38 section 16).
         [scriptblock]$HeadLift = $null,
+        # Passed to Get-PqRank: opt-in in-rank availability filter (bypassed for -NamedTicket).
+        [scriptblock]$AvailabilityFilter = $null,
         # Complete-scan picker payloads kept across immediate dispatch.skip retries of the same turn.
         [hashtable]$PickerCache = $null,
         [hashtable]$RankSnapshots = $null
@@ -98,6 +169,10 @@ function Get-PqNextRank {
     }
 
     $qp = Get-PqQueuePath $Registry
+    # TASK-FLOW 0.88 section 63 item F: flush pending dirty markers immediately before every rank (< 1 ms when clean).
+    if ((Test-SzaFunction Invoke-PqDirtyFlush) -and [IO.File]::Exists($qp)) { # native-guard: < 1 ms dirty spool check before rank
+        try { $null = Invoke-PqDirtyFlush -Path $qp -Registry $Registry -HarnessRoot $HarnessRoot -Immediate } catch { }
+    }
     # A named start reads the queue file for its hold lines only and never walks its rows, so the per-row ledger
     # lookup (one child process per repository) is not paid.
     $queueArgs = @{ Path = $qp; KnownRepos = (Get-PqKnownKeys $Registry) }
@@ -160,6 +235,7 @@ function Get-PqNextRank {
     if ($FirstHead) { $rankArgs.FirstHead = $true }
     if ($null -ne $HeadFilter) { $rankArgs.HeadFilter = $HeadFilter }
     if ($null -ne $HeadLift) { $rankArgs.HeadLift = $HeadLift }
+    if ($null -ne $AvailabilityFilter) { $rankArgs.AvailabilityFilter = $AvailabilityFilter }
     if ($CheckXrepo -and $null -eq $HeadFilter) {
         # The preview applies rule 52 inside the one walk, as the loop does, so that the lift of the blocker chain's root
         # shows in `pq dry-run` exactly as it will happen; Get-PqXrepoFilteredRank still re-ranks for what the walk's
@@ -678,6 +754,7 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
             agent = $Agent
             since = $now
             seen = $now
+            dirtySpool = $true
         }
         # Rule 47 drain (S0082): a worker between two passes of a drained ticket says which, so another worker does
         # not honour the stop over it while the carry goes on.
@@ -1033,6 +1110,8 @@ function Invoke-PqPassChild {
         $stopAt = 0.0
         $tickAt = 0.0
         $followAt = 0.0
+        $dirtyAt = 0.0
+        $dirtyState = @{}
         $lastLineAt = 0.0
         $follower = $null
         if ($Follow -and (Test-SzaFunction Step-PqPassFollower)) {
@@ -1097,6 +1176,10 @@ function Invoke-PqPassChild {
                 }
                 $beatAt += 60
                 if ($OnBeat) { try { & $OnBeat ([Math]::Round($elapsedNow, 1)) } catch { } }
+            }
+            if ($elapsedNow -ge $dirtyAt) {
+                $dirtyAt = $elapsedNow + 1
+                $null = Step-PqPassDirtyDrain -State $dirtyState -Slot $Slot
             }
             if ($OnTick -and $elapsedNow -ge $tickAt) {
                 $tickAt = $elapsedNow + 3
@@ -2341,6 +2424,7 @@ function Start-PqLoop {
     $loggedBadQueueRows = [hashtable]::new([StringComparer]::Ordinal)
     $turnPickerCache = @{}
     $rerankAfterSkip = $false
+    $activeCacheClaim = $null
 
     try {
         while ($true) {
@@ -2478,6 +2562,7 @@ function Start-PqLoop {
                         Write-Host 'paused - pq resume continues'
                         $paused = $true
                     }
+                    $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -DebounceMs 2500 -MaxWaitMs 10000 -Log
                     Wait-SzaFileDoDuration -Duration '1s'
                     continue
                 }
@@ -2624,6 +2709,7 @@ function Start-PqLoop {
                 $rankExclude = @($exclude) + @($transient.Keys) + @($stopTickets)
                 $rankOccupied = @($occupied) + @($occupiedMarks.Keys) + @($stopRepos) + @($capRepos)
                 $rank = $null
+                $activeCacheClaim = $null
                 foreach ($cbk in @($caBackoff.Keys)) { if ($caBackoff[$cbk] -le $nowUtc) { $caBackoff.Remove($cbk) } }
                 if ($null -eq $named -and -not $carryOn) {
                     $queueHeldRepos = @()
@@ -2659,6 +2745,7 @@ function Start-PqLoop {
                 if ($isCrossAuditPass) { }
                 elseif ($null -ne $named) {
                     # A named start asks the rank for that one ticket only: no drain carry, no breadth fill.
+                    $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -Immediate -Log
                     $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots 1 -StopAfter 1 -NamedTicket $OnlyTicket
                 }
                 elseif ($carryOn) {
@@ -2706,11 +2793,161 @@ function Start-PqLoop {
                         $liftMemo = @{}
                         $xrepoLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regForFilter -Refusal $refusal -Memo $liftMemo -Snapshots $xrepoSnaps }
                     }
-                    if ((Get-PqValue $Registry 'fill' 'depth') -ceq 'breadth' -and $busyRepos.Count -gt 0) {
-                        $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -Slots 1 -StopAfter 1 -HeadFilter $xrepoFilter -HeadLift $xrepoLift -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @repoOnly
-                        if (@($rank.candidates).Count -eq 0) { $rank = $null }
+                    # Capture live resource and provider snapshots once per turn for opt-in in-rank availability filtering.
+                    $availResSnap = $null
+                    if (Test-SzaFunction Get-PqLiveResourceSnapshot) {
+                        try { $availResSnap = Get-PqLiveResourceSnapshot -Registry $Registry } catch { $availResSnap = $null }
                     }
-                    if ($null -eq $rank) { $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots 1 -StopAfter 1 -HeadFilter $xrepoFilter -HeadLift $xrepoLift -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @repoOnly }
+                    $availProvSnap = $null
+                    if (Test-SzaFunction Get-PqLiveProviderSnapshot) {
+                        try { $availProvSnap = Get-PqLiveProviderSnapshot -Registry $Registry -Skip $stopAgents } catch { $availProvSnap = $null }
+                    }
+                    $availFilter = $null
+                    if ($null -ne $availResSnap -or $null -ne $availProvSnap) {
+                        $byKeyForFilter = $byKey
+                        $availRoot = $root
+                        $availRaterTried = $raterTried
+                        # Dynamic scoping (no .GetNewClosure(), per CANONR-0647).
+                        $availFilter = {
+                            param($k, $i, $head)
+                            $rRec = if ($byKeyForFilter.ContainsKey($k)) { $byKeyForFilter[$k] } else { $null }
+                            if ($null -eq $rRec) { return $null }
+                            $rPath = [string]$rRec.path
+                            if ($null -ne $availResSnap -and (Test-SzaFunction Get-PqTicketVerify) -and (Test-SzaFunction Test-PqResourceAvailable)) {
+                                try {
+                                    $ver = Get-PqTicketVerify -RepoPath $rPath -TicketId $i -Snapshots $xrepoSnaps -RepoKey $k
+                                    $resCheck = Test-PqResourceAvailable -Snapshot $availResSnap -Verify $ver
+                                    if (-not $resCheck.ok) {
+                                        return @{
+                                            kind       = 'resource'
+                                            resource   = $resCheck.resource
+                                            held       = [int]$resCheck.held
+                                            cap        = [int]$resCheck.cap
+                                            verify     = [string]$resCheck.verify
+                                            busyAgents = [string[]]@()
+                                            why        = [string]$resCheck.why
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                            if ($null -ne $availProvSnap -and (Test-SzaFunction Test-PqProviderAvailableForCandidate)) {
+                                try {
+                                    $repoSnap = $null
+                                    if ($xrepoSnaps.ContainsKey($k)) {
+                                        $candSnap = $xrepoSnaps[$k]
+                                        if ($null -ne $candSnap -and $candSnap -isnot [string] -and $candSnap -isnot [ValueType] -and $candSnap -isnot [Collections.IDictionary] -and $null -ne $candSnap.PSObject.Properties['tickets']) {
+                                            $repoSnap = $candSnap
+                                        }
+                                    }
+                                    $lvlInfo = Get-PqTicketLevelInfo -RepoPath $rPath -TicketId $i -Snapshot $repoSnap
+                                    $tLevel = if ($lvlInfo.level) { [string]$lvlInfo.level } else { 'medium' }
+                                    $tScore = Get-PqInfoGrade $lvlInfo
+                                    $raterDue = Test-PqRaterDue -Registry $regForFilter -Info $lvlInfo -Key "$k`:$i" -Tried $availRaterTried
+                                    $avoid = Get-PqYieldedAgent -Root $availRoot -RepoKey $k -TicketId $i
+                                    $provCheck = Test-PqProviderAvailableForCandidate -Snapshot $availProvSnap -Registry $regForFilter -RepoPath $rPath -Level $tLevel -Score $tScore -Avoid $avoid -RaterDue:$raterDue
+                                    if (-not $provCheck.ok) {
+                                        return @{
+                                            kind       = 'provider'
+                                            resource   = $null
+                                            held       = 0
+                                            cap        = 0
+                                            verify     = ''
+                                            busyAgents = [string[]]@($provCheck.busyAgents)
+                                            why        = [string]$provCheck.why
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                            return $null
+                        }
+                    }
+                    $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -Immediate -Log
+                    $cacheTtl = if (Test-SzaFunction Get-PqRankCacheTtlSeconds) { Get-PqRankCacheTtlSeconds -Registry $Registry } else { 0 }
+                    $cacheEnabled = ($cacheTtl -gt 0) -and (Test-SzaFunction Get-PqRankCacheKey) -and (Test-SzaFunction Try-PqClaimFromRankCache)
+                    $cacheOrder = if (Test-SzaFunction Get-PqQueueOrder) { [string](Get-PqQueueOrder $Registry) } else { [string](Get-PqValue $Registry 'queueOrder' 'rank') }
+                    if (-not $cacheOrder) { $cacheOrder = 'rank' }
+                    $cacheFill = [string](Get-PqValue $Registry 'fill' 'depth')
+                    if (-not $cacheFill) { $cacheFill = 'depth' }
+                    $cacheKeyObj = $null
+                    $claimRes = $null
+                    if ($cacheEnabled) {
+                        try {
+                            $cacheKeyObj = Get-PqRankCacheKey -Registry $Registry -PathsCache $pathsCache -Order $cacheOrder -Fill $cacheFill -OnlyRepo $OnlyRepo
+                            if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
+                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -ResourceSnapshot $availResSnap
+                                if (-not $claimRes.hit -and $claimRes.reason -ceq 'exhausted') {
+                                    $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap
+                                }
+                            }
+                            else {
+                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap
+                            }
+                        }
+                        catch {
+                            $claimRes = $null
+                            $cacheKeyObj = $null
+                        }
+                        if ($null -ne $claimRes -and $claimRes.hit -and $null -ne $claimRes.candidate) {
+                            $activeCacheClaim = $claimRes.claim
+                            $rank = @{
+                                events              = @()
+                                skipped             = @()
+                                autoSkipReasons     = $null
+                                heads               = @()
+                                lifts               = @()
+                                thrashHeld          = @()
+                                headRefused         = @()
+                                availabilityRefused = @()
+                                ms                  = $null
+                                fromCache           = $true
+                                candidates          = @($claimRes.candidate)
+                            }
+                        }
+                    }
+                    if ($null -eq $rank) {
+                        $cacheDepth = 1
+                        if ($cacheEnabled -and (Test-SzaFunction Get-PqRankCacheDepth)) {
+                            $isMonoScope = [bool]($OnlyRepo -and $byKey.ContainsKey($OnlyRepo) -and (Get-PqValue $byKey[$OnlyRepo] 'concurrent' $false) -ne $true)
+                            $cacheDepth = Get-PqRankCacheDepth -Registry $Registry -WorkerFiles $workerFiles -Mono:$isMonoScope
+                        }
+                        $firstHeadArg = @{}
+                        if ($cacheDepth -gt 1 -and $cacheOrder -cne 'list') {
+                            $anyConcEnabled = (@($Registry.repos | Where-Object { (Get-PqValue $_ 'enabled' $false) -eq $true -and (Get-PqValue $_ 'concurrent' $false) -eq $true }).Count -gt 0)
+                            if (-not $anyConcEnabled) { $firstHeadArg.FirstHead = $true }
+                        }
+                        if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
+                            $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -Slots $cacheDepth -StopAfter $cacheDepth -HeadFilter $xrepoFilter -HeadLift $xrepoLift -AvailabilityFilter $availFilter -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @firstHeadArg @repoOnly
+                            if (@($rank.candidates).Count -eq 0) { $rank = $null }
+                        }
+                        if ($null -eq $rank) { $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots $cacheDepth -StopAfter $cacheDepth -HeadFilter $xrepoFilter -HeadLift $xrepoLift -AvailabilityFilter $availFilter -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @firstHeadArg @repoOnly }
+                        if ($cacheEnabled -and $null -ne $cacheKeyObj -and @($rank.candidates).Count -gt 0 -and (Test-SzaFunction Write-PqRankCache)) {
+                            try {
+                                $verifyMap = @{}
+                                foreach ($rc in @($rank.candidates)) {
+                                    $rcRepo = [string](Get-PqValue $rc 'repo' '')
+                                    $rcId = [string](Get-PqValue $rc 'id' '')
+                                    if (-not $rcRepo -or -not $rcId) { continue }
+                                    $rRec = if ($byKey.ContainsKey($rcRepo)) { $byKey[$rcRepo] } else { $null }
+                                    if ($null -eq $rRec) { continue }
+                                    $rcVer = 'edit'
+                                    try { $rcVer = [string](Get-PqTicketVerify -RepoPath ([string]$rRec.path) -TicketId $rcId -Snapshots $xrepoSnaps -RepoKey $rcRepo) }
+                                    catch { try { $rcVer = [string](Get-PqTicketVerify -RepoPath ([string]$rRec.path) -TicketId $rcId) } catch { $rcVer = 'edit' } }
+                                    $verifyMap["$rcRepo`:$rcId"] = if ($rcVer) { $rcVer } else { 'edit' }
+                                }
+                                $fromMiss = ($null -ne $claimRes -and $claimRes.reason -ceq 'missing')
+                                $writeRes = Write-PqRankCache -Registry $Registry -CacheKey $cacheKeyObj -Rank $rank -WriterSlot $slot -Depth $cacheDepth -ClaimSlot $slot -VerifyMap $verifyMap -FromMiss:$fromMiss
+                                if ($null -ne $writeRes -and $null -ne $writeRes.claim) {
+                                    $activeCacheClaim = $writeRes.claim
+                                    # Another worker that walked at the same moment may hold the head: take the claimed entry.
+                                    $claimedKey = [string]$writeRes.claim.key
+                                    $rank.candidates = @(@($rank.candidates | Where-Object { "$($_.repo):$($_.id)" -ceq $claimedKey }) + @($rank.candidates | Where-Object { "$($_.repo):$($_.id)" -cne $claimedKey }))
+                                }
+                            }
+                            catch { }
+                        }
+                    }
                     $liftRows = @{}
                     foreach ($lf in @(Get-PqValue $rank 'lifts' @())) { $liftRows[[string]$lf.blocked] = $lf }
                     foreach ($hr in @(Get-PqValue $rank 'headRefused' @())) {
@@ -2807,6 +3044,30 @@ function Start-PqLoop {
                 }
                 foreach ($sk in @($stopNoticeState.Keys)) { if (-not $stoppedNow.ContainsKey($sk)) { $stopNoticeState.Remove($sk) } }
 
+                # Emit deduplicated resource.wait and dispatch.skip (resource) for in-rank resource skips (PQ-RES03).
+                $availRefused = @(Get-PqValue $rank 'availabilityRefused' @())
+                foreach ($ar in $availRefused) {
+                    if ($null -eq $ar -or [string](Get-PqValue $ar 'kind' '') -cne 'resource') { continue }
+                    $arRepo = [string](Get-PqValue $ar 'repo' '')
+                    $arId = [string](Get-PqValue $ar 'id' '')
+                    if (-not $arRepo -or -not $arId) { continue }
+                    $arTk = "$arRepo`:$arId"
+                    $arWhy = [string](Get-PqValue $ar 'why' 'resource')
+                    if (-not $arWhy) { $arWhy = 'resource' }
+                    $arRes = [string](Get-PqValue $ar 'resource' '')
+                    $arVer = [string](Get-PqValue $ar 'verify' '')
+                    $arHeld = [int](Get-PqValue $ar 'held' 0)
+                    $arCap = [int](Get-PqValue $ar 'cap' 0)
+                    $emitResWait = Test-PqResourceWaitEventDue -State $resourceWaitState -TicketKey $arTk -Why $arWhy -Resource $arRes -Verify $arVer -Held $arHeld -Cap $arCap
+                    if ($emitResWait) {
+                        $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $arRepo -Id $arId -Worker $slot -D ([ordered]@{ why = $arWhy })
+                        if ($arWhy -ceq 'resource') {
+                            $null = Write-PqEvent -Log $log -Ev 'resource.wait' -Run $runId -Repo $arRepo -Id $arId -Worker $slot -D ([ordered]@{ resource = $arRes; verify = $arVer; held = $arHeld; cap = $arCap })
+                        }
+                        Write-Host "ticket $arTk waits for the $arRes resource ($arHeld of $arCap held) - the next ticket is taken"
+                    }
+                }
+
                 # 5. Handle empty candidates
                 if (@($rank.candidates).Count -eq 0) {
                     $turnPickerCache.Clear()
@@ -2839,6 +3100,17 @@ function Start-PqLoop {
                     $nowUtc = [DateTime]::UtcNow
                     $whyCounts = Get-PqWaitReasons -Rank $rank -Dropped $drops.Count -Xrepo $xblocked.Count -Transient $transient -Thrash @(Get-PqValue $rank 'thrashHeld' @()).Count
                     if ($occupiedMarks.Count -gt 0 -and -not $whyCounts.Contains('occupied')) { $whyCounts['occupied'] = $occupiedMarks.Count; [void]$whyCounts.Remove('none') }
+                    foreach ($ar in $availRefused) {
+                        if ($null -eq $ar) { continue }
+                        $arKind = [string](Get-PqValue $ar 'kind' '')
+                        $arWhy = [string](Get-PqValue $ar 'why' '')
+                        $reasonKey = if ($arKind -ceq 'resource') { 'resource' } elseif ($arKind -ceq 'provider') { 'noAgent' } elseif ($arWhy) { $arWhy } else { '' }
+                        if ($reasonKey) {
+                            if ($whyCounts.Contains($reasonKey)) { $whyCounts[$reasonKey] = [int]$whyCounts[$reasonKey] + 1 }
+                            else { $whyCounts[$reasonKey] = 1 }
+                            [void]$whyCounts.Remove('none')
+                        }
+                    }
                     # The console line speaks the owner's words (held, frozen, disabled); the event below keeps $whyCounts.
                     $waitWords = Get-PqWaitWords -Rank $rank -Why $whyCounts
                     $waitSummary = (@($waitWords.Keys | ForEach-Object { "$_ $($waitWords[$_])" }) -join ', ')
@@ -2851,8 +3123,19 @@ function Start-PqLoop {
                             if ($bas -and $transientBusySet.Add($bas)) { $transientBusyList.Add($bas) }
                         }
                     }
+                    foreach ($ar in $availRefused) {
+                        if ($null -eq $ar) { continue }
+                        $arWhy = [string](Get-PqValue $ar 'why' '')
+                        if ($arWhy -cin @('maxParallel', 'spilloverRefused')) {
+                            foreach ($ba in @(Get-PqValue $ar 'busyAgents' @())) {
+                                $bas = [string]$ba
+                                if ($bas -and $transientBusySet.Add($bas)) { $transientBusyList.Add($bas) }
+                            }
+                        }
+                    }
                     $transientBusyAgents = [string[]]@($transientBusyList)
                     if ($transientBusyAgents.Count -gt 0) {
+                        foreach ($ba in $transientBusyAgents) { $slotYielded.Remove($ba) }
                         $keepSince = if ($slotWaitSince -and @($slotWaitAgents | Where-Object { $transientBusyAgents -ccontains $_ }).Count -gt 0) { $slotWaitSince } else { '' }
                         $slotWaitSince = Set-PqWorkerWait -Slot $slot -Agents $transientBusyAgents -Since $keepSince
                         $slotWaitAgents = @($transientBusyAgents)
@@ -2893,11 +3176,13 @@ function Start-PqLoop {
                             $sliceWaitMs = [Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
                             if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
                             else { Start-Sleep -Milliseconds $sliceWaitMs }
+                            $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -DebounceMs 2500 -MaxWaitMs 10000 -Log
                             if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                         }
                         if ($interrupted) { break }
                         try { Update-PqWorkerSeen -Slot $slot } catch { }
+                        $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -DebounceMs 2500 -MaxWaitMs 10000 -Log
                         $fpNow = Get-PqFingerprint -Registry $Registry -PathsCache $pathsCache -Extra (Get-PqDropFingerprint $drops)
                         $cmp = Compare-PqFingerprint $lastFp $fpNow
                         if ($cmp.changed) {
@@ -2935,6 +3220,13 @@ function Start-PqLoop {
                                 if ([string]$tr.why -ceq 'noAgent' -and $tr.repoPath -and $null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score) -Avoid ([string]$tr.avoid)).agent) {
                                     $markDue = $true; break
                                 }
+                            }
+                        }
+                        if (-not $markDue -and $transientBusyAgents.Count -gt 0 -and (Test-SzaFunction Get-PqAgentLiveCount)) {
+                            foreach ($ba in $transientBusyAgents) {
+                                $baRec = @($Registry.agents | Where-Object { [string](Get-PqValue $_ 'name' '') -ceq $ba }) | Select-Object -First 1
+                                $baCap = if ($null -ne $baRec) { [int](Get-PqValue $baRec 'maxParallel' 1) } else { 1 }
+                                if ((Get-PqAgentLiveCount $ba) -lt $baCap) { $markDue = $true; break }
                             }
                         }
                         if ($markDue -or $quietPolls -ge 10) {
@@ -2981,6 +3273,10 @@ function Start-PqLoop {
                     $xb = Get-PqXrepoBlock -Registry $Registry -RepoKey $repoKey -TicketId $ticketId
                     if ($null -ne $xb) {
                         $xbKey = "$repoKey`:$ticketId"
+                        if ($null -ne $activeCacheClaim) {
+                            try { $null = Clear-PqRankCache -TicketKey $xbKey } catch { }
+                            $activeCacheClaim = $null
+                        }
                         $exclude.Add($xbKey)
                         $xblocked[$xbKey] = @{ repo = $repoKey; id = $ticketId; blocker = $xb.blocker }
                         $xd = [ordered]@{ blocked = $xbKey; blocker = $xb.blocker; state = $xb.state; blockerStatus = $xb.status }
@@ -3004,6 +3300,10 @@ function Start-PqLoop {
                 $namedRepo = [bool]$OnlyRepo -and $repoKey -ieq $OnlyRepo
                 $occ = Get-PqRepoOccupancy -Repo $repoRec -Registry $Registry -HarnessRoot $harness -SkipTranscript:$namedRepo -TicketId $ticketId
                 if ($occ.occupied) {
+                    if ($null -ne $activeCacheClaim) {
+                        try { $null = Clear-PqRankCache -RepoKey $repoKey } catch { }
+                        $activeCacheClaim = $null
+                    }
                     $occupiedMarks[$repoKey] = @{ until = [DateTime]::UtcNow.AddSeconds([Math]::Max(30, [int](Get-PqValue $occ 'freeInSeconds' 0))); why = 'occupied' }
                     if (-not $occupancyState.ContainsKey($repoKey)) {
                         $occupancyState[$repoKey] = New-PqOccupancyMark $occ
@@ -3088,6 +3388,10 @@ function Start-PqLoop {
                 }
                 # TASK-FLOW 0.75 section 51 item E: a pick whose score is not the grade in the spec header is never launched.
                 if (-not $isCrossAuditPass -and $pick.agent -and -not (Test-PqPickScore $levelInfo $pick)) {
+                    if ($null -ne $activeCacheClaim) {
+                        try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId } catch { }
+                        $activeCacheClaim = $null
+                    }
                     $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = 'scoreMismatch' })
                     $mismatch = "the router was given score $($pick.score), the spec header says grade $($levelInfo.grade)"
                     Write-Host "ticket $repoKey`:$ticketId - not launched: $mismatch" -ForegroundColor Yellow
@@ -3097,6 +3401,10 @@ function Start-PqLoop {
                     continue
                 }
                 if (-not $pick.agent) {
+                    if ($null -ne $activeCacheClaim) {
+                        try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId } catch { }
+                        $activeCacheClaim = $null
+                    }
                     $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = 'noAgent' })
                     # Said once per change, not every half minute: a weekly limit is a wait of days.
                     $noAgentWhy = Get-PqNoAgentSummary -Pick $pick -Registry $Registry
@@ -3190,6 +3498,10 @@ function Start-PqLoop {
                 # a half-done (In Progress) ticket to the next provider.
                 $primaryWait = if ($isCrossAuditPass) { $null } else { Get-PqPrimaryResetWait -Registry $Registry -TicketStatus $ticketStatus -PickedAgent $pick.agent }
                 if ($null -ne $primaryWait) {
+                    if ($null -ne $activeCacheClaim) {
+                        try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId } catch { }
+                        $activeCacheClaim = $null
+                    }
                     $tk = "$repoKey`:$ticketId"
                     $transient[$tk] = @{ until = $primaryWait.Until; why = 'limitResetNear' }
                     $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{
@@ -3228,6 +3540,10 @@ function Start-PqLoop {
                     $alreadyYielded = $slotYielded.ContainsKey($agentName) -and [bool]$slotYielded[$agentName]
                     $yieldCheck = Test-PqShouldYieldSlot -Agent $agentName -SelfSlot $slot -AgentMax $agentMax -SelfWaitSince $myWaitForAgent -AlreadyYielded $alreadyYielded
                     if ($yieldCheck.yield) {
+                        if ($null -ne $activeCacheClaim) {
+                            try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId } catch { }
+                            $activeCacheClaim = $null
+                        }
                         $slotYielded[$agentName] = $true
                         $slotWaitSince = Set-PqWorkerWait -Slot $slot -Agents @($agentName) -Since $myWaitForAgent
                         $slotWaitAgents = @($agentName)
@@ -3241,6 +3557,14 @@ function Start-PqLoop {
                     }
                 }
                 if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax)) {
+                    if ($null -ne $activeCacheClaim) {
+                        try {
+                            if ($script:PqAssignmentWhy -ceq 'leased') { $null = Clear-PqRankCache -TicketKey "$repoKey`:$ticketId" }
+                            else { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId }
+                        }
+                        catch { }
+                        $activeCacheClaim = $null
+                    }
                     $occupiedMarks[$repoKey] = @{ until = [DateTime]::UtcNow.AddSeconds(5); why = 'workerCap' }
                     if ($script:PqAssignmentWhy -and (Test-PqSkipDue "$repoKey`:$ticketId`:$($script:PqAssignmentWhy)")) { $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -D ([ordered]@{ why = $script:PqAssignmentWhy }) }
                     $rerankAfterSkip = $true
@@ -3249,8 +3573,6 @@ function Start-PqLoop {
                 $slotWaitSince = ''
                 $slotWaitAgents = @()
                 $slotYielded.Clear()
-                # Rule 58 (S0082): the pick explained - the candidate, the alternatives the walk passed over, the agent.
-                $null = Write-PqEvent -Log $log -Ev 'dispatch.pick' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -Agent $agentName -Model $pickModel -Cx $passCx.cx -D (Get-PqDispatchPickData $cand $pick $Registry $passCx.cx $pickModel)
 
                 # Rule 62: the machine-wide tokens the ticket's own **Verify:** level takes (build, emulator); a ticket that
                 # cannot get them is passed over for a minute and the next candidate is taken; a device ticket takes none (0.21).
@@ -3260,6 +3582,15 @@ function Start-PqLoop {
                 $resReq = Request-PqResources -Registry $Registry -RepoKey $repoKey -TicketId $ticketId -Verify $verify -PassId $passIdNext
                 foreach ($sk in @($resReq.stale)) { $null = Write-PqEvent -Log $log -Ev 'resource.release' -Run $runId -Worker $slot -D (Get-PqResourceEventData $resReq ($sk -split '/')[0] $verify $sk) }
                 if (-not $resReq.ok) {
+                    if ($null -ne $activeCacheClaim) {
+                        try {
+                            $resName = [string](Get-PqValue $resReq 'resource' '')
+                            if ($resName) { $null = Clear-PqRankCache -TicketKey "$repoKey`:$ticketId" -Resource $resName }
+                            else { $null = Clear-PqRankCache -TicketKey "$repoKey`:$ticketId" }
+                        }
+                        catch { }
+                        $activeCacheClaim = $null
+                    }
                     Set-PqWorkerState -Slot $slot
                     $tk = "$repoKey`:$ticketId"
                     $recheck = [double]$script:PqResourceWaitRecheckSeconds
@@ -3289,6 +3620,10 @@ function Start-PqLoop {
                 if (-not $isConcurrent) {
                     $currentRepoLock = Lock-PqRepo -RepoKey $repoKey
                     if (-not $currentRepoLock) {
+                        if ($null -ne $activeCacheClaim) {
+                            try { $null = Clear-PqRankCache -RepoKey $repoKey } catch { }
+                            $activeCacheClaim = $null
+                        }
                         if ($null -ne $heldResources) { $null = Remove-PqResources -RepoKey $heldResourcesRepo -TicketId $heldResourcesId; $heldResources = $null }
                         Set-PqWorkerState -Slot $slot
                         continue
@@ -3297,11 +3632,19 @@ function Start-PqLoop {
 
                 # A stop may arrive while a repository's picker is running.
                 if ([IO.File]::Exists($stopPath)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                    if ($null -ne $activeCacheClaim) {
+                        try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId } catch { }
+                        $activeCacheClaim = $null
+                    }
                     if ($null -ne $heldResources) { $null = Remove-PqResources -RepoKey $heldResourcesRepo -TicketId $heldResourcesId; $heldResources = $null }
                     if ($currentRepoLock) { Unlock-PqRepo -LockFile $currentRepoLock; $currentRepoLock = $null }
                     Set-PqWorkerState -Slot $slot
                     continue
                 }
+
+                # Rule 58 (S0082): emit dispatch.pick only after Request-PqResources and Lock-PqRepo succeed so rejections and race losses never emit phantom picks.
+                $activeCacheClaim = $null
+                $null = Write-PqEvent -Log $log -Ev 'dispatch.pick' -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -Agent $agentName -Model $pickModel -Cx $passCx.cx -D (Get-PqDispatchPickData $cand $pick $Registry $passCx.cx $pickModel)
 
                 $passNum = $passCount + 1
                 $passId = "$runId.$passNum"
@@ -3963,6 +4306,10 @@ function Start-PqLoop {
             })
         }
         catch { }
+        if ($null -ne $activeCacheClaim) {
+            try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $activeCacheClaim.repo -TicketId $activeCacheClaim.id } catch { }
+            $activeCacheClaim = $null
+        }
         if ($currentRepoLock) {
             Unlock-PqRepo -LockFile $currentRepoLock
             $currentRepoLock = $null

@@ -136,6 +136,7 @@ param(
     [Parameter(ParameterSetName = 'Seed')][string] $Since = '',
     # Write the seed. Without it the action is a dry run.
     [Parameter(ParameterSetName = 'Seed')][switch] $Apply,
+    [switch] $Sync,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -146,6 +147,7 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$script:SzaWriteSync = [bool]$Sync
 Repair-PendingOverviewRefresh -Quiet:($PSCmdlet.ParameterSetName -in @('List', 'Show', 'Validate'))
 
 trap {

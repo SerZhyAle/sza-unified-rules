@@ -1191,8 +1191,11 @@ function Get-PqQueueSources($Registry) {
 # @{ ok; changed; moved; error; message } as Invoke-PqDependencyArrange returns it, or ArrangeFailed.
 function Invoke-PqSyncArrange([string]$Path, $Registry, [switch]$Log) {
     try {
+        if (-not (Test-SzaFunction Get-PqRepoTicketIdFragment)) {
+            . (Join-Path $PSScriptRoot 'inbox.ps1')
+        }
         if (-not (Test-SzaFunction Invoke-PqDependencyArrange)) {
-            foreach ($f in 'inbox', 'xrepo', 'queue-order') { . (Join-Path $PSScriptRoot "$f.ps1") }
+            foreach ($f in 'xrepo', 'queue-order') { . (Join-Path $PSScriptRoot "$f.ps1") }
         }
         return (Invoke-PqDependencyArrange -Path $Path -Registry $Registry -Log:$Log)
     }
@@ -1202,14 +1205,26 @@ function Invoke-PqSyncArrange([string]$Path, $Registry, [switch]$Log) {
 # Serialize source reads and projection writes across catalog writers and portfolio workers. Otherwise a
 # worker could read an old local queue, wait for a newer status to be published, then overwrite it.
 function Sync-PqRegisteredQueues {
-    param([string]$Path, $Registry, [string]$Key, [switch]$Log, [switch]$Fast)
+    param([string]$Path, $Registry, [string]$Key, [string[]]$Keys, [switch]$Log, [switch]$Fast, [switch]$SkipArrange)
     # File -> ledger first (rule 65), outside the lock: a ticket registered now is in this sync's sources. Every
     # registration is recorded, logged or not, because it writes a repository's ledger.
-    # -Fast with -Key skips rule 65/68 discovery (used by catalog mutator projection right after a ledger write).
+    # -Fast with -Key or -Keys skips rule 65/68 discovery (used by catalog mutator projection and dirty-spool flush).
+    $targetKeys = [Collections.Generic.List[string]]::new()
+    $targetSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if (-not [string]::IsNullOrWhiteSpace($Key) -and $targetSet.Add($Key)) { $targetKeys.Add($Key) }
+    if ($null -ne $Keys) {
+        foreach ($tk in @($Keys)) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$tk) -and $targetSet.Add([string]$tk)) {
+                $targetKeys.Add([string]$tk)
+            }
+        }
+    }
+    $hasScopedKeys = ($targetKeys.Count -gt 0)
+    $useKeysBatch = ($PSBoundParameters.ContainsKey('Keys') -and $targetKeys.Count -gt 0)
     $registered = [Collections.Generic.List[object]]::new()
     $relinked = [Collections.Generic.List[object]]::new()
-    if (-not ($Fast -and $Key)) {
-        $targets = if ($Key) { @($Registry.repos | Where-Object { [string]$_.key -ceq $Key }) } else { @($Registry.repos | Where-Object { $_.enabled -eq $true }) }
+    if (-not ($Fast -and $hasScopedKeys)) {
+        $targets = if ($hasScopedKeys) { @($Registry.repos | Where-Object { $targetSet.Contains([string]$_.key) }) } else { @($Registry.repos | Where-Object { $_.enabled -eq $true }) }
         foreach ($t in $targets) {
             foreach ($reg in @(Register-PqTicketFiles -Repo $t)) {
                 $registered.Add($reg)
@@ -1230,7 +1245,14 @@ function Sync-PqRegisteredQueues {
     if ($null -eq $queueLock) { return @{ ok = $false; error = 'QueueSyncBusy'; message = 'portfolio synchronization timed out' } }
     try {
         for ($attempt = 0; $attempt -lt 3; $attempt++) {
-            if ($Key) {
+            if ($useKeysBatch) {
+                $sources = [ordered]@{}
+                foreach ($tk in $targetKeys) {
+                    $repo = @($Registry.repos | Where-Object { [string]$_.key -ceq $tk }) | Select-Object -First 1
+                    if ($null -eq $repo) { continue }
+                    $sources[$tk] = Read-PqTicketQueueRows -Path (Get-PqTicketQueuePath $repo) -RepoPath ([string]$repo.path)
+                }
+            } elseif ($Key) {
                 $repo = @($Registry.repos | Where-Object { [string]$_.key -ceq $Key }) | Select-Object -First 1
                 if ($null -eq $repo) { return @{ ok = $false; error = 'UnknownRepoKey'; message = "no repository '$Key' in the registry" } }
                 $rows = Read-PqTicketQueueRows -Path (Get-PqTicketQueuePath $repo) -RepoPath ([string]$repo.path)
@@ -1242,7 +1264,7 @@ function Sync-PqRegisteredQueues {
             $result.unreadable = $unreadable
             $result.registered = $registered.ToArray()
             $result.relinked = $relinked.ToArray()
-            if ($result.ok -and ([int]$result.added -gt 0 -or [int]$result.parked -gt 0) -and [string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list') {
+            if (-not $SkipArrange -and $result.ok -and ([int]$result.added -gt 0 -or [int]$result.parked -gt 0) -and [string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list') {
                 $result.arranged = Invoke-PqSyncArrange -Path $Path -Registry $Registry -Log:$Log
             }
             if ($result.ok -or $result.error -cne 'QueueChangedOnDisk') { return $result }
@@ -1379,3 +1401,497 @@ function Get-PqQueuePath($Registry) {
 }
 
 function Get-PqKnownKeys($Registry) { return [string[]]@(@($Registry.repos) | ForEach-Object { [string]$_.key }) }
+
+# ---- dirty-spool coalesced flush (TASK-FLOW 0.88 section 63) ----
+
+function Get-PqDirtyTimestampUtc([string]$Text, [string]$FallbackPath) {
+    $parsed = [DateTimeOffset]::MinValue
+    if (-not [string]::IsNullOrWhiteSpace($Text) -and
+        [DateTimeOffset]::TryParse($Text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+        return $parsed.ToUniversalTime()
+    }
+    if (-not [string]::IsNullOrWhiteSpace($FallbackPath) -and [IO.File]::Exists($FallbackPath)) { # native-guard: fallback mtime read
+        try { return [DateTimeOffset]([IO.File]::GetLastWriteTimeUtc($FallbackPath)) } catch { }
+    }
+    return [DateTimeOffset]::UtcNow
+}
+
+function Get-PqDirtyDebounceState {
+    param(
+        [object[]]$Entries,
+        [int]$DebounceMs = 2500,
+        [int]$MaxWaitMs = 10000
+    )
+    $actionable = @($Entries | Where-Object { $null -ne $_ -and ($_.ok -or $_.status -ceq 'corrupt') })
+    if ($actionable.Count -eq 0) {
+        return @{ due = $false; remainingMs = 0; quietMs = 0.0; oldestMs = 0.0; actionableCount = 0 }
+    }
+    $nowUtc = [DateTimeOffset]::UtcNow
+    $oldestFirst = [DateTimeOffset]::MaxValue
+    $newestUpdated = [DateTimeOffset]::MinValue
+    foreach ($e in $actionable) {
+        $fAt = Get-PqDirtyTimestampUtc -Text ([string]$e.firstAtUtc) -FallbackPath ([string]$e.path)
+        $uAt = Get-PqDirtyTimestampUtc -Text ([string]$e.updatedAtUtc) -FallbackPath ([string]$e.path)
+        if ($fAt -lt $oldestFirst) { $oldestFirst = $fAt }
+        if ($uAt -gt $newestUpdated) { $newestUpdated = $uAt }
+    }
+    $quietMs = ($nowUtc - $newestUpdated).TotalMilliseconds
+    $oldestMs = ($nowUtc - $oldestFirst).TotalMilliseconds
+    $due = ($quietMs -ge $DebounceMs) -or ($oldestMs -ge $MaxWaitMs)
+    $remainingMs = if ($due) { 0 } else { [int][Math]::Ceiling([Math]::Max(0, [Math]::Min($DebounceMs - $quietMs, $MaxWaitMs - $oldestMs))) }
+    return @{ due = $due; remainingMs = $remainingMs; quietMs = $quietMs; oldestMs = $oldestMs; actionableCount = $actionable.Count }
+}
+
+function Invoke-PqDirtyBlockLinkOp {
+    param(
+        [string]$RepoRoot,
+        $OpEntry,
+        [string]$PortfolioRoot,
+        [string]$HarnessRoot,
+        [scriptblock]$Runner = $null
+    )
+    if ([Environment]::GetEnvironmentVariable('SZA_BLOCK_LINKS') -eq '0') {
+        return @{ ok = $true; skipped = $true; code = 0; out = '' }
+    }
+    if ($null -ne $Runner) {
+        try {
+            $rOut = & $Runner $RepoRoot $OpEntry
+            if ($rOut -is [Collections.IDictionary] -and $rOut.Contains('ok')) {
+                return @{
+                    ok   = [bool]$rOut['ok']
+                    code = if ($rOut.Contains('code')) { [int]$rOut['code'] } elseif ([bool]$rOut['ok']) { 0 } else { 1 }
+                    out  = if ($rOut.Contains('out')) { [string]$rOut['out'] } else { '' }
+                }
+            }
+            if ($null -ne $rOut -and $rOut -isnot [string] -and $rOut -isnot [ValueType] -and $null -ne $rOut.PSObject.Properties['ok']) {
+                $okVal = [bool]$rOut.ok
+                return @{
+                    ok   = $okVal
+                    code = if ($null -ne $rOut.PSObject.Properties['code']) { [int]$rOut.code } elseif ($okVal) { 0 } else { 1 }
+                    out  = if ($null -ne $rOut.PSObject.Properties['out']) { [string]$rOut.out } else { '' }
+                }
+            }
+            return @{ ok = $true; code = 0; out = '' }
+        } catch {
+            return @{ ok = $false; code = 1; out = $_.Exception.Message }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($RepoRoot) -or -not [IO.Directory]::Exists($RepoRoot)) { # native-guard: repo check before spawn
+        return @{ ok = $false; code = 2; out = "repository root missing for block-links op: $RepoRoot" }
+    }
+    $tool = Join-Path (Join-Path $HarnessRoot 'spec_catalog') 'block-links.ps1'
+    if (-not [IO.File]::Exists($tool)) { # native-guard: tool check before spawn
+        return @{ ok = $false; code = 2; out = "block-links.ps1 missing at $tool" }
+    }
+    $exe = [Environment]::ProcessPath
+    if ([string]::IsNullOrWhiteSpace($exe)) { $exe = 'pwsh' }
+    $psi = [Diagnostics.ProcessStartInfo]::new($exe)
+    $psi.ArgumentList.Add('-NoProfile')
+    $psi.ArgumentList.Add('-File')
+    $psi.ArgumentList.Add($tool)
+    $op = [string]$OpEntry.op
+    $tid = [string]$OpEntry.id
+    if ($op -ceq 'link') {
+        $psi.ArgumentList.Add('-Link')
+        $psi.ArgumentList.Add('-Id')
+        $psi.ArgumentList.Add($tid)
+        $oldSt = [string]$OpEntry.oldStatus
+        if (-not [string]::IsNullOrWhiteSpace($oldSt) -and $oldSt -notlike 'Block*' -and $oldSt -cne 'Archived') {
+            $psi.ArgumentList.Add('-Was')
+            $psi.ArgumentList.Add($oldSt)
+        }
+    } elseif ($op -ceq 'release') {
+        $psi.ArgumentList.Add('-Release')
+        $psi.ArgumentList.Add('-Id')
+        $psi.ArgumentList.Add($tid)
+    } else {
+        return @{ ok = $false; code = 2; out = "unknown block-links op: $op" }
+    }
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.WorkingDirectory = $RepoRoot
+    $psi.Environment['SZA_PROJECT_ROOT'] = $RepoRoot
+    $psi.Environment['SZA_PORTFOLIO_ROOT'] = $PortfolioRoot
+    $psi.Environment['SZA_HARNESS_ROOT'] = $HarnessRoot
+    $psi.Environment['SZA_PQ_IN_FLUSH'] = '1'
+    $proc = $null
+    try {
+        $proc = [Diagnostics.Process]::Start($psi)
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit(120000)) {
+            try { $proc.Kill($true) } catch { }
+            return @{ ok = $false; code = 124; out = "block-links timed out for $op $tid" }
+        }
+        $outText = ($stdoutTask.GetAwaiter().GetResult() + ' ' + $stderrTask.GetAwaiter().GetResult()).Trim()
+        return @{ ok = ($proc.ExitCode -eq 0); code = [int]$proc.ExitCode; out = $outText }
+    } catch {
+        return @{ ok = $false; code = 1; out = $_.Exception.Message }
+    } finally {
+        if ($null -ne $proc) { $proc.Dispose() }
+    }
+}
+
+function Invoke-PqDirtyFlush {
+    param(
+        [string] $PortfolioRoot = '',
+        [string] $Path = '',
+        $Registry = $null,
+        [string] $HarnessRoot = '',
+        [switch] $Immediate,
+        [int] $DebounceMs = 2500,
+        [int] $MaxWaitMs = 10000,
+        [int] $MaxCascadeRounds = 5,
+        [switch] $Log,
+        [switch] $NoWait,
+        [scriptblock] $BlockLinksRunner = $null,
+        [scriptblock] $BeforeCasDelete = $null
+    )
+    $emptyResult = @{
+        ok                 = $true
+        flushed            = $false
+        skipped            = $true
+        reason             = 'empty'
+        remainingMs        = 0
+        repos              = [string[]]@()
+        rounds             = 0
+        syncCount          = 0
+        arrangeCount       = 0
+        arranged           = $false
+        blockLinksExecuted = 0
+        blockLinksFailed   = 0
+        capHit             = $false
+        casDeleted         = 0
+        casRetained        = 0
+        warnings           = [string[]]@()
+        error              = $null
+        message            = $null
+    }
+
+    $pqRoot = if (-not [string]::IsNullOrWhiteSpace($PortfolioRoot)) {
+        [IO.Path]::GetFullPath($PortfolioRoot)
+    } else {
+        Get-PqRoot
+    }
+    $dirtyDir = Join-Path (Join-Path $pqRoot 'run') 'dirty'
+    if (-not [IO.Directory]::Exists($dirtyDir)) { return $emptyResult } # native-guard: < 1 ms TASK-FLOW 0.88 empty-dir fast path
+    $rawFiles = [IO.Directory]::GetFiles($dirtyDir, '*.json') # native-guard: < 1 ms TASK-FLOW 0.88 empty-dir fast path
+    if ($null -eq $rawFiles -or $rawFiles.Length -eq 0) { return $emptyResult }
+
+    $hRoot = if (-not [string]::IsNullOrWhiteSpace($HarnessRoot)) {
+        [IO.Path]::GetFullPath($HarnessRoot)
+    } else {
+        [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+    }
+    if (-not (Test-SzaFunction Get-SzaDirtySpoolEntries)) {
+        $syncDirtyLib = Join-Path (Join-Path $hRoot 'spec_catalog') '_sync-dirty.ps1'
+        if (-not [IO.File]::Exists($syncDirtyLib)) { # native-guard: lazy-load guard
+            $emptyResult.ok = $false
+            $emptyResult.skipped = $false
+            $emptyResult.reason = 'error'
+            $emptyResult.error = 'SyncDirtyLibMissing'
+            $emptyResult.message = "missing _sync-dirty.ps1 at $syncDirtyLib"
+            return $emptyResult
+        }
+        . $syncDirtyLib
+    }
+
+    $warnings = [Collections.Generic.List[string]]::new()
+    if (-not $Immediate) {
+        while ($true) {
+            $peekEntries = Get-SzaDirtySpoolEntries -PortfolioRoot $pqRoot
+            $dbState = Get-PqDirtyDebounceState -Entries $peekEntries -DebounceMs $DebounceMs -MaxWaitMs $MaxWaitMs
+            if ($dbState.actionableCount -eq 0) {
+                foreach ($pe in $peekEntries) {
+                    if ($null -ne $pe -and $pe.status -ceq 'unsupported-schema') {
+                        $warnings.Add([string]$pe.error)
+                    }
+                }
+                $emptyResult.warnings = [string[]]@($warnings)
+                return $emptyResult
+            }
+            if ($dbState.due) { break }
+            if ($NoWait) {
+                $emptyResult.reason = 'debouncing'
+                $emptyResult.remainingMs = [int]$dbState.remainingMs
+                return $emptyResult
+            }
+            $sleepMs = [Math]::Min(100, [Math]::Max(10, [int]$dbState.remainingMs))
+            Start-Sleep -Milliseconds $sleepMs
+        }
+    }
+
+    $savedPortfolioRoot = [Environment]::GetEnvironmentVariable('SZA_PORTFOLIO_ROOT')
+    $savedInFlush = [Environment]::GetEnvironmentVariable('SZA_PQ_IN_FLUSH')
+    $syncResult = $null
+    $arrangeResult = $null
+    try {
+        [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $pqRoot)
+
+        if ($null -eq $Registry) {
+            $regPath = Join-Path $pqRoot 'repos.json'
+            if (-not [IO.File]::Exists($regPath)) { # native-guard: registry existence check
+                return @{
+                    ok = $false; flushed = $false; skipped = $false; reason = 'error'; remainingMs = 0
+                    repos = [string[]]@(); rounds = 0; syncCount = 0; arrangeCount = 0; arranged = $false
+                    blockLinksExecuted = 0; blockLinksFailed = 0; capHit = $false; casDeleted = 0; casRetained = 0
+                    warnings = [string[]]@($warnings); error = 'RegistryUnreadable'; message = "missing registry at $regPath"
+                }
+            }
+            try {
+                $Registry = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $regPath) -DateKind String -ErrorAction Stop
+            } catch {
+                return @{
+                    ok = $false; flushed = $false; skipped = $false; reason = 'error'; remainingMs = 0
+                    repos = [string[]]@(); rounds = 0; syncCount = 0; arrangeCount = 0; arranged = $false
+                    blockLinksExecuted = 0; blockLinksFailed = 0; capHit = $false; casDeleted = 0; casRetained = 0
+                    warnings = [string[]]@($warnings); error = 'RegistryUnreadable'; message = $_.Exception.Message
+                }
+            }
+        }
+
+        $repoByKey = @{}
+        foreach ($r in @($Registry.repos)) {
+            $rk = [string](Get-PqValue $r 'key' '')
+            if ($rk) { $repoByKey[$rk] = $r }
+        }
+
+        $qp = if (-not [string]::IsNullOrWhiteSpace($Path)) {
+            [IO.Path]::GetFullPath($Path)
+        } else {
+            Get-PqQueuePath $Registry
+        }
+        if (-not [IO.File]::Exists($qp)) { # native-guard: queue file existence check
+            return @{
+                ok = $false; flushed = $false; skipped = $false; reason = 'error'; remainingMs = 0
+                repos = [string[]]@(); rounds = 0; syncCount = 0; arrangeCount = 0; arranged = $false
+                blockLinksExecuted = 0; blockLinksFailed = 0; capHit = $false; casDeleted = 0; casRetained = 0
+                warnings = [string[]]@($warnings); error = 'QueueFileMissing'; message = "no queue file at $qp"
+            }
+        }
+
+        $snapshots = [ordered]@{}
+        $processedSnapKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $syncRepos = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $failedRepos = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $retainedForCap = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $seenWarnings = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $anyNeedsArrange = $false
+        $roundsExecuted = 0
+        $capHit = $false
+        $blockLinksExecuted = 0
+        $blockLinksFailed = 0
+
+        $addWarning = {
+            param([string]$Msg, [switch]$Emit)
+            if (-not [string]::IsNullOrWhiteSpace($Msg) -and $seenWarnings.Add($Msg)) {
+                $warnings.Add($Msg)
+                if ($Emit) { Write-Warning $Msg }
+            }
+        }
+
+        $ingestEntries = {
+            param([object[]]$Items, [bool]$AtCap)
+            foreach ($e in @($Items)) {
+                if ($null -eq $e) { continue }
+                if (-not $e.ok) {
+                    if ($e.status -ceq 'unsupported-schema') {
+                        & $addWarning ([string]$e.error)
+                        continue
+                    }
+                    if ($e.status -ceq 'corrupt') {
+                        & $addWarning ([string]$e.error) -Emit
+                        if (-not [string]::IsNullOrWhiteSpace([string]$e.repo)) {
+                            [void]$syncRepos.Add([string]$e.repo)
+                        }
+                        continue
+                    }
+                    continue
+                }
+                $hasLinks = ($null -ne $e.blockLinks -and @($e.blockLinks).Count -gt 0)
+                if ($AtCap -and $hasLinks) {
+                    $prev = if ($snapshots.Contains([string]$e.path)) { $snapshots[[string]$e.path] } else { $null }
+                    $isChanged = ($null -eq $prev) -or ([int]$prev.seq -ne [int]$e.seq) -or ([string]$prev.nonce -cne [string]$e.nonce)
+                    if ($isChanged) {
+                        $script:pqFlushCapHit = $true
+                        [void]$retainedForCap.Add([string]$e.path)
+                        continue
+                    }
+                }
+                $snapshots[[string]$e.path] = [pscustomobject]@{
+                    path           = [string]$e.path
+                    repo           = [string]$e.repo
+                    repoRoot       = [string]$e.repoRoot
+                    seq            = [int]$e.seq
+                    nonce          = [string]$e.nonce
+                    data           = $e.data
+                    needsPortfolio = [bool]$e.needsPortfolio
+                    needsArrange   = [bool]$e.needsArrange
+                    blockLinks     = [object[]]@($e.blockLinks)
+                }
+                if (([bool]$e.needsPortfolio -or [bool]$e.needsArrange) -and -not [string]::IsNullOrWhiteSpace([string]$e.repo)) {
+                    [void]$syncRepos.Add([string]$e.repo)
+                }
+                if ([bool]$e.needsArrange) { $script:pqFlushNeedsArrange = $true }
+            }
+        }
+
+        $script:pqFlushNeedsArrange = $false
+        $script:pqFlushCapHit = $false
+        $initialEntries = Get-SzaDirtySpoolEntries -PortfolioRoot $pqRoot -QuarantineCorrupt
+        & $ingestEntries $initialEntries $false
+        $anyNeedsArrange = [bool]$script:pqFlushNeedsArrange
+        if ($snapshots.Count -eq 0 -and $syncRepos.Count -eq 0) {
+            $emptyResult.warnings = [string[]]@($warnings)
+            return $emptyResult
+        }
+
+        [Environment]::SetEnvironmentVariable('SZA_PQ_IN_FLUSH', '1')
+        while ($true) {
+            $pendingSnaps = [Collections.Generic.List[object]]::new()
+            foreach ($snap in $snapshots.Values) {
+                if ($null -eq $snap.blockLinks -or $snap.blockLinks.Count -eq 0) { continue }
+                $snapKey = "$($snap.path)|$($snap.seq)|$($snap.nonce)"
+                if (-not $processedSnapKeys.Contains($snapKey)) {
+                    $pendingSnaps.Add($snap)
+                }
+            }
+            if ($pendingSnaps.Count -eq 0) { break }
+            if ($roundsExecuted -ge $MaxCascadeRounds) {
+                $capHit = $true
+                $pendingRepos = [string[]]@($pendingSnaps | ForEach-Object { $_.repo } | Select-Object -Unique)
+                foreach ($ps in $pendingSnaps) { [void]$retainedForCap.Add([string]$ps.path) }
+                & $addWarning "pq dirty flush: block-links cascade cap ($MaxCascadeRounds rounds) reached; keeping remaining dirty marker(s): $($pendingRepos -join ', ')" -Emit
+                break
+            }
+            $roundsExecuted++
+            $roundOps = [Collections.Generic.List[object]]::new()
+            foreach ($ps in $pendingSnaps) {
+                $snapKey = "$($ps.path)|$($ps.seq)|$($ps.nonce)"
+                [void]$processedSnapKeys.Add($snapKey)
+                foreach ($lnk in @($ps.blockLinks)) {
+                    if ($null -eq $lnk) { continue }
+                    $roundOps.Add([pscustomobject]@{ snap = $ps; op = $lnk })
+                }
+            }
+            # Execute link ops before release ops within each round.
+            $orderedOps = @(
+                @($roundOps | Where-Object { [string]$_.op.op -ceq 'link' }) +
+                @($roundOps | Where-Object { [string]$_.op.op -cne 'link' })
+            )
+            foreach ($item in $orderedOps) {
+                $ps = $item.snap
+                $opEntry = $item.op
+                $repoRootPath = [string]$ps.repoRoot
+                if ([string]::IsNullOrWhiteSpace($repoRootPath) -and $repoByKey.ContainsKey([string]$ps.repo)) {
+                    $repoRootPath = [string](Get-PqValue $repoByKey[[string]$ps.repo] 'path' '')
+                }
+                $opRes = Invoke-PqDirtyBlockLinkOp -RepoRoot $repoRootPath -OpEntry $opEntry -PortfolioRoot $pqRoot -HarnessRoot $hRoot -Runner $BlockLinksRunner
+                $blockLinksExecuted++
+                if (-not $opRes.ok) {
+                    $blockLinksFailed++
+                    [void]$failedRepos.Add([string]$ps.repo)
+                    & $addWarning "pq dirty flush: block-links $($opEntry.op) $($ps.repo):$($opEntry.id) exited $($opRes.code): $($opRes.out)" -Emit
+                }
+            }
+
+            $script:pqFlushCapHit = $false
+            $nextEntries = Get-SzaDirtySpoolEntries -PortfolioRoot $pqRoot -QuarantineCorrupt
+            & $ingestEntries $nextEntries ($roundsExecuted -ge $MaxCascadeRounds)
+            if ($script:pqFlushNeedsArrange) { $anyNeedsArrange = $true }
+            if ($script:pqFlushCapHit) {
+                $capHit = $true
+                $capRepos = [string[]]@($retainedForCap | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
+                & $addWarning "pq dirty flush: block-links cascade cap ($MaxCascadeRounds rounds) reached; keeping remaining dirty marker(s): $($capRepos -join ', ')" -Emit
+                break
+            }
+        }
+        [Environment]::SetEnvironmentVariable('SZA_PQ_IN_FLUSH', $savedInFlush)
+
+        $syncCount = 0
+        $arrangeCount = 0
+        $arranged = $false
+        $syncOk = $true
+        if ($syncRepos.Count -gt 0) {
+            $syncKeys = [string[]]@($syncRepos)
+            $syncResult = Sync-PqRegisteredQueues -Path $qp -Registry $Registry -Keys $syncKeys -Fast -SkipArrange -Log:$Log
+            $syncCount = 1
+            if (-not $syncResult.ok) {
+                $syncOk = $false
+            } elseif ([int]$syncResult.added -gt 0 -or [int]$syncResult.parked -gt 0) {
+                $anyNeedsArrange = $true
+            }
+        }
+
+        if ($syncOk -and $anyNeedsArrange -and ([string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list')) {
+            $arrangeResult = Invoke-PqSyncArrange -Path $qp -Registry $Registry -Log:$Log
+            $arrangeCount = 1
+            if ($arrangeResult.ok) {
+                $arranged = $true
+            } else {
+                $syncOk = $false
+                & $addWarning "pq dirty flush: dependency arrange failed: $($arrangeResult.error): $($arrangeResult.message)" -Emit
+            }
+        }
+
+        if ($null -ne $BeforeCasDelete) {
+            $null = & $BeforeCasDelete
+        }
+
+        $casDeleted = 0
+        $casRetained = 0
+        if ($syncOk) {
+            foreach ($snap in $snapshots.Values) {
+                if ($failedRepos.Contains([string]$snap.repo) -or $retainedForCap.Contains([string]$snap.path)) {
+                    $casRetained++
+                    continue
+                }
+                $deleted = Remove-SzaDirtySpoolEntryIfMatch -Path ([string]$snap.path) -Seq ([int]$snap.seq) -Nonce ([string]$snap.nonce)
+                if ($deleted) { $casDeleted++ } else { $casRetained++ }
+            }
+        } else {
+            $casRetained = $snapshots.Count
+        }
+
+        $errCode = $null
+        $errMsg = $null
+        if (-not $syncOk) {
+            if ($null -ne $syncResult -and -not $syncResult.ok) {
+                $errCode = $syncResult.error
+                $errMsg = $syncResult.message
+            } elseif ($null -ne $arrangeResult -and -not $arrangeResult.ok) {
+                $errCode = $arrangeResult.error
+                $errMsg = $arrangeResult.message
+            } else {
+                $errCode = 'FlushFailed'
+                $errMsg = 'dirty flush failed'
+            }
+        }
+
+        return @{
+            ok                 = $syncOk
+            flushed            = $true
+            skipped            = $false
+            reason             = 'flushed'
+            remainingMs        = 0
+            repos              = [string[]]@($syncRepos)
+            rounds             = $roundsExecuted
+            syncCount          = $syncCount
+            arrangeCount       = $arrangeCount
+            arranged           = $arranged
+            blockLinksExecuted = $blockLinksExecuted
+            blockLinksFailed   = $blockLinksFailed
+            capHit             = $capHit
+            casDeleted         = $casDeleted
+            casRetained        = $casRetained
+            warnings           = [string[]]@($warnings)
+            error              = $errCode
+            message            = $errMsg
+        }
+    } finally {
+        [Environment]::SetEnvironmentVariable('SZA_PQ_IN_FLUSH', $savedInFlush)
+        [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $savedPortfolioRoot)
+    }
+}

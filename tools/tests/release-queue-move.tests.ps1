@@ -89,6 +89,9 @@ function Get-TicketOrder([string] $Text) {
 
 $savedProjectRoot = $env:SZA_PROJECT_ROOT
 $savedCatalogDir = $env:SZA_SPEC_CATALOG_DIR
+$savedSyncMode = $env:SZA_SYNC_MODE
+# Case 3 reads the queue file right after MoveTicket; the async default has its own suites.
+$env:SZA_SYNC_MODE = 'sync'
 try {
     # Setup fixtures for parallel CLI runs in Cases 2, 3, and 4.
     $ledgerBase = (@(
@@ -390,6 +393,7 @@ try {
 finally {
     if ($null -eq $savedProjectRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue } else { $env:SZA_PROJECT_ROOT = $savedProjectRoot }
     if ($null -eq $savedCatalogDir) { Remove-Item Env:SZA_SPEC_CATALOG_DIR -ErrorAction SilentlyContinue } else { $env:SZA_SPEC_CATALOG_DIR = $savedCatalogDir }
+    $env:SZA_SYNC_MODE = $savedSyncMode
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
     else { Write-Host "scratch kept: $scratch" }
 }

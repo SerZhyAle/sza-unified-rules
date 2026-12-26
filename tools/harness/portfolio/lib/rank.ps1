@@ -7,7 +7,7 @@
 #   Get-PqRank -Registry <obj> [-Queue <Read-PqQueueFile result>] -HeadProvider <sb param($Repo,$Exclude,$ForceId)>
 #              [-Exclude <repo:id[]>] [-SkipRepos <key[]>] [-Slots <int>] [-Busy <hashtable key->int>]
 #              [-Occupied <key[]>] [-Stopped <key[]>] [-Fill depth|breadth] [-StopAfter <int>] [-NamedTicket <key:id>]
-#              [-OnlyRepo <key>] [-FirstHead] [-HeadFilter <sb>] [-HeadLift <sb>] [-Order rank|list]
+#              [-OnlyRepo <key>] [-FirstHead] [-HeadFilter <sb>] [-HeadLift <sb>] [-AvailabilityFilter <sb>] [-Order rank|list]
 #
 #   -NamedTicket key:id (S0027, `pq start -Ticket`): only that repository is active and its single entry is exactly that
 #   ticket, whatever its rank; the queue file's rows are ignored and so are its hold lines for that repository (the whole-
@@ -46,7 +46,7 @@
 #   round by round, reported 'list'; an alternative in another repository is 'laterRow'. Every gate is the same.
 #
 #   Returns @{ candidates; plan; skipped; excluded; autoSkipReasons; fill; heads; ms; queueRows; queueBad; events;
-#   headRefused; lifts; order; walk }:
+#   headRefused; lifts; availabilityRefused; order; walk }:
 #     candidates  distinct first picks in global order, @{ repo; id; rule; source; score; package; row; priority;
 #                 status; title; alt }, alt the top three rejected picks @{ repo; id; why }
 #     plan        @{ slot; repo; id; rule; source; score; priority; status; title } for -Slots under the fill policy
@@ -205,6 +205,11 @@ function Get-PqRank {
         # Asked after every refusal of the filter: param($RepoKey, $Id, $Refusal) -> $null, or @{ repo; id; status; why }
         # naming the root of the refused ticket's blocker chain, which the walk then offers in its place (see the header).
         [scriptblock]$HeadLift = $null,
+        # Optional in-rank availability filter: param($RepoKey, $Id, $Head) -> $null (or @{ ok = $true }) when available,
+        # else a refusal object (@{ kind; resource; held; cap; verify; busyAgents; why }). Runs AFTER -HeadFilter and
+        # -HeadLift (bypassed for -NamedTicket). Refused entries are excluded for this walk and recorded in
+        # $result.availabilityRefused without altering rank.result.d or the 8 excluded counts.
+        [scriptblock]$AvailabilityFilter = $null,
         # TASK-FLOW 0.68 section 44: rank (rule 63) or list (the file's rows across repositories); '' reads the registry's
         # queueOrder. A named start always walks as under rank.
         [ValidateSet('', 'rank', 'list')][string]$Order = '',
@@ -217,6 +222,42 @@ function Get-PqRank {
     if (Test-Path -LiteralPath 'Function:\Add-PqRepoStateCache') { Add-PqRepoStateCache $Registry }
     $headRefused = [Collections.Generic.List[object]]::new()
     $lifts = [Collections.Generic.List[object]]::new()
+    $availabilityRefused = [Collections.Generic.List[object]]::new()
+    $avMemo = @{}
+    $avRecorded = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $testAvailability = {
+        param([string]$RepoKey, [string]$Id, $Head)
+        if ($null -eq $AvailabilityFilter -or $namedMode) { return $null }
+        $avKey = "$RepoKey`:$Id"
+        if ($avMemo.ContainsKey($avKey)) { return $avMemo[$avKey] }
+        $avRaw = & $AvailabilityFilter $RepoKey $Id $Head
+        if ($null -eq $avRaw) { $avMemo[$avKey] = $null; return $null }
+        $okVal = Get-PqRankValue $avRaw 'ok' $null
+        if ($null -ne $okVal -and [bool]$okVal) { $avMemo[$avKey] = $null; return $null }
+        $rawBusy = Get-PqRankValue $avRaw 'busyAgents' $null
+        $busyArr = if ($null -eq $rawBusy) { [string[]]@() } else { [string[]]@(@($rawBusy) | Where-Object { $null -ne $_ -and [string]$_ -ne '' } | ForEach-Object { [string]$_ }) }
+        $row = [ordered]@{
+            repo       = $RepoKey
+            id         = $Id
+            kind       = [string](Get-PqRankValue $avRaw 'kind' '')
+            resource   = Get-PqRankValue $avRaw 'resource' $null
+            held       = [int](Get-PqRankValue $avRaw 'held' 0)
+            cap        = [int](Get-PqRankValue $avRaw 'cap' 0)
+            verify     = [string](Get-PqRankValue $avRaw 'verify' '')
+            busyAgents = $busyArr
+            why        = [string](Get-PqRankValue $avRaw 'why' '')
+        }
+        $avMemo[$avKey] = $row
+        return $row
+    }
+    $recordAvailabilityRefusal = {
+        param($RefRow)
+        if ($null -eq $RefRow) { return }
+        $rk = "$($RefRow.repo):$($RefRow.id)"
+        if ($avRecorded.Add($rk)) {
+            $availabilityRefused.Add($RefRow)
+        }
+    }
     $namedMode = $false
     $namedRepo = ''
     $namedId = ''
@@ -520,7 +561,13 @@ function Get-PqRank {
             if ($null -eq $lp.head) { $why = [string]$lp.why; if (-not $why) { $why = 'notOffered' } }
             else {
                 $lid = [string](Get-PqRankValue $lp.head 'id')
-                if (-not $seen.Add("$tRepo`:$lid")) { $why = 'alreadyOffered' }
+                $avRef = & $testAvailability $tRepo $lid $lp.head
+                if ($null -ne $avRef) {
+                    $repoExclude[$tRepo].Add($lid)
+                    & $recordAvailabilityRefusal $avRef
+                    $why = if ($avRef.why) { [string]$avRef.why } elseif ($avRef.kind) { [string]$avRef.kind } else { 'unavailable' }
+                }
+                elseif (-not $seen.Add("$tRepo`:$lid")) { $why = 'alreadyOffered' }
                 else {
                     $null = $reposWithHead.Add($tRepo)
                     $walk.Add(@{ entry = $le; head = $lp.head; why = $null; id = $lid })
@@ -542,19 +589,45 @@ function Get-PqRank {
         # Measured 2026-11-13: three hub tickets waiting on other projects cost a full walk each (about a minute per walk,
         # the higher-ranked repositories asked again every time) before the robot reached work. Refuse them here, inside
         # the walk; the next ask of the entry carries the grown exclusion, so only this repository's picker runs again.
-        if ($null -ne $HeadFilter -and -not $namedMode) {
+        if (($null -ne $HeadFilter -or $null -ne $AvailabilityFilter) -and -not $namedMode) {
             $guard = 0
+            $refusedLast = $false
             while ($null -ne $p.head -and $guard -lt 50) {
                 $guard++
+                $refusedLast = $false
                 $hid = [string](Get-PqRankValue $p.head 'id')
-                $refusal = & $HeadFilter $e.repo $hid
-                if ($null -eq $refusal) { break }
-                $repoExclude[$e.repo].Add($hid)
-                $excluded.xrepo++
-                $headRefused.Add([ordered]@{ repo = $e.repo; id = $hid; status = [string](Get-PqRankValue $p.head 'status'); refusal = $refusal })
-                & $tryLift $e $hid $refusal
-                if ($StopAfter -gt 0 -and $walkFound.n -ge $StopAfter) { break }
-                $p = & $pickOne $e $false
+                if ($null -ne $HeadFilter) {
+                    $refusal = & $HeadFilter $e.repo $hid
+                    if ($null -ne $refusal) {
+                        $repoExclude[$e.repo].Add($hid)
+                        $excluded.xrepo++
+                        $headRefused.Add([ordered]@{ repo = $e.repo; id = $hid; status = [string](Get-PqRankValue $p.head 'status'); refusal = $refusal })
+                        & $tryLift $e $hid $refusal
+                        if ($StopAfter -gt 0 -and $walkFound.n -ge $StopAfter) { break }
+                        $refusedLast = $true
+                        $p = & $pickOne $e $false
+                        continue
+                    }
+                }
+                if ($null -ne $AvailabilityFilter) {
+                    $avRef = & $testAvailability $e.repo $hid $p.head
+                    if ($null -ne $avRef) {
+                        $repoExclude[$e.repo].Add($hid)
+                        & $recordAvailabilityRefusal $avRef
+                        if ($e.kind -eq 'ticket') {
+                            $avWhy = if ($avRef.why) { [string]$avRef.why } elseif ($avRef.kind) { [string]$avRef.kind } else { 'unavailable' }
+                            $p = @{ head = $null; why = $avWhy }
+                            break
+                        }
+                        $refusedLast = $true
+                        $p = & $pickOne $e $false
+                        continue
+                    }
+                }
+                break
+            }
+            if ($refusedLast -and $null -ne $p.head) {
+                $p = @{ head = $null; why = 'unavailable' }
             }
         }
         # A lift above may have filled the walk to -StopAfter: the entry's own next head then stays out, so the first n
@@ -597,12 +670,39 @@ function Get-PqRank {
                 priority = Get-PqRankValue $Head 'priority'; status = Get-PqRankValue $Head 'status'; title = Get-PqRankTitle $Head })
     }
     # Under list (item C) the round-by-round fill of breadth: the first offerable row whose repository has a free worker.
+    $pickFill = {
+        param($Entry)
+        $p = & $pickOne $Entry $true
+        if ($null -ne $AvailabilityFilter -and -not $namedMode) {
+            $guard = 0
+            $refusedLast = $false
+            while ($null -ne $p.head -and $guard -lt 50) {
+                $guard++
+                $refusedLast = $false
+                $hid = [string](Get-PqRankValue $p.head 'id')
+                $avRef = & $testAvailability $Entry.repo $hid $p.head
+                if ($null -eq $avRef) { break }
+                $repoExclude[$Entry.repo].Add($hid)
+                & $recordAvailabilityRefusal $avRef
+                if ($Entry.kind -eq 'ticket') {
+                    $avWhy = if ($avRef.why) { [string]$avRef.why } elseif ($avRef.kind) { [string]$avRef.kind } else { 'unavailable' }
+                    return @{ head = $null; why = $avWhy }
+                }
+                $refusedLast = $true
+                $p = & $pickOne $Entry $true
+            }
+            if ($refusedLast -and $null -ne $p.head) {
+                return @{ head = $null; why = 'unavailable' }
+            }
+        }
+        return $p
+    }
     if ($Fill -ceq 'depth' -and -not $listMode) {
         foreach ($e in $fillEntries) {
             $st = $active[$e.repo]
             while ($plan.Count -lt $Slots -and $st.used -lt $st.cap) {
                 if ($FirstHead -and $st.used -ge 1) { break }
-                $p = & $pickOne $e $true
+                $p = & $pickFill $e
                 if ($null -eq $p.head) { break }
                 & $addPlan $e $p.head
                 if ($e.kind -eq 'ticket') { break }
@@ -622,7 +722,7 @@ function Get-PqRank {
                 $st = $active[$e.repo]
                 if ($st.used -ge $st.cap) { continue }
                 if ($FirstHead -and $st.used -ge 1) { continue }
-                $p = & $pickOne $e $true
+                $p = & $pickFill $e
                 if ($null -eq $p.head) { continue }
                 & $addPlan $e $p.head
                 if ($e.kind -eq 'ticket') { $null = $doneTicket.Add($i) }
@@ -733,7 +833,7 @@ function Get-PqRank {
         candidates = $candidates.ToArray(); plan = $plan.ToArray(); skipped = $skipped.ToArray(); excluded = $excluded
         autoSkipReasons = $autoSkip; fill = $fillOut; heads = $heads; ms = [int]$sw.ElapsedMilliseconds
         queueRows = $queueRows.Count; queueBad = $queueBad; events = $events.ToArray()
-        headRefused = $headRefused.ToArray(); lifts = $lifts.ToArray()
+        headRefused = $headRefused.ToArray(); lifts = $lifts.ToArray(); availabilityRefused = $availabilityRefused.ToArray()
         order = $(if ($listMode) { 'list' } else { 'rank' }); walk = $walkOut.ToArray()
     }
     if ($namedMode) {

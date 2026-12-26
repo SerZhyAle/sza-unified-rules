@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PQShell.Modern.Data;
+using PQShell.Modern.Engine;
 
 namespace PQShell.Modern.FlowBoard
 {
@@ -1167,11 +1168,11 @@ namespace PQShell.Modern.FlowBoard
             {
                 if (Directory.Exists(runDir))
                 {
-                    files.AddRange(Directory.GetFiles(runDir, "worker-*.json"));
+                    files.AddRange(PqFileEngineBridge.ListFiles(runDir, "worker-*.json"));
                 }
                 if (files.Count == 0 && Directory.Exists(portfolioRoot))
                 {
-                    files.AddRange(Directory.GetFiles(portfolioRoot, "worker-*.json"));
+                    files.AddRange(PqFileEngineBridge.ListFiles(portfolioRoot, "worker-*.json"));
                 }
             }
             catch
@@ -1294,7 +1295,7 @@ namespace PQShell.Modern.FlowBoard
             string[] files;
             try
             {
-                files = Directory.GetFiles(portfolioRoot, "STOP*");
+                files = PqFileEngineBridge.ListFiles(portfolioRoot, "STOP*");
             }
             catch
             {
@@ -1488,7 +1489,7 @@ namespace PQShell.Modern.FlowBoard
             string[] files;
             try
             {
-                files = Directory.GetFiles(runsDir, "runs-*.jsonl");
+                files = PqFileEngineBridge.ListFiles(runsDir, "runs-*.jsonl");
             }
             catch
             {

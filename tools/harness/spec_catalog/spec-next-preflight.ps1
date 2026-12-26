@@ -131,7 +131,8 @@ else { . (Join-Path $PSScriptRoot '_spec-preview.ps1') }
 . (Get-SzaHarnessScript 'batch/_idle-runs.ps1')
 
 <# TASK-FLOW rules 18 and 44: in a repository registered with the portfolio, the order of its tickets is the line
-   order of its rows in the portfolio queue file; the plan files order only the tickets that file does not name. #>
+   order of its rows in the portfolio queue file; the plan files order only the tickets that file does not name.
+   Get-PortfolioQueueOrder flushes pending dirty markers before it reads that file. #>
 . (Join-Path $PSScriptRoot '_portfolio-order.ps1')
 
 $pwshExe = if (Test-SzaFileDoPath -Path "$env:ProgramFiles\PowerShell\7\pwsh.exe") {

@@ -8,7 +8,7 @@ param(
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 $cmdTimer = Start-SzaCommandTiming -Command 'stats'
-Repair-PendingOverviewRefresh -Quiet
+Repair-PendingOverviewRefresh -Quiet -SkipPortfolio
 
 # Full-catalog overview: include the archive so the status distribution still
 # reports the Archived bucket (matches pre-split behaviour).

@@ -935,11 +935,19 @@ class PqControlViewModel(
             )
             val cachedDeck = resolvedTriageCache.getTriageDeck()
             if (cachedDeck != null) {
+                triageDeckController.applyCachedSnapshotIfEmpty(cachedDeck)
                 deviceTestSignOffController.updateCards(cachedDeck.deviceTests)
             }
             val loadedDeviceTests = resolvedDeviceTestQueue.load()
             deviceTestSignOffController.updateQueuedItems(loadedDeviceTests)
             triageRepository.observeReconnectAndFlush(viewModelScope)
+            bridgeManager?.onTriageDeckJsonReceived = { rawJson ->
+                val cached = triageRepository.cacheRawTriageDeckJson(rawJson)
+                if (cached != null) {
+                    triageDeckController.applyCachedSnapshotIfEmpty(cached)
+                    deviceTestSignOffController.updateCards(cached.deviceTests)
+                }
+            }
             bridgeManager?.start(viewModelScope)
         }
         viewModelScope.launch {

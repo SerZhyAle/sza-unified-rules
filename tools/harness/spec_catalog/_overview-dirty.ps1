@@ -86,10 +86,11 @@ function Clear-OverviewDirtyMarker {
             Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
             return
         }
+        $reasonVal = if ($existing.PSObject.Properties['reason']) { [string]$existing.reason } else { 'dirty-spool' }
         $payload = ([ordered]@{
             schema         = 1
             repoRoot       = $script:RepoRoot
-            reason         = [string]($existing.reason)
+            reason         = $reasonVal
             updatedAt      = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
             needsLocal     = $needsLocal
             needsPortfolio = $needsPortfolio

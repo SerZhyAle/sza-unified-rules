@@ -276,6 +276,16 @@ Run-Case '7. JVM unit test suites cover feed, thresholds, Force Kill, countdown,
     }
 }
 
+Run-Case '8. sandbox-bridge SandboxHighRiskHooks publishes Force Kill deltas in pure C# (no Runspace callbacks)' {
+    $sbPath = Join-Path $androidRoot 'sandbox-bridge.ps1'
+    Assert-That (Test-Path -LiteralPath $sbPath -PathType Leaf) 'missing sandbox-bridge.ps1'
+    $sbText = Get-Content -LiteralPath $sbPath -Raw
+    Assert-That (-not [regex]::IsMatch($sbText, '\[Action(?:<|\[)')) 'sandbox-bridge.ps1 must not pass PowerShell [Action] scriptblock delegates into SandboxHighRiskHooks'
+    Assert-That ($sbText.Contains('IPortfolioDataService? dataService = null')) 'SandboxHighRiskHooks must accept IPortfolioDataService directly'
+    Assert-That ($sbText.Contains('RemoteBridgeRuntime? runtime = null')) 'SandboxHighRiskHooks must accept RemoteBridgeRuntime directly'
+    Assert-That ($sbText.Contains('_runtime.StreamHub.Publish(RemoteStreamTopics.Workers, "workers.delta", deltaJson)')) 'ForceKillWorkerAsync must publish workers.delta in pure C#'
+}
+
 $clock.Stop()
 Write-Host ("pqshell-android-workers-limits: {0} case(s), {1} passed, {2} failed, {3:N2} s" -f $run, $passed, $failed, $clock.Elapsed.TotalSeconds)
 exit $(if ($failed -gt 0) { 1 } else { 0 })

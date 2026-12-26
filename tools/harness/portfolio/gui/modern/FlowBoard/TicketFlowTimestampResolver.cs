@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PQShell.Modern.Engine;
 
 namespace PQShell.Modern.FlowBoard
 {
@@ -454,7 +455,7 @@ namespace PQShell.Modern.FlowBoard
 
             try
             {
-                foreach (string file in Directory.GetFiles(runDir, "ledger-*.json"))
+                foreach (string file in PqFileEngineBridge.ListFiles(runDir, "ledger-*.json"))
                 {
                     files.Add(file);
                 }
@@ -592,7 +593,7 @@ namespace PQShell.Modern.FlowBoard
             {
                 try
                 {
-                    string[] daily = Directory.GetFiles(logDir, "events-*.jsonl");
+                    string[] daily = PqFileEngineBridge.ListFiles(logDir, "events-*.jsonl");
                     Array.Sort(daily, StringComparer.OrdinalIgnoreCase);
                     files.AddRange(daily);
                 }
@@ -719,14 +720,14 @@ namespace PQShell.Modern.FlowBoard
             var files = new List<string>();
             try
             {
-                string[] rotated = Directory.GetFiles(portfolioRoot, "runs-*.jsonl");
+                string[] rotated = PqFileEngineBridge.ListFiles(portfolioRoot, "runs-*.jsonl");
                 Array.Sort(rotated, StringComparer.OrdinalIgnoreCase);
                 files.AddRange(rotated);
 
                 string runsDir = Path.Combine(portfolioRoot, "runs");
                 if (Directory.Exists(runsDir))
                 {
-                    string[] archived = Directory.GetFiles(runsDir, "*.jsonl");
+                    string[] archived = PqFileEngineBridge.ListFiles(runsDir, "*.jsonl");
                     Array.Sort(archived, StringComparer.OrdinalIgnoreCase);
                     files.AddRange(archived);
                 }

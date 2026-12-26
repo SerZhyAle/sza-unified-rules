@@ -66,7 +66,7 @@ trap {
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 $cmdTimer = Start-SzaCommandTiming -Command 'spec-preamble'
-Repair-PendingOverviewRefresh -Quiet:($Json)
+Repair-PendingOverviewRefresh -Quiet:($Json) -SkipPortfolio
 
 $repoRoot   = (Get-SzaProjectRoot)
 $leasePs1   = (Get-SzaHarnessScript 'locks/ticket-lease.ps1')

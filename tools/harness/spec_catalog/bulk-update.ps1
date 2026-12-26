@@ -18,7 +18,8 @@ param(
     [Alias('Note')]
     [string] $StatusNote = $null,
     [Parameter(ParameterSetName = 'BatchFile', Mandatory)][string] $BatchFile,
-    [Parameter(ParameterSetName = 'BatchJson', Mandatory)][string] $BatchJson
+    [Parameter(ParameterSetName = 'BatchJson', Mandatory)][string] $BatchJson,
+    [switch] $Sync
 )
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
@@ -35,6 +36,7 @@ trap {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$script:SzaWriteSync = [bool]$Sync
 $cmdTimer = Start-SzaCommandTiming -Command 'bulk-update'
 Repair-PendingOverviewRefresh
 

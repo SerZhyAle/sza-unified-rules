@@ -2698,14 +2698,14 @@ beta:BET-0001   26-12-25 10:10  Approved
     }
 
     Run-Case '33. Sza.FileEngineKit adoption, PqFileEngineBridge guards, 26 migrated files, and disable-switch fallback' {
-        $fePkg = Join-Path $guiRoot 'packages\fileenginekit\Sza.FileEngineKit.0.1.0.nupkg'
+        $fePkg = Join-Path $guiRoot 'packages\fileenginekit\Sza.FileEngineKit.0.1.1.nupkg'
         $feShaFile = $fePkg + '.sha256'
-        Assert-That (Test-Path -LiteralPath $fePkg -PathType Leaf) 'Missing vendored Sza.FileEngineKit.0.1.0.nupkg'
-        Assert-That (Test-Path -LiteralPath $feShaFile -PathType Leaf) 'Missing Sza.FileEngineKit.0.1.0.nupkg.sha256 sidecar'
+        Assert-That (Test-Path -LiteralPath $fePkg -PathType Leaf) 'Missing vendored Sza.FileEngineKit.0.1.1.nupkg'
+        Assert-That (Test-Path -LiteralPath $feShaFile -PathType Leaf) 'Missing Sza.FileEngineKit.0.1.1.nupkg.sha256 sidecar'
 
         $csprojText = [IO.File]::ReadAllText($csprojPath)
-        Assert-That ($csprojText -match '<PackageReference\s+Include="Sza\.FileEngineKit"\s+Version="0\.1\.0"\s*/>') 'PQShell.Modern.csproj must reference Sza.FileEngineKit 0.1.0'
-        Assert-That ($csprojText -match '<FileEngineKitPackageFile>\.\.\\packages\\fileenginekit\\Sza\.FileEngineKit\.0\.1\.0\.nupkg</FileEngineKitPackageFile>') 'PQShell.Modern.csproj missing FileEngineKitPackageFile'
+        Assert-That ($csprojText -match '<PackageReference\s+Include="Sza\.FileEngineKit"\s+Version="0\.1\.1"\s*/>') 'PQShell.Modern.csproj must reference Sza.FileEngineKit 0.1.1'
+        Assert-That ($csprojText -match '<FileEngineKitPackageFile>\.\.\\packages\\fileenginekit\\Sza\.FileEngineKit\.0\.1\.1\.nupkg</FileEngineKitPackageFile>') 'PQShell.Modern.csproj missing FileEngineKitPackageFile'
         Assert-That ($csprojText -match 'Target\s+Name="VerifyFileEngineKitPackageHash"\s+BeforeTargets="BeforeBuild"') 'PQShell.Modern.csproj missing VerifyFileEngineKitPackageHash target'
         $mFeSha = [regex]::Match($csprojText, '<FileEngineKitPackageSha256>([0-9a-fA-F]{64})</FileEngineKitPackageSha256>')
         Assert-That $mFeSha.Success 'PQShell.Modern.csproj missing FileEngineKitPackageSha256'
@@ -2845,8 +2845,17 @@ beta:BET-0001   26-12-25 10:10  Approved
         Assert-That ($filteredCopyOpts.Count -eq 1 -and $filteredCopyOpts[0] -ceq '--json') "E1 FilterSupportedOptions must drop unsupported nohist (got $($filteredCopyOpts -join ','))"
 
         $e1Cache = [Sza.FileEngineKit.FileEngineManifestCache]::new()
-        # Blocked by fms-lite:FMSWIN-1298: Sza.FileEngineKit 0.1.0 FileEngineManifestCacheKey.GetHashCode() throws
-        # System.OverflowException on Put/TryGet and live Resolve; restore cache Put/TryGet and disabled=0 override assertions once fixed.
+        # Hashing the key is the FMSWIN-1298 regression: 0.1.0 threw System.OverflowException on Put/TryGet and live Resolve.
+        $e1Cache.Put($parsedManifest)
+        $e1Key = [Sza.FileEngineKit.FileEngineManifestCacheKey]::new($fakeExe, $stamp1, '1.2')
+        [Sza.FileEngineKit.FileEngineManifest]$cachedManifest = $null
+        Assert-That ($e1Cache.TryGet($e1Key, [ref]$cachedManifest) -and [object]::ReferenceEquals($cachedManifest, $parsedManifest)) 'E1 cache must return the manifest stored under (exe, write time, cliVersion)'
+        foreach ($missKey in @(
+            [Sza.FileEngineKit.FileEngineManifestCacheKey]::new($fakeExe, $stamp2, '1.2'),
+            [Sza.FileEngineKit.FileEngineManifestCacheKey]::new($fakeExe, $stamp1, '1.3')
+        )) {
+            Assert-That (-not $e1Cache.TryGet($missKey, [ref]$cachedManifest)) 'E1 cache must miss on a changed write time or cliVersion'
+        }
 
         # E2 (WINDOWS-FILE-ENGINE 0.1): resolution priority and version ordering
         $savedExeOverride = $env:PQSHELL_FILEDO_EXE
@@ -2862,6 +2871,17 @@ beta:BET-0001   26-12-25 10:10  Approved
             $env:PQSHELL_FILEDO_EXE = $missingOverride
             $resDisabled = $disc.Resolve($discOpts)
             Assert-That ((-not $resDisabled.Resolved) -and $resDisabled.Source -eq [Sza.FileEngineKit.FileEngineSourceKind]::Disabled -and $resDisabled.FallbackKind -eq [Sza.FileEngineKit.FileEngineFallbackKind]::Disabled) 'E2 disable switch must beat PQSHELL_FILEDO_EXE override'
+
+            # Switch off: a missing override falls through to an installed copy when this machine has one.
+            $env:PQSHELL_FILEDO_DISABLE = '0'
+            $resLive = $disc.Resolve($discOpts)
+            Assert-That ($resLive.Source -ne [Sza.FileEngineKit.FileEngineSourceKind]::Disabled -and $resLive.Source -ne [Sza.FileEngineKit.FileEngineSourceKind]::EnvironmentOverride) "E2 missing override must not resolve as disabled or override (got $($resLive.Source))"
+            if ($resLive.Resolved) {
+                Assert-That ($resLive.Manifest.HasOperation('list')) 'E1 live manifest must advertise list'
+            }
+            else {
+                Assert-That ($resLive.FallbackKind -ne [Sza.FileEngineKit.FileEngineFallbackKind]::None) 'E2 unresolved engine must name a fallback kind'
+            }
         }
         finally {
             $env:PQSHELL_FILEDO_DISABLE = '1'
@@ -2872,6 +2892,7 @@ beta:BET-0001   26-12-25 10:10  Approved
         [Sza.FileEngineKit.FileEngineVersion]$v13 = $null
         Assert-That ([Sza.FileEngineKit.FileEngineVersion]::TryParse('1.2', [ref]$v12a) -and [Sza.FileEngineKit.FileEngineVersion]::TryParse('1.2', [ref]$v12b) -and [Sza.FileEngineKit.FileEngineVersion]::TryParse('1.3', [ref]$v13)) 'E2 FileEngineVersion.TryParse failed'
         Assert-That ($v12a.CompareTo($v12b) -eq 0 -and $v13.CompareTo($v12a) -gt 0) 'E2 FileEngineVersion comparison mismatch (1.2 == 1.2, 1.3 > 1.2)'
+        Assert-That ($v12a.GetHashCode() -eq $v12b.GetHashCode()) 'E2 equal FileEngineVersion values must hash equally'
 
         # E3 (WINDOWS-FILE-ENGINE 0.1): fallback boundary matrix
         foreach ($fk in @(

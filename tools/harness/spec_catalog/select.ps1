@@ -38,7 +38,7 @@ if ($Help) {
 $cmdTimer = Start-SzaCommandTiming -Command 'select'
 $exitCode = 0
 try {
-    Repair-PendingOverviewRefresh -Quiet
+    Repair-PendingOverviewRefresh -Quiet -SkipPortfolio
 
     if ($Id) {
         if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }

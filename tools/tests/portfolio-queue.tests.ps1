@@ -52,6 +52,9 @@ $savedPortfolioRoot = $env:SZA_PORTFOLIO_ROOT
 $savedUserProfile = $env:USERPROFILE
 $savedProjectRoot = $env:SZA_PROJECT_ROOT
 $savedAgent = $env:SZA_AGENT_ID
+$savedSyncMode = $env:SZA_SYNC_MODE
+# Cases read the queue file right after a write; the async default has its own suites.
+$env:SZA_SYNC_MODE = 'sync'
 $FixtureCache = @{}
 $Zeros = '0' * 64
 . (Join-Path $SourceRoot 'tools/harness/portfolio/lib/health.ps1')
@@ -2108,6 +2111,7 @@ finally {
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolioRoot
     $env:USERPROFILE = $savedUserProfile
     $env:SZA_PROJECT_ROOT = $savedProjectRoot
+    $env:SZA_SYNC_MODE = $savedSyncMode
     $env:SZA_AGENT_ID = $savedAgent
     if ($scratch -and -not $KeepScratch -and (Test-Path -LiteralPath $scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue

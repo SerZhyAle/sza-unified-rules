@@ -15,7 +15,7 @@
     filedo-stats.jsonl under SZA_PORTFOLIO_ROOT or %USERPROFILE%\.sza\portfolio when
     that folder exists; set to 0/off/none/false to disable). Safe under Set-StrictMode,
     which a dot-sourcing script may set.
-    The hot path (cached probe, statistics row, read-text, write-text, move) runs compiled on Windows: filedo-fast.cs,
+    The hot path (cached probe, statistics row, read-text, write-text, move, exists) runs compiled on Windows: filedo-fast.cs,
     built once into %LOCALAPPDATA%\sza\filedo-fast. FILEDO_CLI_FAST=0 keeps everything in this script, and every
     answer that is not a clean success is handled here either way (CANONR-0915).
 #>
@@ -4279,6 +4279,26 @@ function ConvertFrom-SzaFileDoExistsEntry {
     return $null
 }
 
+function Invoke-SzaFileDoFastExists {
+    # One compiled `exists` call for a set of full paths, or $null when it was not made: no compiled path, or the
+    # call is due to the resident server. It counts towards that server, and the caller writes the statistics row.
+    param([string[]]$Paths, [string]$PathType)
+    $cli = Resolve-SzaFileDoCli
+    if ($null -eq $cli) { return $null }
+    $fast = Get-SzaFileDoFast
+    if ($null -eq $fast) { return $null }
+    $session = $ExecutionContext.SessionState.PSVariable
+    # An open session answers by itself, and an opt-out has to close it: the script path does both.
+    if ($null -ne $session.GetValue('global:SzaFileDoMcpClient')) { return $null }
+    $after = $fast::McpThreshold([int]$session.GetValue('global:SzaFileDoMcpAfter'))
+    $count = [int]$session.GetValue('global:SzaFileDoSingleReadCount') + 1
+    if ($after -gt 0 -and $count -ge $after) { return $null }
+    # A plain $null would reach the method as an empty step name.
+    $run = $fast::Exists($cli, $Paths, $PathType, $false, [NullString]::Value)
+    if ($null -ne $run -and $after -gt 0) { $global:SzaFileDoSingleReadCount = $count }
+    return $run
+}
+
 function Test-SzaFileDoPath {
     <#
     .SYNOPSIS
@@ -4296,6 +4316,31 @@ function Test-SzaFileDoPath {
         [switch]$Resolve,
         [switch]$DotNet
     )
+    $prior = $null
+    $session = $ExecutionContext.SessionState
+    # An open session answers by itself, and an opt-out has to close it: the full form does both.
+    if ($null -eq $session.PSVariable.GetValue('global:SzaFileDoMcpClient') -and $null -ne ($cli = Resolve-SzaFileDoCli) -and
+        $null -ne ($fast = Get-SzaFileDoFast)) {
+        $count = [int]$session.PSVariable.GetValue('global:SzaFileDoSingleReadCount') + 1
+        $prior = $fast::TestPath($cli, $session.Path, $Path, $PathType, $Resolve, $DotNet, $count, [int]$session.PSVariable.GetValue('global:SzaFileDoMcpAfter'))
+        if ($null -ne $prior) {
+            $global:SzaFileDoSingleReadCount = $count
+            if ($prior.Ok) { return $prior.Answers[0] }
+        }
+    }
+    return Test-SzaFileDoPathFull @PSBoundParameters -Prior $prior
+}
+
+function Test-SzaFileDoPathFull {
+    # Test-SzaFileDoPath in full. -Prior is the fast path's run when its answer was not a clean success.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowNull()][AllowEmptyString()][AllowEmptyCollection()][object]$Path,
+        [string]$PathType = 'Any',
+        [switch]$Resolve,
+        [switch]$DotNet,
+        [AllowNull()][object]$Prior
+    )
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $way = 'fallback'
     $exitCode = 0
@@ -4306,14 +4351,14 @@ function Test-SzaFileDoPath {
             $reason = 'native-path'
         } elseif ((Test-SzaFileDoCliOperation 'exists') -and (-not $Resolve -or (Test-SzaFileDoCliOption -Operation 'exists' -Option '--resolve'))) {
             $res = $null
-            if (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpExists') {
+            if ($null -eq $Prior -and (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpExists')) {
                 $res = Invoke-SzaFileDoMcpExists -Paths @($full) -Resolve:$Resolve
                 if ($null -ne $res) { $reason = 'mcp' }
             }
             if ($null -eq $res) {
                 $argsList = @('exists', $full)
                 if ($Resolve) { $argsList += '--resolve' }
-                $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat
+                $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat -Prior $Prior
             }
             if ($res.Available -and $res.Json -and $res.Json.PSObject.Properties['data'] -and $res.Json.data -and $res.Json.data.PSObject.Properties['paths']) {
                 $answer = ConvertFrom-SzaFileDoExistsEntry -Entry (@($res.Json.data.paths) | Select-Object -First 1) -PathType $PathType
@@ -4384,8 +4429,16 @@ function Test-SzaFileDoPaths {
                 $listFile = ''
                 try {
                     $res = $null
+                    $prior = if ($useList) { $null } else { Invoke-SzaFileDoFastExists -Paths $names -PathType $PathType }
+                    if ($null -ne $prior -and $null -ne $prior.Answers) {
+                        for ($j = 0; $j -lt $names.Count; $j++) { $answers[$slots[$start + $j]] = $prior.Answers[$j] }
+                        $way = 'filedo'
+                        $exitCode = 0
+                        $start = $end
+                        continue
+                    }
                     # A list too long for one command line stays on the one-shot --items-from form.
-                    if (-not $useList -and (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpExists')) {
+                    if (-not $useList -and $null -eq $prior -and (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpExists')) {
                         $res = Invoke-SzaFileDoMcpExists -Paths $names
                         if ($null -ne $res) { $reason = 'mcp' }
                     }
@@ -4397,7 +4450,7 @@ function Test-SzaFileDoPaths {
                         } else {
                             $argsList = [string[]](@('exists') + $names)
                         }
-                        $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat
+                        $res = Invoke-SzaFileDoJson -Operation 'exists' -Arguments $argsList -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -NoStat -Prior $prior
                     }
                     $entries = @()
                     if ($res.Json -and $res.Json.PSObject.Properties['data'] -and $res.Json.data -and $res.Json.data.PSObject.Properties['paths']) {

@@ -15,7 +15,7 @@ function Get-PqFileEngineTestSupport {
     )
 
     $null = $ScratchDir
-    $nupkg = Join-Path $RepoRoot 'tools\harness\portfolio\gui\packages\fileenginekit\Sza.FileEngineKit.0.1.0.nupkg'
+    $nupkg = Join-Path $RepoRoot 'tools\harness\portfolio\gui\packages\fileenginekit\Sza.FileEngineKit.0.1.1.nupkg'
     $bridge = Join-Path $RepoRoot 'tools\harness\portfolio\gui\modern\Engine\PqFileEngineBridge.cs'
     if (-not (Test-Path -LiteralPath $nupkg -PathType Leaf)) {
         throw "Vendored Sza.FileEngineKit package not found: $nupkg"
@@ -25,7 +25,7 @@ function Get-PqFileEngineTestSupport {
     }
 
     # Cache extracted reference DLL outside per-test scratch directories so LoadFrom locks never break cleanup.
-    $refDir = Join-Path ([IO.Path]::GetTempPath()) 'pqshell-fileenginekit-0.1.0-ref'
+    $refDir = Join-Path ([IO.Path]::GetTempPath()) 'pqshell-fileenginekit-0.1.1-ref'
     $null = [IO.Directory]::CreateDirectory($refDir)
     $dllPath = Join-Path $refDir 'Sza.FileEngineKit.dll'
     if (-not (Test-Path -LiteralPath $dllPath -PathType Leaf)) {

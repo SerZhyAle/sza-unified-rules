@@ -85,7 +85,7 @@ $envKeys = @(
     'SZA_PROJECT_ROOT', 'SZA_PORTFOLIO_ROOT', 'SZA_HARNESS_ROOT',
     'SZA_AGENT_ID', 'SZA_PASS_LEASE', 'SZA_SPEC_CATALOG_DIR',
     'SZA_SKIP_RELEASE_QUEUE', 'SZA_PQ_NO_PROJECTION', 'SZA_PQ_IN_SYNC',
-    'SZA_DEFER_OVERVIEW', 'SZA_DEFER_LOCAL_QUEUE', 'SZA_CMD_TIMINGS_PATH'
+    'SZA_DEFER_OVERVIEW', 'SZA_DEFER_LOCAL_QUEUE', 'SZA_CMD_TIMINGS_PATH', 'SZA_SYNC_MODE'
 )
 foreach ($ek in $envKeys) { $savedEnv[$ek] = [Environment]::GetEnvironmentVariable($ek) }
 
@@ -179,6 +179,8 @@ try {
         SZA_DEFER_OVERVIEW     = $null
         SZA_DEFER_LOCAL_QUEUE  = $null
         SZA_CMD_TIMINGS_PATH   = $timingsFile
+        # This suite asserts the projection right after each write; the async default has its own suites.
+        SZA_SYNC_MODE          = 'sync'
     }
     foreach ($k in $childEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $childEnv[$k]) }
 
@@ -252,11 +254,19 @@ try {
         $selObj = $selOut | ConvertFrom-Json -ErrorAction Stop
         Assert-Equal $selObj.id 'S0003' 'select JSON id'
         Assert-Equal $selObj.status 'Approved' 'select JSON status'
-        Assert-That (-not (Test-Path -LiteralPath $markerPath)) 'dirty marker cleared after select.ps1'
+        Assert-That (Test-Path -LiteralPath $markerPath) 'dirty marker retained with needsPortfolio after pure reader select.ps1'
+        $mkAfterSelect = [IO.File]::ReadAllText($markerPath) | ConvertFrom-Json
+        Assert-That (-not [bool]$mkAfterSelect.needsLocal) 'select.ps1 cleared needsLocal'
+        Assert-That ([bool]$mkAfterSelect.needsPortfolio) 'select.ps1 kept needsPortfolio pending'
 
         $rqText = [IO.File]::ReadAllText((Join-Path $repo 'PLAN\RELEASE_QUEUE.md'))
-        $pqText = [IO.File]::ReadAllText((Join-Path $pqRoot 'PORTFOLIO_QUEUE.md'))
+        $pqBeforeRepair = [IO.File]::ReadAllText((Join-Path $pqRoot 'PORTFOLIO_QUEUE.md'))
         Assert-That ($rqText -match 'S0003_fast-item-3.*Approved') 'RELEASE_QUEUE repaired S0003'
+        Assert-That ($pqBeforeRepair -notmatch 'proj-a:S0003_fast-item-3.*Approved') 'select.ps1 skipped portfolio refresh'
+
+        Repair-PendingOverviewRefresh -Quiet
+        Assert-That (-not (Test-Path -LiteralPath $markerPath)) 'dirty marker cleared after non-skipping repair'
+        $pqText = [IO.File]::ReadAllText((Join-Path $pqRoot 'PORTFOLIO_QUEUE.md'))
         Assert-That ($pqText -match 'proj-a:S0003_fast-item-3.*Approved') 'PORTFOLIO_QUEUE repaired proj-a:S0003'
     }
 

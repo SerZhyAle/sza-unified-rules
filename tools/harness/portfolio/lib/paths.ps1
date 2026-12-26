@@ -35,6 +35,9 @@
 #   cmdTimings     cmd-timings.jsonl (CANONR-0429: top-level ticket command self-timings)
 #   ownPrograms    own-programs-adoption.json (CANONR-0485: dated snapshot written by count-own-programs.py)
 #   crossAudit     run\cross-audit.json (TASK-FLOW 0.74 section 50 item A: cross-model audit state store)
+#   rankCache      run\rank-cache.json (CANONR-1185: short-lived shared rank cache with slot reservations)
+#   dirtyDir       run\dirty (TASK-FLOW 0.88 section 63 item D: per-repo dirty spool directory)
+#   dirtyRepo      run\dirty\<Repo>.json (TASK-FLOW 0.88 section 63 item D: per-repo dirty spool entry)
 
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 
@@ -155,6 +158,9 @@ function Get-PqPath {
         'cmdTimings' { 'cmd-timings.jsonl' }
         'ownPrograms' { 'own-programs-adoption.json' }
         'crossAudit' { Join-Path 'run' 'cross-audit.json' }
+        'rankCache' { Join-Path 'run' 'rank-cache.json' }
+        'dirtyDir' { Join-Path 'run' 'dirty' }
+        'dirtyRepo' { Assert-PqSegment 'Repo' $Repo; Join-Path (Join-Path 'run' 'dirty') "$Repo.json" }
         default { throw "PqPathUnknownKind: $Kind" }
     }
     return (Join-Path $root $rel)

@@ -83,6 +83,7 @@ param(
     [switch]$SkipFuncLog,
     [switch]$StatusOnly,
     [switch]$PostStatus,
+    [switch]$Sync,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -265,6 +266,7 @@ Step "status" -Fatal {
         $closePath = Join-Path $PSScriptRoot 'close.ps1'
         $closeHash = @{ Id = $Id; Status = $Status }
         if ($Status -eq 'Archived') { $closeHash['Reason'] = $StatusNote }
+        if ($Sync) { $closeHash['Sync'] = $true }
         & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $closePath @closeHash }
         if ($LASTEXITCODE -ne 0) { throw "close.ps1 exited $LASTEXITCODE" }
     }
@@ -272,6 +274,7 @@ Step "status" -Fatal {
         $updatePath = Join-Path $PSScriptRoot 'update.ps1'
         $updateHash = @{ Id = $Id; Status = $Status }
         if ($StatusNote -ne '') { $updateHash['StatusNote'] = $StatusNote }
+        if ($Sync) { $updateHash['Sync'] = $true }
         & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $updatePath @updateHash }
         if ($LASTEXITCODE -ne 0) { throw "update.ps1 exited $LASTEXITCODE" }
     }

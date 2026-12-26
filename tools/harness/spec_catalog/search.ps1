@@ -35,7 +35,7 @@ if ($Help) {
 . (Join-Path $PSScriptRoot '_lib.ps1')
 $cmdTimer = Start-SzaCommandTiming -Command 'search'
 try {
-    Repair-PendingOverviewRefresh -Quiet
+    Repair-PendingOverviewRefresh -Quiet -SkipPortfolio
 
     $records = Read-Catalog -IncludeArchived:$IncludeArchived
 

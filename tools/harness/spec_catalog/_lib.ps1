@@ -69,6 +69,7 @@ $script:RepoRoot = $repoRoot
 . (Join-Path $libDir '_archive-reason.ps1')
 . (Join-Path $libDir '_spec-links.ps1')
 . (Join-Path $libDir '_overview-dirty.ps1')
+. (Join-Path $libDir '_sync-dirty.ps1')
 . (Join-Path $libDir '..\lib\command-timing.ps1')
 
 # The refusal journal, so a status gate that blocks a transition leaves a row a reader can find
@@ -402,6 +403,35 @@ $script:CatalogMutex = $null
 # S0144: a portfolio projection asked for while this process holds the lock is noted here and run by
 # Exit-CatalogLock once the lock is free (see Sync-PortfolioProjection).
 $script:ProjectionPending = $false
+# CANONR-1192: a writer sets this from its -Sync switch right after dot-sourcing this library.
+$script:SzaWriteSync = $false
+
+function Test-SzaWriteAsync {
+    return ((Get-SzaSyncMode -Sync:([bool]$script:SzaWriteSync)) -ceq 'async')
+}
+
+function Add-SzaDeferredWork {
+    # CANONR-1192, TASK-FLOW 0.88 section 63: in async mode, put the portfolio projection or the block-link
+    # operations into the dirty spool and make sure a flusher will drain it. Call it only outside the catalog
+    # lock. $false = nothing was deferred (sync mode, unregistered repository, or a spool failure), so the
+    # caller does the work inline.
+    param([switch] $Portfolio, [object[]] $BlockLinks = @())
+    if (-not (Test-SzaWriteAsync)) { return $false }
+    try {
+        # Loaded in this scope: Import-SzaDirtyPathsLib's own dot-source ends with that function.
+        if (-not (Test-SzaFunction Find-PqRegisteredRepo)) { . (Join-Path $libDir '../portfolio/lib/paths.ps1') }
+        $target = Resolve-SzaPortfolioDirtyPath -ProjectRoot $script:RepoRoot -Detailed
+        if (-not $target.IsSpool) { return $false }
+        $null = Write-SzaDirtySpoolEntry -Path $target.Path -Repo $target.Repo -RepoRoot $target.RepoRoot `
+            -NeedsPortfolio ([bool]$Portfolio) -NeedsArrange ([bool]$Portfolio) -BlockLinks $BlockLinks
+    } catch {
+        Write-Host ("  dirty spool not written, running inline: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
+        return $false
+    }
+    try { $null = Start-SzaSyncFlusherIfNeeded -PortfolioRoot $target.PortfolioRoot }
+    catch { Write-Host ("  sync flusher not started: {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow }
+    return $true
+}
 
 function Get-CatalogMutexName {
     # Per-checkout, so two clones on one machine do not serialize against each other. Mutex names
@@ -422,6 +452,7 @@ function Enter-CatalogLock {
     if ($script:CatalogMutex) { return }   # re-entrant within one process
     $mutex = New-Object System.Threading.Mutex($false, (Get-CatalogMutexName))
     $acquired = $false
+    $lockWatch = [Diagnostics.Stopwatch]::StartNew()
     try {
         $acquired = $mutex.WaitOne([TimeSpan]::FromSeconds($TimeoutSeconds))
     }
@@ -436,6 +467,7 @@ function Enter-CatalogLock {
         throw "Catalog is locked by another process (waited ${TimeoutSeconds}s). Journal: $script:CatalogPath"
     }
     $script:CatalogMutex = $mutex
+    Add-SzaPhaseSince 'lockWait' $lockWatch
     Clear-SzaJsonlCache
 }
 
@@ -1303,6 +1335,8 @@ function Sync-PortfolioProjection {
     # full 30 s of Enter-CatalogLock and failed. While this process holds the lock the request is only noted;
     # Exit-CatalogLock runs it right after the release - the order _block-links-hook.ps1 keeps for the same reason.
     if ($script:CatalogMutex) { $script:ProjectionPending = $true; return }
+    # CANONR-1192: the spool now owes the projection, so the marker must not make the next writer run it inline.
+    if (Add-SzaDeferredWork -Portfolio) { Clear-OverviewDirtyMarker -PortfolioOnly; return }
     $pqSync = Join-Path $libDir '../portfolio/sync-project.ps1'
     if (Test-SzaFileDoPath -Path $pqSync) {
         $projectionWatch = [Diagnostics.Stopwatch]::StartNew()

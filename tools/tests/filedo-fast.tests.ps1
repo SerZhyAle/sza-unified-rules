@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    CANONR-0915: the compiled hot path of filedo-cli.ps1 answers as the script does.
+    CANONR-0915, CANONR-1195: the compiled hot path of filedo-cli.ps1 answers as the script does.
 
 .DESCRIPTION
-    Runs every read, write and move case twice, with filedo-fast.cs and with FILEDO_CLI_FAST=0, and compares the
+    Runs every read, write, move and exists case twice, with filedo-fast.cs and with FILEDO_CLI_FAST=0, and compares the
     answer or exception type, the files left behind and the statistics rows. Also: a source that does not compile
     leaves the script working, and Windows PowerShell 5.1 loads the same build. Skips with exit 0 without FileDO.
 #>
@@ -89,6 +89,26 @@ function Invoke-Cases([string]$Dir) {
         $hold = [IO.File]::Open("$Dir\json.txt", 'Open', 'Read', 'None')
         try { Move-SzaFileDoReplace "$Dir\mixed.txt" "$Dir\json.txt" } finally { $hold.Dispose() }
     }
+    $cases['exists'] = {
+        $env:SZA_FAST_TEST_DIR = $Dir
+        $ErrorActionPreference = 'Continue'
+        Push-Location -LiteralPath "$Dir\sub dir"
+        $null = New-PSDrive -Name SzaFastT -PSProvider FileSystem -Root $Dir -Scope Local
+        try {
+            foreach ($p in "$Dir\mixed.txt", "$Dir\crlf $cyr.txt", "$Dir\sub dir", "$Dir\sub dir\", "$Dir\absent.txt", "$Dir\no\x", '..\mixed.txt', '.', '~',
+                'SzaFastT:\mixed.txt', 'NoDrive:\x', 'Env:\SZA_FAST_TEST_DIR', 'HKCU:\Software', '', ' ', $null, "$Dir\mixed.txt ", "$Dir\a`"b", "$Dir\*.txt",
+                "$Dir\mixed.txt\", 'C:\Documents and Settings', 'C:\System Volume Information\x', @("$Dir\mixed.txt", "$Dir\absent.txt"), 7) {
+                foreach ($t in 'Leaf', 'container-net') {
+                    $e = $null
+                    $ask = @{ PathType = $t -replace '-net'; DotNet = $t -like '*-net' }
+                    $a = try { @(Test-SzaFileDoPath $p @ask -ErrorVariable e -ErrorAction SilentlyContinue) -join '+' } catch { $_.Exception.GetType().Name }
+                    "$t=$a/$(@($e).Count)"
+                }
+            }
+            "resolve=$(Test-SzaFileDoPath "$Dir\mixed.txt" -Resolve)"
+            "set=$(@(Test-SzaFileDoPaths -Path "$Dir\mixed.txt", "$Dir\absent.txt", $null, "$Dir\sub dir", 'C:\Documents and Settings' -PathType Leaf -ErrorAction SilentlyContinue) -join ',')"
+        } finally { Remove-PSDrive -Name SzaFastT; Pop-Location }
+    }
     $cases['atomic'] = { Set-SzaFileDoTextAtomic "$Dir\json.txt" -Content $cyr }
     foreach ($name in $cases.Keys) {
         $arg = $name -replace '^\S+ ', ''
@@ -128,6 +148,14 @@ try {
     foreach ($i in 1..4) { $null = Get-SzaFileDoText "$root\run1\bom.txt" }
     $reasons = @([IO.File]::ReadAllLines($log) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object step -EQ 'read-text-raw' | ForEach-Object reason) -join ','
     Check 'reads 3 and 4 go to the resident server' ($reasons -eq ',,mcp,mcp') $reasons
+    Reset-SzaFileDoCliCache
+
+    # So does an `exists` call.
+    [IO.File]::Delete($log)
+    Reset-SzaFileDoCliCache
+    foreach ($i in 1..4) { $null = Test-SzaFileDoPath "$root\run1\bom.txt" }
+    $reasons = @([IO.File]::ReadAllLines($log) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object step -EQ 'exists' | ForEach-Object reason) -join ','
+    Check 'exists calls 3 and 4 go to the resident server' ($reasons -eq ',,mcp,mcp') $reasons
     Reset-SzaFileDoCliCache
 
     # A child script inherits the functions but has a script scope of its own, where strict mode refuses unset names.

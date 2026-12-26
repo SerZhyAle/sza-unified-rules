@@ -177,10 +177,25 @@ param(
     [string] $ApprovalSummary = '',
     [string] $BatchFile = '',
     [string] $BatchJson = '',
+    [switch] $Sync,
     [switch] $Help
 )
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+. (Join-Path $PSScriptRoot '..\spec_catalog\_sync-dirty.ps1')
+
+# CANONR-1192: in async mode this script's own queue sync goes into the dirty spool. $false = sync it inline.
+function Add-DraftDeferredSync([string] $Root) {
+    if ((Get-SzaSyncMode -Sync:$Sync) -cne 'async') { return $false }
+    try {
+        if (-not (Test-SzaFunction Find-PqRegisteredRepo)) { . (Join-Path $PSScriptRoot 'lib\paths.ps1') }
+        $target = Resolve-SzaPortfolioDirtyPath -ProjectRoot $Root -Detailed
+        if (-not $target.IsSpool) { return $false }
+        $null = Write-SzaDirtySpoolEntry -Path $target.Path -Repo $target.Repo -RepoRoot $target.RepoRoot -NeedsPortfolio $true -NeedsArrange $true
+        $null = Start-SzaSyncFlusherIfNeeded -PortfolioRoot $target.PortfolioRoot
+        return $true
+    } catch { return $false }
+}
 
 if ($Help) {
     . (Join-Path $PSScriptRoot '../_help.ps1')
@@ -744,7 +759,7 @@ if ($isBatch) {
                         }
                     }
                 } else {
-                    $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $capScript -BatchJson $batchJsonStr *>&1 }
+                    $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $capScript -BatchJson $batchJsonStr -Sync:$Sync *>&1 }
                     if ($LASTEXITCODE -ne 0) { Stop-Draft 1 "batch capture failed in $($grp.label): $($out | Out-String)" }
                     $idsOut = [System.Collections.Generic.List[string]]::new()
                     foreach ($l in @($out | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ })) {
@@ -773,6 +788,7 @@ if ($isBatch) {
             $qp = Get-PqQueuePath $registry
             if (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet) {
                 foreach ($rt in ($registeredTargets | Sort-Object key -Unique)) {
+                    if (Add-DraftDeferredSync ([string]$rt.path)) { continue }
                     $null = Sync-PqRegisteredQueues -Path $qp -Registry $registry -Key ([string]$rt.key) -Fast
                 }
             }
@@ -1196,6 +1212,9 @@ if ($ApprovalSummary) { $captureHash['ApprovalSummary'] = $ApprovalSummary }
 # Resolved paths: the child runs in the project folder, where a relative path would point somewhere else.
 if ($attachmentPaths.Count -and -not $attachAfter) { $captureHash['Attach'] = ($attachmentPaths -join ';') }
 if ($WhatIfPreference) { $captureHash['WhatIf'] = $true }
+# A pin needs the new row in the queue file now.
+if ($Pin) { $Sync = $true }
+if ($Sync) { $captureHash['Sync'] = $true }
 
 Add-SzaPhaseSince 'gates' $cmdTimer.sw
 $savedProjectRoot = $env:SZA_PROJECT_ROOT
@@ -1276,7 +1295,7 @@ if ($NoQueueReport) {
 # Project-owned capture tools may not use the shared catalog writer. Reconcile their result too;
 # the shared canon capture-draft.ps1 already ran fast in-process projection inside Exit-CatalogLock.
 $projectionWatch = [Diagnostics.Stopwatch]::StartNew()
-if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT)) {
+if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT) -and -not (Add-DraftDeferredSync $root)) {
     if ($env:SZA_PQ_SCRIPT) {
         $sync = Invoke-Pq @('sync', '-Path', $root) -TimeoutSeconds 60
         if ($sync.timedOut) {

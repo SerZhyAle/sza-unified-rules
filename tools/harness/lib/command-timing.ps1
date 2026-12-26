@@ -63,7 +63,9 @@ function Start-SzaCommandTiming {
         phases   = [ordered]@{}
     }
     if ($Command -in @('update', 'close', 'spec-draft')) {
-        $timer.phases = [ordered]@{ load = $timer.offsetMs; gates = 0; plan = 0; projection = 0 }
+        $timer.phases = [ordered]@{ load = $timer.offsetMs; gates = 0; plan = 0; projection = 0; blockLinks = 0; lockWait = 0 }
+    } elseif ($Command -in @('insert', 'bulk-update', 'archive', 'capture-draft', 'close-and-log')) {
+        $timer.phases = [ordered]@{ blockLinks = 0; lockWait = 0 }
     }
     [AppDomain]::CurrentDomain.SetData('SzaCommandTimer', $timer)
     return $timer

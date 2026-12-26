@@ -536,5 +536,45 @@ class TriageVoiceAndShellIntegrationTest {
         assertTrue(src.contains("formatQueuedCaptureStatus(packetId, fallbackMsg)"))
         assertTrue(src.contains("deviceTestSignOffController.state.value.allCards.isEmpty()"))
         assertTrue(src.contains("bridgeManager?.refreshSnapshotNow()"))
+        assertTrue(src.contains("bridgeManager?.onTriageDeckJsonReceived"))
+        assertTrue(src.contains("triageDeckController.applyCachedSnapshotIfEmpty(cached)"))
+    }
+
+    @Test
+    fun triageDeckCacheHydratesFromRawBridgeSnapshotWithoutRefetch() = runTest {
+        val transport = IntegrationFakeTriageTransport()
+        val cache = AtomicFileTriageAndReaderCacheStore(File(tempFolder.root, "hydrate_cache.json"))
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "hydrate_dt.json"))
+        val repo = TriageBridgeRepository(transport, cache, dtQueue, clockMs = { 9_000L })
+        val deckCtrl = TriageDeckController(repo, initialOnline = true)
+        val dtCtrl = DeviceTestSignOffController(repo, dtQueue, initialOnline = true)
+
+        val rawTriageJson = """
+            {
+              "capturedAtUtc": "2026-12-26T18:00:00Z",
+              "project": "",
+              "platform": "all",
+              "truncated": false,
+              "counts": {"approvals":1,"questions":0,"questionTickets":0,"ownerActions":0,"deferredOwnerActions":0,"deviceTests":1,"externalWaits":0,"stalledTickets":0,"totalWaiting":2},
+              "approvals": [{"repo":"pq-sandbox","id":"PQSBX1-0020","ticketRef":"pq-sandbox:PQSBX1-0020","title":"Preview dark theme","updatedAtUtc":"2026-12-26T18:00:00Z","freesCount":0}],
+              "questions": [],
+              "ownerActions": [],
+              "deviceTests": [{"repo":"pq-sandbox","id":"PQSBX1-0024","ticketRef":"pq-sandbox:PQSBX1-0024","title":"Dark contrast","platform":"android","deviceChecks":["Verify contrast"],"freesCount":0}]
+            }
+        """.trimIndent()
+
+        // Simulate BridgeConnectionManager.onTriageDeckJsonReceived firing after initial connect sync.
+        val cached = repo.cacheRawTriageDeckJson(rawTriageJson)
+        assertNotNull(cached)
+        deckCtrl.applyCachedSnapshotIfEmpty(cached!!)
+        dtCtrl.updateCards(cached.deviceTests)
+
+        assertNotNull(repo.cachedTriageDeck())
+        assertEquals(1, deckCtrl.state.value.filteredSnapshot.approvals.size)
+        assertEquals("PQSBX1-0020", deckCtrl.state.value.filteredSnapshot.approvals.first().id)
+        assertEquals(1, dtCtrl.state.value.allCards.size)
+        assertEquals("PQSBX1-0024", dtCtrl.state.value.allCards.first().id)
+        // Zero extra bridge commands were needed to populate the triage deck and device-test cards.
+        assertTrue(transport.calls.isEmpty())
     }
 }

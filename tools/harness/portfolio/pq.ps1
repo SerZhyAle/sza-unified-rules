@@ -254,6 +254,7 @@ $script:PqClaudeModeProbeEnabled = $true
 . (Join-Path $lib 'analysis.ps1')
 . (Join-Path $lib 'releases.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\_release-prep.ps1')
+. (Join-Path $PSScriptRoot '..\spec_catalog\_portfolio-order.ps1')
 
 function Write-PqError([string]$Name, [string]$Message) {
     # CANONR-0641: a thrown message carries its own '<Name>: ' prefix - strip it, the line already names the error once.
@@ -2232,6 +2233,10 @@ if ($null -eq $handler) {
 $script:PqBound = @($PSBoundParameters.Keys)
 $code = 2
 try {
+    # TASK-FLOW 0.88 section 63: a consistency-sensitive verb drains pending dirty markers first (< 1 ms when clean).
+    if ($Verb -cin @('sync', 'arrange', 'pin', 'unpin', 'hold', 'release', 'queue', 'status', 'next', 'dry-run', 'start')) {
+        Invoke-SzaDirtyAutoFlush
+    }
     if ($Verb -ceq 'doctor') {
         $script:PqDoctorExitCode = 0
         & $handler

@@ -13,6 +13,9 @@
 #   Compare-PqFingerprint -Old <map> -New <map>
 #       @{ changed; files = kinds; repos = keys } - the kinds are ledger, archive, queue, ready, done, leases, stop,
 #       registry, portfolioQueue, holds, resources (the names of `poll.change`, rule 58).
+#   Get-PqRankCacheExtraFingerprint [-Registry <registry>]
+#       an ordered map of extra invalidation parts for run\rank-cache.json: STOP / STOP-* files, PAUSE,
+#       devices\*.json names, run\session-hold-*.json and run\session-noyield-*.json names, and route-breaker state stamp.
 #   Get-PqWaitReasons -Rank <rank result> -Dropped <n> -Xrepo <n> -Transient <hashtable> [-Thrash <n>]
 #       the counts for `wait.enter` `why`: why each repository offered nothing, plus the tickets held back (dropped,
 #       waiting on a blocker in another repository, a token, the owner's session, or the retry bound of offer-limit.ps1).
@@ -106,6 +109,75 @@ function Compare-PqFingerprint {
         else { [void]$files.Add($n) }
     }
     return @{ changed = ($files.Count -gt 0); files = [string[]]@($files); repos = [string[]]@($repos) }
+}
+
+function Get-PqRankCacheExtraFingerprint {
+    param($Registry = $null)
+    $parts = [ordered]@{}
+    $root = Get-PqRoot
+    $runDir = Join-Path $root 'run'
+    try {
+        if (-not [IO.Directory]::Exists($root)) { # native-guard: polled by rank cache checks
+            $parts['stops'] = '-'
+        }
+        else {
+            $stopStamps = [Collections.Generic.List[string]]::new()
+            foreach ($fi in @(Get-SzaFileDoChildFiles -Path $root -Filter 'STOP*' -IncludeHidden)) {
+                $name = [string]$fi.Name
+                if ($name -ceq 'STOP' -or $name.StartsWith('STOP-', [StringComparison]::Ordinal)) {
+                    $stopStamps.Add("$name=$($fi.Length)/$($fi.LastWriteTimeUtc.Ticks)")
+                }
+            }
+            if ($stopStamps.Count -eq 0) {
+                $parts['stops'] = '-'
+            }
+            else {
+                $arr = $stopStamps.ToArray()
+                [Array]::Sort($arr, [StringComparer]::Ordinal)
+                $parts['stops'] = ($arr -join ';')
+            }
+        }
+    }
+    catch { $parts['stops'] = '?' }
+    $parts['pause'] = Get-PqFileStamp (Join-Path $root 'PAUSE')
+    $parts['devices'] = Get-PqDirNamesStamp (Join-Path $root 'devices') '*.json'
+    try {
+        if (-not [IO.Directory]::Exists($runDir)) { # native-guard: polled by rank cache checks
+            $parts['sessionHolds'] = '-'
+            $parts['sessionNoYield'] = '-'
+        }
+        else {
+            $holdNames = [Collections.Generic.List[string]]::new()
+            $noYieldNames = [Collections.Generic.List[string]]::new()
+            foreach ($fi in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'session-*.json' -IncludeHidden)) {
+                $name = [string]$fi.Name
+                if ($name.StartsWith('session-hold-', [StringComparison]::OrdinalIgnoreCase)) {
+                    $holdNames.Add($name)
+                }
+                elseif ($name.StartsWith('session-noyield-', [StringComparison]::OrdinalIgnoreCase)) {
+                    $noYieldNames.Add($name)
+                }
+            }
+            $hArr = $holdNames.ToArray()
+            [Array]::Sort($hArr, [StringComparer]::Ordinal)
+            $parts['sessionHolds'] = ($hArr -join ',')
+            $nyArr = $noYieldNames.ToArray()
+            [Array]::Sort($nyArr, [StringComparer]::Ordinal)
+            $parts['sessionNoYield'] = ($nyArr -join ',')
+        }
+    }
+    catch {
+        $parts['sessionHolds'] = '?'
+        $parts['sessionNoYield'] = '?'
+    }
+    try {
+        $rb = Get-PqFileStamp (Get-PqPath -Kind runs)
+        $rbState = Get-PqFileStamp (Join-Path $runDir 'route-breaker.json')
+        if ($rbState -cne '-') { $rb = "$rb|$rbState" }
+        $parts['routeBreaker'] = $rb
+    }
+    catch { $parts['routeBreaker'] = '?' }
+    return $parts
 }
 
 function Get-PqWaitReasons {

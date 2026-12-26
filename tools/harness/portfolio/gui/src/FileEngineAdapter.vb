@@ -1049,8 +1049,86 @@ Public NotInheritable Class FileDoCli
         End Try
     End Function
 
+    ' A folder that answered less than this long ago is not asked again (CANONR-1195).
+    Private Const ReadableFolderMs As Long = 10000
+    Private Shared ReadOnly ReadableFolders As New System.Collections.Concurrent.ConcurrentDictionary(Of String, Long)(StringComparer.OrdinalIgnoreCase)
+
+    Private Shared Function WasJustReadable(normDir As String) As Boolean
+        Dim at As Long = 0
+        Return ReadableFolders.TryGetValue(normDir, at) AndAlso Environment.TickCount64 - at < ReadableFolderMs
+    End Function
+
+    ''' <summary>
+    ''' Asks about many folders with one FileDO call before ProbeDirectoryReadable is called for each. Only a folder
+    ''' that surely opened is remembered; every other one is left to its own probe, which reports the reason.
+    ''' </summary>
+    Public Shared Sub PrimeReadableFolders(dirPaths As IEnumerable(Of String), force As Boolean)
+        Dim asked As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each dirPath In dirPaths
+            If String.IsNullOrWhiteSpace(dirPath) Then Continue For
+            Try
+                Dim norm = NormalizeDirPath(dirPath.Trim())
+                If force Then ReadableFolders.TryRemove(norm, 0L)
+                If Not WasJustReadable(norm) Then asked.Add(norm)
+            Catch
+                ' The folder's own probe reports a path that is not valid.
+            End Try
+        Next
+        If asked.Count < 2 Then Return
+
+        Dim sw = Stopwatch.StartNew()
+        Dim way = "fallback"
+        Dim exitCode = 0
+        Dim reason = ""
+        Dim listFile = ""
+        Try
+            Dim resolved = ResolveManifest("list")
+            If Not resolved.Resolved OrElse resolved.Manifest Is Nothing OrElse Not resolved.Manifest.HasOption("list", "--items-from") Then Return
+            listFile = Path.GetTempFileName()
+            File.WriteAllLines(listFile, asked, Utf8NoBom)
+            Dim startedAt = Environment.TickCount64
+            Dim res = ExecuteEngine("list", New String() {"list", "--items-from", listFile, "--depth", "1", "--limit", "1", "--type", "dir"}, isMutating:=False)
+            exitCode = res.ProcessExitCode
+            If res.ShouldFallback OrElse res.Data Is Nothing Then
+                reason = If(res.ShouldFallback, res.DiagnosticToken, "filedo-failed")
+                Return
+            End If
+            way = "filedo"
+            ' A folder that refused to open is still "listed" among the roots; only "unreadable" names it.
+            Dim refused As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim refusedRows = GetDataArray(res.Data, "unreadable")
+            If refusedRows.Length < GetUnreadableCount(res) Then Return
+            For Each row In refusedRows
+                Dim refusedPath = GetDataString(TryCast(row, Dictionary(Of String, Object)), "path")
+                If refusedPath.Length = 0 Then Return
+                refused.Add(NormalizeDirPath(refusedPath))
+            Next
+            For Each row In GetDataArray(res.Data, "roots")
+                Dim root = TryCast(row, Dictionary(Of String, Object))
+                If Not String.Equals(GetDataString(root, "status"), "listed", StringComparison.Ordinal) Then Continue For
+                Dim norm = NormalizeDirPath(GetDataString(root, "path"))
+                If asked.Contains(norm) AndAlso Not refused.Contains(norm) Then ReadableFolders(norm) = startedAt
+            Next
+        Catch ex As Exception
+            reason = "error"
+            Debug.WriteLine("[filedo-engine] folder set probe left to single probes")
+        Finally
+            If listFile.Length > 0 Then
+                Try
+                    File.Delete(listFile)
+                Catch
+                End Try
+            End If
+            If way = "filedo" OrElse reason.Length > 0 Then
+                WriteStatRecord("probe-dir-set", "list", way, sw.Elapsed.TotalMilliseconds, exitCode, reason)
+            End If
+        End Try
+    End Sub
+
     Public Shared Sub ProbeDirectoryReadable(dirPath As String)
         Dim full = Path.GetFullPath(dirPath)
+        Dim norm = NormalizeDirPath(full)
+        If WasJustReadable(norm) Then Return
         Dim sw = Stopwatch.StartNew()
         Dim way = "fallback"
         Dim exitCode = 0
@@ -1066,6 +1144,7 @@ Public NotInheritable Class FileDoCli
                     way = "fallback"
                     reason = res.DiagnosticToken
                 ElseIf res.Succeeded Then
+                    ReadableFolders(norm) = Environment.TickCount64
                     Return
                 Else
                     Throw CreateOutcomeException("list", full, res, missingIsDirectory:=True)

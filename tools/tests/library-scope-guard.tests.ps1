@@ -112,6 +112,7 @@ try {
         SZA_PROFILE_PATH = $null; SZA_SPEC_CATALOG_DIR = $null; SZA_SKIP_RELEASE_QUEUE = $null
         SZA_PQ_NO_PROJECTION = $null; SZA_PQ_IN_SYNC = $null; SZA_PQ_SCRIPT = $null; SZA_TICKET_SOURCE = $null
         SZA_DEFER_OVERVIEW = $null; SZA_DEFER_LOCAL_QUEUE = $null
+        SZA_SYNC_MODE = 'sync'   # the capture case reads the queue file right after spec-draft
     }
 
     $ownerText = Join-Path $scratch 'owner.txt'

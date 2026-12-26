@@ -45,7 +45,7 @@ function Run-Case([string] $Name, [scriptblock] $Body) {
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('block-links-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $repoA = Join-Path $scratch 'ra'; $repoB = Join-Path $scratch 'rb'; $pf = Join-Path $scratch 'portfolio'
 $saved = @{}
-foreach ($n in 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_PORTFOLIO_ROOT', 'SZA_BLOCK_LINKS') { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+foreach ($n in 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_PORTFOLIO_ROOT', 'SZA_BLOCK_LINKS', 'SZA_SYNC_MODE') { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
 
 function New-Repo([string] $Root, [hashtable[]] $Tickets) {
     New-Item -ItemType Directory -Path (Join-Path $Root 'PLAN') -Force | Out-Null
@@ -78,6 +78,7 @@ function Get-Spec([string] $Root, [string] $Id) { [IO.File]::ReadAllText((Join-P
 try {
     New-Item -ItemType Directory -Path $pf -Force | Out-Null
     $env:SZA_PORTFOLIO_ROOT = $pf; $env:SZA_PROFILE_PATH = $null; $env:SZA_BLOCK_LINKS = $null
+    $env:SZA_SYNC_MODE = 'sync'   # releases are asserted right after the moving command
     @{ schemaVersion = 1; repos = @(@{ key = 'ra'; path = $repoA }, @{ key = 'rb'; path = $repoB }) } | ConvertTo-Json -Depth 4 |
         Set-Content -LiteralPath (Join-Path $pf 'repos.json')
     New-Repo $repoA @(

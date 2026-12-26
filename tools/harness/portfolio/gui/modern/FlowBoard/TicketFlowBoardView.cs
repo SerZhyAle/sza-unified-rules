@@ -1328,7 +1328,7 @@ namespace PQShell.Modern.FlowBoard
         {
             new KitCommand("flow.item.up", "Move Up", async _ =>
             {
-                if (_controller.SelectedItem != null) _ = await _controller.MoveUpAsync(_controller.SelectedItem).ConfigureAwait(true);
+                if (_controller.SelectedItem != null) await _controller.MoveUpAsync(_controller.SelectedItem).ConfigureAwait(true);
             })
             {
                 Glyph = TicketFlowThemeAdapter.GlyphUp,
@@ -1338,7 +1338,7 @@ namespace PQShell.Modern.FlowBoard
             },
             new KitCommand("flow.item.down", "Move Down", async _ =>
             {
-                if (_controller.SelectedItem != null) _ = await _controller.MoveDownAsync(_controller.SelectedItem).ConfigureAwait(true);
+                if (_controller.SelectedItem != null) await _controller.MoveDownAsync(_controller.SelectedItem).ConfigureAwait(true);
             })
             {
                 Glyph = TicketFlowThemeAdapter.GlyphDown,
@@ -1348,7 +1348,7 @@ namespace PQShell.Modern.FlowBoard
             },
             new KitCommand("flow.item.pin", "Pin", async _ =>
             {
-                if (_controller.SelectedItem != null) _ = await _controller.PinOrUnpinAsync(_controller.SelectedItem).ConfigureAwait(true);
+                if (_controller.SelectedItem != null) await _controller.PinOrUnpinAsync(_controller.SelectedItem).ConfigureAwait(true);
             })
             {
                 Glyph = TicketFlowThemeAdapter.GlyphPin,
@@ -1365,7 +1365,7 @@ namespace PQShell.Modern.FlowBoard
             },
             new KitCommand("flow.item.run", "Run", async _ =>
             {
-                if (_controller.SelectedItem != null) _ = await _controller.RunNowAsync(_controller.SelectedItem).ConfigureAwait(true);
+                if (_controller.SelectedItem != null) await _controller.RunNowAsync(_controller.SelectedItem).ConfigureAwait(true);
             })
             {
                 Glyph = TicketFlowThemeAdapter.GlyphPlay,
@@ -1386,7 +1386,7 @@ namespace PQShell.Modern.FlowBoard
             },
             new KitCommand("flow.item.hold", "Hold", async _ =>
             {
-                if (_controller.SelectedItem != null) _ = await _controller.ToggleHoldAsync(_controller.SelectedItem).ConfigureAwait(true);
+                if (_controller.SelectedItem != null) await _controller.ToggleHoldAsync(_controller.SelectedItem).ConfigureAwait(true);
             })
             {
                 Glyph = TicketFlowThemeAdapter.GlyphHold,
@@ -1413,7 +1413,7 @@ namespace PQShell.Modern.FlowBoard
             },
             new KitCommand("flow.item.workbench", "Open Workbench", _ =>
             {
-                _ = _controller.OpenInWorkbench(_controller.SelectedItem);
+                _controller.OpenInWorkbench(_controller.SelectedItem);
                 return Task.CompletedTask;
             })
             {
@@ -1424,7 +1424,7 @@ namespace PQShell.Modern.FlowBoard
             },
             new KitCommand("flow.item.observatory", "Open Observatory", _ =>
             {
-                _ = _controller.OpenInObservatory(_controller.SelectedItem);
+                _controller.OpenInObservatory(_controller.SelectedItem);
                 return Task.CompletedTask;
             })
             {
@@ -1456,7 +1456,7 @@ namespace PQShell.Modern.FlowBoard
                     }
                     if (confirmed)
                     {
-                        _ = await _controller.StopTicketAsync(sel, level, confirmed: true).ConfigureAwait(true);
+                        await _controller.StopTicketAsync(sel, level, confirmed: true).ConfigureAwait(true);
                     }
                 })
                 {

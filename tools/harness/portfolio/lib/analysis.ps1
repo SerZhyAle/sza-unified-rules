@@ -24,6 +24,9 @@
 #   Get-PqFindings -Runs -Events -Gaps -Bad [-Thresholds]  (a threshold is named by its finding id, rule 41)
 #                                       the open findings of the window, METRICS.md ids, severity first. Each: fid, severity,
 #                                       target, text, value, threshold, evidence (event refs, up to 10).
+#   Get-PqDispatchChurn -Events -Root   the report's dispatchChurn block (CANONR-1186): rank / pick / launch counters and ratios,
+#                                       silent re-ranks, resource waits, collision skips, rank time, and the shared rank cache's
+#                                       cumulative stats when <root>\run\rank-cache.json reads.
 #   Get-PqTrace -Root -Repo -Id         one ticket's events in time order.
 #   Compare-PqRuns -Runs -By            the same figures per value of a run-row field, in the order the values first appear, with
 #                                       a plain verdict between the last two (better, worse, no evidence).
@@ -351,6 +354,54 @@ function Get-PqFindings {
     return @($out | Sort-Object { $order[[string]$_.severity] }, { [string]$_.fid })
 }
 
+function Get-PqDispatchChurn {
+    param($Events, [string]$Root = '')
+    $n = @{ ranks = 0; picks = 0; launches = 0; silent = 0; waits = 0; collisions = 0; timed = 0 }
+    $msTotal = [int64]0
+    $pending = @{} # worker -> a pick that has neither taken a resource nor launched yet
+    foreach ($e in @($Events)) {
+        if ($null -eq $e) { continue }
+        $ev = [string](Get-PqValue $e 'ev' '')
+        $worker = [string](Get-PqValue $e 'worker' '')
+        if (-not $worker) { $worker = [string](Get-PqValue $e 'wr' '') }
+        switch -CaseSensitive ($ev) {
+            'rank.result' {
+                $n.ranks++
+                $ms = Get-PqValue (Get-PqValue $e 'd' $null) 'ms' $null
+                if ($null -ne $ms) { $n.timed++; $msTotal += [int64]$ms }
+                if ($pending.ContainsKey($worker)) { $n.silent++; $pending.Remove($worker) }
+            }
+            'dispatch.pick' { $n.picks++; $pending[$worker] = $true }
+            'pass.launch' { $n.launches++; $pending.Remove($worker) }
+            'resource.acquire' { $pending.Remove($worker) }
+            'resource.wait' { $n.waits++ }
+            'dispatch.skip' { if ([string](Get-PqValue (Get-PqValue $e 'd' $null) 'why' '') -cin @('maxWorkers', 'leased')) { $n.collisions++ } }
+        }
+    }
+    $out = [ordered]@{
+        ranks = $n.ranks; picks = $n.picks; launches = $n.launches
+        ranksPerLaunch = $(if ($n.launches) { [Math]::Round($n.ranks / $n.launches, 2) } else { $null })
+        picksPerLaunch = $(if ($n.launches) { [Math]::Round($n.picks / $n.launches, 2) } else { $null })
+        silentPickReranks = $n.silent; resourceWaits = $n.waits; collisionSkips = $n.collisions
+        rankMsTotal = $msTotal
+        rankMsAvg = $(if ($n.timed) { [Math]::Round($msTotal / $n.timed, 1) } else { $null })
+    }
+    $cache = if ($Root) { Join-Path $Root 'run\rank-cache.json' } else { '' }
+    if ($cache -and [IO.File]::Exists($cache)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+        try {
+            $doc = ConvertFrom-Json -InputObject (@(Get-SzaFileDoTextLines -Path $cache) -join "`n") -DateKind String
+            $stats = Get-PqValue $doc 'stats' $null
+            if ($null -ne $stats) {
+                $snap = [ordered]@{}
+                foreach ($f in @('hits', 'misses', 'staleInvalidations', 'reservations')) { $snap[$f] = [int](Get-PqValue $stats $f 0) }
+                $out.rankCache = $snap
+            }
+        }
+        catch { } # a torn or foreign file only drops the optional snapshot
+    }
+    return $out
+}
+
 function Get-PqReport {
     param([Parameter(Mandatory)][string]$Root, [int]$Days = 7, $Standalone = @(), $Thresholds = $null)
     $w = Get-PqWindow $Days
@@ -400,6 +451,7 @@ function Get-PqReport {
     $stops = [ordered]@{}
     foreach ($g in @($events | Where-Object { $_.ev -ceq 'run.stop' } | Group-Object { "$(Get-PqValue $_.d 'level' '?') ($(Get-PqValue $_.d 'reason' '?'))" })) { $stops[$g.Name] = $g.Count }
     $report.stops = $stops
+    $report.dispatchChurn = Get-PqDispatchChurn -Events $events -Root $Root
     $report.intake = [ordered]@{ robotFiled = (& $count 'intake.robotDraft'); capped = @($events | Where-Object { $_.ev -ceq 'intake.robotDraft' -and (Get-PqValue $_.d 'capped' $false) -eq $true }).Count }
     $report.limits = [ordered]@{ passLimits = (& $count 'pass.limit'); holds = (& $count 'agent.hold'); resumes = (& $count 'agent.resume'); fallbacks = (& $count 'agent.fallback') }
     $runErrCount = @($events | Where-Object { $_.ev -ceq 'run.error' -and (Get-PqValue $_.d 'stage' '') -cne 'provider-pause' }).Count

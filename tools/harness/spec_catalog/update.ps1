@@ -32,6 +32,7 @@ param(
     [Alias('Note')]
     [string] $StatusNote = $null,  # non-empty: set note; empty '': clear note; $null/omit: preserve - except that a status change to a non-Block* status clears it (S2796)
     [string] $ExpectedStatus,     # optional guard for callers acting on a prior catalog snapshot
+    [switch] $Sync,               # finish the portfolio projection and block links before returning
     [switch] $Help
 )
 
@@ -58,6 +59,7 @@ trap {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$script:SzaWriteSync = [bool]$Sync
 $cmdTimer = Start-SzaCommandTiming -Command 'update'
 Repair-PendingOverviewRefresh
 

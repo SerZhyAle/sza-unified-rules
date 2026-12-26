@@ -43,6 +43,7 @@ $priorLeaseRoot = $env:SZA_TICKET_LEASE_ROOT
 $priorPqRoot = $env:SZA_PORTFOLIO_ROOT
 $priorNoProj = $env:SZA_PQ_NO_PROJECTION
 $priorSkipQueue = $env:SZA_SKIP_RELEASE_QUEUE
+$priorSyncMode = $env:SZA_SYNC_MODE
 
 [void][IO.Directory]::CreateDirectory((Join-Path $projRoot 'PLAN'))
 [void][IO.Directory]::CreateDirectory($pqRoot)
@@ -55,6 +56,7 @@ try {
     $env:SZA_PASS_LEASE = $null
     $env:SZA_PQ_NO_PROJECTION = $null
     $env:SZA_SKIP_RELEASE_QUEUE = $null
+    $env:SZA_SYNC_MODE = 'sync'
 
     '{}' | Set-Content -LiteralPath (Join-Path $projRoot '.sza-profile.json') -Encoding utf8NoBOM
     "# $ticketToken`n`n**Status:** Draft`n" | Set-Content -LiteralPath (Join-Path $projRoot "PLAN/$ticketToken.md") -Encoding utf8NoBOM
@@ -170,6 +172,7 @@ try {
     $env:SZA_PORTFOLIO_ROOT = $priorPqRoot
     $env:SZA_PQ_NO_PROJECTION = $priorNoProj
     $env:SZA_SKIP_RELEASE_QUEUE = $priorSkipQueue
+    $env:SZA_SYNC_MODE = $priorSyncMode
     if (-not $KeepScratch -and [IO.Directory]::Exists($fixture)) {
         $resolved = (Resolve-Path -LiteralPath $fixture).Path
         $prefix = $scratchRoot + [IO.Path]::DirectorySeparatorChar

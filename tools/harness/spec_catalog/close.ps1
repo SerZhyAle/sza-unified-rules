@@ -6,7 +6,8 @@ param(
     [string] $Status,
     # TASK-FLOW 0.52: the one-line reason an archived ticket keeps in statusNote; required with -Status Archived.
     [Alias('StatusNote','Note')]
-    [string] $Reason
+    [string] $Reason,
+    [switch] $Sync
 )
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
@@ -21,6 +22,7 @@ trap {
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
+$script:SzaWriteSync = [bool]$Sync
 $cmdTimer = Start-SzaCommandTiming -Command 'close'
 Repair-PendingOverviewRefresh
 

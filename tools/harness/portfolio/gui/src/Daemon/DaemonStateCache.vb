@@ -983,6 +983,7 @@ Public NotInheritable Class DaemonStateCache
                 targets = regSnap.Repos.Where(Function(r) requestedRepos.Contains(r.Key))
             End If
 
+            FileDoCli.PrimeReadableFolders(targets.Select(Function(r) r.RepoPath), force)
             For Each entry In targets
                 Dim repoEvents = RefreshSingleRepo(entry, regSnap.DefaultPermissionMode, queueSnap, force)
                 If repoEvents.Count > 0 Then emitted.AddRange(repoEvents)

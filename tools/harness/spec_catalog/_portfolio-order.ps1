@@ -1,6 +1,6 @@
 <# _portfolio-order.ps1 - the order of this repository's tickets in the portfolio queue file (TASK-FLOW rules 18 and 44).
-   Dot-source it: one function, nothing printed or written, no portfolio library loaded (the picker runs many times per
-   portfolio rank; block-links.ps1 reads the registry the same plain way).
+   Dot-source it: two functions; with a clean dirty spool nothing is printed or written and no portfolio library is
+   loaded (the picker runs many times per portfolio rank; block-links.ps1 reads the registry the same plain way).
    Get-PortfolioQueueOrder -ProjectRoot <path> [-PortfolioRoot <path>]  ->  @{ key; file; ids }
    ids: the ids of this repository's '<key>:<id>' rows above 'hold', in the reader's order of rule 44 (rows before
    the first heading, numbered packages ascending as integers, then '--'; inside a package, line order; a repeated
@@ -11,6 +11,35 @@
    RowPattern of the panel's PortfolioState.vb: change them together. #>
 if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
+# Flush pending dirty-spool markers before a reader trusts the queue order or blocker state (TASK-FLOW 0.88 section 63).
+# Clean tree: one directory probe. The pq libraries load into a child scope only when a marker exists, and
+# SZA_PQ_IN_FLUSH=1 covers the whole flush so no child it spawns flushes again. Fail-open: a stderr line, never a throw.
+function Invoke-SzaDirtyAutoFlush {
+    param([string] $PortfolioRoot = '')
+    if ($env:SZA_PQ_IN_FLUSH -ceq '1') { return }
+    $saved = $env:SZA_PQ_IN_FLUSH
+    try {
+        $root = $PortfolioRoot
+        if ([string]::IsNullOrWhiteSpace($root)) { $root = [string]$env:SZA_PORTFOLIO_ROOT }
+        if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path (Join-Path $env:USERPROFILE '.sza') 'portfolio' }
+        $dirty = [IO.Path]::Combine($root, 'run', 'dirty')
+        if (-not [IO.Directory]::Exists($dirty)) { return } # native-guard: < 1 ms clean fast path
+        if (-not [Linq.Enumerable]::Any([IO.Directory]::EnumerateFiles($dirty, '*.json'))) { return } # native-guard: < 1 ms clean fast path
+        $env:SZA_PQ_IN_FLUSH = '1'
+        $res = & {
+            param($Lib, $Root)
+            . (Join-Path $Lib 'paths.ps1')
+            . (Join-Path $Lib 'queue-file.ps1')
+            Invoke-PqDirtyFlush -PortfolioRoot $Root -Immediate
+        } (Join-Path $PSScriptRoot '..\portfolio\lib') $root 3>$null   # stdout stays the caller's: callers parse it
+        if ($null -ne $res -and -not $res.ok) { [Console]::Error.WriteLine("dirty auto-flush: $($res.error): $($res.message)") }
+    } catch {
+        [Console]::Error.WriteLine("dirty auto-flush failed: $($_.Exception.Message)")
+    } finally {
+        $env:SZA_PQ_IN_FLUSH = $saved
+    }
 }
 
 function Get-PortfolioQueueOrder {
@@ -32,6 +61,7 @@ function Get-PortfolioQueueOrder {
             if ([IO.Path]::GetFullPath([string]$p.Value).TrimEnd('\', '/') -ieq $want) { $out.key = [string]$k.Value; break }
         }
         if (-not $out.key) { return $out }
+        Invoke-SzaDirtyAutoFlush -PortfolioRoot $root
         $out.file = Join-Path $root 'PORTFOLIO_QUEUE.md'
         $pathsProp = $registry.PSObject.Properties['paths']
         $override = if ($null -ne $pathsProp -and $null -ne $pathsProp.Value) { $pathsProp.Value.PSObject.Properties['portfolioQueue'] } else { $null }

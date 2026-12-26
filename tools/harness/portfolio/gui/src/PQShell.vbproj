@@ -13,12 +13,12 @@
     <!-- ABOUT-PAGE rule 2: About shows the version of this build, taken from the canon version file at the repository root. -->
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\..\..\..\CANON_VERSION').Trim())</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <FileEngineKitPackageFile>..\packages\fileenginekit\Sza.FileEngineKit.0.1.0.nupkg</FileEngineKitPackageFile>
-    <FileEngineKitPackageSha256>5fee99e2a6e14bf18c46fbcf47b61cd331113be5c8affc5369bd0c78575b3d6e</FileEngineKitPackageSha256>
+    <FileEngineKitPackageFile>..\packages\fileenginekit\Sza.FileEngineKit.0.1.1.nupkg</FileEngineKitPackageFile>
+    <FileEngineKitPackageSha256>12a452313adf5d668d35a9757d118fd2dd8c921e521841ee89b75cf4d8472635</FileEngineKitPackageSha256>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Sza.FileEngineKit" Version="0.1.0" />
+    <PackageReference Include="Sza.FileEngineKit" Version="0.1.1" />
   </ItemGroup>
 
   <Target Name="VerifyFileEngineKitPackageHash" BeforeTargets="BeforeBuild">

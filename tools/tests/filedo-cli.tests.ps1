@@ -1046,8 +1046,9 @@ try {
             function Test-SzaFileDoCliOption { $true }
             # The resident route is covered by filedo-mcp.tests.ps1; this block counts one-shot calls.
             function Invoke-SzaFileDoMcpExists { $null }
+            function Invoke-SzaFileDoFastExists { $null }
             function Invoke-SzaFileDoJson {
-                param($Operation, $Arguments, $AllowExitCodes, $Step, [switch]$NoStat)
+                param($Operation, $Arguments, $AllowExitCodes, $Step, [switch]$NoStat, $Prior)
                 $script:exCalls.Add(($Arguments[0..1] -join ' '))
                 # One entry whatever was asked: a short answer must not be matched by position.
                 [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ('{"data":{"paths":[{"path":"a","exists":true,"kind":"file"}]}}' | ConvertFrom-Json) }

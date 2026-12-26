@@ -6,7 +6,8 @@
   "ignore": [
     {"pattern": "rules/contrib/history/*.md", "reason": "Frozen dated project history kept in the local archive; the current published facts are in rules/contrib/<project>.md."},
     {"pattern": "docs/PROGRESS_CONTRACT-*.md", "reason": "Closed-ticket progress logs retained locally as historical reference, not maintained published documentation."},
-    {"pattern": "memory/MEMORY.md", "reason": "Personal agent memory retained locally, not published repository content."}
+    {"pattern": "memory/MEMORY.md", "reason": "Personal agent memory retained locally, not published repository content."},
+    {"pattern": "tools/harness/portfolio/android/**/build/**", "reason": "Gradle build output (gitignored), not maintained documentation."}
   ],
   "generated": [
     {
