@@ -99,6 +99,10 @@ try {
     $actual = ($sources | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ','
     Assert-Check '1.1 sources inventory' ($actual -ceq $expected) "expected=$expected actual=$actual"
 
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratch
     $refs = @(
         'System.Text.Json',
         'System.Text.RegularExpressions',
@@ -116,8 +120,8 @@ try {
         'System.Threading',
         'System.Threading.Tasks',
         'netstandard'
-    )
-    Add-Type -Path $sources -ReferencedAssemblies $refs -CompilerOptions @('/define:PQSHELL_RELEASES_CORE_ONLY', '/nullable:enable', '/warnaserror') -ErrorAction Stop
+    ) + $feSupport.ExtraRefs
+    Add-Type -Path ($sources + @($feSupport.BridgeSourcePath)) -ReferencedAssemblies $refs -CompilerOptions @('/define:PQSHELL_RELEASES_CORE_ONLY', '/nullable:enable', '/warnaserror') -ErrorAction Stop
 
     $ReaderType = [PQShell.Modern.Releases.ReleaseLedgerAndPrepReader]
     $DescType = [PQShell.Modern.Releases.ReleaseRepoDescriptor]
@@ -1580,6 +1584,7 @@ APP-0003_later 26-12-20 10:00 Draft
     Assert-Check '21.2 ReleaseCenterStateMapper normalizes view modes and filter tokens cleanly' $mapperOk
 }
 finally {
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and [IO.Directory]::Exists($scratch)) {
         try { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue } catch { }
     }

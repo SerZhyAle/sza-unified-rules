@@ -1,4 +1,4 @@
-# CANONR-1151: pq robot terminal console output (compact mode, pickup/start/end helpers,
+﻿# CANONR-1151: pq robot terminal console output (compact mode, pickup/start/end helpers,
 # semantic live formatter, milestone monitor, live stdout tee, multi-provider log tail,
 # and concise result snapshot).
 #
@@ -10,6 +10,7 @@
 #   5. Live stream tee (SzaLiveStreamCapture -LivePath) and log follower (-Kind log) compact vs raw
 #   6. Console directive, prompt injection safety (slash untouched, non-slash appended), Get-PassResultSnapshot
 #   7. Backward compatibility: raw formatters unchanged and SZA_PQ_VERBOSE opt-out respected
+#   8. Refinement regressions: chatter stripping, agent Summary over result.json, Checks compaction, word wrapping, duplicate echo suppression
 #
 # Touches only a temporary scratch directory (removed unless -KeepScratch is passed).
 
@@ -207,6 +208,39 @@ try {
         Check ((Format-PqElapsed 42) -ceq '42s') 'elapsed seconds'
         Check ((Format-PqElapsed 185) -ceq '3m 05s') 'elapsed minutes'
         Check ((Get-PqLifecyclePathText 'Draft') -ceq 'Draft -> Approved -> Tactical -> In Progress -> Implemented -> Verified') 'lifecycle path'
+    }
+
+    Case '8. Refinements: chatter stripped, agent Summary wins, Checks compacted, wrapping & echo suppression' {
+        $chatterLog = @"
+[STAGE: Implement] updating renderer
+Ожидаю завершения прогона быстрых проверок..
+Выполняю быстрые проверочные наборы..
+Summary: Исправлена карточка конца тикета и добавлено чёткое разделение толстыми линиями между задачами.
+Checks: pqshell-modern-shell:0 pass; pqshell-observatory:0 pass; pqshell-layout:0 pass; pqshell-smoke:0 pass; pq-console-output:0 pass; assert-portable:0 pass; check-rules:0 pass; extra-long-suite-name-alpha:0 pass; extra-long-suite-name-beta:0 pass
+Next: none
+"@
+        $snap2 = Get-PassResultSnapshot -LogBody $chatterLog -ResultSummary 'terse result.json line' -ResultFilesCount 4
+        Check ($snap2.summary.Contains('Исправлена карточка конца тикета')) "agent summary should beat result.json: $($snap2.summary)"
+        Check ($snap2.changedFiles -eq 4) "changedFiles preserved: $($snap2.changedFiles)"
+        Check ($snap2.checks -match '\(\+6 more PASS\)$') "long Checks compacted: $($snap2.checks)"
+        Check (-not $snap2.next) "trivial Next omitted: $($snap2.next)"
+        Check (@($snap2.lines | Where-Object { $_ -match 'Ожидаю|Выполняю' }).Count -eq 0) "wait chatter leaked: $($snap2.lines -join '|')"
+        Check ($snap2.lines.Count -eq 2) "no extra fallback lines when explicit Summary/Checks parsed: $($snap2.lines -join '|')"
+
+        $longSummary = 'word ' * 100
+        $snapLong = Get-PassResultSnapshot -LogBody "Summary: $longSummary"
+        Check ($snapLong.summary.Length -le 420 -and $snapLong.summary -match 'word\.\.$') "word-boundary trim: $($snapLong.summary)"
+
+        $wrapped = @(ConvertTo-PqWrappedLines -Text 'alpha beta gamma delta epsilon zeta eta theta iota kappa' -Width 20 -MaxLines 2)
+        Check ($wrapped.Count -eq 2 -and $wrapped[0].Length -le 20 -and $wrapped[1].Length -le 20 -and $wrapped[1].EndsWith('..')) "wrap & cap: $($wrapped -join ' / ')"
+
+        Check (@(Format-PqStageText -Text "Summary: done`nChecks: a:0").Count -eq 0) 'stage text suppresses Summary/Checks block'
+        Check (@(Format-PqStageText -Text 'Ожидаю завершения прогона быстрых проверок..').Count -eq 0) 'stage text suppresses ru wait chatter'
+        Check (@(Format-PqStageText -Text 'Waiting for tests to finish').Count -eq 0) 'stage text suppresses en wait chatter'
+        Check (@(Format-PqLogLine -Line 'Summary: done' -Mode 'compact').Count -eq 0) 'compact log suppresses Summary'
+        Check (@(Format-PqLogLine -Line '- **Checks:** a:0' -Mode 'compact').Count -eq 0) 'compact log suppresses markdown Checks'
+        Check (@(Format-PqLogLine -Line 'Next: release run' -Mode 'compact').Count -eq 0) 'compact log suppresses Next'
+        Check (@(Format-PqLogLine -Line 'Summary: done' -Mode 'raw').Count -eq 1) 'raw log preserves Summary'
     }
 }
 finally {

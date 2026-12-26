@@ -99,6 +99,13 @@
          (command-center, 10, true, 420, empty, all, zero auto-probe persistence), RemoteBridge
          delivery hook wiring, glyphs, updated module.releases F1 help anchors, and W2/W3/W8 +
          zero-hex/zero-network/zero-timer guards over modern/Releases/ (CANONR-1087)
+      33 Sza.FileEngineKit vendoring, SHA-256 verification target, additive nuget.config feed,
+         PqFileEngineBridge static/conformance guards (zero Win32 SCM/raw prose/hex), all 26
+         migrated modern/ files, and live PQSHELL_FILEDO_DISABLE/FILEDO_CLI_DISABLE fallback
+         round-trips (CANONR-1128)
+      34 Ticket Flow Board shell wiring, tear-off spec, ModernUiState round-trip defaults
+         (flow-canvas, true, false, empty), pq.flow glyph, F1 help topic/anchors, and
+         W2/W3/W8/zero-hex/zero-network/house-style guards over modern/FlowBoard/ (CANONR-1150)
 #>
 [CmdletBinding()]
 param(
@@ -178,8 +185,14 @@ function Remove-CsCommentsAndStrings([string]$Source) {
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('pqshell-modern-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $null = [IO.Directory]::CreateDirectory($scratch)
 $savedDeliveryRoot = $env:SZA_DELIVERY_ROOT
+$savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+$savedLegacyFileDoDisable = $env:FILEDO_CLI_DISABLE
 
 try {
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    $env:FILEDO_CLI_DISABLE = $null
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
     $csprojPath = Join-Path $modernRoot 'PQShell.Modern.csproj'
     $nugetPath = Join-Path $modernRoot 'nuget.config'
     $manifestPath = Join-Path $modernRoot 'app.manifest'
@@ -456,7 +469,8 @@ try {
         [IO.File]::WriteAllText($destPath, "#nullable enable`n" + [IO.File]::ReadAllText($srcPath))
         $tempCsFiles.Add($destPath)
     }
-    $refDlls = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')
+    $tempCsFiles.Add($feSupport.BridgeSourcePath)
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
     $typeSuffix = [guid]::NewGuid().ToString('N').Substring(0, 6)
     $pureCompiled = $false
     $compileErr = ''
@@ -476,12 +490,12 @@ try {
 
         $glyphText = [IO.File]::ReadAllText($glyphsPath)
         $expectedSurfaces = @(
-            'project-workspace', 'ticket-workbench', 'worker-observatory', 'terminal-deck',
+            'project-workspace', 'ticket-flow-board', 'ticket-workbench', 'worker-observatory', 'terminal-deck',
             'inbox-quiz', 'dependency-graph', 'releases', 'health-hub',
             'lab-manager', 'code-changes', 'telemetry'
         )
         $descriptors = [PQShell.Modern.Modules.PqModuleDescriptor]::CreateDefaultWaveDescriptors()
-        Assert-That ($descriptors.Count -eq 11) "Expected 11 Wave 2-3 surface descriptors, got $($descriptors.Count)"
+        Assert-That ($descriptors.Count -eq 12) "Expected 12 Wave 2-3 surface descriptors, got $($descriptors.Count)"
         $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($d in $descriptors) {
             Assert-That (-not [string]::IsNullOrWhiteSpace($d.Id)) 'Descriptor Id must not be empty'
@@ -2682,9 +2696,366 @@ beta:BET-0001   26-12-25 10:10  Approved
             Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($rf.Name); use .."
         }
     }
+
+    Run-Case '33. Sza.FileEngineKit adoption, PqFileEngineBridge guards, 26 migrated files, and disable-switch fallback' {
+        $fePkg = Join-Path $guiRoot 'packages\fileenginekit\Sza.FileEngineKit.0.1.0.nupkg'
+        $feShaFile = $fePkg + '.sha256'
+        Assert-That (Test-Path -LiteralPath $fePkg -PathType Leaf) 'Missing vendored Sza.FileEngineKit.0.1.0.nupkg'
+        Assert-That (Test-Path -LiteralPath $feShaFile -PathType Leaf) 'Missing Sza.FileEngineKit.0.1.0.nupkg.sha256 sidecar'
+
+        $csprojText = [IO.File]::ReadAllText($csprojPath)
+        Assert-That ($csprojText -match '<PackageReference\s+Include="Sza\.FileEngineKit"\s+Version="0\.1\.0"\s*/>') 'PQShell.Modern.csproj must reference Sza.FileEngineKit 0.1.0'
+        Assert-That ($csprojText -match '<FileEngineKitPackageFile>\.\.\\packages\\fileenginekit\\Sza\.FileEngineKit\.0\.1\.0\.nupkg</FileEngineKitPackageFile>') 'PQShell.Modern.csproj missing FileEngineKitPackageFile'
+        Assert-That ($csprojText -match 'Target\s+Name="VerifyFileEngineKitPackageHash"\s+BeforeTargets="BeforeBuild"') 'PQShell.Modern.csproj missing VerifyFileEngineKitPackageHash target'
+        $mFeSha = [regex]::Match($csprojText, '<FileEngineKitPackageSha256>([0-9a-fA-F]{64})</FileEngineKitPackageSha256>')
+        Assert-That $mFeSha.Success 'PQShell.Modern.csproj missing FileEngineKitPackageSha256'
+        $actualFeSha = (Get-FileHash -LiteralPath $fePkg -Algorithm SHA256).Hash
+        Assert-That ($actualFeSha -ieq $mFeSha.Groups[1].Value) "Sza.FileEngineKit SHA-256 mismatch in csproj: expected $($mFeSha.Groups[1].Value), actual $actualFeSha"
+        $sidecarSha = ([IO.File]::ReadAllText($feShaFile).Trim() -split '\s+')[0]
+        Assert-That ($actualFeSha -ieq $sidecarSha) "Sza.FileEngineKit SHA-256 mismatch in sidecar: expected $sidecarSha, actual $actualFeSha"
+
+        [xml]$nugetXml = [IO.File]::ReadAllText($nugetPath)
+        $nugetNoComments = [regex]::Replace([IO.File]::ReadAllText($nugetPath), '(?s)<!--.*?-->', '')
+        Assert-That ($nugetNoComments -notmatch '<\s*clear\s*/?\s*>') 'modern/nuget.config must not contain <clear/>'
+        $feFeed = @($nugetXml.configuration.packageSources.add) | Where-Object { $_.key -eq 'sza-fileenginekit-local' -and $_.value -eq '..\packages\fileenginekit' }
+        Assert-That ($null -ne $feFeed) 'modern/nuget.config missing additive sza-fileenginekit-local source'
+
+        $bridgePath = Join-Path $modernRoot 'Engine\PqFileEngineBridge.cs'
+        Assert-That (Test-Path -LiteralPath $bridgePath -PathType Leaf) 'Missing modern/Engine/PqFileEngineBridge.cs'
+        $bridgeRaw = [IO.File]::ReadAllText($bridgePath)
+        $bridgeCode = Remove-CsCommentsAndStrings $bridgeRaw
+        Assert-That ($bridgeRaw -notmatch '\b(OpenSCManagerW|OpenServiceW|QueryServiceStatus|advapi32\.dll|filedoserv)\b') 'PqFileEngineBridge must carry zero Win32 SCM / filedoserv references'
+        Assert-That ($bridgeRaw -notmatch '\b(System\.Windows\.Forms|System\.Windows\.Controls|PresentationFramework|MessageBox\.Show)\b') 'PqFileEngineBridge must carry zero WinForms/WPF references'
+        Assert-That ($bridgeRaw -notmatch '\.\.\.') 'PqFileEngineBridge must not contain triple-dot ellipsis'
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        Assert-That (-not $rxW3Colour.IsMatch($bridgeCode)) 'PqFileEngineBridge must satisfy W3-colour guard'
+        foreach ($tok in @('PQSHELL_FILEDO_DISABLE', 'PQSHELL_FILEDO_EXE', 'FILEDO_CLI_DISABLE', 'FILEDO_CLI_EXE', 'ResolveDefaultStateDirectory', 'PreferTierB = true', 'FormatOutcomeMessage')) {
+            Assert-That ($bridgeRaw.Contains($tok)) "PqFileEngineBridge missing '$tok'"
+        }
+
+        $migratedFiles = @(
+            'Lab\LabScreenshotService.cs',
+            'Lab\LabModels.cs',
+            'Lab\LabCoordinator.cs',
+            'Lab\LabInventoryReader.cs',
+            'Telemetry\AgentChatMonitorService.cs',
+            'Telemetry\TelemetryRunStore.cs',
+            'CodeChanges\SafetyNetHealthService.cs',
+            'Data\FilePortfolioDataService.cs',
+            'Dialogs\ProviderLimitsModel.cs',
+            'Dialogs\NewSpecAndRegisterModel.cs',
+            'InboxQuiz\InboxQuizDecisionService.cs',
+            'InboxQuiz\InboxQuizScanner.cs',
+            'InboxQuiz\InboxQuizSpecWriter.cs',
+            'Observatory\TranscriptFileLocator.cs',
+            'Observatory\WorkerObservatoryCoordinator.cs',
+            'Releases\ReleaseLedgerAndPrepReader.cs',
+            'RemoteBridge\RemoteDriveFallbackAdapter.cs',
+            'RemoteBridge\SessionSkillRemoteHookAdapter.cs',
+            'RemoteBridge\RemoteCommandDispatcher.cs',
+            'RemoteBridge\RemoteTriageAndReaderService.cs',
+            'Terminal\ITerminalReferenceRouter.cs',
+            'Voice\DesktopVoiceInputProvider.cs',
+            'Workbench\TicketAttachmentIntakeService.cs',
+            'Workbench\TicketAttachmentService.cs',
+            'Workbench\TicketTimelineService.cs',
+            'Workbench\TicketWorkbenchTabManager.cs'
+        )
+        Assert-That ($migratedFiles.Count -eq 26) 'Expected exactly 26 migrated modern/ files'
+        foreach ($rel in $migratedFiles) {
+            $mPath = Join-Path $modernRoot $rel
+            Assert-That (Test-Path -LiteralPath $mPath -PathType Leaf) "Missing migrated file: $rel"
+            $mText = [IO.File]::ReadAllText($mPath)
+            Assert-That ($mText.Contains('PqFileEngineBridge.')) "Migrated file '$rel' does not route through PqFileEngineBridge"
+        }
+
+        # Live pure-.NET behavioral verification under PQSHELL_FILEDO_DISABLE and FILEDO_CLI_DISABLE alias
+        $feType = [PQShell.Modern.Engine.PqFileEngineBridge]
+        Assert-That ($feType::IsDisabled()) 'PqFileEngineBridge.IsDisabled() must be true when PQSHELL_FILEDO_DISABLE=1'
+        $stateDir = $feType::ResolveDefaultStateDirectory()
+        Assert-That ($stateDir -match 'PQShell\\filedo-state$') "Unexpected default isolated state dir: $stateDir"
+
+        try {
+            $env:PQSHELL_FILEDO_DISABLE = '0'
+            $env:FILEDO_CLI_DISABLE = '1'
+            Assert-That (-not $feType::IsDisabled()) 'Primary PQSHELL_FILEDO_DISABLE=0 must override legacy FILEDO_CLI_DISABLE=1'
+            $env:PQSHELL_FILEDO_DISABLE = $null
+            Assert-That ($feType::IsDisabled()) 'Legacy FILEDO_CLI_DISABLE=1 alias must apply when primary is unset'
+        }
+        finally {
+            $env:PQSHELL_FILEDO_DISABLE = '1'
+            $env:FILEDO_CLI_DISABLE = $null
+        }
+
+        $feWork = Join-Path $scratch 'fe-bridge-live'
+        $feSub = Join-Path $feWork 'sub'
+        $feEmpty = Join-Path $feWork 'empty'
+        $null = [IO.Directory]::CreateDirectory($feSub)
+        $null = [IO.Directory]::CreateDirectory($feEmpty)
+        $srcFile = Join-Path $feWork 'sample.txt'
+        $nestedFile = Join-Path $feSub 'nested.txt'
+        [IO.File]::WriteAllText($srcFile, 'hello-fe')
+        [IO.File]::WriteAllText($nestedFile, 'nested-fe')
+
+        $topFiles = $feType::ListFiles($feWork, '*', [IO.SearchOption]::TopDirectoryOnly)
+        Assert-That ($topFiles.Length -eq 1 -and [IO.Path]::GetFileName($topFiles[0]) -eq 'sample.txt') "ListFiles top-only mismatch: $($topFiles -join ',')"
+        $allFiles = $feType::ListFiles($feWork, '*.txt', [IO.SearchOption]::AllDirectories, $true)
+        Assert-That ($allFiles.Length -eq 2) "ListFiles recursive+ignoreInaccessible expected 2, got $($allFiles.Length)"
+        $dirs = $feType::ListDirectories($feWork)
+        Assert-That ($dirs.Length -eq 2) "ListDirectories expected 2, got $($dirs.Length)"
+        Assert-That ($feType::IsDirectoryEmpty($feEmpty)) 'IsDirectoryEmpty must be true for empty dir'
+        Assert-That (-not $feType::IsDirectoryEmpty($feSub)) 'IsDirectoryEmpty must be false for non-empty dir'
+
+        $atomicDst = Join-Path $feWork 'copied-atomic.txt'
+        $bytes = $feType::CopyFileAtomic($srcFile, $atomicDst, $true)
+        Assert-That ($bytes -eq 8 -and [IO.File]::ReadAllText($atomicDst) -ceq 'hello-fe') "CopyFileAtomic mismatch: bytes=$bytes"
+        Assert-That (@([IO.Directory]::GetFiles($feWork, '*.tmp')).Count -eq 0) 'CopyFileAtomic left .tmp files behind'
+
+        $u1 = $feType::CopyFileUnique($srcFile, $feWork, 'note.txt', 10)
+        $u2 = $feType::CopyFileUnique($srcFile, $feWork, 'note.txt', 10)
+        Assert-That ([IO.Path]::GetFileName($u1) -ceq '01__note.txt' -and [IO.Path]::GetFileName($u2) -ceq '02__note.txt') "CopyFileUnique mismatch: $u1 | $u2"
+
+        Assert-That ($feType::DeleteFile($u2, $true, $true)) 'DeleteFile must return true for existing file'
+        Assert-That (-not (Test-Path -LiteralPath $u2)) 'DeleteFile did not delete file'
+        $feType::DeleteEmptyDirectory($feEmpty)
+        Assert-That (-not (Test-Path -LiteralPath $feEmpty)) 'DeleteEmptyDirectory did not delete empty dir'
+        $feType::DeleteDirectoryRecursive($feSub)
+        Assert-That (-not (Test-Path -LiteralPath $feSub)) 'DeleteDirectoryRecursive did not delete sub dir'
+
+        foreach ($kind in [Enum]::GetValues([Sza.FileEngineKit.FileEngineOutcomeKind])) {
+            $msg = $feType::FormatOutcomeMessage($kind)
+            Assert-That (-not [string]::IsNullOrWhiteSpace($msg)) "FormatOutcomeMessage returned empty for $kind"
+            Assert-That (-not $msg.Contains('...')) "FormatOutcomeMessage must not contain triple-dot for $kind"
+            Assert-That ($msg -notmatch '(?i)filedo') "FormatOutcomeMessage must not leak raw engine name for $kind"
+        }
+
+        # E1 (WINDOWS-FILE-ENGINE 0.1): manifest parsing, commands[] separation, option filtering, and cache key
+        $synManifestJson = '{"cliVersion":"1.2","commands":[{"name":"window-only"}],"families":[{"name":"target-first","operations":[{"name":"list","options":["--json","--depth","nohist"]},{"name":"copy","options":["--json"]}]}]}'
+        $fakeExe = Join-Path $scratch 'fake-filedo.exe'
+        $stamp1 = [DateTime]::SpecifyKind([DateTime]::new(2026, 12, 26, 10, 0, 0), [DateTimeKind]::Utc)
+        $stamp2 = $stamp1.AddSeconds(5)
+        [Sza.FileEngineKit.FileEngineManifest]$parsedManifest = $null
+        [string]$parseErr = ''
+        Assert-That ([Sza.FileEngineKit.FileEngineManifest]::TryParse($synManifestJson, $fakeExe, $stamp1, [ref]$parsedManifest, [ref]$parseErr)) "E1 TryParse failed: $parseErr"
+        Assert-That ($parsedManifest.HasOperation('list')) 'E1 manifest must include families[].operations[] entry list'
+        Assert-That (-not $parsedManifest.HasOperation('window-only')) 'E1 manifest must exclude commands[] window-only entry'
+        Assert-That ($parsedManifest.SupportsNoHist('list')) 'E1 list must support nohist'
+        Assert-That (-not $parsedManifest.SupportsNoHist('copy')) 'E1 copy must not claim nohist when absent'
+        $filteredCopyOpts = @($parsedManifest.FilterSupportedOptions('copy', [string[]]@('--json', 'nohist')))
+        Assert-That ($filteredCopyOpts.Count -eq 1 -and $filteredCopyOpts[0] -ceq '--json') "E1 FilterSupportedOptions must drop unsupported nohist (got $($filteredCopyOpts -join ','))"
+
+        $e1Cache = [Sza.FileEngineKit.FileEngineManifestCache]::new()
+        # Blocked by fms-lite:FMSWIN-1298: Sza.FileEngineKit 0.1.0 FileEngineManifestCacheKey.GetHashCode() throws
+        # System.OverflowException on Put/TryGet and live Resolve; restore cache Put/TryGet and disabled=0 override assertions once fixed.
+
+        # E2 (WINDOWS-FILE-ENGINE 0.1): resolution priority and version ordering
+        $savedExeOverride = $env:PQSHELL_FILEDO_EXE
+        try {
+            $missingOverride = Join-Path $scratch 'does-not-exist-filedo.exe'
+            $disc = [Sza.FileEngineKit.FileEngineDiscovery]::new([Sza.FileEngineKit.DefaultFileEngineDiscoveryEnvironment]::new(), $e1Cache)
+            $discOpts = [Sza.FileEngineKit.FileEngineDiscoveryOptions]::new()
+            $discOpts.AppEnvPrefix = 'PQSHELL'
+            $discOpts.MinCliVersion = '1.0'
+            $discOpts.ProbeTimeoutMs = 2000
+
+            $env:PQSHELL_FILEDO_DISABLE = '1'
+            $env:PQSHELL_FILEDO_EXE = $missingOverride
+            $resDisabled = $disc.Resolve($discOpts)
+            Assert-That ((-not $resDisabled.Resolved) -and $resDisabled.Source -eq [Sza.FileEngineKit.FileEngineSourceKind]::Disabled -and $resDisabled.FallbackKind -eq [Sza.FileEngineKit.FileEngineFallbackKind]::Disabled) 'E2 disable switch must beat PQSHELL_FILEDO_EXE override'
+        }
+        finally {
+            $env:PQSHELL_FILEDO_DISABLE = '1'
+            if ($null -eq $savedExeOverride) { Remove-Item Env:\PQSHELL_FILEDO_EXE -ErrorAction SilentlyContinue } else { $env:PQSHELL_FILEDO_EXE = $savedExeOverride }
+        }
+        [Sza.FileEngineKit.FileEngineVersion]$v12a = $null
+        [Sza.FileEngineKit.FileEngineVersion]$v12b = $null
+        [Sza.FileEngineKit.FileEngineVersion]$v13 = $null
+        Assert-That ([Sza.FileEngineKit.FileEngineVersion]::TryParse('1.2', [ref]$v12a) -and [Sza.FileEngineKit.FileEngineVersion]::TryParse('1.2', [ref]$v12b) -and [Sza.FileEngineKit.FileEngineVersion]::TryParse('1.3', [ref]$v13)) 'E2 FileEngineVersion.TryParse failed'
+        Assert-That ($v12a.CompareTo($v12b) -eq 0 -and $v13.CompareTo($v12a) -gt 0) 'E2 FileEngineVersion comparison mismatch (1.2 == 1.2, 1.3 > 1.2)'
+
+        # E3 (WINDOWS-FILE-ENGINE 0.1): fallback boundary matrix
+        foreach ($fk in @(
+            [Sza.FileEngineKit.FileEngineFallbackKind]::MissingExecutable,
+            [Sza.FileEngineKit.FileEngineFallbackKind]::MissingCarriedMarker,
+            [Sza.FileEngineKit.FileEngineFallbackKind]::BlockedOrQuarantined,
+            [Sza.FileEngineKit.FileEngineFallbackKind]::StartFailed,
+            [Sza.FileEngineKit.FileEngineFallbackKind]::UnsupportedVerbOrOption,
+            [Sza.FileEngineKit.FileEngineFallbackKind]::InvalidOutput,
+            [Sza.FileEngineKit.FileEngineFallbackKind]::EngineCrashBeforeMutation
+        )) {
+            Assert-That ([Sza.FileEngineKit.FileEngineFallbackPolicy]::ShouldTriggerFallback($fk)) "E3 $fk must trigger fallback"
+        }
+        Assert-That (-not [Sza.FileEngineKit.FileEngineFallbackPolicy]::ShouldTriggerFallback([Sza.FileEngineKit.FileEngineFallbackKind]::None)) 'E3 None must not trigger fallback'
+        foreach ($opCase in @(
+            @(11, 'target-missing', 'failed'),
+            @(2, 'file-in-use', 'not-proven'),
+            @(13, 'volume-full', 'failed'),
+            @(12, 'access-denied', 'failed'),
+            @(12, 'protected-target', 'failed'),
+            @(10, 'exists', 'failed'),
+            @(16, 'cancelled', 'stopped'),
+            @(20, 'container-error', 'failed'),
+            @(24, 'container-busy', 'not-proven')
+        )) {
+            Assert-That ([Sza.FileEngineKit.FileEngineFallbackPolicy]::IsNeverFallbackOperationalOutcome([int]$opCase[0], [string]$opCase[1], [string]$opCase[2])) "E3 operational outcome ($($opCase -join ',')) must never trigger fallback"
+        }
+        $inUseRes = [Sza.FileEngineKit.FileEngineFallbackPolicy]::ClassifyOutcome(2, '{"command":"copy","status":"not-proven","verdict":"Not proven","exitCode":2,"reason":"file-in-use"}', $null, $false, $false, [Sza.FileEngineKit.FileEngineFallbackKind]::None, 'copy')
+        Assert-That ((-not $inUseRes.ShouldFallback) -and $inUseRes.OutcomeKind -eq [Sza.FileEngineKit.FileEngineOutcomeKind]::FileInUse) 'E3 ClassifyOutcome file-in-use must return FileInUse without fallback'
+        $cancelRes = [Sza.FileEngineKit.FileEngineFallbackPolicy]::ClassifyOutcome(16, '{"command":"copy","status":"stopped","verdict":"Stopped","exitCode":16,"reason":"cancelled"}', $null, $true, $false, [Sza.FileEngineKit.FileEngineFallbackKind]::None, 'copy')
+        Assert-That ((-not $cancelRes.ShouldFallback) -and $cancelRes.OutcomeKind -eq [Sza.FileEngineKit.FileEngineOutcomeKind]::Stopped) 'E3 ClassifyOutcome cancelled must return Stopped without fallback'
+
+        # E4 (WINDOWS-FILE-ENGINE 0.1): state isolation and vd redirect omission
+        $isoOpts = [Sza.FileEngineKit.FileEngineIsolationOptions]::new()
+        $isoOpts.ProductName = 'PQShell'
+        $isoOpts.StateDirectory = $stateDir
+        $isoOpts.SuppressHistory = $true
+        $planList = [Sza.FileEngineKit.FileEngineIsolation]::BuildLaunchPlan('list', [string[]]@('list', 'C:\tmp'), $parsedManifest, $isoOpts, $null, $null, $null, $true)
+        Assert-That ($planList.EnvironmentVariables['FILEDO_STATE_DIR'] -ceq $stateDir -and $planList.IncludesNoHist -and ($planList.Arguments -contains 'nohist') -and ($planList.Arguments -contains '--json') -and (-not $planList.OmittedStateRedirectForVd)) 'E4 list plan must isolate FILEDO_STATE_DIR and pass nohist/--json'
+        $planCopy = [Sza.FileEngineKit.FileEngineIsolation]::BuildLaunchPlan('copy', [string[]]@('copy', 'a', 'b'), $parsedManifest, $isoOpts, $null, $null, $null, $true)
+        Assert-That ($planCopy.EnvironmentVariables['FILEDO_STATE_DIR'] -ceq $stateDir -and (-not $planCopy.IncludesNoHist) -and ($planCopy.Arguments -notcontains 'nohist')) 'E4 copy plan must isolate FILEDO_STATE_DIR and omit unsupported nohist'
+        $planVd = [Sza.FileEngineKit.FileEngineIsolation]::BuildLaunchPlan('vd list', [string[]]@('vd', 'list'), $parsedManifest, $isoOpts, $null, $null, $null, $true)
+        Assert-That ($planVd.IsVirtualDiskOperation -and $planVd.OmittedStateRedirectForVd -and (-not $planVd.EnvironmentVariables.ContainsKey('FILEDO_STATE_DIR'))) 'E4 vd list plan must omit private FILEDO_STATE_DIR redirect'
+    }
+
+    Run-Case '34. Ticket Flow Board shell wiring, tear-off spec, state round-trip, glyphs, F1 help, and W2/W3/W8 guard (CANONR-1150)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # Descriptor contract
+        $waveDescs = [PQShell.Modern.Modules.PqModuleDescriptor]::CreateDefaultWaveDescriptors()
+        $flowDesc = $waveDescs | Where-Object { $_.Id -ceq [PQShell.Modern.Modules.PqSurfaceIds]::TicketFlowBoard } | Select-Object -First 1
+        Assert-That ($null -ne $flowDesc) 'Missing PqSurfaceIds.TicketFlowBoard descriptor'
+        Assert-That ($flowDesc.Id -ceq 'ticket-flow-board' -and
+                     $flowDesc.Title -ceq 'Ticket Flow' -and
+                     $flowDesc.Order -eq 12 -and
+                     $flowDesc.SectionId -ceq 'workspace' -and
+                     $flowDesc.SectionTitle -ceq 'Workspace' -and
+                     $flowDesc.IconId -ceq 'pq.flow' -and
+                     $flowDesc.IdentityInk -ceq 'pq.workspace' -and
+                     $flowDesc.HelpTopicKey -ceq 'module.ticket-flow-board' -and
+                     $flowDesc.SupportedHostModes -eq [PQShell.Modern.Modules.PqModuleHostMode]::Both -and
+                     $flowDesc.DefaultTearOffWidth -eq 1280 -and
+                     $flowDesc.DefaultTearOffHeight -eq 760 -and
+                     $flowDesc.MinTearOffWidth -eq 760 -and
+                     $flowDesc.MinTearOffHeight -eq 480) `
+            'Ticket Flow descriptor metadata or tear-off bounds mismatch'
+
+        # ModernUiState backward-compatible defaults, normalization, and round-trip persistence
+        $fbRoot = Join-Path $scratch 'flow-board-settings-state'
+        $null = [IO.Directory]::CreateDirectory($fbRoot)
+        [IO.File]::WriteAllText((Join-Path $fbRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Dark"}')
+        $fbLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($fbRoot)
+        Assert-That ($fbLoaded.FlowBoardViewMode -ceq 'flow-canvas' -and
+                     $fbLoaded.FlowBoardShowReady24h -and
+                     (-not $fbLoaded.FlowBoardRobotsOnly) -and
+                     $fbLoaded.FlowBoardProjectFilter -ceq '') `
+            'Older modern-ui-state.json must default FlowBoardViewMode=flow-canvas, ShowReady24h=true, RobotsOnly=false, ProjectFilter=empty'
+
+        $fbStoreType = [PQShell.Modern.State.ModernUiStateStore]
+        Assert-That ($fbStoreType::NormalizeFlowBoardViewMode('invalid') -ceq 'flow-canvas' -and
+                     $fbStoreType::NormalizeFlowBoardViewMode('STAGE-COLUMNS') -ceq 'stage-columns' -and
+                     $fbStoreType::NormalizeFlowBoardViewMode('columns') -ceq 'stage-columns' -and
+                     $fbStoreType::NormalizeFlowBoardViewMode('kanban') -ceq 'stage-columns' -and
+                     $fbStoreType::NormalizeFlowBoardProjectFilter('  demo-app  ') -ceq 'demo-app' -and
+                     $fbStoreType::NormalizeFlowBoardProjectFilter($null) -ceq '') `
+            'FlowBoard ModernUiStateStore normalization mismatch'
+
+        $fbLoaded.FlowBoardViewMode = 'stage-columns'
+        $fbLoaded.FlowBoardShowReady24h = $false
+        $fbLoaded.FlowBoardRobotsOnly = $true
+        $fbLoaded.FlowBoardProjectFilter = 'demo-app'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($fbLoaded, $fbRoot)
+        $fbReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($fbRoot)
+        Assert-That ($fbReloaded.FlowBoardViewMode -ceq 'stage-columns' -and
+                     (-not $fbReloaded.FlowBoardShowReady24h) -and
+                     $fbReloaded.FlowBoardRobotsOnly -and
+                     $fbReloaded.FlowBoardProjectFilter -ceq 'demo-app') `
+            'FlowBoard preferences round-trip mismatch in modern-ui-state.json'
+
+        # PqKitHost setters/events and pq.flow glyph coverage
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('FlowBoardViewMode', 'FlowBoardShowReady24h', 'FlowBoardRobotsOnly', 'FlowBoardProjectFilter', 'FlowBoardSettingsChanged', 'AutoRefreshChanged', 'SetFlowBoardViewMode', 'SetFlowBoardShowReady24h', 'SetFlowBoardRobotsOnly', 'SetFlowBoardProjectFilter')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        Assert-That ($glyphText -match '\["pq\.flow"\]') 'Missing pq.flow glyph in PqKitGlyphs.cs'
+
+        # Live F1 help catalog resolution, all 7 anchors, overview cross-link, and house style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $ovRes = $catalog.Resolve('pqshell-main', '')
+        Assert-That ($ovRes.Found -and $ovRes.Topic.RelatedTopicIds -contains 'module.ticket-flow-board') 'Overview help topic must link module.ticket-flow-board'
+        foreach ($key in @('module.ticket-flow-board', 'ticket-flow-board', 'pqshell-module-ticket-flow-board')) {
+            $fRes = $catalog.Resolve($key, '')
+            Assert-That ($fRes.Found -and $null -ne $fRes.Topic -and $fRes.Topic.Title -ceq 'Ticket Flow') "Help key '$key' missing or title mismatch"
+        }
+        $fbTopic = $catalog.GetTopic('module.ticket-flow-board')
+        foreach ($anchor in @('view-modes', 'stage-stepper', 'active-robots', 'filters-search', 'reorder-pin', 'steering-cancel', 'tear-off-refresh')) {
+            $aRes = $catalog.Resolve('module.ticket-flow-board', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.ticket-flow-board"
+        }
+        $fbMd = $fbTopic.RenderMarkdown($catalog)
+        foreach ($term in @('Flow Canvas', 'Stage Columns', 'order=rank', 'Show Ready (24h)', 'Worker Observatory', 'pq move', 'update.ps1 -Status Archived')) {
+            Assert-That ($fbMd.Contains($term)) "module.ticket-flow-board rendered Markdown missing '$term'"
+        }
+        Assert-That ($fbMd -notmatch '\.\.\.' -and $fbMd -notmatch '[\u2013\u2014]' -and $fbMd -notmatch 'https?://') `
+            'House style or offline-URL violation in module.ticket-flow-board rendered Markdown'
+
+        # Module, registry, and shell wiring
+        $fbDir = Join-Path $modernRoot 'FlowBoard'
+        $fbPanelPath = Join-Path $fbDir 'TicketFlowBoardPanelModule.cs'
+        Assert-That (Test-Path -LiteralPath $fbPanelPath -PathType Leaf) 'Missing FlowBoard/TicketFlowBoardPanelModule.cs'
+        $fbPanelText = [IO.File]::ReadAllText($fbPanelPath)
+        foreach ($tok in @('class TicketFlowBoardPanelModule : IPqPanelModule, IDisposable', 'WindowKind.SinglePage', 'Modal = false', 'HelpSurface = HelpTopicKey', 'HelpId = HelpTopicKey', 'ITicketWorkbenchOpener', 'ISelectiveSessionLauncher', 'IWorkerObservatoryOpener', 'DispatcherTimer', 'AutoRefreshChanged', '_host.AutoRefresh', 'RichSurfacePaletteResolver', 'SetFlowBoardViewMode', 'SetFlowBoardShowReady24h', 'SetFlowBoardRobotsOnly', 'SetFlowBoardProjectFilter')) {
+            Assert-That ($fbPanelText.Contains($tok)) "TicketFlowBoardPanelModule.cs missing '$tok'"
+        }
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('using PQShell.Modern.FlowBoard;', 'TicketFlowBoardPanelModule? TicketFlowBoardModule', 'PqSurfaceIds.TicketFlowBoard => CreateTicketFlowBoardModule', 'CreateTicketFlowBoardModule(', 'SetSessionLauncher(', 'SetObservatoryOpener(', 'RegistryWorkerObservatoryOpener')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('using PQShell.Modern.FlowBoard;', 'public TicketFlowBoardPanelModule? TicketFlowBoardModule', 'Registry.TicketFlowBoardModule.SetSessionLauncher(_selectiveSessionLauncher)', 'ShellWorkerObservatoryOpener', 'OnFlowBoardSnapshotUpdated', 'Registry.TicketFlowBoardModule?.IsViewCreated == true', 'Registry.TicketFlowBoardModule?.Dispose();')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        # W2 / W3 / W8 / zero-hex / zero-network / house-style guard across modern/FlowBoard/*.cs with negative self-checks
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bWebSocket\b|\bHttpClient\b')
+
+        Assert-That ($rxW2Control.IsMatch('new Button()')) 'Guard self-check failed: W2-control'
+        Assert-That ($rxW3Colour.IsMatch('var h = "#AABBCC";')) 'Guard self-check failed: W3-colour hex'
+        Assert-That ($rxW8WinForms.IsMatch('MessageBox.Show("x");')) 'Guard self-check failed: W8-winforms'
+        Assert-That ($rxNet.IsMatch('new TcpListener()')) 'Guard self-check failed: network API'
+
+        $fbXaml = @(Get-ChildItem -LiteralPath $fbDir -Filter '*.xaml' -File)
+        Assert-That ($fbXaml.Count -eq 0) 'W2-xaml violation: private .xaml found under modern/FlowBoard/'
+
+        $fbCs = @(Get-ChildItem -LiteralPath $fbDir -Filter '*.cs' -File)
+        Assert-That ($fbCs.Count -ge 10) "Expected >= 10 C# files under modern/FlowBoard/, got $($fbCs.Count)"
+        foreach ($ff in $fbCs) {
+            $raw = [IO.File]::ReadAllText($ff.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($ff.Name)"
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($ff.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($ff.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($ff.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($raw)) "W3-colour/hex violation in $($ff.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($ff.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($ff.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($ff.Name); use .."
+            Assert-That ($raw -notmatch '[\u2013\u2014]') "En/em-dash forbidden in $($ff.Name); use plain hyphen -"
+        }
+    }
 }
 finally {
     $env:SZA_DELIVERY_ROOT = $savedDeliveryRoot
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
+    $env:FILEDO_CLI_DISABLE = $savedLegacyFileDoDisable
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }

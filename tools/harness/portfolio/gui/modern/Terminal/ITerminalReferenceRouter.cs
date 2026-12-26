@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -675,7 +676,7 @@ namespace PQShell.Modern.Terminal
 
                 try
                 {
-                    string? prefixed = Directory.EnumerateFiles(dir, ticketId + "_*.md", SearchOption.TopDirectoryOnly)
+                    string? prefixed = PqFileEngineBridge.ListFiles(dir, ticketId + "_*.md", SearchOption.TopDirectoryOnly)
                         .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                         .FirstOrDefault();
                     if (!string.IsNullOrWhiteSpace(prefixed))

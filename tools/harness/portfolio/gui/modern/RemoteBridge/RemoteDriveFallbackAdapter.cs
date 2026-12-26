@@ -3,6 +3,7 @@
 // DEVICE-EXCHANGE 1.32/1.33 Drive TICKET inbox spool (watch-inbox.ps1 / drain-inbox.ps1).
 // Never writes, creates, moves, or deletes any file or directory.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -203,7 +204,7 @@ namespace PQShell.Modern.RemoteBridge
         {
             try
             {
-                return Directory.GetDirectories(path);
+                return PqFileEngineBridge.ListDirectories(path);
             }
             catch (IOException)
             {

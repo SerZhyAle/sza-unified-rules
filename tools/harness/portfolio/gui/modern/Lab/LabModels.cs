@@ -3,6 +3,7 @@
 // and non-locking file helpers for the PQShell Test Lab, Devices, and Stage Control Center.
 // Strictly read-only: zero UI framework, zero network/sockets, zero file writes, zero process launches.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -460,7 +461,7 @@ namespace PQShell.Modern.Lab
                     string subagentDir = Path.Combine(Path.Combine(dir, baseName), "subagents");
                     if (Directory.Exists(subagentDir))
                     {
-                        foreach (string file in Directory.EnumerateFiles(subagentDir, "*.jsonl", SearchOption.AllDirectories))
+                        foreach (string file in PqFileEngineBridge.ListFiles(subagentDir, "*.jsonl", SearchOption.AllDirectories))
                         {
                             try
                             {

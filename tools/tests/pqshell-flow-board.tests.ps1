@@ -1,8 +1,8 @@
 #requires -Version 7.0
-# CANONR-1147 & CANONR-1148 (children 2/5 and 3/5 of CANONR-1140): pure-.NET Ticket Flow Board models,
-# stage mapper, 4-tier stage-entry timestamp resolver, non-locking cross-project aggregator,
-# MoveQueueRowAsync validation/delegation, TicketFlowActionController, and static purity guards.
-# Compiles pure-.NET sources in-process with Add-Type (no WPF, no dotnet build).
+# CANONR-1147, CANONR-1148 & CANONR-1149 (children 2/5, 3/5, 4/5 of CANONR-1140): pure-.NET Ticket Flow Board
+# models, stage mapper, 4-tier timestamp resolver, aggregator, MoveQueueRowAsync, TicketFlowActionController,
+# TicketFlowThemeAdapter (WCAG AA + glyphs), stepper/card/board view-models and controllers, and W2/W3/W8 guards.
+# Compiles pure-.NET sources in-process with Add-Type (/define:PQSHELL_FLOWBOARD_CORE_ONLY, no WPF, no dotnet build).
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -54,7 +54,11 @@ $sourcePaths = @(
     (Join-Path $flowSrc 'TicketFlowStageMapper.cs'),
     (Join-Path $flowSrc 'TicketFlowTimestampResolver.cs'),
     (Join-Path $flowSrc 'TicketFlowBoardService.cs'),
-    (Join-Path $flowSrc 'TicketFlowActionController.cs')
+    (Join-Path $flowSrc 'TicketFlowActionController.cs'),
+    (Join-Path $flowSrc 'TicketFlowThemeAdapter.cs'),
+    (Join-Path $flowSrc 'TicketFlowStageStepperControl.cs'),
+    (Join-Path $flowSrc 'TicketFlowCardControl.cs'),
+    (Join-Path $flowSrc 'TicketFlowBoardView.cs')
 )
 
 $refs = @(
@@ -175,7 +179,11 @@ namespace PQShell.Modern.FlowBoard.Tests
 try {
     $helperCsPath = Join-Path $tmp 'TestHelpers.cs'
     [IO.File]::WriteAllText($helperCsPath, $helperSource, [Text.UTF8Encoding]::new($false))
-    Add-Type -Path ($sourcePaths + @($helperCsPath)) -ReferencedAssemblies $refs -CompilerOptions @('/nullable:enable', '/warnaserror:CS0108,CS0162,CS0164,CS0168,CS0219,CS0414,CS0649,CS1998') -IgnoreWarnings
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $tmp
+    Add-Type -Path ($sourcePaths + @($feSupport.BridgeSourcePath, $helperCsPath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -CompilerOptions @('/nullable:enable', '/define:PQSHELL_FLOWBOARD_CORE_ONLY', '/warnaserror:CS0108,CS0162,CS0164,CS0168,CS0219,CS0414,CS0649,CS1998') -IgnoreWarnings
 
     $nowUtc = [DateTimeOffset]::Parse('2026-12-26T14:00:00Z', [Globalization.CultureInfo]::InvariantCulture)
     $utf8NoBom = [Text.UTF8Encoding]::new($false)
@@ -764,28 +772,297 @@ alpha:A-13 Draft
             -and $stActive.CanOpenObservatory -and $stActive.CanStopRobot -and $stActive.CancelRequiresActiveRobotConfirmation
     ) "calls=$($fx.Recorder.Calls -join '; ') wb=$($fx.Workbench.Opened -join ';') obs=$($fx.Observatory.Opened -join ';')"
 
-    # --- 6. Static purity guard across FlowBoard/*.cs ---
+    # --- 6. CANONR-1149: theme adapter WCAG AA + glyphs ---
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $nugZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $modernRoot 'packages/uikit/Sza.UiKit.0.19.1.nupkg'))
+    try {
+        $nugReader = [IO.StreamReader]::new($nugZip.GetEntry('content/uikit-tokens.json').Open())
+        $uiTokens = $nugReader.ReadToEnd() | ConvertFrom-Json
+        $nugReader.Dispose()
+    }
+    finally {
+        $nugZip.Dispose()
+    }
+
+    function Get-HexLuminance([string]$Hex) {
+        $h = $Hex.TrimStart('#')
+        $h = $h.Substring($h.Length - 6)
+        $c = foreach ($i in 0, 2, 4) {
+            $v = [Convert]::ToInt32($h.Substring($i, 2), 16) / 255.0
+            if ($v -le 0.03928) { $v / 12.92 } else { [Math]::Pow(($v + 0.055) / 1.055, 2.4) }
+        }
+        return 0.2126 * $c[0] + 0.7152 * $c[1] + 0.0722 * $c[2]
+    }
+
+    $FlowTheme = [PQShell.Modern.FlowBoard.TicketFlowThemeAdapter]
+    $allTones = @($FlowTheme::AllTones())
+    $toneIssues = [Collections.Generic.List[string]]::new()
+    foreach ($themeName in 'light', 'dark', 'contrast') {
+        $roles = $uiTokens.themes.$themeName.roles
+        $roleNames = $roles.PSObject.Properties.Name
+        foreach ($tone in $allTones) {
+            $missingRoles = @($tone.FillRole, $tone.InkRole, $tone.BorderRole | Where-Object { $roleNames -cnotcontains $_ })
+            if ($missingRoles.Count -gt 0) {
+                $toneIssues.Add("$themeName missing $($missingRoles -join ',')")
+                continue
+            }
+            $la = Get-HexLuminance $roles.($tone.InkRole)
+            $lb = Get-HexLuminance $roles.($tone.FillRole)
+            $cr = ([Math]::Max($la, $lb) + 0.05) / ([Math]::Min($la, $lb) + 0.05)
+            if ($cr -lt 4.5) {
+                $toneIssues.Add(('{0} {1} on {2} {3:N2}' -f $themeName, $tone.InkRole, $tone.FillRole, $cr))
+            }
+        }
+    }
+    $glyphFileText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Host/PqKitGlyphs.cs'))
+    $missingGlyphs = @($FlowTheme::AllGlyphsUsed() | Where-Object { $glyphFileText -notmatch "\[`"$([regex]::Escape($_))`"\]" })
+    $badgesOk = ($FlowTheme::GetStageBadge([PQShell.Modern.FlowBoard.TicketFlowStage]::Draft) -ceq '[DRAFT]') `
+        -and ($FlowTheme::GetStageBadge([PQShell.Modern.FlowBoard.TicketFlowStage]::Verified) -ceq '[DONE]') `
+        -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::BlockByOtherTask).Badge -ceq '[BLOCKED]') `
+        -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::Partial).Badge -ceq '[PARTIAL]') `
+        -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::Broken).Badge -ceq '[BROKEN]') `
+        -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::Held).Badge -ceq '[HELD]') `
+        -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::BlockNeedUserTest).Badge -ceq '[TEST]') `
+        -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::IdleStalled).Badge -ceq '[STALLED]') `
+        -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::Quarantined).Badge -ceq '[QUAR]')
+    Assert-Case 'theme-adapter-wcag-aa-and-glyphs' (
+        $allTones.Count -gt 20 -and $toneIssues.Count -eq 0 -and $missingGlyphs.Count -eq 0 -and $badgesOk
+    ) "toneIssues=$($toneIssues | Select-Object -Unique) missingGlyphs=$($missingGlyphs -join ',') badgesOk=$badgesOk"
+
+    # --- 7. CANONR-1149: stepper view-model (6 stages, overlays, timestamp + source tooltip) ---
+    $stepItem = New-FlowItem -Repo 'alpha' -Id 'S-1' -Status 'In Progress'
+    $stepItem.PrimaryStage = [PQShell.Modern.FlowBoard.TicketFlowStage]::InProgress
+    $stepItem.StageStepIndex = 3
+    $stepItem.OverlayState = [PQShell.Modern.FlowBoard.TicketFlowOverlayState]::Partial
+    $stepItem.OverlayBadgeText = '[PARTIAL]'
+    $stepItem.StageEnteredAtText = '2026-12-26 14:20'
+    $stepItem.StageAgeText = '1h 5m'
+    $stepItem.StageEnteredSource = 'ledger-watch'
+    $stepVm = [PQShell.Modern.FlowBoard.TicketFlowStepperViewModel]::Build($stepItem)
+    $stepsShapeOk = $stepVm.Steps.Count -eq 6 `
+        -and $stepVm.Steps[0].IsCompleted -and $stepVm.Steps[0].MarkerText -ceq '[v]' `
+        -and $stepVm.Steps[2].IsCompleted `
+        -and $stepVm.Steps[3].IsActive -and $stepVm.Steps[3].MarkerText -ceq '[*]' `
+        -and $stepVm.Steps[4].IsFuture -and $stepVm.Steps[4].MarkerText -ceq '[ ]' `
+        -and $stepVm.HasOverlay -and $stepVm.OverlayBadgeText -ceq '[PARTIAL]' `
+        -and $stepVm.TimestampDisplayText -ceq '2026-12-26 14:20 (1h 5m)'
+    $allSourcesOk = $true
+    foreach ($src in @('ledger-watch', 'events', 'runs', 'catalog-updated', 'catalog-created')) {
+        $stepItem.StageEnteredSource = $src
+        $sv = [PQShell.Modern.FlowBoard.TicketFlowStepperViewModel]::Build($stepItem)
+        if (-not ($sv.TimestampTooltip.Contains($src) -and $sv.TimestampTooltip.Contains('2026-12-26 14:20') -and $sv.TimestampTooltip.Contains('1h 5m'))) {
+            $allSourcesOk = $false
+        }
+    }
+    $allOverlaysOk = $true
+    foreach ($ov in @('Partial', 'Broken', 'BlockQuestions', 'BlockByOtherTask', 'BlockExternal', 'BlockNeedUserTest', 'Held', 'IdleStalled', 'Quarantined')) {
+        $stepItem.OverlayState = [Enum]::Parse([PQShell.Modern.FlowBoard.TicketFlowOverlayState], $ov)
+        $stepItem.OverlayBadgeText = ''
+        $ovVm = [PQShell.Modern.FlowBoard.TicketFlowStepperViewModel]::Build($stepItem)
+        if (-not ($ovVm.HasOverlay -and $ovVm.OverlayBadgeText.StartsWith('['))) { $allOverlaysOk = $false }
+    }
+    Assert-Case 'stepper-view-model-6-stages-overlays-and-timestamps' ($stepsShapeOk -and $allSourcesOk -and $allOverlaysOk) "shape=$stepsShapeOk sources=$allSourcesOk overlays=$allOverlaysOk"
+
+    # --- 8. CANONR-1149: card view-model, active-robot pill, inline controls, stop/cancel dialogs ---
+    $fxCard = New-ActionFixture
+    $cardIdle = New-FlowItem -Repo 'alpha' -Id 'C-1' -Status 'Approved' -InQueue $true
+    $cardIdle.Title = 'Idle queued task'
+    $cardActive = New-FlowItem -Repo 'alpha' -Id 'C-2' -Status 'In Progress' -InQueue $true -RobotActive $true -Slot 3
+    $cardActive.Title = 'Live robot task'
+    $cardActive.ActiveRobot.Agent = 'claude'
+    $cardActive.ActiveRobot.Model = 'opus'
+    $cardActive.ActiveRobot.Elapsed = '12m'
+    $cardActive.ActiveRobot.SeenMinutes = 2
+    $cardStopping = New-FlowItem -Repo 'alpha' -Id 'C-3' -Status 'In Progress' -InQueue $true -RobotActive $true -Slot 4
+    $cardStopping.ActiveRobot.Agent = 'gemini'
+    $cardStopping.ActiveRobot.Model = 'neon'
+    $cardStopping.ActiveRobot.Elapsed = '5m'
+    $cardStopping.ActiveRobot.SeenMinutes = 0
+    $cardStopping.ActiveRobot.PendingStopLevel = 'halt'
+
+    $vmIdle = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($cardIdle, $fxCard.Controller.GetItemActionState($cardIdle))
+    $vmActive = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($cardActive, $fxCard.Controller.GetItemActionState($cardActive))
+    $vmStopping = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($cardStopping, $fxCard.Controller.GetItemActionState($cardStopping))
+
+    $idleIds = ($vmIdle.InlineActions | ForEach-Object { $_.ActionId }) -join ','
+    $activeIds = ($vmActive.InlineActions | ForEach-Object { $_.ActionId }) -join ','
+    $a11yButtonsOk = (@($vmIdle.InlineActions + $vmActive.InlineActions | Where-Object { [string]::IsNullOrWhiteSpace($_.AccessibleName) -or [string]::IsNullOrWhiteSpace($_.ToolTip) }).Count -eq 0)
+
+    $sConfPass = [PQShell.Modern.FlowBoard.TicketFlowStopConfirmationModel]::Create($cardActive, 'pass')
+    $sConfDrain = [PQShell.Modern.FlowBoard.TicketFlowStopConfirmationModel]::Create($cardActive, 'drain')
+    $sConfHalt = [PQShell.Modern.FlowBoard.TicketFlowStopConfirmationModel]::Create($cardActive, 'halt')
+    $sConfKill = [PQShell.Modern.FlowBoard.TicketFlowStopConfirmationModel]::Create($cardActive, 'kill')
+
+    $cancelCtrl = [PQShell.Modern.FlowBoard.TicketFlowCancelDialogController]::new($fxCard.Controller, $cardActive)
+    $cancelBad = $cancelCtrl.SubmitAsync('wrong reason', $true).GetAwaiter().GetResult()
+    $cancelOk = $cancelCtrl.SubmitAsync('not needed: replaced by flow', $true, 'halt').GetAwaiter().GetResult()
+
+    Assert-Case 'card-view-model-robot-pill-inline-actions-and-dialogs' (
+        $vmIdle.RobotBadgeText -ceq '' `
+            -and $vmActive.RobotBadgeText -ceq '[ROBOT #3] claude/opus | 12m | hb 2m ago' `
+            -and $vmStopping.RobotBadgeText.StartsWith('[STOPPING] (halt) [ROBOT #4] gemini/neon | 5m | hb <1m ago') `
+            -and $idleIds -ceq 'move-up,move-down,pin,run,hold,cancel' `
+            -and $activeIds -ceq 'move-up,move-down,pin,stop,hold,cancel' `
+            -and $a11yButtonsOk `
+            -and (-not $sConfPass.RequiresConfirmation) -and (-not $sConfDrain.RequiresConfirmation) `
+            -and $sConfHalt.RequiresConfirmation -and $sConfKill.RequiresConfirmation `
+            -and (-not $cancelBad.Success) -and $cancelBad.ExitCode -eq 2 `
+            -and $cancelOk.Success -and $fxCard.Recorder.Calls.Count -eq 2
+    ) "active=$($vmActive.RobotBadgeText) stopping=$($vmStopping.RobotBadgeText) idleIds=$idleIds activeIds=$activeIds calls=$($fxCard.Recorder.Calls -join '; ')"
+
+    # --- 9. CANONR-1149: TicketFlowBoardViewController counters, filters, modes, scroll/selection preservation, empty state ---
+    $fxBoard = New-ActionFixture
+    $boardCtrl = [PQShell.Modern.FlowBoard.TicketFlowBoardViewController]::new($fxBoard.Controller)
+    $boardCtrl.ApplySnapshot($snap)
+    $c0 = $boardCtrl.Counters
+    $initOk = ($c0.Queued -eq 6 -and $c0.ActiveRobots -eq 3 -and $c0.Ready24h -eq 2 -and $c0.BlockedOrHeld -eq 4 `
+            -and $c0.QueueOrderCueText -ceq 'order=list' `
+            -and $boardCtrl.ViewMode -eq [PQShell.Modern.FlowBoard.TicketFlowViewMode]::FlowCanvas `
+            -and $boardCtrl.StageColumns.Count -eq 6 `
+            -and (-not $boardCtrl.EmptyState.IsEmpty))
+
+    # Preserve scroll offset & selection across repeated 4 s background refreshes
+    $boardCtrl.SelectTarget('alpha:A-10')
+    $boardCtrl.SetScrollOffsets(240.0, 120.0)
+    $boardCtrl.ApplySnapshot($snap)
+    $preserveOk = ($boardCtrl.SelectedTarget -ceq 'alpha:A-10' -and $boardCtrl.VerticalScrollOffset -eq 240.0 -and $boardCtrl.HorizontalScrollOffset -eq 120.0)
+
+    # Reorder notice propagation and dismissal on order=rank
+    $mvRes = $boardCtrl.MoveUpAsync($a10).GetAwaiter().GetResult()
+    $noticeShown = $boardCtrl.ReorderNoticeText.Length -eq 0 # snap is order=list
+    $snapRank = [PQShell.Modern.FlowBoard.TicketFlowBoardSnapshot]::new()
+    $snapRank.QueueOrder = 'rank'
+    $snapRank.AvailableRepos = $snap.AvailableRepos
+    $snapRank.AllItems = $snap.AllItems
+    $boardCtrl.ApplySnapshot($snapRank)
+    $mvRankRes = $boardCtrl.MoveUpAsync($a10).GetAwaiter().GetResult()
+    $noticeRankShown = $boardCtrl.Counters.QueueOrderCueText -ceq 'order=rank' -and $boardCtrl.ReorderNoticeText.Contains('order=rank')
+    $boardCtrl.DismissReorderNotice()
+    $noticeCleared = $boardCtrl.ReorderNoticeText -ceq ''
+
+    # Filters + StageColumns mode + calm empty state
+    $boardCtrl.SetViewMode([PQShell.Modern.FlowBoard.TicketFlowViewMode]::StageColumns)
+    $boardCtrl.SetRobotsOnly($true)
+    $robotsCount = $boardCtrl.VisibleCards.Count
+    $boardCtrl.SetProjectFilter('beta')
+    $emptyFiltered = $boardCtrl.EmptyState.IsEmpty -and $boardCtrl.EmptyState.HasActiveFilters -and $boardCtrl.EmptyState.Headline.Contains('match')
+    $boardCtrl.ClearFilters()
+    $boardCtrl.SetShowReady24h($false)
+    $noReadyCount = $boardCtrl.VisibleCards.Count
+    $boardCtrl.SetStageFilter([PQShell.Modern.FlowBoard.TicketFlowStage]::InProgress)
+    $inProgCount = $boardCtrl.VisibleCards.Count
+    $boardCtrl.ClearFilters()
+    $boardCtrl.SetSearchText('no-such-ticket-xyz')
+    $emptySearch = $boardCtrl.EmptyState.IsEmpty
+    $boardCtrl.ClearFilters()
+    $emptySnap = [PQShell.Modern.FlowBoard.TicketFlowBoardSnapshot]::new()
+    $boardCtrl.ApplySnapshot($emptySnap)
+    $emptyClear = $boardCtrl.EmptyState.IsEmpty -and (-not $boardCtrl.EmptyState.HasActiveFilters)
+
+    Assert-Case 'board-view-controller-counters-filters-modes-scroll-and-empty-state' (
+        $initOk -and $preserveOk -and $noticeShown -and $noticeRankShown -and $noticeCleared `
+            -and $boardCtrl.ViewMode -eq [PQShell.Modern.FlowBoard.TicketFlowViewMode]::StageColumns `
+            -and $robotsCount -eq 3 -and $emptyFiltered -and $noReadyCount -eq 8 -and $inProgCount -eq 3 `
+            -and $emptySearch -and $emptyClear
+    ) "init=$initOk preserve=$preserveOk noticeRank=$noticeRankShown robots=$robotsCount noReady=$noReadyCount inProg=$inProgCount emptyFiltered=$emptyFiltered emptyClear=$emptyClear"
+    $boardCtrl.Dispose()
+
+    # --- 10. CANONR-1149: WPF controls accessibility and Sza.UiKit wiring ---
+    $stepperText = [IO.File]::ReadAllText((Join-Path $flowSrc 'TicketFlowStageStepperControl.cs'))
+    $cardText = [IO.File]::ReadAllText((Join-Path $flowSrc 'TicketFlowCardControl.cs'))
+    $viewText = [IO.File]::ReadAllText((Join-Path $flowSrc 'TicketFlowBoardView.cs'))
+    $wiringOk = $stepperText.Contains('AutomationProperties.SetName') `
+        -and $stepperText.Contains('AutomationProperties.SetAutomationId') `
+        -and $stepperText.Contains('ToolTip =') `
+        -and $cardText.Contains('AutomationProperties.SetName') `
+        -and $cardText.Contains('e.ClickCount == 2') `
+        -and $cardText.Contains('QuestionDialog') `
+        -and $cardText.Contains('EditorDialog') `
+        -and $cardText.Contains('KitDialogs.ShowAsync') `
+        -and $viewText.Contains('KitCommandBar') `
+        -and $viewText.Contains('KitChipStrip') `
+        -and $viewText.Contains('KitTextBox') `
+        -and $viewText.Contains('KitEmptyState') `
+        -and $viewText.Contains('RichSurfacePaletteResolver') `
+        -and $viewText.Contains('Flow Canvas') `
+        -and $viewText.Contains('Stage Columns') `
+        -and $viewText.Contains('Robots active only') `
+        -and $viewText.Contains('Show Ready (24h)') `
+        -and $viewText.Contains('AutomationProperties.SetName') `
+        -and $viewText.Contains('AutomationProperties.SetAutomationId')
+    Assert-Case 'wpf-controls-accessibility-and-uikit-wiring' $wiringOk
+
+    # --- 11. Static purity, W2/W3/W8, zero-hex, zero-network, zero-write, and house-style guards across FlowBoard/*.cs ---
+    function Strip-WpfGuardedBlocks([string]$Text) {
+        $lines = $Text -split "`r?`n"
+        $out = [Collections.Generic.List[string]]::new()
+        $depth = 0
+        foreach ($line in $lines) {
+            if ($line -match '^\s*#if\s+!PQSHELL_FLOWBOARD_CORE_ONLY\b') {
+                $depth = 1
+                continue
+            }
+            if ($depth -gt 0) {
+                if ($line -match '^\s*#if\b') { $depth++ }
+                elseif ($line -match '^\s*#endif\b') { $depth-- }
+                continue
+            }
+            $out.Add($line)
+        }
+        return ($out -join "`n")
+    }
+
     $rxWpf = [regex]::new('\b(?:System\.Windows|PresentationFramework|PresentationCore|WindowsBase)\b')
-    $rxWinForms = [regex]::new('\b(?:System\.Windows\.Forms|MessageBox)\b')
-    $rxHex = [regex]::new('"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+    $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+    $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+    $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+    $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+    $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+    $rxWinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox|TaskDialog)\b')
     $rxNet = [regex]::new('System\.Net\.Sockets|\b(?:TcpListener|TcpClient|UdpClient|HttpListener|WebListener|IPEndPoint|IPAddress|Socket|WebSocket|HttpClient)\b')
     $rxWrite = [regex]::new('\b(?:WriteAllText|WriteAllBytes|AppendAllText|FileMode\.Create|FileMode\.OpenOrCreate|FileMode\.Append)\b')
+    $rxHouse = [regex]::new('\.\.\.|[\u2013\u2014]')
 
+    # Provable-failable negative self-checks
+    $selfOk = $rxW2Control.IsMatch('new Button()') `
+        -and $rxW2Template.IsMatch('new DataTemplate()') `
+        -and $rxW2KitStyle.IsMatch('"Kit.Primary"') `
+        -and $rxW2WinSub.IsMatch('class Bad : KitWindow') `
+        -and $rxW3Colour.IsMatch('"#AABBCC"') `
+        -and $rxWinForms.IsMatch('MessageBox.Show("x")') `
+        -and $rxNet.IsMatch('new TcpClient()') `
+        -and $rxWrite.IsMatch('File.WriteAllText("a", "b")') `
+        -and $rxHouse.IsMatch('wait...')
+
+    $pureFiles = @('TicketFlowModels.cs', 'TicketFlowStageMapper.cs', 'TicketFlowTimestampResolver.cs', 'TicketFlowBoardService.cs', 'TicketFlowActionController.cs', 'TicketFlowThemeAdapter.cs')
     $purityViolations = [Collections.Generic.List[string]]::new()
+    if (-not $selfOk) { $purityViolations.Add('guard negative self-check failed') }
+
+    $xamlFiles = @(Get-ChildItem -LiteralPath $flowSrc -Filter '*.xaml' -File)
+    if ($xamlFiles.Count -gt 0) { $purityViolations.Add("W2-xaml: $($xamlFiles.Name -join ',')") }
+
     $csFiles = @(Get-ChildItem -LiteralPath $flowSrc -Filter '*.cs' -File)
-    if ($csFiles.Count -ne 5) { $purityViolations.Add("expected 5 files under FlowBoard/, got $($csFiles.Count)") }
+    if ($csFiles.Count -ne 10) { $purityViolations.Add("expected 10 files under FlowBoard/, got $($csFiles.Count)") }
     foreach ($f in $csFiles) {
         $raw = [IO.File]::ReadAllText($f.FullName)
         $code = Remove-CsCommentsAndStrings $raw
-        if ($rxWpf.IsMatch($code)) { $purityViolations.Add("$($f.Name): WPF reference") }
-        if ($rxWinForms.IsMatch($code)) { $purityViolations.Add("$($f.Name): WinForms reference") }
-        if ($rxHex.IsMatch($raw)) { $purityViolations.Add("$($f.Name): raw hex color literal") }
+        $isPure = $pureFiles -contains $f.Name
+        $wpfCheckText = if ($isPure) { $code } else { Remove-CsCommentsAndStrings (Strip-WpfGuardedBlocks $raw) }
+        if ($rxWpf.IsMatch($wpfCheckText)) { $purityViolations.Add("$($f.Name): unguarded WPF reference") }
+        if ($rxW2Control.IsMatch($code)) { $purityViolations.Add("$($f.Name): W2-control violation") }
+        if ($rxW2Template.IsMatch($code)) { $purityViolations.Add("$($f.Name): W2-template violation") }
+        if ($rxW2KitStyle.IsMatch($raw)) { $purityViolations.Add("$($f.Name): W2-kit-style violation") }
+        if ($rxW2WinSub.IsMatch($code)) { $purityViolations.Add("$($f.Name): W2-window-subclass violation") }
+        if ($rxW3Colour.IsMatch($raw)) { $purityViolations.Add("$($f.Name): W3-colour or raw hex literal") }
+        if ($rxWinForms.IsMatch($raw)) { $purityViolations.Add("$($f.Name): W8-winforms reference") }
         if ($rxNet.IsMatch($code)) { $purityViolations.Add("$($f.Name): network reference") }
         if ($rxWrite.IsMatch($code)) { $purityViolations.Add("$($f.Name): file write reference") }
+        if ($rxHouse.IsMatch($raw)) { $purityViolations.Add("$($f.Name): house-style (... or en/em-dash) violation") }
     }
     Assert-Case 'flow-board-static-purity-guard' ($purityViolations.Count -eq 0) ($purityViolations -join '; ')
 }
 finally {
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (Test-Path -LiteralPath $tmp) {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }

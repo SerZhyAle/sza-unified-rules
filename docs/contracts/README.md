@@ -18,6 +18,7 @@ of truth; these files are concise pointers, not local copies.
 | `DEVICE-EXCHANGE` | 1.36, active | `device-exchange/` | receiver of the `TICKET` packet kind (section 24, items CN, FC, FD; the six answers of S0086 folded by 1.16, the repeated packet by 1.23, voice-only packets without text by 1.32 item HL, placement by hint by 1.33 item HM; 1.34-1.36 items HN-HZ do not touch section 24), partial | [DEVICE-EXCHANGE.md](DEVICE-EXCHANGE.md) |
 | `OUTREACH-REGISTRY` | 0.1, draft | `outreach-registry/` | owner; shared schema and rules for tracking public reviews, forum threads, promotions, replies, and release posts | [OUTREACH-REGISTRY.md](OUTREACH-REGISTRY.md) |
 | `DEPENDENCY-LIBRARY` | 0.1, draft | `dependency-library/` | owner; shared schema and rules for the cross-project dependency knowledge library | [DEPENDENCY-LIBRARY.md](DEPENDENCY-LIBRARY.md) |
+| `WINDOWS-FILE-ENGINE` | 0.1, draft | `windows-file-engine/` | consumer (`Sza.FileEngineKit` in PQShell legacy and modern) | [WINDOWS-FILE-ENGINE.md](WINDOWS-FILE-ENGINE.md) |
 
 It also implements two contracts it does not own: `TASK-FLOW` (domain `task-flow/`, owner `shared`), through the
 harness - see [TASK-FLOW.md](TASK-FLOW.md) - and `ABOUT-PAGE` (domain `about-page/`, owner `shared`) in PQ Control

@@ -4247,6 +4247,34 @@ try {
         Assert-That (@($outListed).Count -eq 1 -and [IO.Path]::GetFileName([string]$outListed[0]) -ceq 'worker-1.json') 'listed root glob filter parity failed'
         Assert-That (@($outMissing).Count -eq 0) 'missing root must return empty array'
         Assert-That ($outPartial.Count -eq 1 -and [IO.Path]::GetFileName([string]$outPartial[0]) -ceq 'STOP-all') "partial root must fall back to native Directory.GetFiles (got $($outPartial -join ','))"
+
+        # Legacy E1-E4 & E14 contract wiring checks on FileEngineAdapter.vb
+        foreach ($tok in @(
+            'FileEngineManifestCache',
+            'manifest.HasOption(',
+            'resolved.Manifest.HasOption(',
+            'New FileEngineDiscovery(New PqShellDiscoveryEnvironment(), _manifestCache)',
+            'MinCliVersion As String = "1.0"',
+            'PqShellDiscoveryEnvironment',
+            'If res.ShouldFallback Then',
+            'Throw CreateOutcomeException(',
+            'FileEngineOutcomeKind.FileInUse',
+            'FileEngineOutcomeKind.Stopped',
+            '.StateDirectory = stateDir',
+            '.SuppressHistory = True',
+            'FileEngineIsolation.ResolveDefaultStateDirectory(ProductName)',
+            'Public Shared Function IsDisabled() As Boolean',
+            'File.ReadAllText(full',
+            'File.WriteAllText(full',
+            'Directory.CreateDirectory(full)',
+            'Directory.Delete(full',
+            'File.Delete(full',
+            'Directory.GetFiles(full',
+            'Directory.GetDirectories(full',
+            'Directory.EnumerateFileSystemEntries(full)'
+        )) {
+            Assert-That ($adapterVb.Contains($tok)) "FileEngineAdapter.vb missing E1-E4/E14 token: $tok"
+        }
     }
 }
 finally {

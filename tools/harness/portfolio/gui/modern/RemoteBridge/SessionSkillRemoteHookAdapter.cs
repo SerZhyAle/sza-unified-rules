@@ -3,6 +3,7 @@
 // skill, and script preset hooks to TerminalSessionManager, TerminalMirrorStreamAdapter, and
 // RemoteStreamHub without WPF, direct sockets, or process starts (invariant 11).
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -998,7 +999,7 @@ namespace PQShell.Modern.RemoteBridge
                 string[] subDirs;
                 try
                 {
-                    subDirs = Directory.GetDirectories(root);
+                    subDirs = PqFileEngineBridge.ListDirectories(root);
                 }
                 catch (IOException)
                 {

@@ -1,4 +1,5 @@
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -425,7 +426,7 @@ namespace PQShell.Modern.Data
                 }
                 try
                 {
-                    string[] hits = Directory.GetFiles(folder, $"{id}_*.md");
+                    string[] hits = PqFileEngineBridge.ListFiles(folder, $"{id}_*.md");
                     if (hits.Length > 0)
                     {
                         return hits[0];
@@ -1628,11 +1629,11 @@ namespace PQShell.Modern.Data
             string runDir = Path.Combine(PortfolioRoot, "run");
             if (Directory.Exists(runDir))
             {
-                files.AddRange(Directory.GetFiles(runDir, "worker-*.json"));
+                files.AddRange(PqFileEngineBridge.ListFiles(runDir, "worker-*.json"));
             }
             if (files.Count == 0 && Directory.Exists(PortfolioRoot))
             {
-                files.AddRange(Directory.GetFiles(PortfolioRoot, "worker-*.json"));
+                files.AddRange(PqFileEngineBridge.ListFiles(PortfolioRoot, "worker-*.json"));
             }
 
             foreach (string file in files)
@@ -1713,7 +1714,7 @@ namespace PQShell.Modern.Data
             {
                 files.Add(mainRuns);
             }
-            string[] rotated = Directory.GetFiles(PortfolioRoot, "runs-*.jsonl");
+            string[] rotated = PqFileEngineBridge.ListFiles(PortfolioRoot, "runs-*.jsonl");
             Array.Sort(rotated, StringComparer.OrdinalIgnoreCase);
             files.AddRange(rotated);
 
@@ -1985,7 +1986,7 @@ namespace PQShell.Modern.Data
             }
 
             state.Paused = File.Exists(Path.Combine(PortfolioRoot, "PAUSE"));
-            foreach (string file in Directory.GetFiles(PortfolioRoot, "STOP*"))
+            foreach (string file in PqFileEngineBridge.ListFiles(PortfolioRoot, "STOP*"))
             {
                 string name = Path.GetFileName(file);
                 if (string.Equals(name, "STOP", StringComparison.Ordinal))

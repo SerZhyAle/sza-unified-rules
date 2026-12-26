@@ -4,6 +4,7 @@
 // Never wakes sleeping stages during background polling and never auto-sweeps stale leases.
 // Pure .NET: zero WPF, zero network/sockets, zero direct file writes, zero Process.Start calls.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -703,7 +704,7 @@ namespace PQShell.Modern.Lab
                 AddDirStamp(stamps, options.DeliveryRoot);
                 try
                 {
-                    foreach (string dir in Directory.EnumerateDirectories(options.DeliveryRoot))
+                    foreach (string dir in PqFileEngineBridge.ListDirectories(options.DeliveryRoot))
                     {
                         AddFileStamp(stamps, Path.Combine(dir, "LATEST"));
                     }
@@ -743,7 +744,7 @@ namespace PQShell.Modern.Lab
 
             try
             {
-                foreach (string file in Directory.EnumerateFiles(dirPath, "*.json"))
+                foreach (string file in PqFileEngineBridge.ListFiles(dirPath, "*.json"))
                 {
                     AddFileStamp(stamps, file);
                 }

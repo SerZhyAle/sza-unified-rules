@@ -212,7 +212,11 @@ namespace PQShell.Modern.Observatory.Tests
 $fakeCsPath = Join-Path $tmp 'FakePortfolioDataService.cs'
 [IO.File]::WriteAllText($fakeCsPath, $fakeSource)
 
-Add-Type -Path ($sourcePaths + @($fakeCsPath)) -ReferencedAssemblies $refs -IgnoreWarnings
+$savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+$env:PQSHELL_FILEDO_DISABLE = '1'
+. (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+$feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $tmp
+Add-Type -Path ($sourcePaths + @($feSupport.BridgeSourcePath, $fakeCsPath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -IgnoreWarnings
 $ns = 'PQShell.Modern.Observatory'
 function J($o) { $o | ConvertTo-Json -Compress -Depth 12 }
 function Entry([string]$Kind, [string]$Summary, [bool]$Err = $false) {
@@ -1037,6 +1041,7 @@ try {
 }
 finally {
     $env:CODEX_HOME = $null
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
 }
 if ($script:failed) { exit 1 }

@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1226.5",
-      "builtAt": "2026-12-26T15:37:16+01:00",
-      "note": "CANONR-0702, CANONR-1127, CANONR-1134, CANONR-1135, CANONR-1136, CANONR-1137, CANONR-1139, CANONR-1146, CANONR-1147, CANONR-1148, CANONR-1151"
+      "version": "2026.1226.6",
+      "builtAt": "2026-12-26T16:13:14+01:00",
+      "note": "CANONR-1128, CANONR-1138, CANONR-1141, CANONR-1149, CANONR-1150, CANONR-1153: Adopt Sza.FileEngineKit in PQShell.Modern"
     }
   ]
 }

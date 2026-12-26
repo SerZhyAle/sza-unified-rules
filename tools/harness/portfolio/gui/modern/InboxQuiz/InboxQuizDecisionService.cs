@@ -5,6 +5,7 @@
 // spec_catalog/check-external-blocks.ps1 -Json, and stalled resumes through HoldTargetAsync / pq release.
 // Zero WPF, zero WinForms, zero network, zero timers, zero batch-approval APIs.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -812,7 +813,7 @@ namespace PQShell.Modern.InboxQuiz
                 {
                     try
                     {
-                        foreach (string file in Directory.EnumerateFiles(folder, "*.md"))
+                        foreach (string file in PqFileEngineBridge.ListFiles(folder, "*.md"))
                         {
                             string name = Path.GetFileName(file);
                             if (!name.StartsWith("PHASE_", StringComparison.OrdinalIgnoreCase)

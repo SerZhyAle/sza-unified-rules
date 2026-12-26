@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -180,7 +181,7 @@ namespace PQShell.Modern.Workbench
             {
                 if (Directory.Exists(folder))
                 {
-                    files.AddRange(Directory.EnumerateFiles(folder));
+                    files.AddRange(PqFileEngineBridge.ListFiles(folder));
                 }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)

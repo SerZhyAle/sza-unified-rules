@@ -262,7 +262,13 @@ namespace PQShell.Modern.Telemetry.Bench
     Write-Utf8 $benchPath $benchCs
     $staged.Add($benchPath)
 
-    $refDlls = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratch
+    $staged.Add($feSupport.BridgeSourcePath)
+
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
     $asmName = 'pqtelemetry-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.dll'
     $asmPath = Join-Path $compileDir $asmName
     Add-Type -Path $staged.ToArray() -ReferencedAssemblies $refDlls -IgnoreWarnings -OutputAssembly $asmPath -ErrorAction Stop
@@ -1497,6 +1503,7 @@ namespace PQShell.Modern.Telemetry.Bench
     }
 }
 finally {
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and [IO.Directory]::Exists($scratch)) {
         try {
             Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue

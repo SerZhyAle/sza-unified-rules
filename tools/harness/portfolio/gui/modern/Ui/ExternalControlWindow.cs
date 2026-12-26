@@ -60,7 +60,7 @@ namespace PQShell.Modern.Ui
                 _window.Activate();
                 if (focusT3)
                 {
-                    _window.Navigate(WindowId, "t3");
+                    _window.Navigate(WindowId, _viewModel.IsPersonalMode ? "my-devices" : "t3");
                 }
                 return _window;
             }
@@ -72,8 +72,15 @@ namespace PQShell.Modern.Ui
             }
 
             WindowSpec spec = CreateWindowSpec();
-            _window = KitApp.OpenWindow(spec, ownerHandle, WindowId, focusT3 ? "t3" : string.Empty);
-            _window.Closed += (_, _) => _window = null;
+            _window = KitApp.OpenWindow(spec, ownerHandle, WindowId, focusT3 ? (_viewModel.IsPersonalMode ? "my-devices" : "t3") : string.Empty);
+            _window.Closed += (_, _) =>
+            {
+                _window = null;
+                if (_viewModel.HasPendingOneActLink)
+                {
+                    _viewModel.CancelPairing();
+                }
+            };
             return _window;
         }
 
@@ -150,10 +157,12 @@ namespace PQShell.Modern.Ui
                 Groups = new[]
                 {
                     BuildT2Group(),
+                    BuildMyDevicesGroup(),
                     BuildT1Group(),
                     BuildT3Group(),
                     BuildT4Group(),
-                    BuildT5Group()
+                    BuildT5Group(),
+                    BuildAdvancedGroup()
                 },
                 Commands = new[]
                 {
@@ -171,6 +180,205 @@ namespace PQShell.Modern.Ui
             };
 
             return page;
+        }
+
+        private SettingGroup BuildMyDevicesGroup()
+        {
+            return new SettingGroup("my-devices", ExternalControlViewModel.MyDevicesTitle)
+            {
+                InitiallyOpen = true,
+                Collapsible = true,
+                VisibleWhen = () => _viewModel.IsPersonalMode,
+                DynamicRows = BuildMyDevicesRows
+            };
+        }
+
+        private SettingBase[] BuildMyDevicesRows()
+        {
+            var rows = new List<SettingBase>
+            {
+                new ActionSetting("my-devices-add", ExternalControlViewModel.AddDeviceLabel)
+                {
+                    Key = "my-devices-add",
+                    Description = ExternalControlViewModel.LinkOptInNote,
+                    Commands = new[]
+                    {
+                        new KitCommand("my-devices-add", ExternalControlViewModel.AddDeviceLabel, ctx =>
+                        {
+                            ExternalControlActionResult res = _viewModel.StartOneActLink(RemotePairingService.DefaultTtlSeconds);
+                            if (!res.Succeeded && !string.IsNullOrWhiteSpace(res.Message))
+                            {
+                                ctx.Session.Notify(res.Message, Tone.Warning);
+                            }
+                            return ctx.Session.RefreshAsync();
+                        })
+                        {
+                            Glyph = "action.add",
+                            Rank = CommandRank.Primary,
+                            Description = ExternalControlViewModel.LinkOptInNote
+                        }
+                    }
+                }
+            };
+
+            ExternalControlPairingView? pairing = _viewModel.ActivePairing;
+            if (pairing != null)
+            {
+                rows.Add(new InfoSetting("link-opt-in-note", ExternalControlViewModel.LinkScreenTitle)
+                {
+                    Key = "link-opt-in-note",
+                    Value = () => _viewModel.ActivePairing?.OptInNotice ?? ExternalControlViewModel.LinkOptInNote,
+                    Tone = () => Tone.Info
+                });
+
+                rows.Add(new CustomSetting("link-qr", ExternalControlViewModel.LinkQrLabel)
+                {
+                    Key = "link-qr",
+                    Arrangement = CustomRowArrangement.Wide,
+                    Description = "Windows may ask once to allow incoming connections on your network. Scan on your phone to link in one step.",
+                    Create = () =>
+                    {
+                        var element = new QrCodeVisualElement(_paletteResolver, "link-qr");
+                        element.SetMatrix(_viewModel.ActivePairing?.QrMatrix);
+                        _qrElement = element;
+                        return element;
+                    }
+                });
+
+                rows.Add(new InfoSetting("pairing-token", "One-time token")
+                {
+                    Monospace = true,
+                    LtrValue = true,
+                    IsData = true,
+                    Value = () =>
+                    {
+                        ExternalControlPairingView? active = _viewModel.ActivePairing;
+                        if (active == null) return "Expired";
+                        return active.Token + " (expires in " + active.RemainingSeconds.ToString(CultureInfo.InvariantCulture) + " s)";
+                    }
+                });
+
+                rows.Add(new ActionSetting("link-screen", "Link actions")
+                {
+                    Key = "link-screen",
+                    Commands = new[]
+                    {
+                        new KitCommand("copy-pairing-token", "Copy token", ctx =>
+                        {
+                            ExternalControlPairingView? active = _viewModel.ActivePairing;
+                            if (active != null) CopyTextToClipboard(active.Token, "Pairing token copied.", ctx.Session);
+                            return Task.CompletedTask;
+                        }) { Glyph = "action.copy" },
+                        new KitCommand("copy-pairing-uri", "Copy pairing link", ctx =>
+                        {
+                            ExternalControlPairingView? active = _viewModel.ActivePairing;
+                            if (active != null) CopyTextToClipboard(active.PairingUri, "Pairing link copied.", ctx.Session);
+                            return Task.CompletedTask;
+                        }) { Glyph = "action.copy" },
+                        new KitCommand("cancel-pairing", "Cancel", ctx =>
+                        {
+                            _viewModel.CancelPairing();
+                            return ctx.Session.RefreshAsync();
+                        }) { Glyph = "nav.close" }
+                    }
+                });
+            }
+
+            IReadOnlyList<ExternalControlDeviceSummary> deviceList = _viewModel.Devices;
+            if (deviceList.Count == 0 && pairing == null)
+            {
+                rows.Add(new InfoSetting("my-devices-empty", "Devices")
+                {
+                    Key = "my-devices-empty",
+                    Value = () => ExternalControlViewModel.MyDevicesEmptyText
+                });
+                return rows.ToArray();
+            }
+
+            for (int i = 0; i < deviceList.Count; i++)
+            {
+                ExternalControlDeviceSummary dev = deviceList[i];
+                string devId = dev.DeviceId;
+                string rowId = "my-device." + (i + 1).ToString(CultureInfo.InvariantCulture);
+                string desc = dev.PersonalLinked
+                    ? dev.StatusBadge
+                    : (ExternalControlViewModel.UnmarkedDeviceHint + " | " + dev.StatusBadge + " | " + dev.SummaryLabel);
+
+                rows.Add(new ActionSetting(rowId, dev.DeviceName)
+                {
+                    Key = rowId,
+                    Description = desc,
+                    Commands = new[]
+                    {
+                        new KitCommand(rowId + ".remove", ExternalControlViewModel.RemoveDeviceLabel, ctx =>
+                        {
+                            ExternalControlActionResult res = _viewModel.RemoveDevice(devId);
+                            ctx.Session.Notify(res.Message, res.Succeeded ? Tone.Ok : Tone.Warning);
+                            return ctx.Session.RefreshAsync();
+                        })
+                        {
+                            Glyph = "action.delete",
+                            Rank = CommandRank.Destructive,
+                            Description = "Remove this device and drop its live connection immediately."
+                        }
+                    }
+                });
+
+                if (!dev.PersonalLinked)
+                {
+                    rows.Add(new ChoiceTableSetting(rowId + ".table", dev.DeviceName + " - Command access")
+                    {
+                        Key = rowId + ".table",
+                        Read = () => BuildChoiceTableDataForGroups(_viewModel.GetVerbGroupsForDevice(devId)),
+                        SelectCell = sel => HandleDeviceTableCellSelectionAsync(devId, sel)
+                    });
+                }
+            }
+
+            return rows.ToArray();
+        }
+
+        private SettingGroup BuildAdvancedGroup()
+        {
+            return new SettingGroup("advanced", "Advanced")
+            {
+                InitiallyOpen = false,
+                Collapsible = true,
+                Rows = new SettingBase[]
+                {
+                    new ChoiceSetting("access-mode", ExternalControlViewModel.AccessModeTitle)
+                    {
+                        Key = "access-mode",
+                        Description = ExternalControlViewModel.AccessModeNote,
+                        Style = ChoiceStyle.DropDown,
+                        HelpAnchor = "advanced",
+                        Choices = () => new[]
+                        {
+                            new ChoiceItem("personal", ExternalControlViewModel.AccessModePersonalLabel)
+                            {
+                                AutomationId = "access-mode.personal"
+                            },
+                            new ChoiceItem("strict", ExternalControlViewModel.AccessModeStrictLabel)
+                            {
+                                AutomationId = "access-mode.strict"
+                            }
+                        },
+                        Read = () => _viewModel.AccessMode == RemoteAccessMode.Strict ? "strict" : "personal",
+                        Write = value =>
+                        {
+                            RemoteAccessMode target = string.Equals(value, "strict", StringComparison.OrdinalIgnoreCase)
+                                ? RemoteAccessMode.Strict
+                                : RemoteAccessMode.Personal;
+                            ExternalControlActionResult res = _viewModel.SetAccessMode(target);
+                            if (!res.Succeeded && !string.IsNullOrWhiteSpace(res.Message))
+                            {
+                                _window?.Session.Notify(res.Message, Tone.Warning);
+                            }
+                        },
+                        DefaultValue = () => "personal"
+                    }
+                }
+            };
         }
 
         private SettingGroup BuildT1Group()
@@ -322,7 +530,7 @@ namespace PQShell.Modern.Ui
 
             return new SettingGroup("t1", "This device")
             {
-                InitiallyOpen = true,
+                InitiallyOpen = !_viewModel.IsPersonalMode,
                 Collapsible = true,
                 Rows = new SettingBase[]
                 {
@@ -362,7 +570,7 @@ namespace PQShell.Modern.Ui
                 InitiallyOpen = true,
                 Collapsible = false,
                 HideWhenEmpty = true,
-                VisibleWhen = () => _viewModel.HasPendingConsents,
+                VisibleWhen = () => _viewModel.HasPendingConsents && (!_viewModel.IsPersonalMode || _viewModel.HasUnmarkedDevices),
                 DynamicRows = () =>
                 {
                     IReadOnlyList<ExternalControlPendingConsentItem> items = _viewModel.PendingConsents;
@@ -427,6 +635,7 @@ namespace PQShell.Modern.Ui
             {
                 InitiallyOpen = true,
                 Collapsible = true,
+                VisibleWhen = () => !_viewModel.IsPersonalMode,
                 DynamicRows = () => BuildT3Rows(accessTable)
             };
         }
@@ -642,7 +851,11 @@ namespace PQShell.Modern.Ui
 
         private ChoiceTableData BuildChoiceTableData()
         {
-            IReadOnlyList<ExternalControlVerbGroup> vmGroups = _viewModel.GetVerbGroups();
+            return BuildChoiceTableDataForGroups(_viewModel.GetVerbGroups());
+        }
+
+        private static ChoiceTableData BuildChoiceTableDataForGroups(IReadOnlyList<ExternalControlVerbGroup> vmGroups)
+        {
             var columns = new ChoiceTableColumn[]
             {
                 new ChoiceTableColumn("none", "Never", "No access") { AutomationId = "col-none" },
@@ -712,6 +925,31 @@ namespace PQShell.Modern.Ui
                 await ApplyGrantChangeWithConfirmAsync(
                     first,
                     () => _viewModel.SetVerbGrant(selection.RowId, level, elevationConfirmed: true),
+                    selection.Session).ConfigureAwait(false);
+            }
+        }
+
+        private async Task HandleDeviceTableCellSelectionAsync(string deviceId, ChoiceTableSelection selection)
+        {
+            if (!ExternalControlViewModel.TryColumnIdToLevel(selection.ColumnId, out RemoteGrantLevel level))
+            {
+                return;
+            }
+
+            if (selection.IsGroup)
+            {
+                ExternalControlGrantChangeResult first = _viewModel.SetClassGrantForDevice(deviceId, selection.GroupId, level, elevationConfirmed: false);
+                await ApplyGrantChangeWithConfirmAsync(
+                    first,
+                    () => _viewModel.SetClassGrantForDevice(deviceId, selection.GroupId, level, elevationConfirmed: true),
+                    selection.Session).ConfigureAwait(false);
+            }
+            else
+            {
+                ExternalControlGrantChangeResult first = _viewModel.SetVerbGrantForDevice(deviceId, selection.RowId, level, elevationConfirmed: false);
+                await ApplyGrantChangeWithConfirmAsync(
+                    first,
+                    () => _viewModel.SetVerbGrantForDevice(deviceId, selection.RowId, level, elevationConfirmed: true),
                     selection.Session).ConfigureAwait(false);
             }
         }
@@ -946,10 +1184,10 @@ namespace PQShell.Modern.Ui
         private QrCodeMatrix? _matrix;
         private bool _subscribed;
 
-        public QrCodeVisualElement(RichSurfacePaletteResolver resolver)
+        public QrCodeVisualElement(RichSurfacePaletteResolver resolver, string automationId = "pairing-qr")
         {
             _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
-            AutomationProperties.SetAutomationId(this, "pairing-qr");
+            AutomationProperties.SetAutomationId(this, string.IsNullOrWhiteSpace(automationId) ? "pairing-qr" : automationId);
             AutomationProperties.SetName(this, "Pairing QR code");
             SnapsToDevicePixels = true;
             MinWidth = 180;

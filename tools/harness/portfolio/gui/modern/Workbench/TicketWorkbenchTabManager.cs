@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -742,7 +743,7 @@ namespace PQShell.Modern.Workbench
                     return true;
                 }
 
-                string[] matches = Directory.GetFiles(directory, ticketId + "_*.md", SearchOption.TopDirectoryOnly);
+                string[] matches = PqFileEngineBridge.ListFiles(directory, ticketId + "_*.md", SearchOption.TopDirectoryOnly);
                 if (matches.Length > 0)
                 {
                     Array.Sort(matches, StringComparer.OrdinalIgnoreCase);

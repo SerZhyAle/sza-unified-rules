@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -278,9 +279,9 @@ namespace PQShell.Modern.Voice
                 if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
                 try
                 {
-                    string[] bins = Directory.GetFiles(dir, "ggml-*.bin");
+                    string[] bins = PqFileEngineBridge.ListFiles(dir, "ggml-*.bin");
                     if (bins.Length > 0) return Path.GetFullPath(bins[0]);
-                    string[] anyBin = Directory.GetFiles(dir, "*.bin");
+                    string[] anyBin = PqFileEngineBridge.ListFiles(dir, "*.bin");
                     if (anyBin.Length > 0) return Path.GetFullPath(anyBin[0]);
                 }
                 catch

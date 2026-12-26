@@ -3,6 +3,7 @@
 // matching TASK-FLOW, quiz-mode.md, _quiz-questions.ps1, attachment-capture.ps1, and _audit-evidence.ps1.
 // Zero WPF, zero WinForms, zero network, zero batch-approval APIs, never mutates **Status:**.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -356,8 +357,13 @@ namespace PQShell.Modern.InboxQuiz
                 }
                 foreach (string sf in validSources)
                 {
-                    string captured = sf;
-                    AddAttachment(Path.GetFileName(captured), output => { using var input = new FileStream(captured, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); input.CopyTo(output); });
+                    string clean = SanitizeFileName(Path.GetFileName(sf));
+                    string dest = PqFileEngineBridge.CopyFileUnique(sf, attachDir, clean, MaxUniqueAttachmentAttempts);
+                    copied.Add(dest);
+                    string destName = Path.GetFileName(dest);
+                    string label = EscapeMarkdownLabel(clean);
+                    specLinks.Add($"[{label}]({Uri.EscapeDataString(ticketFolder)}/attachments/{Uri.EscapeDataString(destName)})");
+                    evLinks.Add($"[{label}](../attachments/{Uri.EscapeDataString(destName)})");
                 }
                 if (clipboardPngBytes != null && clipboardPngBytes.Length > 0)
                 {
@@ -832,7 +838,7 @@ namespace PQShell.Modern.InboxQuiz
                 catch (IOException) when (File.Exists(dest)) { continue; }
                 bool ok = false;
                 try { using (fs) { writer(fs); } ok = true; return dest; }
-                finally { if (!ok) { try { File.Delete(dest); } catch { } } }
+                finally { if (!ok) { PqFileEngineBridge.DeleteFile(dest, permanent: true, noUndo: true, ignoreErrors: true); } }
             }
             throw new IOException($"No free attachment filename for '{baseName}'.");
         }

@@ -4,6 +4,7 @@
 // policy -> optional T2 Ask-on-PC consent -> post-consent re-check -> execution -> replay persist -> redacted audit log.
 // Pure .NET: no sockets, no listeners, no process starts, no WPF.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -928,7 +929,7 @@ namespace PQShell.Modern.RemoteBridge
             {
                 if (tempDir != null && Directory.Exists(tempDir))
                 {
-                    try { Directory.Delete(tempDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    try { PqFileEngineBridge.DeleteDirectoryRecursive(tempDir, permanent: true, noUndo: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
             }
         }

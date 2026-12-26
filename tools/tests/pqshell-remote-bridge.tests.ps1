@@ -87,7 +87,7 @@ $refs = @(
     'System.Console', 'System.ObjectModel', 'System.Security.Cryptography', 'Microsoft.Win32.Primitives',
     'System.Security.Cryptography.X509Certificates', 'System.Security.Claims', 'System.Security.Principal.Windows',
     'System.Diagnostics.Process', 'System.ComponentModel.Primitives', 'System.Runtime.InteropServices',
-    'System.Net.Primitives', 'System.Net.Sockets', 'System.Net.Security', 'netstandard',
+    'System.Net.Primitives', 'System.Net.NetworkInformation', 'System.Net.Sockets', 'System.Net.Security', 'netstandard',
     [System.Security.Cryptography.ProtectedData].Assembly.Location
 )
 $sources = @([IO.Directory]::GetFiles($srcDir, '*.cs'))
@@ -571,7 +571,11 @@ $null = New-Item -ItemType Directory -Force $scratchCompileDir
 $testFakePath = Join-Path $scratchCompileDir 'RemoteBridgeTestFakes.cs'
 [IO.File]::WriteAllText($testFakePath, $testFakeCs, [Text.UTF8Encoding]::new($false))
 try {
-    Add-Type -Path ($seamSources + $sources + @($testFakePath)) -ReferencedAssemblies $refs -IgnoreWarnings
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratchCompileDir
+    Add-Type -Path ($seamSources + $sources + @($feSupport.BridgeSourcePath, $testFakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -IgnoreWarnings
 } finally {
     if (Test-Path -LiteralPath $scratchCompileDir) { Remove-Item -LiteralPath $scratchCompileDir -Recurse -Force }
 }
@@ -2192,13 +2196,26 @@ try {
         'QrCodeMatrix', 'OnRender', '"switch"', '"state-off"', '"state-ready"', '"state-offline"',
         '"t1"', '"t2"', '"t3"', '"t4"', '"t5"', '"t3-for"', 'ExternalControlViewModel.AllDevicesPickerId',
         '"col-command"', '"col-none"', '"col-ask"', '"col-always"', '"open-log"',
-        'RichSurfacePaletteResolver', 'ThemeOrScaleChanged'
+        'RichSurfacePaletteResolver', 'ThemeOrScaleChanged',
+        '"my-devices"', '"my-devices-add"', '"my-devices-empty"',
+        '"link-opt-in-note"', '"link-qr"', '"link-screen"', '"my-device."', '".remove"',
+        '"access-mode"', '"access-mode.personal"', '"access-mode.strict"',
+        'StartOneActLink', 'RemoveDevice', 'SetAccessMode'
     )
     $missingTokens23 = @($requiredTokens23 | Where-Object { -not $winRaw23.Contains($_) })
     $vmRaw23 = [IO.File]::ReadAllText((Join-Path $srcDir 'ExternalControlViewModel.cs'))
+    $helpRaw23 = [IO.File]::ReadAllText((Join-Path $modernRoot 'Help\PqContextHelpTopics.cs'))
+    $rxNoParanoidOrAdmin23 = [regex]::new('(?i)\b(?:paranoid|netsh|INetFw\w*|RunAs)\b')
+    $noParanoidOrAdmin23 = (-not $rxNoParanoidOrAdmin23.IsMatch($winRaw23)) -and
+        (-not $rxNoParanoidOrAdmin23.IsMatch($vmRaw23)) -and
+        (-not $rxNoParanoidOrAdmin23.IsMatch($helpRaw23)) -and
+        $rxNoParanoidOrAdmin23.IsMatch('Use paranoid mode') -and
+        $rxNoParanoidOrAdmin23.IsMatch('netsh advfirewall') -and
+        $rxNoParanoidOrAdmin23.IsMatch('INetFwPolicy2') -and
+        $rxNoParanoidOrAdmin23.IsMatch('Verb = "RunAs"')
     $hasTitle23 = $vmRaw23.Contains('WindowTitle = "External control"') -and $winRaw23.Contains('ExternalControlViewModel.WindowTitle') -and $vmRaw23.Contains('AllDevicesPickerId = "all-devices"')
     if ($missingTokens23.Count -gt 0) { "  case23 missing tokens: $($missingTokens23 -join ', ')" }
-    Assert-Case 'ExternalControlWindow: W2/W3/W8/zero-hex/house-style guards, WINDOW.md dims/ids, native QR OnRender & Cancel-default QuestionDialog' ($hygiene23 -and $hasTitle23 -and $missingTokens23.Count -eq 0)
+    Assert-Case 'ExternalControlWindow: W2/W3/W8/zero-hex/house-style guards, WINDOW.md dims/ids, Personal/Strict UI, zero paranoid/firewall/admin & native QR OnRender' ($hygiene23 -and $noParanoidOrAdmin23 -and $hasTitle23 -and $missingTokens23.Count -eq 0)
 
     # ---- 24 RemoteBridgeRuntime lifecycle + shell/Settings/help/placement wiring ----
     $r24 = New-Root 'case24'
@@ -3467,9 +3484,221 @@ try {
         $keyLinked30.Dispose()
         $keyOld30.Dispose()
     }
+
+    # ---- 31 CANONR-1138: ExternalControlViewModel one-act link, cert SAN rotation & live pair, Cancel rollback, unmarked rows, mode switch & Remove ----
+    $r31a = New-Root 'case31a'
+    $r31b = New-Root 'case31b'
+    $r31c = New-Root 'case31c'
+    $r31d = New-Root 'case31d'
+    $r31e = New-Root 'case31e'
+    $lanProv31 = [Func[string]] { '192.168.1.55' }
+
+    # 31a: port closed before link + pre-existing cert created with empty LAN rotates and still pairs over live TLS
+    $store31a = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r31a)
+    $certMgr31a = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::new($r31a)
+    $preCert31a = $certMgr31a.EnsureCertificate('', '')
+    $oldFp31a = $preCert31a.CertSha256Fingerprint
+    $preCert31a.Dispose()
+    $pair31a = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store31a)
+    $audit31a = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r31a)
+    $ring31a = [PQShell.Modern.RemoteBridge.RemoteReplayRingStore]::new($r31a)
+    $hub31a = [PQShell.Modern.RemoteBridge.RemoteStreamHub]::new()
+    $cq31a = [PQShell.Modern.RemoteBridge.RemoteConsentQueue]::new(4, [TimeSpan]::FromSeconds(10), $null, $pair31a)
+    $srvOpts31a = [PQShell.Modern.RemoteBridge.RemoteBridgeServerOptions]::new()
+    $srvOpts31a.AllowEphemeralPortForTesting = $true; $srvOpts31a.OverrideBindPort = 0; $srvOpts31a.HeartbeatInterval = [TimeSpan]::FromSeconds(10)
+    $srv31a = [PQShell.Modern.RemoteBridge.RemoteBridgeServer]::new($store31a, $certMgr31a, $pair31a, $hub31a, $audit31a, $ring31a, $null, $null, $srvOpts31a)
+    $rtAdapter31a = [PQShell.Modern.RemoteBridge.RemoteBridgeServerRuntimeAdapter]::new($srv31a, $hub31a)
+    $vm31a = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store31a, $certMgr31a, $pair31a, $cq31a, $audit31a, $null, $rtAdapter31a, $null, $lanProv31)
+    $key31a = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    try {
+        $portClosedBefore31 = ($vm31a.AccessMode -eq $AccessMode::Personal -and $vm31a.IsPersonalMode -and
+            (-not $vm31a.ShowStrictGrantControls) -and (-not $vm31a.IsListeningEnabled) -and
+            $vm31a.ListenPort -eq 0 -and $vm31a.BindAddress -ceq '127.0.0.1' -and $vm31a.LanAddress -ceq '' -and
+            $null -eq $vm31a.ActivePairing -and (-not $srv31a.IsListening) -and $srv31a.BoundPort -eq 0)
+
+        $linkRes31a = $vm31a.StartOneActLink()
+        $pv31a = $vm31a.ActivePairing
+        $parsedUri31a = $null
+        $uriParsedOk31a = ($null -ne $pv31a) -and [PQShell.Modern.RemoteBridge.RemotePairingService]::TryParsePairingUri($pv31a.PairingUri, [ref]$parsedUri31a)
+        $reloadedCert31a = $certMgr31a.TryLoadCertificate()
+        $hasLanSan31a = ($null -ne $reloadedCert31a) -and ($reloadedCert31a.IpAddresses -contains '192.168.1.55')
+        if ($null -ne $reloadedCert31a) { $reloadedCert31a.Dispose() }
+
+        $optInOk31a = ($null -ne $pv31a) -and ($pv31a.OptInNotice -match 'port') -and ($pv31a.OptInNotice -match 'open the files') -and ($pv31a.OptInNotice -match 'control it')
+        $wPair31a = $WireReq::new(); $wPair31a.Endpoint = '/v1/pair'
+        $wPair31a.Pair = [PQShell.Modern.RemoteBridge.RemotePairingEnrollmentRequest]::new()
+        $wPair31a.Pair.Token = if ($null -ne $pv31a) { $pv31a.Token } else { '' }
+        $wPair31a.Pair.DeviceId = 'phone-oneact'
+        $wPair31a.Pair.DeviceName = 'Pixel OneAct'
+        $wPair31a.Pair.PublicKeySpkiBase64 = [Convert]::ToBase64String($key31a.ExportSubjectPublicKeyInfo())
+        $script:lastServerCertFp = ''
+        $pairRpc31a = Invoke-BridgeRpc $srv31a.BoundPort $wPair31a
+        $enrolledRec31a = $store31a.Load().Config.FindDevice('phone-oneact')
+        $preCertStillPairs31 = ($linkRes31a.Succeeded -and $vm31a.ListenPort -eq 47831 -and
+            $vm31a.BindAddress -ceq '0.0.0.0' -and $vm31a.LanAddress -ceq '192.168.1.55' -and
+            $vm31a.IsListeningEnabled -and $srv31a.IsListening -and $null -ne $pv31a -and $null -ne $pv31a.QrMatrix -and
+            $optInOk31a -and $vm31a.CertSha256Fingerprint -cne $oldFp31a -and $hasLanSan31a -and
+            $uriParsedOk31a -and $parsedUri31a.CertSha256Fingerprint -ceq $srv31a.CertSha256Fingerprint -and
+            $script:lastServerCertFp -ceq $parsedUri31a.CertSha256Fingerprint -and
+            $null -ne $pairRpc31a -and $pairRpc31a.Ok -and $null -ne $enrolledRec31a -and $enrolledRec31a.PersonalLinked)
+    } finally {
+        $srv31a.Dispose(); $vm31a.Dispose(); $cq31a.Dispose(); $key31a.Dispose()
+    }
+
+    # 31b: Cancel before a phone links returns listening to OFF when it was OFF
+    $store31b = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r31b)
+    $certMgr31b = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::new($r31b)
+    $pair31b = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store31b)
+    $audit31b = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r31b)
+    $rt31b = [PQShell.Modern.RemoteBridge.Tests.FakeExternalControlRuntime]::new()
+    $vm31b = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store31b, $certMgr31b, $pair31b, $null, $audit31b, $null, $rt31b, $null, $lanProv31)
+    try {
+        $startCallsZero31b = ($rt31b.StartCalls -eq 0 -and -not $vm31b.IsListeningEnabled)
+        $l31b = $vm31b.StartOneActLink()
+        $on31b = $l31b.Succeeded -and $vm31b.IsListeningEnabled -and $rt31b.IsListening -and $null -ne $vm31b.ActivePairing
+        $vm31b.CancelPairing()
+        $cancelRollbackOff31 = ($startCallsZero31b -and $on31b -and (-not $vm31b.IsListeningEnabled) -and (-not $rt31b.IsListening) -and $null -eq $vm31b.ActivePairing -and $vm31b.Devices.Count -eq 0)
+    } finally {
+        $vm31b.Dispose()
+    }
+
+    # 31c: Cancel before pairing preserves prior ON state
+    $store31c = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r31c)
+    $certMgr31c = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::new($r31c)
+    $pair31c = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store31c)
+    $rt31c = [PQShell.Modern.RemoteBridge.Tests.FakeExternalControlRuntime]::new()
+    $vm31c = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store31c, $certMgr31c, $pair31c, $null, $null, $null, $rt31c, $null, $lanProv31)
+    try {
+        $null = $vm31c.SetListenPort(47831)
+        $null = $vm31c.SetListeningEnabled($true)
+        $l31c = $vm31c.StartOneActLink()
+        $vm31c.CancelPairing()
+        $cancelKeepsPriorOn31 = ($l31c.Succeeded -and $null -eq $vm31c.ActivePairing -and $vm31c.IsListeningEnabled -and $rt31c.IsListening)
+    } finally {
+        $vm31c.Dispose()
+    }
+
+    # 31d: Cancel after a phone links keeps listening ON; Remove clears mark & raises event
+    $store31d = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r31d)
+    $certMgr31d = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::new($r31d)
+    $pair31d = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store31d)
+    $audit31d = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r31d)
+    $rt31d = [PQShell.Modern.RemoteBridge.Tests.FakeExternalControlRuntime]::new()
+    $vm31d = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store31d, $certMgr31d, $pair31d, $null, $audit31d, $null, $rt31d, $null, $lanProv31)
+    $key31d = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    $key31dOld = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    try {
+        $l31d = $vm31d.StartOneActLink()
+        $er31d = [PQShell.Modern.RemoteBridge.RemotePairingEnrollmentRequest]::new()
+        $er31d.Token = $vm31d.ActivePairing.Token; $er31d.DeviceId = 'phone-linked'; $er31d.DeviceName = 'Pixel Linked'
+        $er31d.PublicKeySpkiBase64 = [Convert]::ToBase64String($key31d.ExportSubjectPublicKeyInfo())
+        $null = $pair31d.CompletePairing($er31d)
+        $vm31d.Refresh()
+        $vm31d.CancelPairing()
+        $cancelAfterLinkStaysOn31 = ($l31d.Succeeded -and $vm31d.IsListeningEnabled -and $rt31d.IsListening -and $vm31d.Devices.Count -eq 1)
+
+        # Enroll unmarked phone while in Strict mode with EverydayGrant = Ask
+        $toStrict31d = $vm31d.SetAccessMode($AccessMode::Strict)
+        $showStrict31d = $vm31d.ShowStrictGrantControls -and (-not $vm31d.IsPersonalMode)
+        $psOld31d = $pair31d.StartPairingSession('', '192.168.1.55', 47831, $vm31d.CertSha256Fingerprint, $vm31d.SpkiSha256Fingerprint)
+        $erOld31d = [PQShell.Modern.RemoteBridge.RemotePairingEnrollmentRequest]::new()
+        $erOld31d.Token = $psOld31d.Token; $erOld31d.DeviceId = 'phone-old'; $erOld31d.DeviceName = 'Old Phone'
+        $erOld31d.PublicKeySpkiBase64 = [Convert]::ToBase64String($key31dOld.ExportSubjectPublicKeyInfo())
+        $null = $pair31d.CompletePairing($erOld31d)
+        $oldRec31d = $store31d.Load().Config.FindDevice('phone-old').Clone()
+        $oldRec31d.EverydayGrant = $Level::Ask
+        $null = $store31d.TryUpdateDevice($Origin::LocalPerson, $oldRec31d)
+
+        # Switch back to Personal: linked phone has no table rows/hint; unmarked keeps hint + table rows
+        $toPers31d = $vm31d.SetAccessMode($AccessMode::Personal)
+        $linkedSum31d = @($vm31d.Devices | Where-Object { $_.DeviceId -ceq 'phone-linked' })[0]
+        $oldSum31d = @($vm31d.Devices | Where-Object { $_.DeviceId -ceq 'phone-old' })[0]
+        $oldGroups31d = $vm31d.GetVerbGroupsForDevice('phone-old')
+        $oldWrites31d = @($oldGroups31d | Where-Object { $_.RiskClass -ceq 'writes-user-data' })[0]
+        $setOldVerb31d = $vm31d.SetVerbGrantForDevice('phone-old', 'ticket pin', $Level::None)
+        $oldAfterSet31d = $store31d.Load().Config.FindDevice('phone-old')
+        $unmarkedAndModeSwitch31 = ($toStrict31d.Succeeded -and $showStrict31d -and $toPers31d.Succeeded -and
+            $vm31d.IsPersonalMode -and (-not $vm31d.ShowStrictGrantControls) -and
+            $linkedSum31d.LinkHint -ceq '' -and (-not $linkedSum31d.HasTableRows) -and
+            $oldSum31d.LinkHint -ceq 'Link again to use it without questions' -and $oldSum31d.HasTableRows -and
+            $oldWrites31d.SelectedColumnId -ceq 'ask' -and $setOldVerb31d.Applied -and
+            $oldAfterSet31d.VerbGrants['ticket pin'] -eq $Level::None)
+
+        # RemoveDevice revokes, clears mark, drops from Devices, raises DeviceRevoked, writes audit
+        $script:revCount31d = 0
+        $revHandler31d = [EventHandler[PQShell.Modern.RemoteBridge.RemoteDeviceRevokedEventArgs]] { $script:revCount31d++ }
+        $pair31d.add_DeviceRevoked($revHandler31d)
+        $rmRes31d = $vm31d.RemoveDevice('phone-linked')
+        $pair31d.remove_DeviceRevoked($revHandler31d)
+        $rmRec31d = $store31d.Load().Config.FindDevice('phone-linked')
+        $auditText31d = [IO.File]::ReadAllText($audit31d.FilePath)
+        $removeDevice31 = ($rmRes31d.Succeeded -and $rmRes31d.Message.StartsWith('Removed ') -and
+            $null -eq ($vm31d.Devices | Where-Object { $_.DeviceId -ceq 'phone-linked' }) -and
+            $rmRec31d.Revoked -and (-not $rmRec31d.PersonalLinked) -and $script:revCount31d -eq 1 -and
+            $auditText31d.Contains('"device-revoked"'))
+    } finally {
+        $vm31d.Dispose(); $key31d.Dispose(); $key31dOld.Dispose()
+    }
+
+    # 31e: preserves custom network settings; restarts stale loopback runtime with old cert
+    $store31e = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r31e)
+    $certMgr31e = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::new($r31e)
+    $pair31e = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store31e)
+    $rt31e = [PQShell.Modern.RemoteBridge.Tests.FakeExternalControlRuntime]::new()
+    $vm31e = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store31e, $certMgr31e, $pair31e, $null, $null, $null, $rt31e, $null, $lanProv31)
+    try {
+        # First start listening on loopback with empty LAN and old cert
+        $null = $vm31e.SetListenPort(47831)
+        $oldCert31e = $certMgr31e.EnsureCertificate('', '')
+        $rt31e.CertSha256Fingerprint = $oldCert31e.CertSha256Fingerprint
+        $rt31e.SpkiSha256Fingerprint = $oldCert31e.SpkiSha256Fingerprint
+        $oldFp31e = $oldCert31e.CertSha256Fingerprint
+        $oldCert31e.Dispose()
+        $null = $vm31e.SetListeningEnabled($true)
+        $staleRes31e = $vm31e.StartOneActLink()
+        $newCert31e = $certMgr31e.TryLoadCertificate()
+        $newFp31e = if ($null -ne $newCert31e) { $newCert31e.CertSha256Fingerprint } else { '' }
+        $newHasLan31e = ($null -ne $newCert31e) -and ($newCert31e.IpAddresses -contains '192.168.1.55')
+        if ($null -ne $newCert31e) { $newCert31e.Dispose() }
+        $restartedOk31e = ($staleRes31e.Succeeded -and $vm31e.BindAddress -ceq '0.0.0.0' -and $vm31e.LanAddress -ceq '192.168.1.55' -and
+            $rt31e.StopCalls -ge 1 -and $rt31e.StartCalls -ge 2 -and $newFp31e -cne '' -and $newFp31e -cne $oldFp31e -and $newHasLan31e)
+
+        # Custom port/bind/LAN stay untouched
+        $vm31e.CancelPairing()
+        $null = $vm31e.SetListenPort(51234)
+        $null = $vm31e.SetNetworkAddresses('192.168.1.10', '', '192.168.1.10')
+        $customRes31e = $vm31e.StartOneActLink()
+        $preservesCustomNetAndRestartsStale31 = ($restartedOk31e -and $customRes31e.Succeeded -and
+            $vm31e.ListenPort -eq 51234 -and $vm31e.BindAddress -ceq '192.168.1.10' -and $vm31e.LanAddress -ceq '192.168.1.10')
+    } finally {
+        $vm31e.Dispose()
+    }
+
+    $helpText31 = [IO.File]::ReadAllText((Join-Path $modernRoot 'Help\PqContextHelpTopics.cs'))
+    $helpCopy31 = ($helpText31.Contains('My devices') -and $helpText31.Contains('Add device') -and
+        $helpText31.Contains('Personal') -and $helpText31.Contains('Strict') -and
+        $helpText31.Contains('Remove') -and $helpText31.Contains('Link again to use it without questions') -and
+        $helpText31 -notmatch '(?i)\bparanoid\b' -and (-not $helpText31.Contains('...')) -and
+        ($helpText31 -notmatch '[\u2013\u2014]'))
+
+    $c31 = [ordered]@{
+        portClosedBefore = $portClosedBefore31
+        preCertStillPairs = $preCertStillPairs31
+        cancelRollbackOff = $cancelRollbackOff31
+        cancelKeepsPriorOn = $cancelKeepsPriorOn31
+        cancelAfterLinkStaysOn = $cancelAfterLinkStaysOn31
+        preservesCustomNetAndRestartsStale = $preservesCustomNetAndRestartsStale31
+        unmarkedAndModeSwitch = $unmarkedAndModeSwitch31
+        removeDevice = $removeDevice31
+        helpCopy = $helpCopy31
+    }
+    $bad31 = @($c31.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
+    if ($bad31.Count -gt 0) { "  case31 failed: $($bad31 -join ', ')" }
+    Assert-Case 'CANONR-1138: ExternalControlViewModel one-act link, port closed before link, cert SAN rotation & live pair, Cancel rollback, unmarked rows, mode switch, Remove & help copy' ($bad31.Count -eq 0)
 }
 finally {
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolio
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratch)) { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }
 $secs = [math]::Round($clock.Elapsed.TotalSeconds, 2)

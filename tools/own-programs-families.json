@@ -264,63 +264,72 @@
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?1['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?d['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type dir --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type dir --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"dir\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?1['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?f['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type file --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type file --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"file\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?1['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"all\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?[2-9]\\d*['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?d['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth <N> --type dir --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth <N> --type dir --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=<N>, type=\"dir\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?[2-9]\\d*['\"]?(?:\\s|$))(?=.*(?:^|\\s)-type\\s+['\"]?f['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth <N> --type file --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth <N> --type file --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=<N>, type=\"file\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-maxdepth\\s+['\"]?[2-9]\\d*['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth <N> --type all --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth <N> --type all --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=<N>, type=\"all\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-type\\s+['\"]?d['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --type dir --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type dir --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"dir\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)(?=.*(?:^|\\s)-type\\s+['\"]?f['\"]?(?:\\s|$))",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --type file --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type file --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"file\", name=[<glob>])"
         },
         {
           "heads": ["find"],
           "guardStage": "pilot",
           "regex": "(?i)^(?=\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?find(?:\\.exe)?(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}\\s+-)(?=.*(?:^|\\s)-i?name\\s+)",
           "excludeRegex": "(?i)(?:\\|\\s*(?:grep|egrep|fgrep|rg|awk|gawk|mawk|ForEach-Object|foreach|%|Where-Object|where|\\?|Select-String|sls|tail|wc)\\b|\\$\\(\\s*find\\b)",
-          "guardHint": "filedo list <dir1> <dir2> .. --type all --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type all --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"all\", name=[<glob>])"
         },
         {
           "heads": ["find"],
@@ -425,73 +434,85 @@
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b)(?=.*(?:^|\\s)-Filter\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --type dir --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type dir --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"dir\", name=[<glob>])"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-Filter\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --type file --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type file --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"file\", name=[<glob>])"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-Filter\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --type all --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type all --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"all\", name=[<glob>])"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --type dir --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type dir --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"dir\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Recurse\\b)(?=.*(?:^|\\s)-File\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --type file --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type file --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"file\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Recurse\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --type all --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --type all --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], type=\"all\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Filter\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type dir --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type dir --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"dir\", name=[<glob>])"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Filter\\b)(?=.*(?:^|\\s)-File\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type file --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type file --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"file\", name=[<glob>])"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-Filter\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --name <glob> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --name <glob> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"all\", name=[<glob>])"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-(?:Directory|Dir)\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type dir --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type dir --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"dir\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))(?=.*(?:^|\\s)-File\\b)\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type file --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type file --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"file\")"
         },
         {
           "heads": ["get-childitem", "gci"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^(?!(?=.*(?:^|\\s)-File\\b)(?=.*(?:^|\\s)-(?:Directory|Dir)\\b))\\s*(?:Get-ChildItem|gci)(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s+(?:-(?:Literal)?Path\\s+)?(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)(?:\\s*,\\s*(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+))+(?:\\s+(?:-(?:Recurse|File|Directory|Dir)\\b|-Filter\\s+(?:\"[^\"]+\"|'[^']+'|[^-\\s\"'][^\\s]*)))*\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"all\")"
         },
         {
           "heads": ["get-childitem", "gci"],
@@ -596,13 +617,15 @@
           "heads": ["ls"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^\\s*ls(?:\\.exe)?(?:\\s+(?-i:-[1al]+))*(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}(?:\\s+2>\\s*/dev/null)?\\s*\\|\\s*head(?:\\.exe)?(?:\\s+(?:-n\\s*[1-9]\\d*|-[1-9]\\d*))?\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --limit <N> --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --limit <N> --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"all\", limit=<N>)"
         },
         {
           "heads": ["ls"],
           "guardStage": "pilot",
           "unitRegex": "(?i)^\\s*ls(?:\\.exe)?(?:\\s+(?-i:-[1al]+))*(?:\\s+(?!(?:[\"']?(?:/(?:proc|dev|sys)(?![\\w-])|\\s*[\"'](?=[,\\s]|$))))(?!(?:\"[^\"]*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?\"|'[^']*[^./\\\\\\s\"']\\.(?:[A-Za-z0-9]{1,8})?'|[^\\s\"',]*[^./\\\\\\s\"',]\\.(?:[A-Za-z0-9]{1,8})?(?=[,\\s]|$)))(?:\"(?:[A-Za-z]:(?!:))?[^\":*?\\[\\]{}$,<>|`]+\"|'(?:[A-Za-z]:(?!:))?[^':*?\\[\\]{}$,<>|`]+'|(?:[A-Za-z]:)?(?![-~])[^\\s:*?\\[\\]{}$,<>|\"'`#;&()~]+)){2,}(?:\\s+2>\\s*/dev/null)?\\s*$",
-          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --json"
+          "guardHint": "filedo list <dir1> <dir2> .. --depth 1 --type all --json",
+          "mcpHint": "filedo MCP list(paths=[<dir1>, <dir2>, ..], depth=1, type=\"all\")"
         },
         {
           "heads": ["ls"],

@@ -200,7 +200,11 @@ function Find-ArgValue([string[]]$List, [string]$Flag) {
 }
 
 try {
-    Add-Type -Path ($seamSources + $rbSources + @($fakePath)) -ReferencedAssemblies $refs -IgnoreWarnings
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratch
+    Add-Type -Path ($seamSources + $rbSources + @($feSupport.BridgeSourcePath, $fakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -IgnoreWarnings
 
     $Catalog = [PQShell.Modern.RemoteBridge.RemoteCommandCatalog]
     $Config = [PQShell.Modern.RemoteBridge.RemoteBridgeConfig]
@@ -715,6 +719,7 @@ Blocker: ALPHA-101
 }
 finally {
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolio
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratch)) { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }
 

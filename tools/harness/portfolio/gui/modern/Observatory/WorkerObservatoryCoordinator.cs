@@ -3,6 +3,7 @@
 // events.jsonl pass.beat fallback heartbeats, 10-minute Recently Finished retention, calm empty-state diagnosis,
 // and strictly read-only in-process IWorkerObservatoryFeed seam (zero listening network ports, invariant 11).
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -1136,7 +1137,7 @@ namespace PQShell.Modern.Observatory
                 string pattern = $"events-{utcDay:yyyy-MM-dd}.w*.jsonl";
                 try
                 {
-                    string[] files = Directory.GetFiles(logDir, pattern);
+                    string[] files = PqFileEngineBridge.ListFiles(logDir, pattern);
                     for (int i = 0; i < files.Length; i++) target.Add(files[i]);
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)

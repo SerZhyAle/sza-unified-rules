@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -815,7 +816,7 @@ namespace PQShell.Modern.Dialogs
         private static Dictionary<string, string> ReadAgentStops(string root)
         {
             var result = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string file in Directory.GetFiles(root, "STOP-agent__*"))
+            foreach (string file in PqFileEngineBridge.ListFiles(root, "STOP-agent__*"))
             {
                 Match m = AgentStopPattern.Match(Path.GetFileName(file));
                 if (!m.Success) continue;
@@ -843,8 +844,8 @@ namespace PQShell.Modern.Dialogs
             var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             string runDir = Path.Combine(root, "run");
             string[] files = Directory.Exists(runDir)
-                ? Directory.GetFiles(runDir, "worker-*.json")
-                : Directory.GetFiles(root, "worker-*.json");
+                ? PqFileEngineBridge.ListFiles(runDir, "worker-*.json")
+                : PqFileEngineBridge.ListFiles(root, "worker-*.json");
 
             foreach (string file in files)
             {

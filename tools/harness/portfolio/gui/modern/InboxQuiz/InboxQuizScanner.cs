@@ -2,6 +2,7 @@
 // CANONR-1031 (child 1/6 of CANONR-0937): non-locking, read-only pure-.NET portfolio inbox scanner.
 // Opens every file with FileShare.ReadWrite | FileShare.Delete. Zero WPF, zero network, zero writes.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -505,7 +506,7 @@ namespace PQShell.Modern.InboxQuiz
             if (!Directory.Exists(runsDir)) return map;
 
             string[] files;
-            try { files = Directory.GetFiles(runsDir, "runs-*.jsonl"); } catch { return map; }
+            try { files = PqFileEngineBridge.ListFiles(runsDir, "runs-*.jsonl"); } catch { return map; }
 
             var byId = new Dictionary<string, List<IdleRunRow>>(StringComparer.OrdinalIgnoreCase);
             foreach (string file in files)
@@ -626,7 +627,7 @@ namespace PQShell.Modern.InboxQuiz
             string logDir = Path.Combine(portfolioRoot, "log");
             if (!Directory.Exists(logDir)) return result;
             string[] files;
-            try { files = Directory.GetFiles(logDir, "events-*.jsonl"); Array.Sort(files, StringComparer.Ordinal); } catch { return result; }
+            try { files = PqFileEngineBridge.ListFiles(logDir, "events-*.jsonl"); Array.Sort(files, StringComparer.Ordinal); } catch { return result; }
 
             var decided = new HashSet<string>(StringComparer.Ordinal);
             for (int fi = files.Length - 1; fi >= 0; fi--)

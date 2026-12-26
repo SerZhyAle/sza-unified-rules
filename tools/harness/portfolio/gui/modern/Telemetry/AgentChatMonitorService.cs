@@ -3,6 +3,7 @@
 // matching tools/harness/chat/agent-chat-store.ps1 schema 1.
 // Zero WPF, zero UiKit, zero WinForms, zero network calls, zero file writes or sweeps.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -24,13 +25,6 @@ namespace PQShell.Modern.Telemetry
         private static readonly Regex SafeNameRegex = new Regex(
             @"[^A-Za-z0-9\-]",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
-
-        private static readonly EnumerationOptions RecursiveFileOptions = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.ReparsePoint
-        };
 
         private readonly Func<DateTimeOffset> _clock;
 
@@ -388,7 +382,7 @@ namespace PQShell.Modern.Telemetry
             IEnumerable<string> files;
             try
             {
-                files = Directory.EnumerateFiles(streamDir, "*.json", SearchOption.TopDirectoryOnly);
+                files = PqFileEngineBridge.ListFiles(streamDir, "*.json", SearchOption.TopDirectoryOnly);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -709,7 +703,7 @@ namespace PQShell.Modern.Telemetry
                 }
 
                 DateTime latest = Directory.GetLastWriteTimeUtc(fullPath);
-                foreach (string child in Directory.EnumerateFiles(fullPath, "*", RecursiveFileOptions))
+                foreach (string child in PqFileEngineBridge.ListFiles(fullPath, "*", SearchOption.AllDirectories, ignoreInaccessible: true))
                 {
                     try
                     {

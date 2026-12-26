@@ -2,6 +2,7 @@
 // CANONR-1006: finds the live transcript file of one worker pass, without locking it.
 // Mirrors tools/harness/portfolio/lib/console.ps1 (Get-PqLiveTranscript, Find-PqCodexRollout, Find-PqAgyTranscript).
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -169,8 +170,9 @@ namespace PQShell.Modern.Observatory
             foreach (var dir in days)
             {
                 if (!Directory.Exists(dir)) continue;
-                foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("rollout-*.jsonl"))
+                foreach (var filePath in PqFileEngineBridge.ListFiles(dir, "rollout-*.jsonl"))
                 {
+                    var fi = new FileInfo(filePath);
                     if (fi.CreationTimeUtc < from) continue;
                     if (best != null && fi.CreationTimeUtc <= best.CreationTimeUtc) continue;
                     try
@@ -203,9 +205,9 @@ namespace PQShell.Modern.Observatory
             string root = NormDir(repoPath).Replace('\\', '/');
             var rootRx = new Regex(Regex.Escape(root) + @"(?![\w-])", RegexOptions.IgnoreCase);
             FileInfo? best = null;
-            foreach (var dir in new DirectoryInfo(brain).EnumerateDirectories())
+            foreach (var dirPath in PqFileEngineBridge.ListDirectories(brain))
             {
-                string file = System.IO.Path.Combine(dir.FullName, ".system_generated", "logs", "transcript_full.jsonl");
+                string file = System.IO.Path.Combine(dirPath, ".system_generated", "logs", "transcript_full.jsonl");
                 var fi = new FileInfo(file);
                 if (!fi.Exists || fi.LastWriteTimeUtc < from) continue;
                 if (best != null && fi.LastWriteTimeUtc <= best.LastWriteTimeUtc) continue;

@@ -12,6 +12,7 @@ namespace PQShell.Modern.Modules
     public static class PqSurfaceIds
     {
         public const string ProjectWorkspace = "project-workspace";
+        public const string TicketFlowBoard = "ticket-flow-board";
         public const string TicketWorkbench = "ticket-workbench";
         public const string WorkerObservatory = "worker-observatory";
         public const string TerminalDeck = "terminal-deck";
@@ -68,6 +69,23 @@ namespace PQShell.Modern.Modules
                     Purpose = "Browse registered repositories, queue depth, holds, and run actions.",
                     SupportedHostModes = PqModuleHostMode.Both,
                     Order = 10
+                },
+                new PqModuleDescriptor
+                {
+                    Id = PqSurfaceIds.TicketFlowBoard,
+                    Title = "Ticket Flow",
+                    IconId = "pq.flow",
+                    HelpTopicKey = "module." + PqSurfaceIds.TicketFlowBoard,
+                    SectionId = "workspace",
+                    SectionTitle = "Workspace",
+                    IdentityInk = "pq.workspace",
+                    Purpose = "Monitor and steer queued, active-robot, held, and recent ready tickets across all projects on one canvas.",
+                    SupportedHostModes = PqModuleHostMode.Both,
+                    Order = 12,
+                    DefaultTearOffWidth = 1280,
+                    DefaultTearOffHeight = 760,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 480
                 },
                 new PqModuleDescriptor
                 {

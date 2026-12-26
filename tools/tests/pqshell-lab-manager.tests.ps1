@@ -108,6 +108,11 @@ try {
         Write-Utf8 $dest ("#define PQSHELL_LAB_CORE_ONLY`n" + [IO.File]::ReadAllText($sp))
         $stagedSources.Add($dest)
     }
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratch
+    $stagedSources.Add($feSupport.BridgeSourcePath)
     $refs = @(
         'System.Text.Json',
         'System.Text.RegularExpressions',
@@ -125,7 +130,7 @@ try {
         'System.Threading',
         'System.Threading.Tasks',
         'netstandard'
-    )
+    ) + $feSupport.ExtraRefs
     $timerStubPath = Join-Path $compileDir 'LabTestStubTimerFactory.cs'
     Write-Utf8 $timerStubPath @'
 using System;
@@ -1906,6 +1911,7 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
     ) "passiveCalls=$passiveCalls calls=$($c28Calls.Count) phone=$($livePhone.Count) emu=$($liveEmu.Count) adbMiss=$adbMissingCount errWarn=$errWarnCount wiring=$wiringOk"
 }
 finally {
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and [IO.Directory]::Exists($scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }

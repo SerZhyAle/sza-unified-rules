@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -326,7 +327,7 @@ namespace PQShell.Modern.Dialogs
             }
             try
             {
-                Directory.Delete(pasteDir, recursive: true);
+                PqFileEngineBridge.DeleteDirectoryRecursive(pasteDir, permanent: true, noUndo: true);
             }
             catch
             {

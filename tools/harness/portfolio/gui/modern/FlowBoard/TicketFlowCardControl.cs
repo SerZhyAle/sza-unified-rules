@@ -889,8 +889,8 @@ namespace PQShell.Modern.FlowBoard
             }
             else if (btn.IsPrimary)
             {
-                fillRole = "Accent";
-                inkRole = "AccentInk";
+                fillRole = "SelectionFill";
+                inkRole = "SelectionInk";
                 borderRole = "Accent";
             }
             else if (btn.IsDestructive)

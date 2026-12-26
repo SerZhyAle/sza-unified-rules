@@ -104,6 +104,10 @@ namespace PQShell.Modern.State
         public int ReleasesPrepPaneWidth { get; set; } = ModernUiStateStore.DefaultReleasesPrepPaneWidth;
         public string ReleasesSelectedRepo { get; set; } = string.Empty;
         public string ReleasesFilterMode { get; set; } = ModernUiStateStore.ReleasesFilterAll;
+        public string FlowBoardViewMode { get; set; } = ModernUiStateStore.FlowBoardViewFlowCanvas;
+        public bool FlowBoardShowReady24h { get; set; } = ModernUiStateStore.DefaultFlowBoardShowReady24h;
+        public bool FlowBoardRobotsOnly { get; set; } = ModernUiStateStore.DefaultFlowBoardRobotsOnly;
+        public string FlowBoardProjectFilter { get; set; } = string.Empty;
         public bool SeededFromLegacy { get; set; }
         public WorkbenchPreferencesRecord Workbench { get; set; } = new WorkbenchPreferencesRecord();
         public InboxQuizPreferencesRecord InboxQuiz { get; set; } = new InboxQuizPreferencesRecord();
@@ -177,6 +181,11 @@ namespace PQShell.Modern.State
         public const string ReleasesFilterInFlight = "in-flight";
         public const string ReleasesFilterBlocked = "blocked";
         public const string ReleasesFilterInPrep = "in-prep";
+
+        public const string FlowBoardViewFlowCanvas = "flow-canvas";
+        public const string FlowBoardViewStageColumns = "stage-columns";
+        public const bool DefaultFlowBoardShowReady24h = true;
+        public const bool DefaultFlowBoardRobotsOnly = false;
 
         public const string TelemetryWindow24h = "24h";
         public const string TelemetryWindow7d = "7d";
@@ -563,6 +572,20 @@ namespace PQShell.Modern.State
             };
         }
 
+        public static string NormalizeFlowBoardViewMode(string? raw)
+        {
+            return (raw ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "stage-columns" or "stagecolumns" or "columns" or "kanban" => FlowBoardViewStageColumns,
+                _ => FlowBoardViewFlowCanvas
+            };
+        }
+
+        public static string NormalizeFlowBoardProjectFilter(string? raw)
+        {
+            return string.IsNullOrWhiteSpace(raw) ? string.Empty : raw.Trim();
+        }
+
         public static string NormalizeInboxQuizSort(string? raw)
         {
             if (string.Equals(raw, InboxQuizSortOldest, StringComparison.OrdinalIgnoreCase))
@@ -778,6 +801,8 @@ namespace PQShell.Modern.State
             state.ReleasesPrepPaneWidth = NormalizeReleasesPrepPaneWidth(state.ReleasesPrepPaneWidth);
             state.ReleasesSelectedRepo = NormalizeReleasesSelectedRepo(state.ReleasesSelectedRepo);
             state.ReleasesFilterMode = NormalizeReleasesFilterMode(state.ReleasesFilterMode);
+            state.FlowBoardViewMode = NormalizeFlowBoardViewMode(state.FlowBoardViewMode);
+            state.FlowBoardProjectFilter = NormalizeFlowBoardProjectFilter(state.FlowBoardProjectFilter);
             state.Workbench = NormalizeWorkbench(state.Workbench);
             state.InboxQuiz = NormalizeInboxQuiz(state.InboxQuiz);
             state.Placements ??= new Dictionary<string, PlacementRecord>(StringComparer.Ordinal);

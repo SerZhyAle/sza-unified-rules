@@ -15,6 +15,7 @@ namespace PQShell.Modern.Help
             {
                 BuildOverview(),
                 BuildProjects(),
+                BuildTicketFlowBoard(),
                 BuildTicketWorkbench(),
                 BuildInboxQuiz(),
                 BuildDependencyGraph(),
@@ -58,7 +59,7 @@ namespace PQShell.Modern.Help
                 },
                 new[]
                 {
-                    new PqHelpElementEntry("sections", "Navigation sections", "Groups modules into Workspace, Operations, Diagnostics, and Shell.", "Workspace holds Projects, Ticket Workbench, Worker Observatory, and Terminal Deck. Operations holds Inbox & Quiz (with Portfolio Queue), Dependency Graph, Releases, and Health Hub. Diagnostics holds Lab Manager, Code Changes, and Telemetry. Shell holds Appearance."),
+                    new PqHelpElementEntry("sections", "Navigation sections", "Groups modules into Workspace, Operations, Diagnostics, and Shell.", "Workspace holds Projects, Ticket Flow, Ticket Workbench, Worker Observatory, and Terminal Deck. Operations holds Inbox & Quiz (with Portfolio Queue), Dependency Graph, Releases, and Health Hub. Diagnostics holds Lab Manager, Code Changes, and Telemetry. Shell holds Appearance."),
                     new PqHelpElementEntry("status-strip", "Bottom status strip", "Summarizes worker banner state, repository count, theme, and density.", "Non-color words show active, paused, or stopped states so status stays readable under every theme including High Contrast."),
                     new PqHelpElementEntry("pause-stop", "Pause, Resume, and Stop levels", "Controls launching new worker passes and stopping running work.", "Pause stops new launches cleanly. Stop offers four levels matching lib/stop.ps1: pass (finish current pass), drain (stop starting new passes and let active finish), halt (stop gracefully), and kill (terminate immediately after confirmation)."),
                     new PqHelpElementEntry("table-columns", "Table column toggles", "Customize which columns appear and how wide they are.", "Click Columns.. to toggle visibility, drag column borders to resize, drag headers to reorder, click headers to sort, and choose Reset to restore defaults. Settings save in modern-ui-state.json."),
@@ -68,6 +69,7 @@ namespace PQShell.Modern.Help
                 new[]
                 {
                     "module.project-workspace",
+                    "module.ticket-flow-board",
                     "module.ticket-workbench",
                     "module.inbox-quiz",
                     "module.dependency-graph",
@@ -115,6 +117,34 @@ namespace PQShell.Modern.Help
                     new PqHelpElementEntry("stop-repo", "Stop repository", "Writes STOP-repo__<key> for one project only.", "Choose pass, drain, halt, or kill; higher-impact levels prompt for confirmation before acting.")
                 },
                 new[] { "module.inbox-quiz", "module.releases", "dialog.register", "dialog.new-spec" });
+        }
+
+        private static PqHelpTopic BuildTicketFlowBoard()
+        {
+            return new PqHelpTopic(
+                "module.ticket-flow-board",
+                "Ticket Flow",
+                "Shows every queued, held, active-robot, and optional recent 24-hour ready ticket across all registered projects on one scrollable canvas. Each card pairs a 6-stage lifecycle stepper with its stage-entry timestamp, live robot status, and inline steering controls.",
+                new[]
+                {
+                    "Switch between Flow Canvas (queue-ordered rows) and Stage Columns (cross-project 6-column board) from the top bar.",
+                    "Read the summary counters and order cue (order=rank or order=list) to see queued, active-robot, ready, and blocked counts.",
+                    "Use Project, Robots active only, Show Ready (24h), stage filter chips, or search (Ctrl+F) to narrow the board; press Esc to clear filters.",
+                    "Read each card's horizontal 6-stage stepper and hover its stage-entry timestamp for the exact source (ledger-watch, events, runs, catalog-updated, or catalog-created).",
+                    "Use inline buttons or the selected-ticket action bar to move, pin/unpin, hold/release, start, stop (pass, drain, halt, or kill), or cancel with a required archive reason.",
+                    "Double-click any card (or press Enter) to open it in Ticket Workbench, jump to live robots in Worker Observatory, or detach the board via Open window."
+                },
+                new[]
+                {
+                    new PqHelpElementEntry("view-modes", "Flow Canvas and Stage Columns", "Switches between queue-ordered horizontal rows and a cross-project 6-column lifecycle board.", "Flow Canvas highlights execution order; Stage Columns groups cards into Draft, Approved, Tactical, In Progress, Implemented, and Verified. Your selected view mode persists in modern-ui-state.json."),
+                    new PqHelpElementEntry("stage-stepper", "Six-stage stepper and timestamps", "Displays Draft -> Approved -> Tactical -> In Progress -> Implemented -> Verified with non-color overlay badges.", "Completed steps show [v], the active stage shows [*], and off-track states show [PARTIAL], [BROKEN], [BLOCKED], [TEST], [HELD], [STALLED], or [QUAR]. Hover the yyyy-MM-dd HH:mm timestamp to inspect age and source."),
+                    new PqHelpElementEntry("active-robots", "Active robot status and Observatory jump", "Marks tickets with a live worker slot, agent/model, elapsed time, and heartbeat age.", "Stopping workers show [STOPPING] with their pending stop level. Click Open Observatory (or the robot badge) to inspect the live stream in Worker Observatory."),
+                    new PqHelpElementEntry("filters-search", "Filters, stage chips, and search", "Narrows the canvas by project, active robots, recent 24h ready tickets, stage chips, or text query.", "Top summary counters always reflect the full portfolio so active work stays visible. Project, Robots active only, and Show Ready (24h) preferences persist in modern-ui-state.json. Press Ctrl+F to focus search and Esc to dismiss notices or clear filters.", "Ctrl+F"),
+                    new PqHelpElementEntry("reorder-pin", "Reorder and Pin / Unpin", "Moves tickets up or down via mutex-locked 'pq move' and pins or unpins via 'pq pin' / 'pq unpin'.", "When queueOrder=rank is active, cross-project moves show a non-blocking dismissible notice explaining that ranking still governs cross-project order."),
+                    new PqHelpElementEntry("steering-cancel", "Start, Stop, Hold, and Cancel..", "Steers ticket execution without leaving the canvas.", "Stop offers pass, drain, halt, and kill with confirmation for halt and kill. Hold/Release toggles queue holds reversibly. Cancel.. routes through update.ps1 -Status Archived with a required single-line reason ('not needed: <reason>' or 'duplicate of <id>') and active-robot confirmation."),
+                    new PqHelpElementEntry("tear-off-refresh", "Tear-off window and live refresh", "Hosts the board in a wide independent window (1280x760 default) with 4-second auto-refresh.", "Auto-refresh follows the shell Auto refresh setting while the board is loaded, preserves scroll offsets and selection across updates, and pauses cleanly when unloaded. Press F5 to refresh immediately.", "F5")
+                },
+                new[] { "module.project-workspace", "module.ticket-workbench", "module.worker-observatory", "module.inbox-quiz", "module.dependency-graph" });
         }
 
         private static PqHelpTopic BuildInboxQuiz()
@@ -613,23 +643,25 @@ namespace PQShell.Modern.Help
             return new PqHelpTopic(
                 "dialog.external-control",
                 "External control",
-                "Sets up optional direct TLS remote control so your paired phone or trusted local scripts can watch portfolio state, stream worker and terminal updates, and run approved commands. Remote listening ships strictly off until you turn it on at this PC.",
+                "Sets up optional direct TLS remote control so your linked phone can watch portfolio state, stream worker and terminal updates, and run commands. Remote listening ships strictly off until you turn it on or press Add device at this PC.",
                 new[]
                 {
-                    "Choose a listening port (1024-65535) and optional static IP or LAN address under This device, then turn the listening switch on.",
-                    "Click Pair New Device.. to show a single-use 120-second QR code and token, and scan it with your companion app.",
-                    "Pick a device (or All devices) and apply Read-only, Everyday Control, or High-Risk Control presets, or adjust individual commands in the table.",
-                    "Answer Ask on PC prompts under Waiting for your answer while a request waits; unanswered requests expire cleanly after 60 seconds.",
-                    "Use Revoke at any time to disconnect a lost or old device immediately and drop its live stream.",
+                    "In Personal mode (default), open My devices and press Add device to show the pairing QR code immediately. Port 47831, all interfaces (0.0.0.0), and your PC LAN address are filled in automatically and listening opens with a disclosure on the same screen.",
+                    "Windows may show its own firewall dialog on the first link; PQShell adds no firewall rule and asks for no administrator rights. Pressing Cancel before a phone links returns listening to what it was.",
+                    "Scan the QR code with your companion app. Linked phones appear under My devices with Remove, and older unmarked phones show 'Link again to use it without questions' while keeping their table rows.",
+                    "Use Remove at any time to disconnect a lost or old device immediately and drop its live stream.",
+                    "Open Advanced and switch Access mode between Personal and Strict when you want per-command grants, presets, and Ask on PC prompts (T1-T5).",
                     "Review and filter Recent requests to inspect device names, actions, outcomes, and failed checks in the local audit log."
                 },
                 new[]
                 {
+                    new PqHelpElementEntry("my-devices", "My devices and Add device (Personal mode)", "Lists your linked phones with Remove and provides one-act Add device pairing.", "Add device shows the QR code at once, fills port 47831, bind 0.0.0.0, and your LAN address when empty, turns listening on, and notes that linked devices can open files and control this computer. Unmarked phones keep their command table rows and show 'Link again to use it without questions'."),
                     new PqHelpElementEntry("t1", "This device and listening switch", "Controls the opt-in TLS 1.2/1.3 listener, port, network addresses, certificate fingerprint, and offline Drive status.", "Stays synchronized with the External control switch on Appearance. Turning it off stops listening immediately and drops active streams."),
-                    new PqHelpElementEntry("t2", "Waiting for your answer (Ask on PC)", "Lists live confirmation prompts with a countdown plus Allow and Decline buttons.", "Appears only while a command awaits your decision. Revoking the device or switching listening off aborts pending prompts immediately."),
-                    new PqHelpElementEntry("t3", "Who can control this device (QR pairing, grants, and Revoke)", "Pairs devices by short-lived QR code or token, manages risk-tier presets and per-verb grants, and offers one-click Revoke.", "Raising non-read-only commands to Always asks once with Cancel focused. Commands that require device confirmation stay capped at Ask."),
+                    new PqHelpElementEntry("t2", "Waiting for your answer (Ask on PC)", "Lists live confirmation prompts with a countdown plus Allow and Decline buttons.", "Appears only while a command from Strict mode or an unmarked phone awaits your decision. Revoking the device or switching listening off aborts pending prompts immediately."),
+                    new PqHelpElementEntry("t3", "Who can control this device (Strict mode)", "Pairs devices by short-lived QR code or token, manages risk-tier presets and per-verb grants, and offers one-click Revoke.", "Shown in Strict mode. Raising non-read-only commands to Always asks once with Cancel focused. Commands that require device confirmation stay capped at Ask."),
                     new PqHelpElementEntry("t4", "Commands this program accepts", "Read-only summary of remote commands grouped by risk class.", "Starts collapsed so everyday controls stay easy to reach; commands that always ask locally are clearly marked."),
-                    new PqHelpElementEntry("t5", "Recent requests and local audit log", "Shows the newest remote and local setup requests with text and outcome filters.", "Secrets, tokens, and spoken text are redacted automatically. Click Open the full log to inspect or copy more entries.")
+                    new PqHelpElementEntry("t5", "Recent requests and local audit log", "Shows the newest remote and local setup requests with text and outcome filters in both Personal and Strict modes.", "Secrets, tokens, and spoken text are redacted automatically. Click Open the full log to inspect or copy more entries."),
+                    new PqHelpElementEntry("advanced", "Advanced (Access mode: Personal / Strict)", "Switches this PC locally between Personal and Strict mode with one sentence explaining the difference.", "Personal mode lets your linked devices open files and run commands without questions. Strict mode asks and checks each permission using the stored grant table.")
                 },
                 new[] { "module.appearance", "module.worker-observatory", "module.terminal-deck" });
         }

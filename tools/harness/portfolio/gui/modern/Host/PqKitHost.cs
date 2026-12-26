@@ -124,6 +124,14 @@ namespace PQShell.Modern.Host
 
         public string ReleasesFilterMode => _state.ReleasesFilterMode;
 
+        public string FlowBoardViewMode => _state.FlowBoardViewMode;
+
+        public bool FlowBoardShowReady24h => _state.FlowBoardShowReady24h;
+
+        public bool FlowBoardRobotsOnly => _state.FlowBoardRobotsOnly;
+
+        public string FlowBoardProjectFilter => _state.FlowBoardProjectFilter;
+
         public WorkbenchPreferencesRecord WorkbenchPreferences => _state.Workbench;
 
         public InboxQuizPreferencesRecord InboxQuizPreferences => _state.InboxQuiz;
@@ -155,6 +163,8 @@ namespace PQShell.Modern.Host
         public event EventHandler? HealthHubSettingsChanged;
         public event EventHandler? LabSettingsChanged;
         public event EventHandler? ReleasesSettingsChanged;
+        public event EventHandler? FlowBoardSettingsChanged;
+        public event EventHandler? AutoRefreshChanged;
         public event EventHandler? CodeChangesSettingsChanged;
         public event EventHandler? WorkbenchPreferencesChanged;
         public event EventHandler? InboxQuizPreferencesChanged;
@@ -201,6 +211,7 @@ namespace PQShell.Modern.Host
             {
                 ModernUiStateStore.Save(_state, _rootOverride);
             }
+            AutoRefreshChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public void SetConsoleCollapsed(bool collapsed, bool persist = true)
@@ -653,6 +664,64 @@ namespace PQShell.Modern.Host
                 ModernUiStateStore.Save(_state, _rootOverride);
             }
             ReleasesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetFlowBoardViewMode(string? mode, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeFlowBoardViewMode(mode);
+            if (string.Equals(_state.FlowBoardViewMode, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.FlowBoardViewMode = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            FlowBoardSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetFlowBoardShowReady24h(bool showReady24h, bool persist = true)
+        {
+            if (_state.FlowBoardShowReady24h == showReady24h)
+            {
+                return;
+            }
+            _state.FlowBoardShowReady24h = showReady24h;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            FlowBoardSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetFlowBoardRobotsOnly(bool robotsOnly, bool persist = true)
+        {
+            if (_state.FlowBoardRobotsOnly == robotsOnly)
+            {
+                return;
+            }
+            _state.FlowBoardRobotsOnly = robotsOnly;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            FlowBoardSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetFlowBoardProjectFilter(string? projectFilter, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeFlowBoardProjectFilter(projectFilter);
+            if (string.Equals(_state.FlowBoardProjectFilter, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.FlowBoardProjectFilter = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            FlowBoardSettingsChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public void SetHealthHubViewMode(string mode, bool persist = true)

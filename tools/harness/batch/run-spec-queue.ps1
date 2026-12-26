@@ -1423,6 +1423,12 @@ function Add-RunRecord {
         if ($SummarySnapshot.summary) {
             Add-Member -InputObject $record -NotePropertyName 'finalSummary' -NotePropertyValue ([string]$SummarySnapshot.summary)
         }
+        if ($SummarySnapshot.checks) {
+            Add-Member -InputObject $record -NotePropertyName 'finalChecks' -NotePropertyValue ([string]$SummarySnapshot.checks)
+        }
+        if ($SummarySnapshot.next) {
+            Add-Member -InputObject $record -NotePropertyName 'finalNext' -NotePropertyValue ([string]$SummarySnapshot.next)
+        }
         if ($SummarySnapshot.lines -and @($SummarySnapshot.lines).Count -gt 0) {
             Add-Member -InputObject $record -NotePropertyName 'finalLines' -NotePropertyValue ([string[]]@($SummarySnapshot.lines))
         }

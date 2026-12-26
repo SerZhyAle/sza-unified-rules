@@ -4,6 +4,7 @@
 // tools/harness/spec_catalog/_release-prep.ps1, and tools/harness/portfolio/lib/delivery.ps1.
 // Zero WPF, zero network/sockets, zero process launches, zero file writes.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -773,7 +774,7 @@ namespace PQShell.Modern.Releases
 
             try
             {
-                foreach (string filePath in Directory.GetFiles(versionDir))
+                foreach (string filePath in PqFileEngineBridge.ListFiles(versionDir))
                 {
                     string fileName = Path.GetFileName(filePath);
                     DateTimeOffset? fileTime = ReleaseCenterFileIo.TryGetLastWriteTimeUtc(filePath);

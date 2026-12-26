@@ -443,7 +443,13 @@ namespace PQShell.Modern.Voice.Tests
 '@, $utf8)
     $compilePaths.Add($helperPath)
 
-    $refDlls = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    $compilePaths.Add($feSupport.BridgeSourcePath)
+
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
     $dllOut = Join-Path $compileDir ('pqmodern-voice-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.dll')
     Add-Type -Path $compilePaths.ToArray() -ReferencedAssemblies $refDlls -IgnoreWarnings -OutputAssembly $dllOut -ErrorAction Stop
     $null = [System.Reflection.Assembly]::LoadFrom($dllOut)
@@ -784,6 +790,7 @@ namespace PQShell.Modern.Voice.Tests
 }
 finally {
     $env:SZA_PORTFOLIO_ROOT = $oldPortfolioRoot
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }

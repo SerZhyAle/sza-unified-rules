@@ -5,6 +5,7 @@
 // Pure .NET: zero WPF, zero sockets, zero listeners, zero process starts, zero direct ledger edits,
 // zero batch approval APIs.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -1066,7 +1067,7 @@ namespace PQShell.Modern.RemoteBridge
             {
                 if (!string.IsNullOrEmpty(tempDir))
                 {
-                    try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    try { if (Directory.Exists(tempDir)) PqFileEngineBridge.DeleteDirectoryRecursive(tempDir, permanent: true, noUndo: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
             }
         }
@@ -1143,7 +1144,7 @@ namespace PQShell.Modern.RemoteBridge
                 if (!Directory.Exists(dir)) continue;
                 try
                 {
-                    foreach (string file in Directory.EnumerateFiles(dir, id + "_*.md"))
+                    foreach (string file in PqFileEngineBridge.ListFiles(dir, id + "_*.md"))
                     {
                         return Path.GetFullPath(file);
                     }

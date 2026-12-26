@@ -125,9 +125,9 @@ function Add-PassLanePrompt([string]$Prompt, [string]$Line) {
     return "$Prompt $Line"
 }
 
-# CANONR-1151: concise stage-milestone and 3-5 line final summary directive for all unattended providers.
+# CANONR-1151: concise stage-milestone and 3-line final summary directive for all unattended providers.
 function Get-PassConsoleDirective {
-    return 'Progress & final output: emit one-line "[STAGE: Research|Spec|Plan|Implement|Verify|Audit] <brief why>" at stage boundaries. Final message: 3-5 plain lines max (no markdown tables or file:// links) with Summary, Checks (cmd:exit), and Next (only if open/blocked).'
+    return 'Emit "[STAGE: Research|Spec|Plan|Implement|Verify|Audit] <why>" at stage boundaries. Final: 3 plain lines (no markdown/tables/file://): "Summary: <what changed & what is new>" | "Checks: <cmd:exit>" | "Next: <only if open/blocked/RELEASE>".'
 }
 
 function Add-PassConsolePrompt([string]$Prompt, [string]$Line) {
@@ -145,11 +145,17 @@ function Get-PassResultSnapshot {
         [string]$TranscriptPath = '',
         [string]$CommandName = ''
     )
-    $cut = {
-        param([string]$Text, [int]$MaxLen = 160)
+    $cutWord = {
+        param([string]$Text, [int]$MaxLen = 180)
         $s = ($Text -replace '\s+', ' ').Trim()
-        if ($s.Length -gt $MaxLen) { return $s.Substring(0, $MaxLen - 2).TrimEnd() + '..' }
-        return $s
+        if ($s.Length -le $MaxLen) { return $s }
+        $limit = [Math]::Max(1, $MaxLen - 2)
+        $slice = $s.Substring(0, $limit)
+        $lastSpace = $slice.LastIndexOf(' ')
+        if ($lastSpace -ge [int][Math]::Floor($MaxLen * 0.6)) {
+            $slice = $slice.Substring(0, $lastSpace)
+        }
+        return $slice.TrimEnd(' ', ',', ';', ':', '-', '.') + '..'
     }
     $cleanText = {
         param([string]$Raw)
@@ -174,14 +180,14 @@ function Get-PassResultSnapshot {
         return [string[]]@($out)
     }
 
-    $summary = $ResultSummary.Trim()
+    $resultJsonSummary = $ResultSummary.Trim()
     $changedFiles = if ($ResultFilesCount -ge 0) { $ResultFilesCount } else { 0 }
-    if ((-not $summary -or $ResultFilesCount -lt 0) -and $ResultPath -and (Test-SzaFileDoPath -Path $ResultPath -PathType Leaf -DotNet)) {
+    if ((-not $resultJsonSummary -or $ResultFilesCount -lt 0) -and $ResultPath -and (Test-SzaFileDoPath -Path $ResultPath -PathType Leaf -DotNet)) {
         try {
             $parsed = Get-SzaFileDoText -Path $ResultPath | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
             if ($parsed -is [Collections.IDictionary]) {
-                if (-not $summary -and $parsed.Contains('summary') -and $parsed['summary'] -is [string]) {
-                    $summary = $parsed['summary'].Trim()
+                if (-not $resultJsonSummary -and $parsed.Contains('summary') -and $parsed['summary'] -is [string]) {
+                    $resultJsonSummary = $parsed['summary'].Trim()
                 }
                 if ($ResultFilesCount -lt 0 -and $parsed.Contains('files') -and $parsed['files'] -is [array]) {
                     $changedFiles = @($parsed['files']).Count
@@ -245,12 +251,22 @@ function Get-PassResultSnapshot {
     }
 
     $cleaned = @(& $cleanText $rawFinal)
+    # Discard everything before the last explicit Summary:/Done:/Result: so mid-turn chatter never leaks in.
+    $lastSummaryIdx = -1
+    for ($i = 0; $i -lt $cleaned.Count; $i++) {
+        if ($cleaned[$i] -match '^(?i)(?:Summary|Done|Result)\s*:') { $lastSummaryIdx = $i }
+    }
+    if ($lastSummaryIdx -gt 0) {
+        $cleaned = @($cleaned[$lastSummaryIdx..($cleaned.Count - 1)])
+    }
+
+    $agentSummary = ''
     $checks = ''
     $next = ''
     $other = [Collections.Generic.List[string]]::new()
     foreach ($ln in $cleaned) {
-        if ($ln -match '^(?i)summary\s*:\s*(.+)$') {
-            if (-not $summary) { $summary = $Matches[1].Trim() }
+        if ($ln -match '^(?i)(?:Summary|Done|Result)\s*:\s*(.+)$') {
+            $agentSummary = $Matches[1].Trim()
         }
         elseif ($ln -match '^(?i)checks?\s*:\s*(.+)$') {
             $checks = if ($checks) { "$checks | $($Matches[1].Trim())" } else { $Matches[1].Trim() }
@@ -258,29 +274,54 @@ function Get-PassResultSnapshot {
         elseif ($ln -match '^(?i)(?:next|open|remaining|blocked)\s*:\s*(.+)$') {
             $next = if ($next) { "$next | $($Matches[1].Trim())" } else { $Matches[1].Trim() }
         }
-        else {
+        elseif ($ln -notmatch '^(?i)(?:Ожидаю|Выполняю|Запускаю|Проверяю|Waiting for|Running |Checking )\b') {
             $other.Add($ln)
         }
     }
+
+    # Prefer the agent's explicit Summary:/Done:/Result: over result.json's terse 1-line fallback.
+    $hasExplicit = [bool]($agentSummary -or $checks -or $next)
+    $summary = if ($agentSummary) { $agentSummary } elseif ($resultJsonSummary) { $resultJsonSummary } else { '' }
     if (-not $summary -and $other.Count -gt 0) {
         $summary = $other[0]
         $other.RemoveAt(0)
     }
 
+    if ($checks.Length -gt 180) {
+        $items = @($checks -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($items.Count -gt 3) {
+            $passCount = @($items | Where-Object { $_ -match '(?i)(?::\s*0\b|\bexit\s+0\b|\bpass(?:ed)?\b|\bok\b)' }).Count
+            if ($passCount -ge [int][Math]::Ceiling($items.Count * 0.6)) {
+                $rest = $items.Count - 3
+                $checks = ((@($items | Select-Object -First 3)) -join '; ') + " (+$rest more PASS)"
+            }
+        }
+    }
+
+    if ($next -match '^(?i)(?:none|нет|n/a|done|closed|-|\(closed\))\s*\.?$') { $next = '' }
+
+    $summaryOut = if ($summary) { & $cutWord $summary 420 } else { '' }
+    $checksOut = if ($checks) { & $cutWord $checks 180 } else { '' }
+    $nextOut = if ($next) { & $cutWord $next 220 } else { '' }
+
     $display = [Collections.Generic.List[string]]::new()
-    if ($summary) { $display.Add('Summary: ' + (& $cut $summary 150)) }
-    if ($checks) { $display.Add('Checks:  ' + (& $cut $checks 150)) }
-    if ($next) { $display.Add('Next:    ' + (& $cut $next 150)) }
-    foreach ($extra in $other) {
-        if ($display.Count -ge 4) { break }
-        if ($summary -and $extra -ceq $summary) { continue }
-        $display.Add((& $cut $extra 160))
+    if ($summaryOut) { $display.Add('Summary: ' + $summaryOut) }
+    if ($checksOut) { $display.Add('Checks:  ' + $checksOut) }
+    if ($nextOut) { $display.Add('Next:    ' + $nextOut) }
+    if (-not $hasExplicit) {
+        $added = 0
+        foreach ($extra in $other) {
+            if ($display.Count -ge 4 -or $added -ge 2) { break }
+            if ($summary -and $extra -ceq $summary) { continue }
+            $display.Add((& $cutWord $extra 180))
+            $added++
+        }
     }
 
     return [ordered]@{
-        summary      = $(if ($summary) { & $cut $summary 160 } else { '' })
-        checks       = $(if ($checks) { & $cut $checks 160 } else { '' })
-        next         = $(if ($next) { & $cut $next 160 } else { '' })
+        summary      = $summaryOut
+        checks       = $checksOut
+        next         = $nextOut
         lines        = [string[]]@($display | Select-Object -First 4)
         changedFiles = [int]$changedFiles
     }

@@ -421,6 +421,7 @@ namespace PQShell.Modern.Help
 
             // All registered IPqPanelModule surfaces (main tab id, module.<id>, tear-off window id).
             AddModule("project-workspace", "Projects");
+            AddModule("ticket-flow-board", "Ticket Flow");
             AddModule("ticket-workbench", "Ticket Workbench");
             AddModule("inbox-quiz", "Inbox & Quiz");
             AddModule("dependency-graph", "Dependency Graph");

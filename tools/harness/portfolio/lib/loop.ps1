@@ -1217,6 +1217,8 @@ function Read-PqPassOutcome {
         usage = $fold.usage
         costUsd = $fold.costUsd
         finalSummary = [string](Get-PqValue $journalRow 'finalSummary' '')
+        finalChecks = [string](Get-PqValue $journalRow 'finalChecks' '')
+        finalNext = [string](Get-PqValue $journalRow 'finalNext' '')
         finalLines = $finalLines
         changedFiles = [int](Get-PqValue $journalRow 'changedFiles' 0)
         logFile = [string](Get-PqValue $journalRow 'logFile' '')
@@ -2084,6 +2086,89 @@ function Format-PqElapsed([double]$Seconds) {
     $h = [int][Math]::Floor($s / 3600)
     $m2 = [int][Math]::Floor(($s % 3600) / 60)
     return ('{0}h {1:00}m' -f $h, $m2)
+}
+
+function Get-PqRuleWidth {
+    $w = 88
+    try {
+        $raw = [int]$host.UI.RawUI.WindowSize.Width
+        if ($raw -gt 0) { $w = $raw - 2 }
+    } catch { }
+    return [Math]::Min(100, [Math]::Max(72, $w))
+}
+
+function ConvertTo-PqWrappedLines {
+    param(
+        [string]$Text,
+        [int]$Width = 78,
+        [int]$MaxLines = 4
+    )
+    $clean = ([string]$Text -replace '\s+', ' ').Trim()
+    if (-not $clean) { return [string[]]@() }
+    $w = [Math]::Max(16, $Width)
+    $maxL = [Math]::Max(1, $MaxLines)
+    $words = @($clean -split ' ')
+    $lines = [Collections.Generic.List[string]]::new()
+    $cur = ''
+    $truncated = $false
+    foreach ($word in $words) {
+        $candidate = if ($cur) { "$cur $word" } else { $word }
+        if ($candidate.Length -le $w) {
+            $cur = $candidate
+            continue
+        }
+        if ($cur) {
+            $lines.Add($cur)
+            if ($lines.Count -ge $maxL) { $truncated = $true; $cur = ''; break }
+        }
+        if ($word.Length -le $w) {
+            $cur = $word
+        }
+        else {
+            $rem = $word
+            while ($rem.Length -gt $w -and $lines.Count -lt $maxL) {
+                $lines.Add($rem.Substring(0, $w))
+                $rem = $rem.Substring($w)
+                if ($lines.Count -ge $maxL -and $rem) { $truncated = $true; $rem = ''; break }
+            }
+            $cur = $rem
+        }
+    }
+    if ($cur -and $lines.Count -lt $maxL) { $lines.Add($cur) }
+    elseif ($cur) { $truncated = $true }
+    if ($truncated -and $lines.Count -gt 0) {
+        $last = $lines[$lines.Count - 1].TrimEnd(' ', ',', ';', ':', '-', '.')
+        if ($last.Length + 2 -gt $w) {
+            $cut = $last.Substring(0, [Math]::Max(1, $w - 2))
+            $sp = $cut.LastIndexOf(' ')
+            if ($sp -ge [int][Math]::Floor($w * 0.6)) { $cut = $cut.Substring(0, $sp) }
+            $last = $cut.TrimEnd(' ', ',', ';', ':', '-', '.')
+        }
+        $lines[$lines.Count - 1] = $last + '..'
+    }
+    return [string[]]@($lines)
+}
+
+function Write-PqCardField {
+    param(
+        [Parameter(Mandatory)][string]$Label,
+        [string]$Text,
+        [string]$LabelColor = 'DarkGray',
+        [string]$TextColor = 'Gray',
+        [int]$Width = 88,
+        [int]$MaxLines = 4
+    )
+    if ([string]::IsNullOrWhiteSpace($Text)) { return }
+    $prefix = '  ' + $Label.PadRight(8)
+    $indent = ' ' * $prefix.Length
+    $bodyW = [Math]::Max(24, $Width - $prefix.Length)
+    $wrapped = @(ConvertTo-PqWrappedLines -Text $Text -Width $bodyW -MaxLines $MaxLines)
+    if ($wrapped.Count -eq 0) { return }
+    Write-Host $prefix -NoNewline -ForegroundColor $LabelColor
+    Write-Host $wrapped[0] -ForegroundColor $TextColor
+    for ($i = 1; $i -lt $wrapped.Count; $i++) {
+        Write-Host ($indent + $wrapped[$i]) -ForegroundColor $TextColor
+    }
 }
 
 function Write-PqPickupLine([string]$Tag, [string]$Text, [string]$Color = 'DarkGray') {
@@ -3316,6 +3401,9 @@ function Start-PqLoop {
 
                 $caBanner = if ($isCrossAuditPass) { ' [cross-audit]' } else { '' }
                 if ($compactConsole) {
+                    $ruleW = Get-PqRuleWidth
+                    $thickRule = [string]::new([char]0x2501, $ruleW)
+                    $thinRule = [string]::new([char]0x2500, $ruleW)
                     $tags = [Collections.Generic.List[string]]::new()
                     if ($isCrossAuditPass) { $tags.Add('[cross-audit]') }
                     if ([string](Get-PqValue $cand 'rule' '') -ceq 'lift') { $tags.Add('[lifted]') }
@@ -3324,12 +3412,16 @@ function Start-PqLoop {
                     if ($pickParallel) { $tags.Add("[parallel $pickParallel]") }
                     $tagsSuffix = if ($tags.Count -gt 0) { '  ' + ($tags -join ' ') } else { '' }
                     $modelDisplay = if ($agentDetail) { $agentDetail } else { 'default' }
-                    $gradeTag = if ($pickScore -ge 0) { "  [grade $pickScore]" } else { '' }
-                    $quotedTitle = if ($ticketTitle) { "  `"$ticketTitle`"" } else { '' }
+                    $gradePart = if ($pickScore -ge 0) { "  [grade $pickScore]" } else { '' }
                     Write-Host ''
-                    Write-Host "=== [pq$slot #$passNum] $repoKey`:$ticketId  $statusBefore$gradeTag$quotedTitle ===" -ForegroundColor Cyan
-                    Write-Host "    provider: $agentName / $modelDisplay  |  started $($passBegan.ToString('HH:mm:ss'))$tagsSuffix" -ForegroundColor DarkGray
-                    Write-Host "    path:     $(Get-PqLifecyclePathText $statusBefore)" -ForegroundColor DarkGray
+                    Write-Host ''
+                    Write-Host $thickRule -ForegroundColor Cyan
+                    Write-Host "  START  [pq$slot #$passNum]  $repoKey`:$ticketId  |  $statusBefore$gradePart" -ForegroundColor Cyan
+                    if ($ticketTitle) {
+                        Write-Host "  `"$ticketTitle`"" -ForegroundColor White
+                    }
+                    Write-Host "  agent: $agentName/$modelDisplay  |  started $($passBegan.ToString('HH:mm:ss'))  |  path: $(Get-PqLifecyclePathText $statusBefore)$tagsSuffix" -ForegroundColor DarkGray
+                    Write-Host $thinRule -ForegroundColor DarkGray
                 }
                 else {
                     Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore$titlePart$agentPart$caBanner - started"
@@ -3479,18 +3571,23 @@ function Start-PqLoop {
                 $endedPass = @{ repo = $repoKey; id = $ticketId; pass = $passId; startedAt = [DateTimeOffset]$passBegan; endedAt = [DateTimeOffset]::UtcNow }
                 $null = Invoke-PqLedgerWatch -Registry $Registry -Log $log -Run $runId -Worker $slot -Repos @($repoKey) -LivePasses @($endedPass) -PathsCache $pathsCache
                 # TASK-FLOW 0.74 section 50 items B and E: record cross-audit pass outcomes or queue qualifying closures.
+                $footerNotes = [Collections.Generic.List[string]]::new()
+                $footerFiled = [Collections.Generic.List[string]]::new()
                 $caPost = $null
                 try {
                     $caPost = Invoke-PqPostPassCrossAudit -Registry $Registry -Log $log -RunId $runId -Slot $slot -RepoKey $repoKey -RepoPath $repoPath -TicketId $ticketId -PassId $passId -AgentName $agentName -Model $endModel -RouteMax $pickRouteMax -StatusBefore $statusBefore -StatusAfter ([string]$outcomeRes.statusAfter) -Outcome ([string]$outcomeRes.outcome) -IsCrossAudit:$isCrossAuditPass -CrossAuditEntry $crossAuditEntry -HarnessRoot $harness
                     if ($null -ne $caPost -and [string]$caPost.action -ceq 'queued') {
-                        Write-Host "cross-audit queued for $repoKey`:$ticketId (trigger $($caPost.trigger), grade $($caPost.grade))"
+                        if ($compactConsole) { $footerNotes.Add("cross-audit queued (trigger $($caPost.trigger), grade $($caPost.grade))") }
+                        else { Write-Host "cross-audit queued for $repoKey`:$ticketId (trigger $($caPost.trigger), grade $($caPost.grade))" }
                     }
                     elseif ($null -ne $caPost -and [string]$caPost.action -ceq 'capped') {
-                        Write-Host "cross-audit capped for $repoKey`:$ticketId (bounces $($caPost.bounces), maxBounces)"
+                        if ($compactConsole) { $footerNotes.Add("cross-audit capped (bounces $($caPost.bounces), maxBounces)") }
+                        else { Write-Host "cross-audit capped for $repoKey`:$ticketId (bounces $($caPost.bounces), maxBounces)" }
                     }
                 }
                 catch {
-                    Write-Host "cross-audit bookkeeping failed for $repoKey`:$ticketId`: $($_.Exception.Message)" -ForegroundColor DarkYellow
+                    if ($compactConsole) { $footerNotes.Add("cross-audit bookkeeping failed: $($_.Exception.Message)") }
+                    else { Write-Host "cross-audit bookkeeping failed for $repoKey`:$ticketId`: $($_.Exception.Message)" -ForegroundColor DarkYellow }
                 }
 
                 # Rule 47: halt and kill clean up and never decide a status. The lease the pass held is released (done in
@@ -3546,14 +3643,22 @@ function Start-PqLoop {
                 }
                 $robotToday = @($robotAfter.rows.Values | Where-Object { $_.day -ceq $robotDayNow })
                 if ($newIds.Count -gt 0) {
-                    Write-Host "pass $passNum left $($newIds.Count) new ticket(s) in ${repoKey}: $($newIds -join ', ') (robot-filed today: $(@($robotToday | Where-Object { $_.repo -ceq $repoKey }).Count) of $draftCap)"
+                    $ownToday = @($robotToday | Where-Object { $_.repo -ceq $repoKey }).Count
+                    if ($compactConsole) { $footerFiled.Add("${repoKey}: $($newIds -join ', ') (today $ownToday/$draftCap)") }
+                    else { Write-Host "pass $passNum left $($newIds.Count) new ticket(s) in ${repoKey}: $($newIds -join ', ') (robot-filed today: $ownToday of $draftCap)" }
                 }
                 foreach ($filedIn in @($robotNew | Group-Object -Property repo)) {
+                    $repoToday = @($robotToday | Where-Object { $_.repo -ceq $filedIn.Name }).Count
                     if ($filedIn.Name -cne $repoKey) {
-                        Write-Host "pass $passNum saw $($filedIn.Count) new robot-filed ticket(s) in $($filedIn.Name): $(@($filedIn.Group | ForEach-Object { $_.id }) -join ', ') (robot-filed today: $(@($robotToday | Where-Object { $_.repo -ceq $filedIn.Name }).Count) of $draftCap)"
+                        $otherIds = (@($filedIn.Group | ForEach-Object { $_.id }) -join ', ')
+                        if ($compactConsole) { $footerFiled.Add("$($filedIn.Name): $otherIds (today $repoToday/$draftCap)") }
+                        else { Write-Host "pass $passNum saw $($filedIn.Count) new robot-filed ticket(s) in $($filedIn.Name): $otherIds (robot-filed today: $repoToday of $draftCap)" }
                     }
                     $beyond = @($filedIn.Group | Where-Object { $_.capped }).Count
-                    if ($beyond -gt 0) { Write-Host "the cap of $draftCap robot-filed tickets a day in $($filedIn.Name) is reached - the $beyond beyond it wait for tomorrow or for the owner" }
+                    if ($beyond -gt 0) {
+                        if ($compactConsole) { $footerNotes.Add("robot draft cap $draftCap reached in $($filedIn.Name) (+$beyond wait)") }
+                        else { Write-Host "the cap of $draftCap robot-filed tickets a day in $($filedIn.Name) is reached - the $beyond beyond it wait for tomorrow or for the owner" }
+                    }
                 }
 
                 $detectorStatus = [string](Get-PqValue (Get-PqValue $pick.record 'limitDetector') 'status' 'unproven')
@@ -3598,7 +3703,8 @@ function Start-PqLoop {
                         $heldUntil = $holdWrite.until
                         $poll = [int](Get-PqValue $pick.record 'limitPollMinutes' 30)
                         $when = if ($heldUntil) { "until $(([DateTimeOffset]::Parse($heldUntil)).LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { "no reset time given, probed again in $poll min" }
-                        Write-Host "provider $agentName has spent its usage limit - held $when; the ticket goes to the next provider of the order"
+                        if ($compactConsole) { $footerNotes.Add("limit: $agentName held $when -> next provider") }
+                        else { Write-Host "provider $agentName has spent its usage limit - held $when; the ticket goes to the next provider of the order" }
                     }
                     else {
                         $oldHold = Get-PqAgentHold $agentName
@@ -3719,24 +3825,57 @@ function Start-PqLoop {
                         'LIMIT'        { 'Magenta' }
                         default        { 'Red' }
                     }
-                    $costPart = if ($null -ne $outcomeRes.costUsd) { ', $' + ('{0:0.00}' -f [double]$outcomeRes.costUsd) } else { '' }
-                    Write-Host "=== $badge [pq$slot #$passNum] $repoKey`:$ticketId  $statusBefore -> $statusAfterNow  ($(Format-PqElapsed $elapsedSec)$costPart) ===" -ForegroundColor $badgeColor
-                    $resLines = @($outcomeRes.finalLines)
-                    if ($resLines.Count -gt 0) {
-                        foreach ($rl in @($resLines | Select-Object -First 4)) {
-                            Write-Host "    $rl" -ForegroundColor Gray
+                    $ruleW = Get-PqRuleWidth
+                    $thickRule = [string]::new([char]0x2501, $ruleW)
+                    $thinRule = [string]::new([char]0x2500, $ruleW)
+                    $costPart = if ($null -ne $outcomeRes.costUsd) { '  |  $' + ('{0:0.00}' -f [double]$outcomeRes.costUsd) } else { '' }
+                    $filesPart = if ([int]$outcomeRes.changedFiles -gt 0) { "  |  $($outcomeRes.changedFiles) files" } else { '' }
+                    Write-Host $thinRule -ForegroundColor DarkGray
+                    Write-Host "  $($badge.PadRight(6)) [pq$slot #$passNum]  $repoKey`:$ticketId  |  $statusBefore -> $statusAfterNow  |  $(Format-PqElapsed $elapsedSec)$costPart$filesPart" -ForegroundColor $badgeColor
+
+                    $doneText = [string]$outcomeRes.finalSummary
+                    $checksText = [string]$outcomeRes.finalChecks
+                    $nextParts = [Collections.Generic.List[string]]::new()
+                    $nextSeen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                    foreach ($candNote in (@([string]$outcomeRes.finalNext) + @($footerNotes))) {
+                        $ct = ([string]$candNote).Trim()
+                        if ($ct -and $nextSeen.Add($ct)) { $nextParts.Add($ct) }
+                    }
+                    # Fallback for older journal rows that only populated finalLines.
+                    if (-not $doneText -and -not $checksText -and $nextParts.Count -eq 0 -and @($outcomeRes.finalLines).Count -gt 0) {
+                        foreach ($fl in @($outcomeRes.finalLines)) {
+                            if ($fl -match '^(?i)Summary\s*:\s*(.+)$') { if (-not $doneText) { $doneText = $Matches[1].Trim() } }
+                            elseif ($fl -match '^(?i)Checks?\s*:\s*(.+)$') { if (-not $checksText) { $checksText = $Matches[1].Trim() } }
+                            elseif ($fl -match '^(?i)Next\s*:\s*(.+)$') {
+                                $nt = $Matches[1].Trim()
+                                if ($nt -and $nextSeen.Add($nt)) { $nextParts.Add($nt) }
+                            }
+                            elseif (-not $doneText) { $doneText = $fl.Trim() }
                         }
                     }
-                    elseif ($outcomeRes.finalSummary) {
-                        Write-Host "    Summary: $($outcomeRes.finalSummary)" -ForegroundColor Gray
+                    $okBadges = @('DONE', 'MOVED', 'PROGRESSED', 'OK', 'SELF-YIELD', 'AUDIT PASS', 'AUDIT BOUNCE', 'HANDOFF')
+                    if ($doneText) {
+                        $lbl = if ($badge -in $okBadges) { 'Done:' } else { 'Result:' }
+                        Write-PqCardField -Label $lbl -Text $doneText -LabelColor 'DarkGray' -TextColor 'White' -Width $ruleW -MaxLines 4
                     }
-                    if ($newIds.Count -gt 0) {
-                        Write-Host "    Filed:   $($newIds -join ', ')" -ForegroundColor DarkCyan
+                    elseif ($badge -notin $okBadges) {
+                        Write-PqCardField -Label 'Result:' -Text "ended with $($outcomeRes.outcome) (no summary)" -LabelColor 'DarkGray' -TextColor 'Gray' -Width $ruleW -MaxLines 2
+                    }
+                    if ($checksText) {
+                        Write-PqCardField -Label 'Checks:' -Text $checksText -LabelColor 'DarkGray' -TextColor 'Gray' -Width $ruleW -MaxLines 2
+                    }
+                    if ($nextParts.Count -gt 0) {
+                        Write-PqCardField -Label 'Next:' -Text ($nextParts -join '; ') -LabelColor 'DarkGray' -TextColor 'Yellow' -Width $ruleW -MaxLines 2
+                    }
+                    if ($footerFiled.Count -gt 0) {
+                        Write-PqCardField -Label 'Filed:' -Text ($footerFiled -join '; ') -LabelColor 'DarkGray' -TextColor 'DarkCyan' -Width $ruleW -MaxLines 2
                     }
                     $showLog = $badge -in @('FAILED', 'TIMEOUT', 'NO-PROGRESS', 'LIMIT', 'KILLED', 'HALTED', 'STALL', 'CEILING', 'PROVIDER ERR', 'RO VIOLATION')
                     if ($showLog -and $outcomeRes.logFile) {
-                        Write-Host "    Log:     $($outcomeRes.logFile)" -ForegroundColor DarkGray
+                        Write-PqCardField -Label 'Log:' -Text ([string]$outcomeRes.logFile) -LabelColor 'DarkGray' -TextColor 'DarkGray' -Width $ruleW -MaxLines 1
                     }
+                    Write-Host $thickRule -ForegroundColor $badgeColor
+                    Write-Host ''
                     try { $host.UI.RawUI.WindowTitle = "[pq$slot] idle" } catch { }
                 }
                 else {

@@ -608,8 +608,13 @@ try {
     [IO.File]::WriteAllText($deckModuleCorePath, "#define PQSHELL_TERMINAL_CORE_ONLY`n" + [IO.File]::ReadAllText($deckModulePath), [Text.UTF8Encoding]::new($false))
 
     # Compile all 25 Terminal files (12 in core-only mode) + IRichSurfaceHost + ModernUiState + test helper once in memory (fast, no MSBuild subprocess).
-    $refDlls = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
     $null = Add-Type -Path @(
+        $feSupport.BridgeSourcePath,
         $conPtyNativePath,
         $conPtyProcessPath,
         $terminalSessionPath,
@@ -2648,6 +2653,7 @@ try {
     }
 }
 finally {
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }

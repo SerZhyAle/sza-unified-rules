@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -202,11 +203,7 @@ namespace PQShell.Modern.Workbench
                 }
                 Directory.CreateDirectory(folder);
                 string baseName = SanitizeFileName(Path.GetFileName(source));
-                string dest = WriteUnique(folder, baseName, output =>
-                {
-                    using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    input.CopyTo(output);
-                });
+                string dest = PqFileEngineBridge.CopyFileUnique(source, folder, baseName, MaxUniqueAttempts);
                 return new TicketAttachmentIntakeItemResult
                 {
                     SourcePath = source,
@@ -261,8 +258,7 @@ namespace PQShell.Modern.Workbench
 
         private static void TryDeletePartial(string path)
         {
-            try { File.Delete(path); }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            PqFileEngineBridge.DeleteFile(path, permanent: true, noUndo: true, ignoreErrors: true);
         }
 
         private static string SanitizeFileName(string name)

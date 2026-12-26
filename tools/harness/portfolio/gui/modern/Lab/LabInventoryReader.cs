@@ -4,6 +4,7 @@
 // browser profiles, and delivered Android APKs.
 // Strictly read-only: never wakes sleeping VMs, never invokes SSH or adb, never deletes stale files.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -216,7 +217,7 @@ namespace PQShell.Modern.Lab
             string[] files;
             try
             {
-                files = Directory.GetFiles(devicesDir, "*.json");
+                files = PqFileEngineBridge.ListFiles(devicesDir, "*.json");
             }
             catch (Exception ex)
             {
@@ -847,7 +848,7 @@ namespace PQShell.Modern.Lab
                         string[] files;
                         try
                         {
-                            files = Directory.GetFiles(tokenDir, "*.json");
+                            files = PqFileEngineBridge.ListFiles(tokenDir, "*.json");
                         }
                         catch (Exception ex)
                         {
@@ -1618,7 +1619,7 @@ namespace PQShell.Modern.Lab
             string[] projectDirs;
             try
             {
-                projectDirs = Directory.GetDirectories(deliveryRoot);
+                projectDirs = PqFileEngineBridge.ListDirectories(deliveryRoot);
             }
             catch (Exception ex)
             {
@@ -1669,7 +1670,7 @@ namespace PQShell.Modern.Lab
                 string[] apkFiles;
                 try
                 {
-                    apkFiles = Directory.GetFiles(versionDir, "*.apk");
+                    apkFiles = PqFileEngineBridge.ListFiles(versionDir, "*.apk");
                 }
                 catch (Exception ex)
                 {

@@ -7,6 +7,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -110,6 +112,8 @@ namespace PQShell.Modern.RemoteBridge
         public RemoteGrantLevel HighRiskGrant { get; set; } = RemoteGrantLevel.None;
         public bool PersonalLinked { get; set; }
         public bool Revoked { get; set; }
+        public string LinkHint { get; set; } = "";
+        public bool HasTableRows { get; set; }
     }
 
     public sealed class ExternalControlPairingView
@@ -123,6 +127,7 @@ namespace PQShell.Modern.RemoteBridge
         public string LanAddress { get; set; } = "";
         public string CertSha256Fingerprint { get; set; } = "";
         public string SpkiSha256Fingerprint { get; set; } = "";
+        public string OptInNotice { get; set; } = "";
         public DateTimeOffset ExpiresAtUtc { get; set; } = DateTimeOffset.MinValue;
         public int RemainingSeconds { get; set; }
         public bool IsExpired { get; set; }
@@ -233,6 +238,21 @@ namespace PQShell.Modern.RemoteBridge
         public const string StateReadyText = "On. The devices you allow can send commands now.";
         public const string StateOfflineText = "On. The exchange server cannot be reached right now.";
 
+        public const int DefaultListenPort = 47831;
+        public const string AllInterfacesBindAddress = "0.0.0.0";
+        public const string MyDevicesTitle = "My devices";
+        public const string AddDeviceLabel = "Add device";
+        public const string RemoveDeviceLabel = "Remove";
+        public const string MyDevicesEmptyText = "No linked devices yet. Add a device to open its files and control it.";
+        public const string UnmarkedDeviceHint = "Link again to use it without questions";
+        public const string AccessModeTitle = "Access mode";
+        public const string AccessModePersonalLabel = "Personal";
+        public const string AccessModeStrictLabel = "Strict";
+        public const string AccessModeNote = "Personal mode lets your linked devices open files and run commands without questions. Strict mode asks and checks each permission.";
+        public const string LinkScreenTitle = "Link a device";
+        public const string LinkQrLabel = "Scan this QR code on the new device.";
+        public const string LinkOptInNote = "Linking opens the listening port on this PC. Your linked devices will be able to open the files on this one and control it.";
+
         public static readonly IReadOnlyList<string> ClassOrder = new string[]
         {
             "safe",
@@ -257,6 +277,23 @@ namespace PQShell.Modern.RemoteBridge
             }
         }
 
+        private sealed class OneActLinkRollbackState
+        {
+            public readonly bool PriorEnabled;
+            public readonly Dictionary<string, (DateTimeOffset EnrolledAtUtc, bool PersonalLinked)> PriorDevices;
+            public string SessionId;
+
+            public OneActLinkRollbackState(
+                bool priorEnabled,
+                Dictionary<string, (DateTimeOffset EnrolledAtUtc, bool PersonalLinked)> priorDevices,
+                string sessionId)
+            {
+                PriorEnabled = priorEnabled;
+                PriorDevices = priorDevices;
+                SessionId = sessionId;
+            }
+        }
+
         private readonly object gate = new object();
         private readonly RemoteBridgeConfigStore configStore;
         private readonly RemoteTlsCertificateManager? certManager;
@@ -266,6 +303,7 @@ namespace PQShell.Modern.RemoteBridge
         private readonly RemoteDriveFallbackAdapter? driveFallback;
         private readonly IExternalControlBridgeRuntime? runtime;
         private readonly Func<DateTimeOffset> clock;
+        private readonly Func<string> lanAddressProvider;
 
         private RemoteBridgeConfig config = RemoteBridgeConfig.CreateDefault();
         private ExternalControlStateKey stateKey = ExternalControlStateKey.StateOff;
@@ -285,6 +323,7 @@ namespace PQShell.Modern.RemoteBridge
         private int auditLimit = DefaultAuditLimit;
         private string lastError = "";
         private UndoSnapshot? lastUndo;
+        private OneActLinkRollbackState? pendingOneActRollback;
         private bool disposed;
 
         public ExternalControlViewModel(
@@ -296,6 +335,20 @@ namespace PQShell.Modern.RemoteBridge
             RemoteDriveFallbackAdapter? driveFallback = null,
             IExternalControlBridgeRuntime? runtime = null,
             Func<DateTimeOffset>? clock = null)
+            : this(configStore, certManager, pairingService, consentQueue, auditLog, driveFallback, runtime, clock, null)
+        {
+        }
+
+        public ExternalControlViewModel(
+            RemoteBridgeConfigStore configStore,
+            RemoteTlsCertificateManager? certManager,
+            RemotePairingService? pairingService,
+            RemoteConsentQueue? consentQueue,
+            RemoteAuditLogStore? auditLog,
+            RemoteDriveFallbackAdapter? driveFallback,
+            IExternalControlBridgeRuntime? runtime,
+            Func<DateTimeOffset>? clock,
+            Func<string>? lanAddressProvider)
         {
             this.configStore = configStore ?? throw new ArgumentNullException(nameof(configStore));
             this.certManager = certManager;
@@ -305,6 +358,7 @@ namespace PQShell.Modern.RemoteBridge
             this.driveFallback = driveFallback;
             this.runtime = runtime;
             this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+            this.lanAddressProvider = lanAddressProvider ?? DetectLocalLanAddress;
 
             if (this.consentQueue != null)
             {
@@ -323,6 +377,10 @@ namespace PQShell.Modern.RemoteBridge
         // ---- T1: This device ----
         public bool IsListeningEnabled { get { lock (gate) { return config.Enabled; } } }
         public RemoteAccessMode AccessMode { get { lock (gate) { return config.AccessMode; } } }
+        public bool IsPersonalMode { get { lock (gate) { return config.AccessMode == RemoteAccessMode.Personal; } } }
+        public bool ShowStrictGrantControls { get { lock (gate) { return config.AccessMode == RemoteAccessMode.Strict; } } }
+        public bool HasUnmarkedDevices { get { lock (gate) { return devices.Any(d => !d.PersonalLinked); } } }
+        public bool HasPendingOneActLink { get { lock (gate) { return pendingOneActRollback != null; } } }
         public ExternalControlStateKey StateKey { get { lock (gate) { return stateKey; } } }
 
         public string StateAutomationId
@@ -444,6 +502,16 @@ namespace PQShell.Modern.RemoteBridge
 
         public async Task<ExternalControlActionResult> SetListeningEnabledAsync(bool enabled, CancellationToken ct = default)
         {
+            return await SetListeningEnabledCoreAsync(enabled, clearPendingOneAct: true, ct).ConfigureAwait(false);
+        }
+
+        private async Task<ExternalControlActionResult> SetListeningEnabledCoreAsync(bool enabled, bool clearPendingOneAct, CancellationToken ct)
+        {
+            if (clearPendingOneAct)
+            {
+                lock (gate) { pendingOneActRollback = null; }
+            }
+
             RemoteConfigChangeResult change = configStore.TrySetEnabled(enabled, RemoteChangeOrigin.LocalPerson);
             if (!change.Applied)
             {
@@ -508,6 +576,90 @@ namespace PQShell.Modern.RemoteBridge
             AppendLocalAudit("setup listen", "writes-user-data", RemoteRiskTier.Everyday, RemoteOutcome.Done, "listening-off");
             RefreshCore(raiseEvent: true);
             return ExternalControlActionResult.Ok("Listening is off.", "listening-off");
+        }
+
+        public ExternalControlActionResult SetAccessMode(RemoteAccessMode mode)
+        {
+            RemoteConfigChangeResult change = configStore.TrySetAccessMode(mode, RemoteChangeOrigin.LocalPerson);
+            if (!change.Applied)
+            {
+                string message = "Access mode could not be changed (" + change.Reason + ").";
+                SetLastError(message);
+                RefreshCore(raiseEvent: true);
+                return ExternalControlActionResult.Fail(change.Reason, message);
+            }
+
+            string reason = mode == RemoteAccessMode.Personal ? "mode-personal" : "mode-strict";
+            string label = mode == RemoteAccessMode.Personal ? AccessModePersonalLabel : AccessModeStrictLabel;
+            AppendLocalAudit("setup mode", "writes-user-data", RemoteRiskTier.Everyday, RemoteOutcome.Done, reason);
+            SetLastError("");
+            RefreshCore(raiseEvent: true);
+            return ExternalControlActionResult.Ok("Access mode set to " + label + ".", reason);
+        }
+
+        public static string DetectLocalLanAddress()
+        {
+            string fallbackAnyPrivate = "";
+            string fallbackGatewayIp = "";
+            try
+            {
+                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                        ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                    {
+                        continue;
+                    }
+
+                    IPInterfaceProperties props;
+                    try
+                    {
+                        props = ni.GetIPProperties();
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    bool hasGateway = false;
+                    foreach (GatewayIPAddressInformation gw in props.GatewayAddresses)
+                    {
+                        if (gw.Address != null && !IPAddress.Any.Equals(gw.Address) && !IPAddress.IPv6Any.Equals(gw.Address))
+                        {
+                            hasGateway = true;
+                            break;
+                        }
+                    }
+
+                    foreach (UnicastIPAddressInformation ua in props.UnicastAddresses)
+                    {
+                        IPAddress ip = ua.Address;
+                        if (ip == null) continue;
+                        byte[] bytes = ip.GetAddressBytes();
+                        if (bytes.Length != 4) continue;
+                        if (bytes[0] == 127 || bytes[0] == 0) continue;
+                        if (bytes[0] == 169 && bytes[1] == 254) continue;
+
+                        bool isPrivate =
+                            bytes[0] == 10 ||
+                            (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                            (bytes[0] == 192 && bytes[1] == 168);
+
+                        string text = ip.ToString();
+                        if (isPrivate && hasGateway) return text;
+                        if (isPrivate && fallbackAnyPrivate.Length == 0) fallbackAnyPrivate = text;
+                        if (hasGateway && fallbackGatewayIp.Length == 0) fallbackGatewayIp = text;
+                    }
+                }
+            }
+            catch
+            {
+                return "";
+            }
+
+            if (fallbackAnyPrivate.Length > 0) return fallbackAnyPrivate;
+            return fallbackGatewayIp;
         }
 
         public ExternalControlActionResult SetListenPort(int port)
@@ -670,25 +822,12 @@ namespace PQShell.Modern.RemoteBridge
                 return ExternalControlActionResult.Fail("port-not-set", msg);
             }
 
-            string fp = CertSha256Fingerprint;
-            string spki = SpkiSha256Fingerprint;
-            if (fp.Length == 0 && certManager != null)
+            (ExternalControlActionResult syncRes, string fp, string spki) =
+                EnsureCertificateAndSyncRuntimeAsync(current, bindOrPortChanged: false, turnOnIfOff: false, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            if (!syncRes.Succeeded)
             {
-                try
-                {
-                    using (RemoteTlsCertificateInfo info = certManager.EnsureCertificate(current))
-                    {
-                        fp = info.CertSha256Fingerprint;
-                        spki = info.SpkiSha256Fingerprint;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    string msg = "Could not load TLS certificate: " + ex.Message;
-                    SetLastError(msg);
-                    RefreshCore(raiseEvent: true);
-                    return ExternalControlActionResult.Fail("cert-error", msg);
-                }
+                return syncRes;
             }
             if (fp.Length == 0)
             {
@@ -714,10 +853,149 @@ namespace PQShell.Modern.RemoteBridge
             }
         }
 
+        public ExternalControlActionResult StartOneActLink(int ttlSeconds = RemotePairingService.DefaultTtlSeconds)
+        {
+            return StartOneActLinkAsync(ttlSeconds, CancellationToken.None).GetAwaiter().GetResult();
+        }
+
+        public async Task<ExternalControlActionResult> StartOneActLinkAsync(
+            int ttlSeconds = RemotePairingService.DefaultTtlSeconds,
+            CancellationToken ct = default)
+        {
+            if (pairingService == null)
+            {
+                string msg = "Pairing service is not available.";
+                SetLastError(msg);
+                RefreshCore(raiseEvent: true);
+                return ExternalControlActionResult.Fail("pairing-unavailable", msg);
+            }
+
+            RemoteBridgeConfig current = configStore.Load().Config;
+            OneActLinkRollbackState priorState;
+            lock (gate)
+            {
+                if (pendingOneActRollback != null)
+                {
+                    priorState = pendingOneActRollback;
+                }
+                else
+                {
+                    priorState = new OneActLinkRollbackState(current.Enabled, SnapshotActiveDevices(current), "");
+                }
+            }
+
+            bool networkChanged = false;
+            bool bindOrPortChanged = false;
+            if (!RemoteBridgeConfig.IsValidPort(current.ListenPort))
+            {
+                current.ListenPort = DefaultListenPort;
+                networkChanged = true;
+                bindOrPortChanged = true;
+            }
+            if (IsLoopbackBindAddress(current.BindAddress))
+            {
+                current.BindAddress = AllInterfacesBindAddress;
+                networkChanged = true;
+                bindOrPortChanged = true;
+            }
+            if (string.IsNullOrWhiteSpace(current.LanAddress))
+            {
+                string detected = ResolveLanAddress();
+                if (detected.Length > 0 && IsValidHostToken(detected, allowPercent: false) && !IsLoopbackBindAddress(detected))
+                {
+                    current.LanAddress = detected;
+                    networkChanged = true;
+                }
+            }
+
+            if (networkChanged && !TrySaveConfig(current, out string saveErr))
+            {
+                return ExternalControlActionResult.Fail("save-failed", saveErr);
+            }
+
+            (ExternalControlActionResult syncRes, string fp, string spki) =
+                await EnsureCertificateAndSyncRuntimeAsync(current, bindOrPortChanged, turnOnIfOff: true, ct).ConfigureAwait(false);
+            if (!syncRes.Succeeded)
+            {
+                return syncRes;
+            }
+            if (fp.Length == 0)
+            {
+                string msg = "TLS certificate fingerprint is required before pairing.";
+                SetLastError(msg);
+                RefreshCore(raiseEvent: true);
+                return ExternalControlActionResult.Fail("cert-fingerprint-missing", msg);
+            }
+
+            try
+            {
+                RemotePairingSession session = pairingService.StartPairingSession(
+                    current.PublicHost,
+                    current.LanAddress,
+                    current.ListenPort,
+                    fp,
+                    spki,
+                    ttlSeconds);
+
+                priorState.SessionId = session.SessionId;
+                lock (gate)
+                {
+                    pendingOneActRollback = priorState;
+                }
+
+                SetLastError("");
+                RefreshCore(raiseEvent: true);
+                return ExternalControlActionResult.Ok("Link screen ready.", "pairing-started");
+            }
+            catch (Exception ex)
+            {
+                if (!priorState.PriorEnabled)
+                {
+                    await SetListeningEnabledCoreAsync(false, clearPendingOneAct: true, ct).ConfigureAwait(false);
+                }
+                string msg = "Could not start pairing: " + ex.Message;
+                SetLastError(msg);
+                RefreshCore(raiseEvent: true);
+                return ExternalControlActionResult.Fail("pairing-failed", msg);
+            }
+        }
+
         public void CancelPairing()
         {
+            CancelPairingAsync().GetAwaiter().GetResult();
+        }
+
+        public async Task CancelPairingAsync()
+        {
             pairingService?.CancelActiveSession();
+            OneActLinkRollbackState? rollback;
+            lock (gate)
+            {
+                rollback = pendingOneActRollback;
+                pendingOneActRollback = null;
+            }
+
+            if (rollback != null)
+            {
+                RemoteBridgeConfig loaded = configStore.Load().Config;
+                if (!HasPhoneLinkedSince(loaded, rollback.PriorDevices) && !rollback.PriorEnabled)
+                {
+                    await SetListeningEnabledCoreAsync(false, clearPendingOneAct: true, CancellationToken.None).ConfigureAwait(false);
+                    return;
+                }
+            }
+
             RefreshCore(raiseEvent: true);
+        }
+
+        public ExternalControlActionResult RemoveDevice(string deviceId)
+        {
+            ExternalControlActionResult res = RevokeDevice(deviceId);
+            if (!res.Succeeded) return res;
+            string msg = res.Message.StartsWith("Revoked ", StringComparison.Ordinal)
+                ? "Removed " + res.Message.Substring("Revoked ".Length)
+                : res.Message;
+            return ExternalControlActionResult.Ok(msg, res.Reason);
         }
 
         public void SelectTarget(string targetId)
@@ -798,6 +1076,25 @@ namespace PQShell.Modern.RemoteBridge
             }
 
             List<EnrolledDeviceRecord> targets = ResolveTargetDevices(snapshot, targetId);
+            return BuildVerbGroupsForTargets(targets);
+        }
+
+        public IReadOnlyList<ExternalControlVerbGroup> GetVerbGroupsForDevice(string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return Array.Empty<ExternalControlVerbGroup>();
+            RemoteBridgeConfig snapshot;
+            lock (gate)
+            {
+                snapshot = config.Clone();
+            }
+
+            List<EnrolledDeviceRecord> targets = ResolveTargetDevices(snapshot, deviceId.Trim());
+            if (targets.Count == 0) return Array.Empty<ExternalControlVerbGroup>();
+            return BuildVerbGroupsForTargets(targets);
+        }
+
+        private static IReadOnlyList<ExternalControlVerbGroup> BuildVerbGroupsForTargets(List<EnrolledDeviceRecord> targets)
+        {
             var groups = new List<ExternalControlVerbGroup>();
 
             foreach (string riskClass in ClassOrder)
@@ -956,6 +1253,24 @@ namespace PQShell.Modern.RemoteBridge
 
         public ExternalControlGrantChangeResult SetVerbGrant(string rowIdOrVerb, RemoteGrantLevel level, bool elevationConfirmed = false)
         {
+            return SetVerbGrantCore(null, rowIdOrVerb, level, elevationConfirmed);
+        }
+
+        public ExternalControlGrantChangeResult SetVerbGrantForDevice(
+            string deviceId,
+            string rowIdOrVerb,
+            RemoteGrantLevel level,
+            bool elevationConfirmed = false)
+        {
+            return SetVerbGrantCore(deviceId, rowIdOrVerb, level, elevationConfirmed);
+        }
+
+        private ExternalControlGrantChangeResult SetVerbGrantCore(
+            string? overrideTargetId,
+            string rowIdOrVerb,
+            RemoteGrantLevel level,
+            bool elevationConfirmed)
+        {
             List<RemoteVerbSpec> specs = ResolveRowVerbs(rowIdOrVerb);
             if (specs.Count == 0)
             {
@@ -987,10 +1302,29 @@ namespace PQShell.Modern.RemoteBridge
                 },
                 elevationConfirmed,
                 cappedAtAsk: false,
-                postCapFlag: () => capped);
+                postCapFlag: () => capped,
+                overrideTargetId: overrideTargetId);
         }
 
         public ExternalControlGrantChangeResult SetClassGrant(string riskClass, RemoteGrantLevel level, bool elevationConfirmed = false)
+        {
+            return SetClassGrantCore(null, riskClass, level, elevationConfirmed);
+        }
+
+        public ExternalControlGrantChangeResult SetClassGrantForDevice(
+            string deviceId,
+            string riskClass,
+            RemoteGrantLevel level,
+            bool elevationConfirmed = false)
+        {
+            return SetClassGrantCore(deviceId, riskClass, level, elevationConfirmed);
+        }
+
+        private ExternalControlGrantChangeResult SetClassGrantCore(
+            string? overrideTargetId,
+            string riskClass,
+            RemoteGrantLevel level,
+            bool elevationConfirmed)
         {
             List<RemoteVerbSpec> specs = GetRemoteVerbsForClass(riskClass);
             if (specs.Count == 0)
@@ -1023,7 +1357,8 @@ namespace PQShell.Modern.RemoteBridge
                 },
                 elevationConfirmed,
                 cappedAtAsk: false,
-                postCapFlag: () => capped);
+                postCapFlag: () => capped,
+                overrideTargetId: overrideTargetId);
         }
 
         public ExternalControlActionResult UndoLastGrantChange()
@@ -1173,13 +1508,21 @@ namespace PQShell.Modern.RemoteBridge
             Action<List<EnrolledDeviceRecord>> mutate,
             bool elevationConfirmed,
             bool cappedAtAsk,
-            Func<bool>? postCapFlag = null)
+            Func<bool>? postCapFlag = null,
+            string? overrideTargetId = null)
         {
             RemoteBridgeConfig current = configStore.Load().Config;
             string targetId;
-            lock (gate)
+            if (!string.IsNullOrWhiteSpace(overrideTargetId))
             {
-                targetId = selectedTargetId;
+                targetId = overrideTargetId!.Trim();
+            }
+            else
+            {
+                lock (gate)
+                {
+                    targetId = selectedTargetId;
+                }
             }
 
             List<EnrolledDeviceRecord> originals = ResolveTargetDevices(current, targetId);
@@ -1405,6 +1748,7 @@ namespace PQShell.Modern.RemoteBridge
                             LanAddress = session.LanAddress,
                             CertSha256Fingerprint = session.CertSha256Fingerprint,
                             SpkiSha256Fingerprint = session.SpkiSha256Fingerprint,
+                            OptInNotice = LinkOptInNote,
                             ExpiresAtUtc = session.ExpiresAtUtc,
                             RemainingSeconds = remaining,
                             IsExpired = false,
@@ -1443,6 +1787,8 @@ namespace PQShell.Modern.RemoteBridge
                     HighRiskGrant = dev.HighRiskGrant,
                     PersonalLinked = dev.PersonalLinked,
                     Revoked = dev.Revoked,
+                    LinkHint = dev.PersonalLinked ? "" : UnmarkedDeviceHint,
+                    HasTableRows = loaded.AccessMode == RemoteAccessMode.Strict || !dev.PersonalLinked,
                 });
             }
 
@@ -1493,6 +1839,10 @@ namespace PQShell.Modern.RemoteBridge
                 if (!userPickedTarget)
                 {
                     selectedTargetId = firstAllowedId.Length > 0 ? firstAllowedId : AllDevicesPickerId;
+                }
+                if (pendingOneActRollback != null && HasPhoneLinkedSince(loaded, pendingOneActRollback.PriorDevices))
+                {
+                    pendingOneActRollback = null;
                 }
             }
 
@@ -1768,6 +2118,137 @@ namespace PQShell.Modern.RemoteBridge
         {
             if (string.IsNullOrEmpty(fp)) return "";
             return fp.Length <= 12 ? fp : fp.Substring(0, 12);
+        }
+
+        private async Task<(ExternalControlActionResult Result, string CertFp, string SpkiFp)> EnsureCertificateAndSyncRuntimeAsync(
+            RemoteBridgeConfig current,
+            bool bindOrPortChanged,
+            bool turnOnIfOff,
+            CancellationToken ct)
+        {
+            string fp = CertSha256Fingerprint;
+            string spki = SpkiSha256Fingerprint;
+            bool certRotated = false;
+            if (certManager != null)
+            {
+                try
+                {
+                    using (RemoteTlsCertificateInfo info = certManager.EnsureCertificate(current))
+                    {
+                        fp = info.CertSha256Fingerprint;
+                        spki = info.SpkiSha256Fingerprint;
+                        certRotated = info.Rotated;
+                    }
+                    lock (gate)
+                    {
+                        certSha256 = fp;
+                        spkiSha256 = spki;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string msg = "Could not load TLS certificate: " + ex.Message;
+                    SetLastError(msg);
+                    RefreshCore(raiseEvent: true);
+                    return (ExternalControlActionResult.Fail("cert-error", msg), "", "");
+                }
+            }
+
+            bool runtimeMismatch = runtime != null && runtime.IsListening &&
+                (bindOrPortChanged || certRotated ||
+                 (!string.IsNullOrEmpty(fp) && !string.IsNullOrEmpty(runtime.CertSha256Fingerprint) &&
+                  !string.Equals(runtime.CertSha256Fingerprint, fp, StringComparison.OrdinalIgnoreCase)));
+
+            if (turnOnIfOff && (!current.Enabled || (runtime != null && !runtime.IsListening)))
+            {
+                ExternalControlActionResult listenRes =
+                    await SetListeningEnabledCoreAsync(true, clearPendingOneAct: false, ct).ConfigureAwait(false);
+                if (!listenRes.Succeeded)
+                {
+                    return (listenRes, "", "");
+                }
+            }
+            else if (runtimeMismatch && runtime != null)
+            {
+                try
+                {
+                    await runtime.StopAsync().ConfigureAwait(false);
+                    RemoteBridgeStartResult restarted = await runtime.StartAsync(ct).ConfigureAwait(false);
+                    if (!restarted.Started)
+                    {
+                        string msg = "Could not restart listener (" + restarted.Reason + ").";
+                        SetLastError(msg);
+                        RefreshCore(raiseEvent: true);
+                        return (ExternalControlActionResult.Fail(restarted.Reason, msg), "", "");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string msg = "Could not restart listener: " + ex.Message;
+                    SetLastError(msg);
+                    RefreshCore(raiseEvent: true);
+                    return (ExternalControlActionResult.Fail("restart-failed", msg), "", "");
+                }
+            }
+
+            if (runtime != null)
+            {
+                if (!string.IsNullOrEmpty(runtime.CertSha256Fingerprint)) fp = runtime.CertSha256Fingerprint;
+                if (!string.IsNullOrEmpty(runtime.SpkiSha256Fingerprint)) spki = runtime.SpkiSha256Fingerprint;
+            }
+
+            return (ExternalControlActionResult.Ok(), fp, spki);
+        }
+
+        private string ResolveLanAddress()
+        {
+            try
+            {
+                return (lanAddressProvider() ?? "").Trim();
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static bool IsLoopbackBindAddress(string? bindAddress)
+        {
+            string trimmed = (bindAddress ?? "").Trim();
+            return trimmed.Length == 0 ||
+                   string.Equals(trimmed, RemoteBridgeConfig.DefaultBindAddress, StringComparison.Ordinal) ||
+                   string.Equals(trimmed, "::1", StringComparison.Ordinal) ||
+                   string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static Dictionary<string, (DateTimeOffset EnrolledAtUtc, bool PersonalLinked)> SnapshotActiveDevices(RemoteBridgeConfig config)
+        {
+            var snapshot = new Dictionary<string, (DateTimeOffset, bool)>(StringComparer.Ordinal);
+            foreach (EnrolledDeviceRecord dev in config.Devices)
+            {
+                if (dev.Revoked) continue;
+                snapshot[dev.DeviceId] = (dev.EnrolledAtUtc, dev.PersonalLinked);
+            }
+            return snapshot;
+        }
+
+        private static bool HasPhoneLinkedSince(
+            RemoteBridgeConfig config,
+            Dictionary<string, (DateTimeOffset EnrolledAtUtc, bool PersonalLinked)> priorDevices)
+        {
+            foreach (EnrolledDeviceRecord dev in config.Devices)
+            {
+                if (dev.Revoked) continue;
+                if (!priorDevices.TryGetValue(dev.DeviceId, out (DateTimeOffset EnrolledAtUtc, bool PersonalLinked) prior))
+                {
+                    return true;
+                }
+                if (dev.EnrolledAtUtc > prior.EnrolledAtUtc || (!prior.PersonalLinked && dev.PersonalLinked))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool IsValidHostToken(string value, bool allowPercent)

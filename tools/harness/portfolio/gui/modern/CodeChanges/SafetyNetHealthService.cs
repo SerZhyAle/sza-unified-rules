@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -268,7 +269,7 @@ namespace PQShell.Modern.CodeChanges
             {
                 try
                 {
-                    backupFiles = Directory.GetFiles(config.BackupDir);
+                    backupFiles = PqFileEngineBridge.ListFiles(config.BackupDir);
                     backupDirReadable = true;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
@@ -351,7 +352,7 @@ namespace PQShell.Modern.CodeChanges
             {
                 try
                 {
-                    backupFiles = Directory.GetFiles(effectiveConfig.BackupDir);
+                    backupFiles = PqFileEngineBridge.ListFiles(effectiveConfig.BackupDir);
                     backupDirReadable = true;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)

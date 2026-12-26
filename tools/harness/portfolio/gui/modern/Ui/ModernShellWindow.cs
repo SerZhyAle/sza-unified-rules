@@ -11,6 +11,7 @@ using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
 using PQShell.Modern.Dialogs;
+using PQShell.Modern.FlowBoard;
 using PQShell.Modern.Health;
 using PQShell.Modern.Host;
 using PQShell.Modern.InboxQuiz;
@@ -127,6 +128,12 @@ namespace PQShell.Modern.Ui
             _selectiveSessionLauncher = CreateSelectiveSessionLauncher();
             Registry.TicketWorkbenchModule?.SetSessionLauncher(_selectiveSessionLauncher);
             Registry.DependencyGraphModule?.SetSessionLauncher(_selectiveSessionLauncher);
+            if (Registry.TicketFlowBoardModule != null)
+            {
+                Registry.TicketFlowBoardModule.SetSessionLauncher(_selectiveSessionLauncher);
+                Registry.TicketFlowBoardModule.SetObservatoryOpener(new ShellWorkerObservatoryOpener(this));
+                Registry.TicketFlowBoardModule.SnapshotUpdated += OnFlowBoardSnapshotUpdated;
+            }
 
             Registry.WorkerObservatoryModule?.SetNavigationHooks(BuildObservatoryNavigationHooks());
             Registry.HealthHubModule?.SetNavigationHooks(BuildHealthNavigationHooks());
@@ -267,6 +274,7 @@ namespace PQShell.Modern.Ui
         public IReleaseCommandCenterFeed? ReleaseCenterFeed => Registry.ReleaseCenterFeed;
         public TelemetryObservabilityPanelModule? TelemetryModule => Registry.TelemetryModule;
         public TicketWorkbenchModule? TicketWorkbenchModule => Registry.TicketWorkbenchModule;
+        public TicketFlowBoardPanelModule? TicketFlowBoardModule => Registry.TicketFlowBoardModule;
         public DependencyGraphModule? DependencyGraphModule => Registry.DependencyGraphModule;
         public InboxQuizPanelModule? InboxQuizModule => Registry.InboxQuizModule;
         public InboxWorkbenchSnapshot? GetCurrentInboxSnapshot() => Registry.InboxQuizModule?.GetCurrentSnapshot();
@@ -542,6 +550,63 @@ namespace PQShell.Modern.Ui
                 return;
             }
             refresh();
+        }
+
+        private void OnFlowBoardSnapshotUpdated(object? sender, TicketFlowBoardSnapshot snapshot)
+        {
+            _ = snapshot;
+            Action refresh = () =>
+            {
+                MainWindow?.RefreshStatus();
+                if (_tearOffWindows.TryGetValue(PqSurfaceIds.TicketFlowBoard, out KitWindow? tearOff))
+                {
+                    tearOff.RefreshStatus();
+                }
+            };
+            if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+            {
+                _ = MainWindow.Dispatcher.BeginInvoke(refresh);
+                return;
+            }
+            refresh();
+        }
+
+        private sealed class ShellWorkerObservatoryOpener : IWorkerObservatoryOpener
+        {
+            private readonly ModernShellWindow _shell;
+
+            public ShellWorkerObservatoryOpener(ModernShellWindow shell)
+            {
+                _shell = shell;
+            }
+
+            public bool OpenWorker(int slot, string? repoKey = null, string? ticketId = null)
+            {
+                _ = slot;
+                if (!_shell.Registry.Contains(PqSurfaceIds.WorkerObservatory))
+                {
+                    return false;
+                }
+                if (!string.IsNullOrWhiteSpace(repoKey) && !string.IsNullOrWhiteSpace(ticketId))
+                {
+                    _shell._coordinator.Steering.SelectTicket(repoKey, ticketId);
+                }
+                else if (!string.IsNullOrWhiteSpace(repoKey))
+                {
+                    _shell._coordinator.Steering.SelectProject(repoKey);
+                }
+                _shell.Registry.WorkerObservatoryModule?.SetActiveViewMode(ModernUiStateStore.ObservatoryViewTiles, persist: false);
+                if (_shell._tearOffWindows.TryGetValue(PqSurfaceIds.WorkerObservatory, out KitWindow? tearOff))
+                {
+                    tearOff.Activate();
+                }
+                else
+                {
+                    _shell.NavigateToModule(PqSurfaceIds.WorkerObservatory);
+                    _shell.MainWindow?.Activate();
+                }
+                return true;
+            }
         }
 
         private ReleaseCenterNavigationHooks BuildReleaseCenterNavigationHooks()
@@ -1449,6 +1514,17 @@ namespace PQShell.Modern.Ui
                 {
                     // Passive releases badge refresh must never block status snapshot updates.
                 }
+                try
+                {
+                    if (Registry.TicketFlowBoardModule?.IsViewCreated == true)
+                    {
+                        _ = Registry.TicketFlowBoardModule.RefreshAsync();
+                    }
+                }
+                catch
+                {
+                    // Flow board refresh must never block status snapshot updates.
+                }
                 MainWindow?.RefreshStatus();
             }
             catch
@@ -1925,6 +2001,10 @@ namespace PQShell.Modern.Ui
             {
                 Registry.InboxQuizModule.SnapshotUpdated -= OnInboxQuizSnapshotUpdated;
             }
+            if (Registry.TicketFlowBoardModule != null)
+            {
+                Registry.TicketFlowBoardModule.SnapshotUpdated -= OnFlowBoardSnapshotUpdated;
+            }
             _remoteBridge.StatusChanged -= OnRemoteBridgeStatusChanged;
             Host.ExternalControlEnabledReader = null;
             Host.ExternalControlStatusReader = null;
@@ -1959,6 +2039,7 @@ namespace PQShell.Modern.Ui
             CloseAllTearOffWindows();
             Registry.DependencyGraphModule?.Dispose();
             Registry.InboxQuizModule?.Dispose();
+            Registry.TicketFlowBoardModule?.Dispose();
             Registry.TicketWorkbenchModule?.Dispose();
             Registry.HealthHubModule?.Dispose();
             Registry.LabManagerModule?.Dispose();

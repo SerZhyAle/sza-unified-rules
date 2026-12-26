@@ -6,6 +6,7 @@ using System.Linq;
 using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
+using PQShell.Modern.FlowBoard;
 using PQShell.Modern.Health;
 using PQShell.Modern.Host;
 using PQShell.Modern.InboxQuiz;
@@ -13,6 +14,7 @@ using PQShell.Modern.Lab;
 using PQShell.Modern.Observatory;
 using PQShell.Modern.Releases;
 using PQShell.Modern.RemoteBridge;
+using PQShell.Modern.State;
 using PQShell.Modern.Tables;
 using PQShell.Modern.Telemetry;
 using PQShell.Modern.Terminal;
@@ -53,6 +55,7 @@ namespace PQShell.Modern.Modules
         public ReleaseCommandCenterPanelModule? ReleaseCenterModule { get; private set; }
         public IReleaseCommandCenterFeed? ReleaseCenterFeed => ReleaseCenterModule?.Feed;
         public TelemetryObservabilityPanelModule? TelemetryModule { get; private set; }
+        public TicketFlowBoardPanelModule? TicketFlowBoardModule { get; private set; }
         public TicketWorkbenchModule? TicketWorkbenchModule { get; private set; }
         public DependencyGraphModule? DependencyGraphModule { get; private set; }
         public InboxQuizPanelModule? InboxQuizModule { get; private set; }
@@ -110,6 +113,10 @@ namespace PQShell.Modern.Modules
             if (module is TelemetryObservabilityPanelModule telemetryModule)
             {
                 TelemetryModule = telemetryModule;
+            }
+            if (module is TicketFlowBoardPanelModule flowBoardModule)
+            {
+                TicketFlowBoardModule = flowBoardModule;
             }
             if (module is InboxQuizPanelModule inboxQuizModule)
             {
@@ -218,6 +225,7 @@ namespace PQShell.Modern.Modules
                 IPqPanelModule module = captured.Id switch
                 {
                     PqSurfaceIds.ProjectWorkspace => new ProjectsPanelModule(captured, host, coordinator, consoleHost, workbenchModule, codeChangesModule),
+                    PqSurfaceIds.TicketFlowBoard => CreateTicketFlowBoardModule(registry, captured, host, dataService, coordinator, workbenchModule, consoleController),
                     PqSurfaceIds.TicketWorkbench => workbenchModule,
                     PqSurfaceIds.InboxQuiz => CreateInboxQuizModule(registry, captured, host, coordinator, consoleHost, workbenchModule),
                     PqSurfaceIds.DependencyGraph => CreateDependencyGraphModule(registry, captured, host, dataService, coordinator, workbenchModule, consoleController),
@@ -275,7 +283,64 @@ namespace PQShell.Modern.Modules
             registry.RemoteBridgeRuntime = remoteBridge;
             registry.TerminalRemoteMirrorSubscription = registry.TerminalDeckModule?.AttachRemoteMirror(remoteBridge.StreamAdapters.Terminal);
 
+            if (registry.TicketFlowBoardModule != null)
+            {
+                registry.TicketFlowBoardModule.SetSessionLauncher(
+                    new SelectiveSessionLauncher(external: registry.TerminalDeckModule?.Runtime.ExternalLauncher));
+                registry.TicketFlowBoardModule.SetObservatoryOpener(
+                    new RegistryWorkerObservatoryOpener(registry));
+            }
+
             return registry;
+        }
+
+        private static TicketFlowBoardPanelModule CreateTicketFlowBoardModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            IPortfolioDataService dataService,
+            DashboardActionCoordinator coordinator,
+            ITicketWorkbenchOpener workbenchOpener,
+            CommandLogConsoleController consoleController)
+        {
+            var module = new TicketFlowBoardPanelModule(
+                descriptor,
+                host,
+                dataService,
+                coordinator: coordinator,
+                workbenchOpener: workbenchOpener,
+                reportStatus: (msg, ok) => consoleController.Append(msg, ok ? CommandLogTone.Success : CommandLogTone.Warning));
+            registry.TicketFlowBoardModule = module;
+            return module;
+        }
+
+        private sealed class RegistryWorkerObservatoryOpener : IWorkerObservatoryOpener
+        {
+            private readonly PqModuleRegistry _registry;
+
+            public RegistryWorkerObservatoryOpener(PqModuleRegistry registry)
+            {
+                _registry = registry;
+            }
+
+            public bool OpenWorker(int slot, string? repoKey = null, string? ticketId = null)
+            {
+                _ = slot;
+                if (!string.IsNullOrWhiteSpace(repoKey) && !string.IsNullOrWhiteSpace(ticketId))
+                {
+                    _registry.SteeringState?.SelectTicket(repoKey, ticketId);
+                }
+                else if (!string.IsNullOrWhiteSpace(repoKey))
+                {
+                    _registry.SteeringState?.SelectProject(repoKey);
+                }
+                if (_registry.WorkerObservatoryModule == null)
+                {
+                    return false;
+                }
+                _registry.WorkerObservatoryModule.SetActiveViewMode(ModernUiStateStore.ObservatoryViewTiles, persist: false);
+                return true;
+            }
         }
 
         private static WorkerObservatoryPanelModule CreateWorkerObservatoryModule(

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -216,13 +217,13 @@ namespace PQShell.Modern.Workbench
             if (!Directory.Exists(_portfolioRoot)) return files;
             try
             {
-                string[] rotated = Directory.GetFiles(_portfolioRoot, "runs-*.jsonl");
+                string[] rotated = PqFileEngineBridge.ListFiles(_portfolioRoot, "runs-*.jsonl");
                 Array.Sort(rotated, StringComparer.OrdinalIgnoreCase);
                 files.AddRange(rotated);
                 string archiveDir = Path.Combine(_portfolioRoot, "runs");
                 if (Directory.Exists(archiveDir))
                 {
-                    string[] archived = Directory.GetFiles(archiveDir, "*.jsonl");
+                    string[] archived = PqFileEngineBridge.ListFiles(archiveDir, "*.jsonl");
                     Array.Sort(archived, StringComparer.OrdinalIgnoreCase);
                     files.AddRange(archived);
                 }

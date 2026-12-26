@@ -3,6 +3,7 @@
 // and archived runs-*.jsonl with stamp caching and byte-offset tail append.
 // Zero WPF, zero UiKit, zero WinForms, zero network calls, zero file writes.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -268,7 +269,7 @@ namespace PQShell.Modern.Telemetry
             var result = new List<(string Path, bool IsLive)>();
             try
             {
-                string[] archived = Directory.GetFiles(portfolioRoot, "runs-*.jsonl");
+                string[] archived = PqFileEngineBridge.ListFiles(portfolioRoot, "runs-*.jsonl");
                 Array.Sort(archived, StringComparer.OrdinalIgnoreCase);
                 foreach (string file in archived)
                 {

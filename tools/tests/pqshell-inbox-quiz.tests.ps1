@@ -446,12 +446,16 @@ public sealed class TestPortfolioDataService : IPortfolioDataService
     public string? GetProjectReleaseNotesPath(PortfolioReleaseRepoItem releaseRepo) => null;
 }
 '@
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
     $refs = @(
         'System.Text.Json', 'System.Text.RegularExpressions', 'System.Collections', 'System.Linq',
         'System.Runtime', 'System.Memory', 'System.Text.Encoding.Extensions', 'System.Security.Cryptography',
         'System.Threading', 'System.Threading.Thread', 'System.Threading.Tasks', 'System.Diagnostics.Process', 'System.ComponentModel.Primitives',
         'System.Runtime.Extensions', 'System.IO.FileSystem', 'System.ObjectModel', 'netstandard'
-    )
+    ) + $feSupport.ExtraRefs
     $srcPaths = @(
         $modernStatePath,
         $portfolioModelsPath, $portfolioServiceIfacePath,
@@ -462,6 +466,7 @@ public sealed class TestPortfolioDataService : IPortfolioDataService
         $hooksPath, $shellAdaptersPath, $approvalsViewPath, $questionsViewPath,
         $ownerActionsViewPath, $manualTestsViewPath, $externalStalledViewPath,
         $workbenchViewPath, $panelModulePath,
+        $feSupport.BridgeSourcePath,
         $mockHelperPath
     )
     Add-Type -Path $srcPaths -ReferencedAssemblies $refs -CompilerOptions @('/define:PQSHELL_INBOX_CORE_ONLY;PQSHELL_TERMINAL_CORE_ONLY', '/nullable:enable', '/warnaserror:CS0108,CS0162,CS0164,CS0168,CS0219,CS0414,CS0649,CS1998') -ErrorAction Stop
@@ -2063,6 +2068,7 @@ finally {
     $env:SZA_PQ_NO_PROJECTION = $savedNoProj
     $env:SZA_SKIP_RELEASE_QUEUE = $savedSkipQueue
     $env:SZA_EXT_BLOCKS_STUB = $savedExtStub
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and [IO.Directory]::Exists($scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }

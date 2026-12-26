@@ -4,6 +4,7 @@
 // and atomic SaveImageToFile / shared-read helpers.
 // Pure .NET: zero WPF, zero network/sockets, zero direct Process.Start calls, zero product literals.
 using System;
+using PQShell.Modern.Engine;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -580,7 +581,7 @@ namespace PQShell.Modern.Lab
             int deleted = 0;
             try
             {
-                foreach (string file in Directory.EnumerateFiles(tempShotsRoot, "*", SearchOption.AllDirectories))
+                foreach (string file in PqFileEngineBridge.ListFiles(tempShotsRoot, "*", SearchOption.AllDirectories))
                 {
                     string full = Path.GetFullPath(file);
                     if (!IsPathInsideTempRoot(full) || keep.Contains(full))
@@ -596,7 +597,7 @@ namespace PQShell.Modern.Lab
 
                 if (removeLatest)
                 {
-                    foreach (string dir in Directory.EnumerateDirectories(tempShotsRoot, "*", SearchOption.AllDirectories))
+                    foreach (string dir in PqFileEngineBridge.ListDirectories(tempShotsRoot, "*", SearchOption.AllDirectories))
                     {
                         TryDeleteEmptyDirectory(dir);
                     }
@@ -677,25 +678,9 @@ namespace PQShell.Modern.Lab
                 };
             }
 
-            string? destDir = Path.GetDirectoryName(destFull);
-            string tmpPath = destFull + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                if (!string.IsNullOrWhiteSpace(destDir) && !Directory.Exists(destDir))
-                {
-                    Directory.CreateDirectory(destDir);
-                }
-
-                long copied;
-                using (var src = new FileStream(sourceFull, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var dst = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    src.CopyTo(dst);
-                    dst.Flush(flushToDisk: true);
-                    copied = dst.Length;
-                }
-
-                File.Move(tmpPath, destFull, overwrite: true);
+                long copied = PqFileEngineBridge.CopyFileAtomic(sourceFull, destFull, overwrite: true);
                 return new LabImageSaveResult
                 {
                     Ok = true,
@@ -707,7 +692,6 @@ namespace PQShell.Modern.Lab
             }
             catch (Exception ex)
             {
-                TryDeleteFileUnchecked(tmpPath);
                 return new LabImageSaveResult
                 {
                     Ok = false,
@@ -851,7 +835,7 @@ namespace PQShell.Modern.Lab
 
             try
             {
-                foreach (string file in Directory.EnumerateFiles(targetDir, "*", SearchOption.TopDirectoryOnly))
+                foreach (string file in PqFileEngineBridge.ListFiles(targetDir, "*", SearchOption.TopDirectoryOnly))
                 {
                     string full = Path.GetFullPath(file);
                     if (string.Equals(full, keepFullPath, StringComparison.OrdinalIgnoreCase))
@@ -887,9 +871,9 @@ namespace PQShell.Modern.Lab
 
             try
             {
-                if (Directory.Exists(path) && Directory.GetFileSystemEntries(path).Length == 0)
+                if (Directory.Exists(path) && PqFileEngineBridge.IsDirectoryEmpty(path))
                 {
-                    Directory.Delete(path);
+                    PqFileEngineBridge.DeleteEmptyDirectory(path);
                 }
             }
             catch (Exception)
@@ -902,11 +886,7 @@ namespace PQShell.Modern.Lab
         {
             try
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                    return true;
-                }
+                return PqFileEngineBridge.DeleteFile(path, permanent: true, noUndo: true);
             }
             catch (Exception)
             {

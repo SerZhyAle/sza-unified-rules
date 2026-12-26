@@ -276,7 +276,13 @@ namespace PQShell.Modern.Workbench.Tests
     [IO.File]::WriteAllText($fakeStripPath, $fakeStripSource)
     $tempCsFiles.Add($fakeStripPath)
 
-    $refDlls = [IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')
+    $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
+    $env:PQSHELL_FILEDO_DISABLE = '1'
+    . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
+    $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    $tempCsFiles.Add($feSupport.BridgeSourcePath)
+
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
     $typeSuffix = [guid]::NewGuid().ToString('N').Substring(0, 6)
     $dllPath = Join-Path $compileDir "pqworkbench-pure-$typeSuffix.dll"
     $pureCompiled = $false
@@ -1739,6 +1745,7 @@ namespace PQShell.Modern.Workbench.Tests
     }
 }
 finally {
+    $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable
     if (-not $KeepScratch -and (Test-Path -LiteralPath $scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }

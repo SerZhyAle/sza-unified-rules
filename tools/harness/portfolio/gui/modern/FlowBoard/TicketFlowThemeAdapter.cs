@@ -157,7 +157,7 @@ namespace PQShell.Modern.FlowBoard
                     TicketFlowStage.Implemented or TicketFlowStage.Verified =>
                         new TicketFlowTone(TicketFlowToneKind.Ok, "SuccessTint", "SuccessInk", "Success", badge, GlyphOk, label + " (current)"),
                     TicketFlowStage.InProgress =>
-                        new TicketFlowTone(TicketFlowToneKind.Accent, "Accent", "AccentInk", "Accent", badge, GlyphRobot, label + " (current)"),
+                        new TicketFlowTone(TicketFlowToneKind.Accent, "SelectionFill", "SelectionInk", "Accent", badge, GlyphRobot, label + " (current)"),
                     _ =>
                         new TicketFlowTone(TicketFlowToneKind.Info, "InfoTint", "InfoInk", "Info", badge, GlyphInfo, label + " (current)")
                 };
@@ -212,7 +212,7 @@ namespace PQShell.Modern.FlowBoard
             {
                 return new TicketFlowTone(TicketFlowToneKind.Warning, "WarningTint", "WarningInk", "Warning", BadgeQuiet, GlyphWarning, "Robot quiet");
             }
-            return new TicketFlowTone(TicketFlowToneKind.Accent, "Accent", "AccentInk", "Accent", BadgeRobot, GlyphRobot, "Robot active");
+            return new TicketFlowTone(TicketFlowToneKind.Accent, "SelectionFill", "SelectionInk", "Accent", BadgeRobot, GlyphRobot, "Robot active");
         }
 
         public static TicketFlowTone ForPinnedBadge()
@@ -242,7 +242,7 @@ namespace PQShell.Modern.FlowBoard
         public static TicketFlowTone ForFilterChip(bool isActive)
         {
             return isActive
-                ? new TicketFlowTone(TicketFlowToneKind.Accent, "Accent", "AccentInk", "Accent", string.Empty, string.Empty, "Active filter")
+                ? new TicketFlowTone(TicketFlowToneKind.Accent, "SelectionFill", "SelectionInk", "Accent", string.Empty, string.Empty, "Active filter")
                 : new TicketFlowTone(TicketFlowToneKind.Neutral, "Control", "TextPrimary", "Border", string.Empty, string.Empty, "Filter");
         }
 
@@ -304,7 +304,7 @@ namespace PQShell.Modern.FlowBoard
             return key switch
             {
                 "robots" or "active-robots" =>
-                    new TicketFlowTone(TicketFlowToneKind.Accent, "Accent", "AccentInk", "Accent", BadgeRobot, GlyphRobot, "Active robots"),
+                    new TicketFlowTone(TicketFlowToneKind.Accent, "SelectionFill", "SelectionInk", "Accent", BadgeRobot, GlyphRobot, "Active robots"),
                 "ready" or "ready-24h" =>
                     new TicketFlowTone(TicketFlowToneKind.Ok, "SuccessTint", "SuccessInk", "Success", string.Empty, GlyphOk, "Ready in last 24h"),
                 "blocked" or "blocked-or-held" =>

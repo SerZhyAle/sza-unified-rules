@@ -355,10 +355,14 @@ function Format-PqStageText([string]$Text, [switch]$HasTools) {
     $first = ''
     foreach ($ln in ($Text -split '\r?\n')) {
         $t = $ln.Trim() -replace '^#{1,6}\s+', '' -replace '\[([^\]]+)\]\([^\)]+\)', '$1' -replace '\*\*([^*]+)\*\*', '$1' -replace '`([^`]+)`', '$1'
-        $t = ($t -replace '\s+', ' ').Trim()
-        if ($t -and $t -notmatch '^[-=_|:\s]{3,}$') { $first = $t; break }
+        $t = ($t -replace '^[-*•]\s+', '' -replace '\s+', ' ').Trim()
+        if (-not $t -or $t -match '^[-=_|:\s]{3,}$') { continue }
+        # Final-result blocks are rendered cleanly in the end card; suppress duplicate live echoes.
+        if ($t -match '^(?i)(?:Summary|Checks?|Next)\s*:') { return @() }
+        if (-not $first) { $first = $t }
     }
     if (-not $first) { return @() }
+    if ($first -match '^(?i)(?:Ожидаю завершения|Выполняю быстрые|Waiting for .* to finish)\b') { return @() }
     if ($HasTools -and $first -match '(?i)^(?:I will|I''ll|Let me|Now I''ll|Checking|Reading|Let''s)\b' -and $first.Length -lt 140) { return @() }
     $out.Add('> ' + (& $cut $first 140))
     return @($out)
@@ -443,6 +447,7 @@ function Format-PqLogLine {
         return @('! ' + (& $cut ($trim -replace '^!\s*', '') 150))
     }
     if ($trim -match '\[STAGE:\s*([^\]]+)\]\s*(.*)$') { return @(Format-PqStageText -Text $trim) }
+    if ($trim -match '^(?i)(?:[-*•]\s+)?(?:\*\*)?(?:Summary|Checks?|Next)(?:\*\*)?\s*:') { return @() }
     if ($trim -match '^\.\s+(\S+)\s*(.*)$') {
         $tool = $Matches[1]; $arg = $Matches[2].Trim()
         if ($tool -in @('Read', 'Glob', 'Grep', 'LS', 'read_file', 'find_text', 'list', 'file_info', 'exists', 'sizes', 'read_text')) {
