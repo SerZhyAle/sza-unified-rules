@@ -1,0 +1,12 @@
+{
+  "schema": "1",
+  "builds": [
+    {
+      "package": "app",
+      "flavor": "x64",
+      "kind": "release",
+      "version": "1.4",
+      "builtAt": "2026-12-13T12:00:00+00:00"
+    }
+  ]
+}

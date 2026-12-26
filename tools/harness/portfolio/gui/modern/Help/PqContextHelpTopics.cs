@@ -151,22 +151,28 @@ namespace PQShell.Modern.Help
             return new PqHelpTopic(
                 "module.releases",
                 "Releases",
-                "Tracks each repository's release ledger, current release number, last build, build date, and publication status across all delivery channels.",
+                "Unifies release monitoring, release preparation, private phone build delivery, read-only channel probes, safe store staging, and audited Owner Go confirmations in one command center, with a switchable Classic Table view.",
                 new[]
                 {
-                    "Review cached channel cells for missing ledgers, unpublished builds, or errors.",
-                    "Click Probe channels to query live channel status with 'pq releases -Probe -Json'.",
-                    "Read the Probe summary notification to spot channels that need attention.",
-                    "Select a project and click Open RELEASES.md to inspect its release notes directly."
+                    "Scan the Multi-channel Release Matrix to compare GitHub, winget, MS Store, Play, Chrome, Edge, VS Code, and Other states alongside the Closed without build backlog.",
+                    "Adjust the overdue backlog threshold (default 10+ tickets) or use filter chips (All, Overdue, In Flight, Blocked/Error, In Prep) to focus on urgent projects.",
+                    "Select any project to open the Project Release Prep side panel with active release number, prep phase, window-freeze state, clickable blockers, unpublished builds, and release-ready ticket counts.",
+                    "Click Build & Deliver to Phone for a private build with SHA-256 verification, delivery folder update, and instant notification when your Android companion is connected.",
+                    "Run Probe Project or Probe All Channels on demand for read-only store checks without automatic hourly polling, and use Stage Store Package to inspect PASS/FAIL/MANUAL staging steps without uploading.",
+                    "Use Record Owner Go.. or Start Guided Release Session.. only when preflight is PASS for that exact product and version; every public tag, upload, and publish stays inside a confirmed attended session."
                 },
                 new[]
                 {
-                    new PqHelpElementEntry("columns", "Release ledger columns", "Repo, Release, Last Build, Built At, and one column per channel kind.", "Hide unused channel columns with Columns.. and widen long status cells; preferences persist automatically."),
-                    new PqHelpElementEntry("badges", "Channel status indicators", "Text and glyph badges distinguish ok, warning, error, and no-ledger states.", "[ERR] highlights unreadable ledgers or failed probes without relying on color alone."),
-                    new PqHelpElementEntry("probe", "Probe channels", "Refreshes live publication state across configured channels.", "Read-only query; never publishes or tags anything."),
-                    new PqHelpElementEntry("open-notes", "Open RELEASES.md", "Opens the selected project's release ledger document.", "Logs a friendly note in the Command Log console if the repository has no ledger yet.")
+                    new PqHelpElementEntry("release-matrix", "Multi-channel Release Matrix", "Project-by-channel overview across GitHub, winget, MS Store, Play, Chrome, Edge, VS Code, and Other.", "Non-color badges ([LIVE], [WAIT], [SUP], [OFF], [ERR], [NONE]) mark every channel state clearly across Light, Dark, and High Contrast themes. Missing ledgers and unreadable records display honest muted explanations instead of zeros."),
+                    new PqHelpElementEntry("overdue-backlog", "Closed without build overdue threshold", "Sortable backlog column highlighting projects with unbuilt tickets.", "Defaults to amber [OVERDUE] at 10+ tickets closed since the last build (clamped 1..500) and saves in modern-ui-state.json."),
+                    new PqHelpElementEntry("prep-pane", "Project Release Prep side panel", "Collapsible right-hand checklist for the selected project.", "Shows active release number, prep phase, [FREEZE] window-freeze state, remaining pre-release blockers (click to jump straight to Ticket Workbench), unpublished builds, release-ready count, and recent audited Go records."),
+                    new PqHelpElementEntry("build-deliver", "Build & Deliver to Phone", "One-click private build delivery under the shared build token.", "Builds the selected project, writes integrity SHA-256 sidecars and the LATEST marker, updates the readout immediately, and publishes an in-process delivery notification to a connected Android companion through External control without opening any new network port."),
+                    new PqHelpElementEntry("live-probe", "Live Channel Probe", "On-demand read-only checks via Probe Project or Probe All Channels.", "Highlights newly published versions, stalled reviews, and unverified channels with a copyable Google Play manual confirm command. Probes run on demand and from the daily scheduled watch, never on an automatic hourly timer."),
+                    new PqHelpElementEntry("safe-staging", "Safe Store Staging", "Runs preflight, package verification, and listing checks without uploading.", "Presents a PASS, FAIL, and MANUAL checklist with next click paths so public stores are never touched by a staging click."),
+                    new PqHelpElementEntry("owner-go-gate", "Audited Owner Go Gate", "Explicit modal confirmation bound to an exact project, version, and PASS preflight verdict.", "Records append-only approvals locally and opens guided attended release sessions inside Session Deck (or an external terminal fallback). Silent tags, uploads, and publishes never happen from this panel."),
+                    new PqHelpElementEntry("classic-table", "Switchable Classic Table view", "Preserves the original read-only release ledger table inside the same module and tear-off window.", "Switch between Release Command Center and Classic Table from the header bar anytime to inspect cached columns, resize widths, or open RELEASES.md.")
                 },
-                new[] { "module.project-workspace", "dialog.report-daily", "dialog.report-problems" });
+                new[] { "module.project-workspace", "module.ticket-workbench", "module.terminal-deck", "dialog.external-control", "dialog.report-daily", "dialog.report-problems" });
         }
 
         private static PqHelpTopic BuildActiveWorkers()

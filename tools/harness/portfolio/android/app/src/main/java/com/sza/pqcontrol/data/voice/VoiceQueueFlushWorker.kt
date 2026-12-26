@@ -11,6 +11,7 @@ import com.sza.pqcontrol.data.bridge.DirectTlsBridgeTransport
 import com.sza.pqcontrol.data.bridge.EncryptedFileBridgeProfileStore
 import com.sza.pqcontrol.data.bridge.EndpointSelector
 import com.sza.pqcontrol.data.cache.AtomicFilePortfolioSnapshotCache
+import com.sza.pqcontrol.data.cache.SnapshotCacheReadResult
 import com.sza.pqcontrol.data.queue.AtomicFileOfflineCaptureQueueStore
 import com.sza.pqcontrol.data.queue.OfflineQueueFlusher
 import com.sza.pqcontrol.domain.voice.VoiceDeliveryReconciler
@@ -28,7 +29,7 @@ class VoiceQueueFlushWorker(
     override suspend fun doWork(): Result {
         val cacheDir = File(applicationContext.filesDir, "offline_cache")
         val snapshotCache = AtomicFilePortfolioSnapshotCache(File(cacheDir, "portfolio_snapshot.json"))
-        val snapshot = snapshotCache.load()
+        val snapshot = (snapshotCache.load() as? SnapshotCacheReadResult.Hit)?.snapshot
         val captureQueue = AtomicFileOfflineCaptureQueueStore(File(cacheDir, "capture_queue.json"))
         captureQueue.load()
 

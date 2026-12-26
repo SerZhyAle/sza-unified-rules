@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Generates and checks deterministic conformance vectors for RELEASE-LEDGER 0.5 (CANONR-0460).
+    Generates and checks deterministic conformance vectors for RELEASE-LEDGER 0.6 (CANONR-0460, CANONR-1092).
 
 .DESCRIPTION
     Deterministic generator per _meta/RULES.md section 9. Everything time-dependent is pinned
@@ -15,7 +15,8 @@
       02-superseded-fold/{channels.json,builds.json,history.jsonl,rl-02-superseded-fold.expected.json}
       03-legacy-play-fold/{channels.json,builds.json,history.jsonl,rl-03-legacy-play-fold.expected.json}
       04-unknown-fields/{channels.json,builds.json,history.jsonl,rl-04-unknown-fields.expected.json}
-      05-higher-major-schema/{channels.json,builds.json,history.jsonl,rl-05-higher-major-schema.expected.json}
+      05-higher-major-schema/{channels.json,builds.json,history.jsonl,preflight.json,rl-05-higher-major-schema.expected.json}
+      06-preflight-verdict/{channels.json,builds.json,history.jsonl,preflight.json,rl-06-preflight-verdict.expected.json}
 
 .PARAMETER Out
     Target vector directory. Defaults to <catalog>/release-ledger/vectors (SZA_CONTRACTS_ROOT or P:\Contracts).
@@ -304,8 +305,8 @@ try {
         [ordered]@{
             id            = '05-higher-major-schema'
             expect        = 'refuse'
-            rules         = @('section 3')
-            summary       = 'Section 3 higher-major schema refusal: channels.json schema 2 and builds.json schema 2.0 are refused with messages naming the file and schema value.'
+            rules         = @('section 3', '13')
+            summary       = 'Section 3 higher-major schema refusal: channels.json schema 2, builds.json schema 2.0, and preflight.json schema 2 are refused with messages naming the file and schema value.'
             channels      = [ordered]@{
                 schema   = '2'
                 packages = @([ordered]@{ id = 'app'; title = 'Example App' })
@@ -314,6 +315,41 @@ try {
             builds        = [ordered]@{
                 schema = '2.0'
                 builds = @()
+            }
+            preflight     = [ordered]@{
+                schema  = '2'
+                verdict = 'PASS'
+                version = '1.0'
+                at      = $pinnedNow
+            }
+            historyLines  = @(
+                [ordered]@{ at = '2026-12-01T10:00:00+00:00'; key = 'github'; package = 'app'; version = '1.0'; state = 'live'; source = 'release' }
+            )
+        },
+        [ordered]@{
+            id            = '06-preflight-verdict'
+            expect        = 'accept'
+            rules         = @('11', '13', 'section 3')
+            summary       = 'Rule 13 (0.6) optional preflight.json: forward-tolerant schema 1.1 with PASS verdict, version, commit, note, and unknown field extra; ledger snapshot and fold are unaffected.'
+            channels      = [ordered]@{
+                schema   = '1'
+                packages = @([ordered]@{ id = 'app'; title = 'Example App' })
+                channels = @([ordered]@{ key = 'github'; channel = 'github'; package = 'app'; repo = 'example/app' })
+            }
+            builds        = [ordered]@{
+                schema = '1'
+                builds = @(
+                    [ordered]@{ package = 'app'; flavor = 'x64'; kind = 'release'; version = '1.4'; builtAt = '2026-12-13T12:00:00+00:00' }
+                )
+            }
+            preflight     = [ordered]@{
+                schema  = '1.1'
+                verdict = 'PASS'
+                version = '1.4'
+                at      = $pinnedNow
+                commit  = '0123456789abcdef'
+                note    = 'all gates green'
+                extra   = 'kept'
             }
             historyLines  = @(
                 [ordered]@{ at = '2026-12-01T10:00:00+00:00'; key = 'github'; package = 'app'; version = '1.0'; state = 'live'; source = 'release' }
@@ -340,11 +376,18 @@ try {
         [IO.File]::WriteAllText((Join-Path $caseDir 'channels.json'), $channelsJson, $utf8NoBom)
         [IO.File]::WriteAllText((Join-Path $caseDir 'builds.json'), $buildsJson, $utf8NoBom)
         [IO.File]::WriteAllText((Join-Path $caseDir 'history.jsonl'), $historyText, $utf8NoBom)
+        $hasPreflight = $c.Contains('preflight')
+        $preflightJson = ''
+        if ($hasPreflight) {
+            $preflightJson = ConvertTo-JsonLf $c.preflight
+            [IO.File]::WriteAllText((Join-Path $caseDir 'preflight.json'), $preflightJson, $utf8NoBom)
+        }
 
         $expectedRel = "$id/rl-$id.expected.json"
         if ($c.expect -ceq 'accept') {
             $snap = Get-RlSnapshot $caseDir
             $canonSnap = ConvertTo-CanonicalSnapshot $snap
+            $canonPreflight = $null
             if ($id -ceq '01-baseline') {
                 $gh = @($canonSnap.channels | Where-Object key -ceq 'github')[0]
                 $wg = @($canonSnap.channels | Where-Object key -ceq 'winget')[0]
@@ -375,34 +418,54 @@ try {
                 Assert-Generator (($canonSnap.warnings -join ' ') -match 'history\.jsonl line 4: does not parse') '04-unknown-fields warning mismatch'
                 Assert-Generator (-not $un.declared -and $un.live.version -ceq '0.5') '04-unknown-fields undeclared mismatch'
                 Assert-Generator ($canonSnap.builds[0].customNote -ceq 'kept') '04-unknown-fields build customNote mismatch'
+            } elseif ($id -ceq '06-preflight-verdict') {
+                $pf = Read-RlPreflight $caseDir
+                Assert-Generator ($pf.exists -and $pf.verdict -ceq 'PASS' -and $pf.version -ceq '1.4' -and $pf.at -ceq $pinnedNow -and $pf.commit -ceq '0123456789abcdef' -and $pf.note -ceq 'all gates green' -and $pf.raw.extra -ceq 'kept') '06-preflight-verdict preflight mismatch'
+                Assert-Generator ($canonSnap.channels[0].live.version -ceq '1.0' -and $canonSnap.unpublished.Count -eq 1 -and $canonSnap.unpublished[0].version -ceq '1.4') '06-preflight-verdict snapshot mismatch'
+                $canonPreflight = [pscustomobject][ordered]@{
+                    exists  = [bool]$pf.exists
+                    verdict = [string]$pf.verdict
+                    version = [string]$pf.version
+                    at      = [string]$pf.at
+                    commit  = [string]$pf.commit
+                    note    = [string]$pf.note
+                }
             }
-            $expectedDoc = [pscustomobject][ordered]@{
+            $expectedOrdered = [ordered]@{
                 caseId    = $id
                 expect    = 'accept'
                 pinnedNow = $pinnedNow
                 snapshot  = $canonSnap
             }
+            if ($null -ne $canonPreflight) {
+                $expectedOrdered.preflight = $canonPreflight
+            }
+            $expectedDoc = [pscustomobject]$expectedOrdered
         } else {
-            $chMsg = ''; $bldMsg = ''; $snapMsg = ''
+            $chMsg = ''; $bldMsg = ''; $snapMsg = ''; $pfMsg = ''
             try { $null = Read-RlChannels $caseDir } catch { $chMsg = $_.Exception.Message }
             try { $null = Read-RlBuilds $caseDir } catch { $bldMsg = $_.Exception.Message }
             try { $null = Get-RlSnapshot $caseDir } catch { $snapMsg = $_.Exception.Message }
+            try { $null = Read-RlPreflight $caseDir } catch { $pfMsg = $_.Exception.Message }
             Assert-Generator ($chMsg -match 'channels\.json' -and $chMsg -match "schema '2'" -and $chMsg -match 'schema 1\.x') "05 channels refusal unexpected: $chMsg"
             Assert-Generator ($bldMsg -match 'builds\.json' -and $bldMsg -match "schema '2\.0'" -and $bldMsg -match 'schema 1\.x') "05 builds refusal unexpected: $bldMsg"
             Assert-Generator ($snapMsg -match 'channels\.json' -and $snapMsg -match "schema '2'") "05 snapshot refusal unexpected: $snapMsg"
+            Assert-Generator ($pfMsg -match 'preflight\.json' -and $pfMsg -match "schema '2'" -and $pfMsg -match 'schema 1\.x') "05 preflight refusal unexpected: $pfMsg"
             $expectedDoc = [pscustomobject][ordered]@{
                 caseId    = $id
                 expect    = 'refuse'
                 pinnedNow = $pinnedNow
                 refusals  = [pscustomobject][ordered]@{
-                    channels = [object[]]@('channels.json', "schema '2'", 'schema 1.x')
-                    builds   = [object[]]@('builds.json', "schema '2.0'", 'schema 1.x')
-                    snapshot = [object[]]@('channels.json', "schema '2'", 'schema 1.x')
+                    channels  = [object[]]@('channels.json', "schema '2'", 'schema 1.x')
+                    builds    = [object[]]@('builds.json', "schema '2.0'", 'schema 1.x')
+                    snapshot  = [object[]]@('channels.json', "schema '2'", 'schema 1.x')
+                    preflight = [object[]]@('preflight.json', "schema '2'", 'schema 1.x')
                 }
                 observedMessages = [pscustomobject][ordered]@{
-                    channels = $chMsg
-                    builds   = $bldMsg
-                    snapshot = $snapMsg
+                    channels  = $chMsg
+                    builds    = $bldMsg
+                    snapshot  = $snapMsg
+                    preflight = $pfMsg
                 }
             }
         }
@@ -411,9 +474,12 @@ try {
         $generatedFiles["$id/channels.json"] = $utf8NoBom.GetBytes($channelsJson)
         $generatedFiles["$id/builds.json"] = $utf8NoBom.GetBytes($buildsJson)
         $generatedFiles["$id/history.jsonl"] = $utf8NoBom.GetBytes($historyText)
+        if ($hasPreflight) {
+            $generatedFiles["$id/preflight.json"] = $utf8NoBom.GetBytes($preflightJson)
+        }
         $generatedFiles[$expectedRel] = $utf8NoBom.GetBytes($expectedJson)
 
-        $caseManifests.Add([pscustomobject][ordered]@{
+        $caseEntry = [ordered]@{
             id       = $id
             expect   = [string]$c.expect
             rules    = [object[]]@($c.rules)
@@ -422,7 +488,11 @@ try {
             history  = "$id/history.jsonl"
             expected = $expectedRel
             summary  = [string]$c.summary
-        })
+        }
+        if ($hasPreflight) {
+            $caseEntry.preflight = "$id/preflight.json"
+        }
+        $caseManifests.Add([pscustomobject]$caseEntry)
     }
 
     $sourceSpecs = @(
@@ -451,7 +521,7 @@ try {
 
     $manifestObj = [pscustomobject][ordered]@{
         contract        = 'RELEASE-LEDGER'
-        contractVersion = '0.5'
+        contractVersion = '0.6'
         wireSchema      = '1'
         pinnedNow       = $pinnedNow
         sourceHashRule  = 'SHA-256 of the source file with CRLF normalized to LF; vector files below are hashed as stored (UTF-8 without BOM, LF).'
@@ -464,7 +534,7 @@ try {
     $generatedFiles['manifest.json'] = $manifestBytes
 
     $provLines = [System.Collections.Generic.List[string]]::new()
-    $provLines.Add('RELEASE-LEDGER 0.5 conformance vectors (wire schema "1"), generated and never hand-edited (_meta/RULES.md section 9).')
+    $provLines.Add('RELEASE-LEDGER 0.6 conformance vectors (wire schema "1"), generated and never hand-edited (_meta/RULES.md section 9).')
     $provLines.Add('command: pwsh -NoProfile -File tools/tests/generate-release-ledger-vectors.ps1 -Out <dir>')
     $provLines.Add("date: $pinnedDate ($pinnedNow pinned)")
     $provLines.Add('sources (LF-normalized SHA-256):')

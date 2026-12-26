@@ -545,6 +545,11 @@ try {
             Assert-That ($cacheVb.Contains($dto)) "DaemonStateCache.vb must reuse PortfolioState DTO: $dto"
         }
 
+        # InboxSnapshot per-repo/kind ticket map must be a public property so System.Text.Json preserves counts over the daemon pipe
+        $portfolioStateVb = Get-Content -LiteralPath (Join-Path $guiSrc 'PortfolioState.vb') -Raw
+        Assert-That ($portfolioStateVb.Contains('Public Property Lists As New Dictionary(Of String, List(Of InboxTicket))')) `
+            'PortfolioState.vb InboxSnapshot must expose Lists as a Public Property for JSON round-tripping across the daemon pipe'
+
         # No property named Path (would shadow System.IO.Path under VB.NET)
         Assert-That (-not [regex]::IsMatch((Remove-VbComments $cacheVb), 'Public\s+(?:ReadOnly\s+)?Property\s+Path\b')) 'DaemonStateCache.vb must not declare a property named Path'
 

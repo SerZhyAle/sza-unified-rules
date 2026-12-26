@@ -355,9 +355,9 @@ Public NotInheritable Class DaemonClient
         If startLoop Then
             TransitionHealth(DaemonHealthState.Syncing, "Connecting to daemon..")
             Dim loopCts = ctsToUse
-            Dim task = Task.Run(Function() RunConnectionLoopAsync(loopCts.Token))
+            Dim loopTask = Task.Run(Function() RunConnectionLoopAsync(loopCts.Token))
             SyncLock _stateLock
-                _loopTask = task
+                _loopTask = loopTask
             End SyncLock
         End If
         Return Task.CompletedTask

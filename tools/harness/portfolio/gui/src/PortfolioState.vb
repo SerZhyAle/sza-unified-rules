@@ -231,11 +231,12 @@ Public Class InboxSnapshot
     Public Property Unaccepted As New List(Of InboxTicket)()
     Public Property Stalled As New List(Of InboxTicket)()
     ' "key|kind" -> the tickets of that project in that kind.
-    Private ReadOnly _lists As New Dictionary(Of String, List(Of InboxTicket))(StringComparer.Ordinal)
+    ' Public property so System.Text.Json round-trips it across daemon Named Pipe snapshots.
+    Public Property Lists As New Dictionary(Of String, List(Of InboxTicket))(StringComparer.Ordinal)
 
     Public Function Tickets(repoKey As String, kind As String) As List(Of InboxTicket)
         Dim list As List(Of InboxTicket) = Nothing
-        If _lists.TryGetValue($"{repoKey}|{kind}", list) Then Return list
+        If Lists IsNot Nothing AndAlso Lists.TryGetValue($"{repoKey}|{kind}", list) AndAlso list IsNot Nothing Then Return list
         Return New List(Of InboxTicket)()
     End Function
 
@@ -249,15 +250,17 @@ Public Class InboxSnapshot
 
     ' Every project's tickets of one kind together - the "Answer questions (N)" count.
     Public Function Total(kind As String) As Integer
-        Return _lists.Where(Function(kv) kv.Key.EndsWith("|" & kind, StringComparison.Ordinal)).Sum(Function(kv) kv.Value.Count)
+        If Lists Is Nothing Then Return 0
+        Return Lists.Where(Function(kv) kv.Key.EndsWith("|" & kind, StringComparison.Ordinal) AndAlso kv.Value IsNot Nothing).Sum(Function(kv) kv.Value.Count)
     End Function
 
     Private Sub Add(kind As String, t As InboxTicket)
+        If Lists Is Nothing Then Lists = New Dictionary(Of String, List(Of InboxTicket))(StringComparer.Ordinal)
         Dim key = $"{t.Repo}|{kind}"
         Dim list As List(Of InboxTicket) = Nothing
-        If Not _lists.TryGetValue(key, list) Then
+        If Not Lists.TryGetValue(key, list) Then
             list = New List(Of InboxTicket)()
-            _lists(key) = list
+            Lists(key) = list
         End If
         list.Add(t)
     End Sub

@@ -1637,7 +1637,7 @@ namespace PQShell.Modern.Health
 
             var commands = new[]
             {
-                new KitCommand("health.alert.snooze", "Snooze until tomorrow", _ =>
+                new KitCommand("health.alert.snooze", "Snooze until tomorrow", ctx =>
                 {
                     AlertCardViewModel? sel = this.controller.SelectedCard;
                     if (sel != null)
@@ -1661,7 +1661,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedCard != null,
                     Description = "Temporarily hide the selected alert until next local midnight.",
                 },
-                new KitCommand("health.alert.draft-bug", "Draft Bug Ticket", _ =>
+                new KitCommand("health.alert.draft-bug", "Draft Bug Ticket", ctx =>
                 {
                     _ = this.controller.DraftBugTicket();
                     return Task.CompletedTask;
@@ -1673,7 +1673,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedCard?.ShowDraftBugTicket == true,
                     Description = "Open New Spec pre-filled with this alert's details.",
                 },
-                new KitCommand("health.alert.draft-reply", "Draft Reply in AI Session", _ =>
+                new KitCommand("health.alert.draft-reply", "Draft Reply in AI Session", ctx =>
                 {
                     _ = this.controller.DraftReplyInAiSession();
                     return Task.CompletedTask;
@@ -1685,7 +1685,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedCard?.ShowDraftReplySession == true,
                     Description = "Launch a draft-only AI reply session (no automatic public posting).",
                 },
-                new KitCommand("health.alert.open-source", "Open Source Page", _ =>
+                new KitCommand("health.alert.open-source", "Open Source Page", ctx =>
                 {
                     _ = this.controller.OpenSourcePage();
                     return Task.CompletedTask;
@@ -1697,7 +1697,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedCard?.ShowOpenSourcePage == true,
                     Description = "Open the validated http:// or https:// source page in the browser.",
                 },
-                new KitCommand("health.alert.clear-filters", "Clear Filters", _ =>
+                new KitCommand("health.alert.clear-filters", "Clear Filters", ctx =>
                 {
                     this.controller.ClearFilters();
                     return Task.CompletedTask;

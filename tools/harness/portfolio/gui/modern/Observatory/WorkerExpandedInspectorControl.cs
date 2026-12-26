@@ -416,8 +416,8 @@ namespace PQShell.Modern.Observatory
             BorderBrush = resolver.ResolveBrush(this, alert.BorderRole);
             BorderThickness = new Thickness(alert.Badge.Length > 0 ? border * 2 : border);
             CornerRadius = new CornerRadius(radius);
-            FontFamily = family;
-            FontSize = text;
+            System.Windows.Documents.TextElement.SetFontFamily(this, family);
+            System.Windows.Documents.TextElement.SetFontSize(this, text);
 
             headerBar.Background = resolver.ResolveBrush(this, alert.FillRole);
             headerBar.BorderBrush = resolver.ResolveBrush(this, "Hairline");

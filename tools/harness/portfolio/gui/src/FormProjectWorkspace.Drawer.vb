@@ -974,7 +974,7 @@ Public Partial Class FormProjectWorkspace
                                entries.Add(item)
                                If Not String.IsNullOrWhiteSpace(item.Id) Then actions(item.Id) = act
                            End Sub
-        Dim grouped = LauncherDiscoveryService.DiscoverGrouped(repoKey, repoPath, includePresets:=False)
+        Dim grouped = LauncherDiscoveryService.DiscoverGrouped(repoKey, repoPath, includeCustomPresets:=False)
         For Each cat In LauncherCategoryMetadata.GetOrderedCategories()
             Dim bucket As List(Of LauncherAction) = Nothing
             If grouped IsNot Nothing AndAlso grouped.TryGetValue(cat, bucket) AndAlso bucket IsNot Nothing Then
@@ -1253,7 +1253,7 @@ Public Partial Class FormProjectWorkspace
 
     Private Sub OnDrawerOpenLauncherClick(sender As Object, e As EventArgs)
         If _callbacks.OpenBuildLauncher IsNot Nothing Then
-            _callbacks.OpenBuildLauncher(_repoKey)
+            _callbacks.OpenBuildLauncher.Invoke(_repoKey)
         Else
             Dim launcher As New FormBuildLauncher(_repoKey)
             launcher.Show()

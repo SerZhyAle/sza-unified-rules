@@ -403,7 +403,7 @@ namespace PQShell.Modern.Telemetry
             _resolver = resolver;
             _coordinator = coordinator;
             ClipToBounds = true;
-            Height = Math.Max(36.0, _host.Metrics().LineHeight * 1.9);
+            Height = Math.Max(36.0, _resolver.BuildMetricsSnapshot().LineHeight * 1.9);
             AutomationProperties.SetName(this, "Agent chat trust notice");
             AutomationProperties.SetAutomationId(this, "pq.telemetry.agent-chat.trust-banner");
         }

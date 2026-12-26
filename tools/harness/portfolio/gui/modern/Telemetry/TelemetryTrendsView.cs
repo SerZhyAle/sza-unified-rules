@@ -123,7 +123,7 @@ namespace PQShell.Modern.Telemetry
                 BuildWindowCommand("telemetry.trends.win.7d", "7d", TelemetryTimeWindow.Last7Days),
                 BuildWindowCommand("telemetry.trends.win.30d", "30d", TelemetryTimeWindow.Last30Days),
                 BuildWindowCommand("telemetry.trends.win.all", "All", TelemetryTimeWindow.AllTime),
-                new KitCommand("telemetry.trends.repo", "Project: All", _ => Task.CompletedTask)
+                new KitCommand("telemetry.trends.repo", "Project: All", ctx => Task.CompletedTask)
                 {
                     Glyph = "pq.workspace",
                     Place = CommandPlace.Bar,
@@ -132,7 +132,7 @@ namespace PQShell.Modern.Telemetry
                     Submenu = BuildRepoSubmenu,
                     Description = "Filter trends and costs to one project."
                 },
-                new KitCommand("telemetry.trends.provider", "Provider: All", _ => Task.CompletedTask)
+                new KitCommand("telemetry.trends.provider", "Provider: All", ctx => Task.CompletedTask)
                 {
                     Glyph = "pq.workers",
                     Place = CommandPlace.Bar,
@@ -140,7 +140,7 @@ namespace PQShell.Modern.Telemetry
                     Submenu = BuildProviderSubmenu,
                     Description = "Filter trends and costs to one agent provider."
                 },
-                new KitCommand("telemetry.trends.clear", "Clear filters", _ =>
+                new KitCommand("telemetry.trends.clear", "Clear filters", ctx =>
                 {
                     _coordinator.ClearTrendsFilters();
                     return Task.CompletedTask;
@@ -151,7 +151,7 @@ namespace PQShell.Modern.Telemetry
                     Visible = () => _coordinator.Filter.HasRepoFilter || _coordinator.Filter.HasProviderFilter,
                     Description = "Clear project and provider filters."
                 },
-                new KitCommand("telemetry.trends.export", "Export Web Report..", async _ =>
+                new KitCommand("telemetry.trends.export", "Export Web Report..", async ctx =>
                 {
                     _ = await _coordinator.ExportWebReportAsync().ConfigureAwait(true);
                 })
@@ -169,7 +169,7 @@ namespace PQShell.Modern.Telemetry
 
         private KitCommand BuildWindowCommand(string id, string caption, TelemetryTimeWindow window)
         {
-            return new KitCommand(id, caption, _ =>
+            return new KitCommand(id, caption, ctx =>
             {
                 _coordinator.SetTimeWindow(window);
                 return Task.CompletedTask;
@@ -186,7 +186,7 @@ namespace PQShell.Modern.Telemetry
             IReadOnlyList<string> repos = _coordinator.TrendsSnapshot.AvailableRepos;
             var items = new List<KitCommand>(repos.Count + 1)
             {
-                new KitCommand("telemetry.trends.repo.all", "All projects", _ =>
+                new KitCommand("telemetry.trends.repo.all", "All projects", ctx =>
                 {
                     _coordinator.SetRepoFilter(null);
                     return Task.CompletedTask;
@@ -199,7 +199,7 @@ namespace PQShell.Modern.Telemetry
             for (int i = 0; i < repos.Count; i++)
             {
                 string repo = repos[i];
-                items.Add(new KitCommand("telemetry.trends.repo." + repo, repo, _ =>
+                items.Add(new KitCommand("telemetry.trends.repo." + repo, repo, ctx =>
                 {
                     _coordinator.SetRepoFilter(repo);
                     return Task.CompletedTask;
@@ -217,7 +217,7 @@ namespace PQShell.Modern.Telemetry
             IReadOnlyList<string> providers = _coordinator.TrendsSnapshot.AvailableProviders;
             var items = new List<KitCommand>(providers.Count + 1)
             {
-                new KitCommand("telemetry.trends.provider.all", "All providers", _ =>
+                new KitCommand("telemetry.trends.provider.all", "All providers", ctx =>
                 {
                     _coordinator.SetProviderFilter(null);
                     return Task.CompletedTask;
@@ -230,7 +230,7 @@ namespace PQShell.Modern.Telemetry
             for (int i = 0; i < providers.Count; i++)
             {
                 string provider = providers[i];
-                items.Add(new KitCommand("telemetry.trends.provider." + provider, provider, _ =>
+                items.Add(new KitCommand("telemetry.trends.provider." + provider, provider, ctx =>
                 {
                     _coordinator.SetProviderFilter(provider);
                     return Task.CompletedTask;
@@ -327,7 +327,7 @@ namespace PQShell.Modern.Telemetry
             _coordinator = coordinator;
             Focusable = false;
             ClipToBounds = true;
-            Height = Math.Max(68.0, _host.Metrics().LineHeight * 3.8);
+            Height = Math.Max(68.0, _resolver.BuildMetricsSnapshot().LineHeight * 3.8);
             AutomationProperties.SetName(this, "Telemetry summary KPIs");
             AutomationProperties.SetAutomationId(this, "pq.telemetry.trends.kpis");
         }

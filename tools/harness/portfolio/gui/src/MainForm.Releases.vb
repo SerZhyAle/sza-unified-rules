@@ -342,6 +342,10 @@ Partial Class MainForm
 
     Private Sub FillReleasesGrid()
         If _dgvReleases Is Nothing OrElse _releases Is Nothing OrElse Not _releases.Ok Then Return
+        If IsUserInteractingWithGridMenu() Then
+            _deferredReleasesPending = True
+            Return
+        End If
         Dim p = ThemeService.Palette
         Dim state = SaveGridState(_dgvReleases, "colRelRepo")
         _dgvReleases.Rows.Clear()

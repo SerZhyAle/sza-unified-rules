@@ -95,6 +95,10 @@
          (Impact, SpecApprovals, workbench, All), AI quiz escalation routing, glyphs, updated
          module.inbox-quiz F1 help anchors, and W2/W3/W8 + zero-hex/zero-network guards over
          modern/InboxQuiz/ (CANONR-1036)
+      32 Releases Command Center shell wiring, tear-off spec, ModernUiState round-trip defaults
+         (command-center, 10, true, 420, empty, all, zero auto-probe persistence), RemoteBridge
+         delivery hook wiring, glyphs, updated module.releases F1 help anchors, and W2/W3/W8 +
+         zero-hex/zero-network/zero-timer guards over modern/Releases/ (CANONR-1087)
 #>
 [CmdletBinding()]
 param(
@@ -2519,6 +2523,151 @@ beta:BET-0001   26-12-25 10:10  Approved
             Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($if.Name)"
             Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($if.Name)"
             Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($if.Name); use .."
+        }
+    }
+
+    Run-Case '32. Releases Command Center shell wiring, tear-off spec, state round-trip, RemoteBridge hook, glyphs, F1 help, and W2/W3/W8 guard (CANONR-1087)' {
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # State backward-compatible defaults, normalization clamps, round-trip, and zero auto-probe persistence
+        $relRoot = Join-Path $scratch 'releases-settings-state'
+        $null = [IO.Directory]::CreateDirectory($relRoot)
+        [IO.File]::WriteAllText((Join-Path $relRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Dark"}')
+        $relLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($relRoot)
+        Assert-That ($relLoaded.ReleasesViewMode -ceq 'command-center' -and
+                     $relLoaded.ReleasesOverdueBacklogThreshold -eq 10 -and
+                     $relLoaded.ReleasesPrepPaneVisible -and
+                     $relLoaded.ReleasesPrepPaneWidth -eq 420 -and
+                     $relLoaded.ReleasesSelectedRepo -ceq '' -and
+                     $relLoaded.ReleasesFilterMode -ceq 'all') `
+            'Older modern-ui-state.json must default ReleasesViewMode=command-center, OverdueThreshold=10, PrepPaneVisible=true, PrepPaneWidth=420, SelectedRepo=empty, FilterMode=all'
+
+        $relStoreType = [PQShell.Modern.State.ModernUiStateStore]
+        Assert-That ($relStoreType::NormalizeReleasesViewMode('invalid') -ceq 'command-center' -and
+                     $relStoreType::NormalizeReleasesViewMode('CLASSIC') -ceq 'classic-table' -and
+                     $relStoreType::NormalizeReleasesViewMode('legacy') -ceq 'classic-table' -and
+                     $relStoreType::NormalizeReleasesOverdueBacklogThreshold(0) -eq 10 -and
+                     $relStoreType::NormalizeReleasesOverdueBacklogThreshold(-5) -eq 10 -and
+                     $relStoreType::NormalizeReleasesOverdueBacklogThreshold(999) -eq 500 -and
+                     $relStoreType::NormalizeReleasesPrepPaneWidth(0) -eq 420 -and
+                     $relStoreType::NormalizeReleasesPrepPaneWidth(100) -eq 280 -and
+                     $relStoreType::NormalizeReleasesPrepPaneWidth(1200) -eq 900 -and
+                     $relStoreType::NormalizeReleasesSelectedRepo('  demo-app  ') -ceq 'demo-app' -and
+                     $relStoreType::NormalizeReleasesSelectedRepo($null) -ceq '' -and
+                     $relStoreType::NormalizeReleasesFilterMode('invalid') -ceq 'all' -and
+                     $relStoreType::NormalizeReleasesFilterMode('inflight') -ceq 'in-flight' -and
+                     $relStoreType::NormalizeReleasesFilterMode('blocked/error') -ceq 'blocked' -and
+                     $relStoreType::NormalizeReleasesFilterMode('prep') -ceq 'in-prep') `
+            'Releases ModernUiStateStore normalization mismatch'
+
+        $relStateProps = @([PQShell.Modern.State.ModernUiStateData].GetProperties() | ForEach-Object { $_.Name })
+        $autoProbeProps = @($relStateProps | Where-Object { $_ -match '(?i)AutoProbe|HourlyProbe|ProbeInterval|ProbeTimer' })
+        Assert-That ($autoProbeProps.Count -eq 0) "Automatic hourly probe timer must NOT be persisted on ModernUiStateData: $($autoProbeProps -join ', ')"
+
+        $relLoaded.ReleasesViewMode = 'classic-table'
+        $relLoaded.ReleasesOverdueBacklogThreshold = 25
+        $relLoaded.ReleasesPrepPaneVisible = $false
+        $relLoaded.ReleasesPrepPaneWidth = 640
+        $relLoaded.ReleasesSelectedRepo = 'demo-app'
+        $relLoaded.ReleasesFilterMode = 'overdue'
+        [PQShell.Modern.State.ModernUiStateStore]::Save($relLoaded, $relRoot)
+        $savedRelJson = [IO.File]::ReadAllText((Join-Path $relRoot 'modern-ui-state.json'))
+        Assert-That ($savedRelJson -notmatch '(?i)AutoProbe|HourlyProbe|ProbeInterval|ProbeTimer') 'modern-ui-state.json must never persist any auto-probe timer'
+        $relReloaded = [PQShell.Modern.State.ModernUiStateStore]::Load($relRoot)
+        Assert-That ($relReloaded.ReleasesViewMode -ceq 'classic-table' -and
+                     $relReloaded.ReleasesOverdueBacklogThreshold -eq 25 -and
+                     (-not $relReloaded.ReleasesPrepPaneVisible) -and
+                     $relReloaded.ReleasesPrepPaneWidth -eq 640 -and
+                     $relReloaded.ReleasesSelectedRepo -ceq 'demo-app' -and
+                     $relReloaded.ReleasesFilterMode -ceq 'overdue') `
+            'Releases preferences round-trip mismatch in modern-ui-state.json'
+
+        # Live F1 help catalog resolution, all 8 anchors, overview cross-link, and house style
+        $catalog = [PQShell.Modern.Help.PqContextHelpCatalog]::Default
+        $ovRes = $catalog.Resolve('pqshell-main', '')
+        Assert-That ($ovRes.Found -and $ovRes.Topic.RelatedTopicIds -contains 'module.releases') 'Overview help topic must link module.releases'
+        foreach ($key in @('module.releases', 'releases', 'pqshell-module-releases')) {
+            $rRes = $catalog.Resolve($key, '')
+            Assert-That ($rRes.Found -and $null -ne $rRes.Topic -and $rRes.Topic.Title -ceq 'Releases') "Help key '$key' missing or title mismatch"
+        }
+        $relTopic = $catalog.GetTopic('module.releases')
+        foreach ($anchor in @('release-matrix', 'overdue-backlog', 'prep-pane', 'build-deliver', 'live-probe', 'safe-staging', 'owner-go-gate', 'classic-table')) {
+            $aRes = $catalog.Resolve('module.releases', $anchor)
+            Assert-That ($aRes.Found -and $aRes.Anchor -ceq $anchor) "Help anchor '$anchor' did not resolve on module.releases"
+        }
+        $relMd = $relTopic.RenderMarkdown($catalog)
+        foreach ($term in @('Multi-channel Release Matrix', 'Closed without build', 'Project Release Prep', 'Build & Deliver to Phone', 'Live Channel Probe', 'Safe Store Staging', 'Audited Owner Go Gate', 'Classic Table')) {
+            Assert-That ($relMd.Contains($term)) "module.releases rendered Markdown missing '$term'"
+        }
+        Assert-That ($relMd -notmatch '\.\.\.' -and $relMd -notmatch '[\u2013\u2014]' -and $relMd -notmatch 'https?://') `
+            'House style or offline-URL violation in module.releases rendered Markdown'
+
+        # Module, descriptor, host, registry, shell, RemoteBridge delivery hook, and glyphs wiring
+        $relDir = Join-Path $modernRoot 'Releases'
+        $relPanelPath = Join-Path $relDir 'ReleaseCommandCenterPanelModule.cs'
+        Assert-That (Test-Path -LiteralPath $relPanelPath -PathType Leaf) 'Missing Releases/ReleaseCommandCenterPanelModule.cs'
+        $relPanelText = [IO.File]::ReadAllText($relPanelPath)
+        foreach ($tok in @('class ReleaseCommandCenterPanelModule : IPqPanelModule, IDisposable', 'public IReleaseCommandCenterFeed Feed => _coordinator;', 'WindowKind.SinglePage', 'Modal = false', 'HelpSurface = HelpTopicKey', 'HelpId = HelpTopicKey', 'command-center', 'classic-table', 'BuildReleasesTable(', 'ReleaseShellBadgeFormatter', 'ReleaseCenterStateMapper')) {
+            Assert-That ($relPanelText.Contains($tok)) "ReleaseCommandCenterPanelModule.cs missing '$tok'"
+        }
+
+        $descText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleDescriptor.cs'))
+        Assert-That ($descText.Contains('Id = PqSurfaceIds.Releases') -and $descText.Contains('Order = 50') -and $descText.Contains('IconId = "pq.releases"') -and $descText.Contains('DefaultTearOffWidth = 1180')) `
+            'PqModuleDescriptor.cs Releases descriptor mismatch'
+
+        $hostText = [IO.File]::ReadAllText($hostPath)
+        foreach ($tok in @('ReleasesViewMode', 'ReleasesOverdueBacklogThreshold', 'ReleasesPrepPaneVisible', 'ReleasesPrepPaneWidth', 'ReleasesSelectedRepo', 'ReleasesFilterMode', 'ReleasesSettingsChanged', 'SetReleasesViewMode', 'SetReleasesOverdueBacklogThreshold', 'SetReleasesPrepPaneVisible', 'SetReleasesPrepPaneWidth', 'SetReleasesSelectedRepo', 'SetReleasesFilterMode')) {
+            Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
+        }
+
+        $regText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Modules\PqModuleRegistry.cs'))
+        foreach ($tok in @('using PQShell.Modern.Releases;', 'CreateReleasesModule', 'ReleaseCommandCenterPanelModule? ReleaseCenterModule', 'IReleaseCommandCenterFeed? ReleaseCenterFeed', 'new ReleasesPanelModule(', 'new ReleaseCommandCenterPanelModule(')) {
+            Assert-That ($regText.Contains($tok)) "PqModuleRegistry.cs missing '$tok'"
+        }
+
+        $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('using PQShell.Modern.Releases;', 'using System.Text.Json;', 'public ReleaseCommandCenterPanelModule? ReleaseCenterModule', 'public IReleaseCommandCenterFeed? ReleaseCenterFeed', 'BuildReleaseCenterNavigationHooks()', 'OpenGuidedReleaseSessionHandler', 'FallbackOpenGuidedReleaseSessionHandler', '_selectiveSessionLauncher', 'OpenTicketWorkbenchHandler', 'OpenReleaseNotesHandler', 'PqShellLauncher.OpenFile', 'NotifyAndroidDeliveryHandler', '_remoteBridge.StreamAdapters.Builds', '_remoteBridge.StreamHub.Publish(', 'RemoteStreamTopics.Alerts', 'ReleaseShellBadgeFormatter.Format(', 'OnReleaseCenterSnapshotUpdated', 'Registry.ReleaseCenterModule?.Dispose();')) {
+            Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
+        }
+
+        $glyphText = [IO.File]::ReadAllText($glyphsPath)
+        foreach ($g in @('pq.releases', 'action.deliver', 'action.stage-package', 'action.go-gate', 'action.release-probe')) {
+            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing Release Center glyph '$g' in PqKitGlyphs.cs"
+        }
+
+        # Zero-hex / W2 / W3 / W8 / zero-network / zero-timer guard across all modern/Releases/*.cs with negative self-checks
+        $rxW2Control = [regex]::new('\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b')
+        $rxW2Template = [regex]::new('\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b')
+        $rxW2KitStyle = [regex]::new('"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"')
+        $rxW2WinSub = [regex]::new(':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')
+        $rxW3Colour = [regex]::new('\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"')
+        $rxW8WinForms = [regex]::new('\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')
+        $rxNet = [regex]::new('System\.Net\.Sockets|\bTcpListener\b|\bTcpClient\b|\bUdpClient\b|\bHttpListener\b|\bWebListener\b|\bIPEndPoint\b|\bIPAddress\b|\bSocket\b|\bWebSocket\b|\bHttpClient\b')
+        $rxTimer = [regex]::new('\b(?:DispatcherTimer|PeriodicTimer|System\.Timers|System\.Threading\.Timer|new\s+Timer\s*\()\b')
+
+        Assert-That ($rxW2Control.IsMatch('new Button()')) 'Guard self-check failed: W2-control'
+        Assert-That ($rxW3Colour.IsMatch('var h = "#AABBCC";')) 'Guard self-check failed: W3-colour hex'
+        Assert-That ($rxW8WinForms.IsMatch('MessageBox.Show("x");')) 'Guard self-check failed: W8-winforms'
+        Assert-That ($rxNet.IsMatch('new TcpListener()')) 'Guard self-check failed: network API'
+        Assert-That ($rxTimer.IsMatch('new DispatcherTimer()')) 'Guard self-check failed: auto-probe timer'
+
+        $relXaml = @(Get-ChildItem -LiteralPath $relDir -Filter '*.xaml' -File)
+        Assert-That ($relXaml.Count -eq 0) 'W2-xaml violation: private .xaml found under modern/Releases/'
+
+        $relCs = @(Get-ChildItem -LiteralPath $relDir -Filter '*.cs' -File)
+        Assert-That ($relCs.Count -eq 14) "Expected 14 C# files under modern/Releases/, got $($relCs.Count)"
+        foreach ($rf in $relCs) {
+            $raw = [IO.File]::ReadAllText($rf.FullName)
+            $code = Remove-CsCommentsAndStrings $raw
+            Assert-That (-not $rxW2Control.IsMatch($code)) "W2-control violation in $($rf.Name)"
+            Assert-That (-not $rxW2Template.IsMatch($code)) "W2-template violation in $($rf.Name)"
+            Assert-That (-not $rxW2KitStyle.IsMatch($code)) "W2-kit-style violation in $($rf.Name)"
+            Assert-That (-not $rxW2WinSub.IsMatch($code)) "W2-window-subclass violation in $($rf.Name)"
+            Assert-That (-not $rxW3Colour.IsMatch($code)) "W3-colour/hex violation in $($rf.Name)"
+            Assert-That (-not $rxW8WinForms.IsMatch($code)) "W8-winforms violation in $($rf.Name)"
+            Assert-That (-not $rxNet.IsMatch($code)) "Network listener/client API forbidden in $($rf.Name)"
+            Assert-That (-not $rxTimer.IsMatch($code)) "Timer API forbidden in $($rf.Name)"
+            Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($rf.Name); use .."
         }
     }
 }

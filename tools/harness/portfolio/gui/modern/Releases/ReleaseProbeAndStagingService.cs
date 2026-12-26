@@ -73,8 +73,9 @@ namespace PQShell.Modern.Releases
             "tools/store/build-store-listing-csv.ps1",
         };
 
-        private static readonly string[] PreflightCandidatePaths =
+        internal static readonly string[] PreflightCandidatePaths =
         {
+            "dev/releases/preflight.json",
             "docs/releases/preflight.json",
             "PLAN/release-preflight.json",
             "temp/release-preflight.json",
@@ -454,6 +455,7 @@ namespace PQShell.Modern.Releases
             {
                 InspectStorePrerequisites(
                     repoPath,
+                    trimmedVersion,
                     steps,
                     out identityName,
                     out publisher,
@@ -465,14 +467,7 @@ namespace PQShell.Modern.Releases
             }
             else
             {
-                steps.Add(new StoreStagingStepItem
-                {
-                    Step = "preflight",
-                    Status = StoreStagingStepStatus.Manual,
-                    Verdict = "MANUAL",
-                    Detail = "Preflight verdict not found; run preflight before any public release (Invariant 5).",
-                    NextAction = "Run the repository preflight check before submitting to a public store.",
-                });
+                steps.Add(EvaluatePreflightStep(repoPath, trimmedVersion, out preflightVerdict));
             }
 
             var args = new List<string> { "-Project", trimmedKey };
@@ -623,6 +618,21 @@ namespace PQShell.Modern.Releases
                 if (string.IsNullOrWhiteSpace(parsedVersion))
                 {
                     parsedVersion = trimmedVersion;
+                }
+
+                if (!string.IsNullOrWhiteSpace(parsedVersion) &&
+                    !string.Equals(parsedVersion, trimmedVersion, StringComparison.Ordinal))
+                {
+                    StoreStagingStepItem updatedPreflight = EvaluatePreflightStep(repoPath, parsedVersion, out preflightVerdict);
+                    int pfIdx = steps.FindIndex(s => string.Equals(s.Step, "preflight", StringComparison.OrdinalIgnoreCase));
+                    if (pfIdx >= 0)
+                    {
+                        steps[pfIdx] = updatedPreflight;
+                    }
+                    else
+                    {
+                        steps.Insert(0, updatedPreflight);
+                    }
                 }
 
                 string parsedIdentity = ReleaseCenterFileIo.GetString(root, "identityName");
@@ -1296,8 +1306,65 @@ namespace PQShell.Modern.Releases
             };
         }
 
+        private static StoreStagingStepItem EvaluatePreflightStep(
+            string repoPath,
+            string? targetVersion,
+            out string preflightVerdict)
+        {
+            ReleasePreflightReading reading = ReleasePreflightReader.Read(repoPath, targetVersion);
+            preflightVerdict = reading.Verdict;
+            string sourceLabel = string.IsNullOrWhiteSpace(reading.FilePath)
+                ? string.Empty
+                : $" ({Path.GetFileName(reading.FilePath)})";
+
+            if (reading.AllowsGo)
+            {
+                return new StoreStagingStepItem
+                {
+                    Step = "preflight",
+                    Status = StoreStagingStepStatus.Pass,
+                    Verdict = "PASS",
+                    Detail = $"Preflight verdict PASS for version {reading.JudgedVersion}{sourceLabel}.",
+                };
+            }
+
+            if (string.Equals(reading.Verdict, "FAIL", StringComparison.Ordinal))
+            {
+                return new StoreStagingStepItem
+                {
+                    Step = "preflight",
+                    Status = StoreStagingStepStatus.Fail,
+                    Verdict = "FAIL",
+                    Detail = $"Preflight verdict FAIL{sourceLabel}.",
+                    NextAction = "Fix every failing preflight check before any store submission.",
+                };
+            }
+
+            if (string.Equals(reading.Verdict, "INVALID", StringComparison.Ordinal))
+            {
+                return new StoreStagingStepItem
+                {
+                    Step = "preflight",
+                    Status = StoreStagingStepStatus.Fail,
+                    Verdict = "FAIL",
+                    Detail = $"{reading.Explanation}{sourceLabel}",
+                    NextAction = "Regenerate a valid preflight verdict file via release-ledger preflight.",
+                };
+            }
+
+            return new StoreStagingStepItem
+            {
+                Step = "preflight",
+                Status = StoreStagingStepStatus.Manual,
+                Verdict = "MANUAL",
+                Detail = $"{reading.Explanation}{sourceLabel} (Invariant 5).",
+                NextAction = "Run release-ledger preflight for the exact target version and confirm PASS before any public upload.",
+            };
+        }
+
         private static void InspectStorePrerequisites(
             string repoPath,
+            string? targetVersion,
             List<StoreStagingStepItem> steps,
             out string identityName,
             out string publisher,
@@ -1311,102 +1378,10 @@ namespace PQShell.Modern.Releases
             publisher = string.Empty;
             publisherDisplayName = string.Empty;
             frozenAnchorValid = false;
-            preflightVerdict = "MISSING";
             listingMergeNextStep = string.Empty;
 
-            // 1. Passive preflight verdict inspection (Invariant 5: never fabricate PASS).
-            string preflightFile = string.Empty;
-            foreach (string rel in PreflightCandidatePaths)
-            {
-                string full = Path.Combine(repoPath, rel.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(full))
-                {
-                    preflightFile = full;
-                    break;
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(preflightFile))
-            {
-                steps.Add(new StoreStagingStepItem
-                {
-                    Step = "preflight",
-                    Status = StoreStagingStepStatus.Manual,
-                    Verdict = "MANUAL",
-                    Detail = "Preflight verdict not found; run preflight before any public release (Invariant 5).",
-                    NextAction = "Run preflight and confirm PASS before any public upload.",
-                });
-            }
-            else if (ReleaseCenterFileIo.TryReadAllTextShared(preflightFile, out string pfRaw, out string pfErr))
-            {
-                try
-                {
-                    using JsonDocument doc = JsonDocument.Parse(pfRaw);
-                    string v = ReleaseCenterFileIo.GetString(doc.RootElement, "verdict");
-                    if (string.IsNullOrWhiteSpace(v))
-                    {
-                        v = ReleaseCenterFileIo.GetString(doc.RootElement, "status");
-                    }
-
-                    preflightVerdict = string.IsNullOrWhiteSpace(v) ? "MISSING" : v.Trim().ToUpperInvariant();
-                    if (string.Equals(preflightVerdict, "PASS", StringComparison.Ordinal))
-                    {
-                        steps.Add(new StoreStagingStepItem
-                        {
-                            Step = "preflight",
-                            Status = StoreStagingStepStatus.Pass,
-                            Verdict = "PASS",
-                            Detail = $"Preflight verdict PASS ({Path.GetFileName(preflightFile)}).",
-                        });
-                    }
-                    else if (string.Equals(preflightVerdict, "FAIL", StringComparison.Ordinal))
-                    {
-                        steps.Add(new StoreStagingStepItem
-                        {
-                            Step = "preflight",
-                            Status = StoreStagingStepStatus.Fail,
-                            Verdict = "FAIL",
-                            Detail = $"Preflight verdict FAIL ({Path.GetFileName(preflightFile)}).",
-                            NextAction = "Fix every failing preflight check before any store submission.",
-                        });
-                    }
-                    else
-                    {
-                        steps.Add(new StoreStagingStepItem
-                        {
-                            Step = "preflight",
-                            Status = StoreStagingStepStatus.Manual,
-                            Verdict = "MANUAL",
-                            Detail = $"Preflight verdict '{preflightVerdict}' is not PASS ({Path.GetFileName(preflightFile)}).",
-                            NextAction = "Re-run preflight and verify verdict is PASS.",
-                        });
-                    }
-                }
-                catch (JsonException ex)
-                {
-                    preflightVerdict = "INVALID";
-                    steps.Add(new StoreStagingStepItem
-                    {
-                        Step = "preflight",
-                        Status = StoreStagingStepStatus.Fail,
-                        Verdict = "FAIL",
-                        Detail = $"Preflight file is unreadable JSON ({ex.Message}).",
-                        NextAction = "Regenerate a valid preflight verdict file.",
-                    });
-                }
-            }
-            else
-            {
-                preflightVerdict = "UNREADABLE";
-                steps.Add(new StoreStagingStepItem
-                {
-                    Step = "preflight",
-                    Status = StoreStagingStepStatus.Manual,
-                    Verdict = "MANUAL",
-                    Detail = $"Preflight file unreadable ({pfErr}).",
-                    NextAction = "Check permissions or regenerate preflight verdict.",
-                });
-            }
+            // 1. Passive preflight verdict inspection (Invariant 5: PASS must name the exact judged version).
+            steps.Add(EvaluatePreflightStep(repoPath, targetVersion, out preflightVerdict));
 
             // 2. STORE_PUBLISHING.md frozen anchor inspection (Invariant 1).
             string storePubPath = Path.Combine(repoPath, "STORE_PUBLISHING.md");

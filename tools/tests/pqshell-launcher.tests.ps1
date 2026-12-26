@@ -1491,7 +1491,7 @@ try {
             'OnDrawerOpenLauncherClick',
             'OnDrawerCreateBugClick',
             'OnDrawerAskAiFixClick',
-            '_callbacks.OpenBuildLauncher(',
+            '_callbacks.OpenBuildLauncher.Invoke(',
             'LauncherPostRunService.CreateBugTicketFromFailure(',
             'LauncherPostRunService.AskAiSessionToFixFailure('
         )) {

@@ -338,7 +338,7 @@ Public Class VoiceDictationCoordinator
 
     Private Sub DispatchOpenNewSpec(owner As IWin32Window, handoff As VoiceNewSpecHandoff)
         If OpenNewSpecHandler IsNot Nothing Then
-            OpenNewSpecHandler(owner, handoff)
+            OpenNewSpecHandler.Invoke(owner, handoff)
             Return
         End If
 

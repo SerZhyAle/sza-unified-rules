@@ -543,14 +543,75 @@ try {
         Assert-That ((($s4.inFlight | ForEach-Object version) -join ',') -ceq '26.11.27.1135' -and (($s4.superseded | ForEach-Object version) -join ',') -ceq '26.1127.1135.0') 'two spellings left two in flight'
     }
 
-    Test-Case 'conformance vectors (RELEASE-LEDGER 0.5): manifest hashes, catalog parity, fold, render, CLI show and portfolio reader' {
+    Test-Case 'preflight verb and Read-RlPreflight: atomic write, profile releasesDir, no ledger mutation, exit 2 refusals' {
+        $pfRepo = Join-Path $scratch 'pf-default'
+        New-Item -ItemType Directory -Path $pfRepo -Force | Out-Null
+        $r1 = Invoke-RlCli @{ Verb = 'preflight'; RepoRoot = $pfRepo; Verdict = 'pass'; Version = '1.2.3'; Note = 'all green'; Commit = 'abc1234'; At = '2026-12-26T10:00:00+02:00' }
+        Assert-That ($r1.code -eq 0 -and $r1.text -match 'preflight PASS 1\.2\.3 recorded in docs/releases/preflight\.json') "preflight default exit $($r1.code): $($r1.text)"
+        $pfPath = Join-Path $pfRepo 'docs\releases\preflight.json'
+        Assert-That (Test-Path -LiteralPath $pfPath -PathType Leaf) 'preflight.json not created'
+        $rawBytes = [IO.File]::ReadAllBytes($pfPath)
+        Assert-That (-not ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)) 'preflight.json has BOM'
+        $rawText = [Text.Encoding]::UTF8.GetString($rawBytes)
+        Assert-That (-not $rawText.Contains("`r")) 'preflight.json contains CR'
+        $pfRead = Read-RlPreflight (Join-Path $pfRepo 'docs\releases')
+        Assert-That ($pfRead.exists -and $pfRead.verdict -ceq 'PASS' -and $pfRead.version -ceq '1.2.3' -and $pfRead.at -ceq '2026-12-26T10:00:00+02:00' -and $pfRead.commit -ceq 'abc1234' -and $pfRead.note -ceq 'all green' -and $pfRead.raw.schema -ceq '1') 'Read-RlPreflight mismatch on default write'
+        Assert-That (-not (Test-Path (Join-Path $pfRepo 'docs\releases\channels.json')) -and -not (Test-Path (Join-Path $pfRepo 'docs\releases\RELEASES.md'))) 'preflight unexpectedly created ledger files'
+
+        # Existing ledger files must stay byte-identical when preflight writes PASS then FAIL.
+        $pfLedger = Join-Path $pfRepo 'docs\releases'
+        [IO.File]::WriteAllText((Join-Path $pfLedger 'channels.json'), $twoChannels)
+        Set-RlBuild -Dir $pfLedger -Build ([ordered]@{ package = 'app'; flavor = 'default'; kind = 'release'; version = '1.2.3'; builtAt = '2026-12-26T09:00:00+02:00' })
+        Add-Line $pfLedger '{"at":"2026-12-26T09:05:00+02:00","key":"github","package":"app","version":"1.0","state":"live","source":"release"}'
+        $null = Write-RlRender $pfLedger
+        $beforeHashes = @{}
+        foreach ($fn in 'channels.json', 'builds.json', 'history.jsonl', 'RELEASES.md') { $beforeHashes[$fn] = Get-FileSha (Join-Path $pfLedger $fn) }
+        $rFail = Invoke-RlCli @{ Verb = 'preflight'; RepoRoot = $pfRepo; Verdict = 'FAIL'; Version = '1.2.3'; At = '2026-12-26T10:05:00+02:00' }
+        Assert-That ($rFail.code -eq 0 -and (Read-RlPreflight $pfLedger).verdict -ceq 'FAIL') 'preflight FAIL overwrite failed'
+        foreach ($fn in 'channels.json', 'builds.json', 'history.jsonl', 'RELEASES.md') {
+            Assert-That ((Get-FileSha (Join-Path $pfLedger $fn)) -ceq $beforeHashes[$fn]) "preflight mutated $fn"
+        }
+
+        # Profile paths.releasesDir = dev/releases is honoured.
+        $pfDevRepo = Join-Path $scratch 'pf-dev'
+        New-Item -ItemType Directory -Path $pfDevRepo -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $pfDevRepo '.sza-profile.json'), '{"paths":{"releasesDir":"dev/releases"}}')
+        $rDev = Invoke-RlCli @{ Verb = 'preflight'; RepoRoot = $pfDevRepo; Verdict = 'PASS'; Version = '2.0.0'; At = '2026-12-26T11:00:00+02:00'; Json = $true }
+        Assert-That ($rDev.code -eq 0 -and (Test-Path (Join-Path $pfDevRepo 'dev\releases\preflight.json')) -and -not (Test-Path (Join-Path $pfDevRepo 'docs\releases'))) 'preflight did not honour paths.releasesDir'
+        $rDevObj = $rDev.text | ConvertFrom-Json -DateKind String
+        Assert-That ($rDevObj.schema -ceq '1' -and $rDevObj.verdict -ceq 'PASS' -and $rDevObj.version -ceq '2.0.0') 'preflight -Json output mismatch'
+
+        # Invalid invocations exit 2 (run via child pwsh so exit 2 is isolated cleanly).
+        $rl = Join-Path $releases 'release-ledger.ps1'
+        & pwsh -NoProfile -File $rl preflight -RepoRoot $pfDevRepo -Version '2.0.0' 2>$null | Out-Null
+        Assert-That ($LASTEXITCODE -eq 2) "missing -Verdict gave exit $LASTEXITCODE"
+        & pwsh -NoProfile -File $rl preflight -RepoRoot $pfDevRepo -Verdict MAYBE -Version '2.0.0' 2>$null | Out-Null
+        Assert-That ($LASTEXITCODE -eq 2) "unknown -Verdict gave exit $LASTEXITCODE"
+        & pwsh -NoProfile -File $rl preflight -RepoRoot $pfDevRepo -Verdict PASS -Version '   ' 2>$null | Out-Null
+        Assert-That ($LASTEXITCODE -eq 2) "blank -Version gave exit $LASTEXITCODE"
+        & pwsh -NoProfile -File $rl preflight -RepoRoot $pfDevRepo -Verdict PASS -Version '2.0.0' -At 'not-a-date' 2>$null | Out-Null
+        Assert-That ($LASTEXITCODE -eq 2) "bad -At gave exit $LASTEXITCODE"
+
+        # Read-RlPreflight: absent, 1.1 with unknown field, and schema 2 refusal.
+        $pfAbsent = New-Ledger ''
+        Assert-That (-not (Read-RlPreflight $pfAbsent).exists) 'absent preflight reported exists'
+        [IO.File]::WriteAllText((Join-Path $pfAbsent 'preflight.json'), '{"schema":"1.1","verdict":"PASS","version":"3.0","at":"2026-12-26T12:00:00Z","future":"kept"}')
+        $pf11 = Read-RlPreflight $pfAbsent
+        Assert-That ($pf11.exists -and $pf11.raw.future -ceq 'kept') '1.1 preflight failed to preserve unknown field'
+        [IO.File]::WriteAllText((Join-Path $pfAbsent 'preflight.json'), '{"schema":"2","verdict":"PASS","version":"3.0","at":"2026-12-26T12:00:00Z"}')
+        $threw2 = $false
+        try { $null = Read-RlPreflight $pfAbsent } catch { $threw2 = ($_.Exception.Message -match "preflight\.json" -and $_.Exception.Message -match "schema '2'") }
+        Assert-That $threw2 'schema 2 preflight.json was not refused'
+    }
+
+    Test-Case 'conformance vectors (RELEASE-LEDGER 0.6): manifest hashes, catalog parity, fold, preflight, render, CLI show and portfolio reader' {
         $vecRoot = Join-Path $SourceRoot 'tools\tests\data\release-ledger-vectors'
         $manifestPath = Join-Path $vecRoot 'manifest.json'
         $provPath = Join-Path $vecRoot 'PROVENANCE.txt'
         Assert-That ((Test-Path -LiteralPath $manifestPath -PathType Leaf) -and (Test-Path -LiteralPath $provPath -PathType Leaf)) 'local release-ledger vector mirror is missing manifest.json or PROVENANCE.txt'
         $manifest = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json -DateKind String
-        Assert-That ($manifest.contract -ceq 'RELEASE-LEDGER' -and $manifest.contractVersion -ceq '0.5' -and $manifest.wireSchema -ceq '1') 'unexpected vector manifest header'
-        Assert-That (@($manifest.cases).Count -eq 5) "expected 5 vector cases, got $(@($manifest.cases).Count)"
+        Assert-That ($manifest.contract -ceq 'RELEASE-LEDGER' -and $manifest.contractVersion -ceq '0.6' -and $manifest.wireSchema -ceq '1') 'unexpected vector manifest header'
+        Assert-That (@($manifest.cases).Count -eq 6) "expected 6 vector cases, got $(@($manifest.cases).Count)"
 
         foreach ($fe in @($manifest.files)) {
             $fp = Join-Path $vecRoot ($fe.path -replace '/', '\')
@@ -637,6 +698,10 @@ try {
             Copy-Item -LiteralPath (Join-Path $vecRoot ($c.channels -replace '/', '\')) -Destination (Join-Path $rd 'channels.json')
             Copy-Item -LiteralPath (Join-Path $vecRoot ($c.builds -replace '/', '\')) -Destination (Join-Path $rd 'builds.json')
             Copy-Item -LiteralPath (Join-Path $vecRoot ($c.history -replace '/', '\')) -Destination (Join-Path $rd 'history.jsonl')
+            $hasPfVec = ($null -ne $c.PSObject.Properties['preflight'] -and -not [string]::IsNullOrWhiteSpace([string]$c.preflight))
+            if ($hasPfVec) {
+                Copy-Item -LiteralPath (Join-Path $vecRoot ($c.preflight -replace '/', '\')) -Destination (Join-Path $rd 'preflight.json')
+            }
             $exp = [IO.File]::ReadAllText((Join-Path $vecRoot ($c.expected -replace '/', '\'))) | ConvertFrom-Json -DateKind String
 
             if ($c.expect -ceq 'accept') {
@@ -676,14 +741,23 @@ try {
                     $relRow = @($afterBuilds.builds | Where-Object { $_.kind -ceq 'release' })[0]
                     Assert-That ($relRow.customNote -ceq 'kept') '04-unknown-fields: customNote dropped on Set-RlBuild'
                 }
+
+                if ($c.id -ceq '06-preflight-verdict') {
+                    $pfActual = Read-RlPreflight $rd
+                    Assert-That ($pfActual.exists -and $pfActual.verdict -ceq [string]$exp.preflight.verdict -and $pfActual.version -ceq [string]$exp.preflight.version -and $pfActual.at -ceq [string]$exp.preflight.at -and $pfActual.commit -ceq [string]$exp.preflight.commit -and $pfActual.note -ceq [string]$exp.preflight.note -and $pfActual.raw.extra -ceq 'kept') '06-preflight-verdict: Read-RlPreflight mismatch'
+                }
             } else {
-                $chErr = ''; $bldErr = ''; $snapErr = ''
+                $chErr = ''; $bldErr = ''; $snapErr = ''; $pfErr = ''
                 try { $null = Read-RlChannels $rd } catch { $chErr = $_.Exception.Message }
                 try { $null = Read-RlBuilds $rd } catch { $bldErr = $_.Exception.Message }
                 try { $null = Get-RlSnapshot $rd } catch { $snapErr = $_.Exception.Message }
+                if ($hasPfVec) { try { $null = Read-RlPreflight $rd } catch { $pfErr = $_.Exception.Message } }
                 foreach ($needle in @($exp.refusals.channels)) { Assert-That ($chErr.Contains([string]$needle)) "$($c.id): channels refusal missing '$needle': $chErr" }
                 foreach ($needle in @($exp.refusals.builds)) { Assert-That ($bldErr.Contains([string]$needle)) "$($c.id): builds refusal missing '$needle': $bldErr" }
                 foreach ($needle in @($exp.refusals.snapshot)) { Assert-That ($snapErr.Contains([string]$needle)) "$($c.id): snapshot refusal missing '$needle': $snapErr" }
+                if ($hasPfVec) {
+                    foreach ($needle in @($exp.refusals.preflight)) { Assert-That ($pfErr.Contains([string]$needle)) "$($c.id): preflight refusal missing '$needle': $pfErr" }
+                }
 
                 $savedErr = [Console]::Error
                 $errBuf = [IO.StringWriter]::new()

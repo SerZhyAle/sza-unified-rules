@@ -104,7 +104,7 @@ namespace PQShell.Modern.Telemetry
         {
             return new[]
             {
-                new KitCommand("telemetry.audit.toggle", "Cross-Model Audit: OFF", async _ =>
+                new KitCommand("telemetry.audit.toggle", "Cross-Model Audit: OFF", async ctx =>
                 {
                     bool nextEnabled = !_coordinator.CrossAuditSnapshot.Config.Enabled;
                     _ = await _coordinator.SetCrossAuditEnabledAsync(nextEnabled).ConfigureAwait(true);
@@ -123,7 +123,7 @@ namespace PQShell.Modern.Telemetry
                 BuildFilterCommand("telemetry.audit.filter.skipped", "Skipped", CrossAuditQueueFilter.Skipped, () => _coordinator.CrossAuditSnapshot.SkippedCount, startsGroup: false),
                 BuildFilterCommand("telemetry.audit.filter.capped", "Capped", CrossAuditQueueFilter.Capped, () => _coordinator.CrossAuditSnapshot.CappedCount, startsGroup: false),
                 BuildFilterCommand("telemetry.audit.filter.all", "All", CrossAuditQueueFilter.All, () => _coordinator.CrossAuditSnapshot.TotalCount, startsGroup: false),
-                new KitCommand("telemetry.audit.requeue", "Re-queue Audit", async _ =>
+                new KitCommand("telemetry.audit.requeue", "Re-queue Audit", async ctx =>
                 {
                     CrossAuditEntry? selected = _queueList.SelectedEntry;
                     if (selected != null && selected.CanRequeue)
@@ -152,7 +152,7 @@ namespace PQShell.Modern.Telemetry
             Func<int> countSelector,
             bool startsGroup)
         {
-            return new KitCommand(id, label, _ =>
+            return new KitCommand(id, label, ctx =>
             {
                 _coordinator.SetAuditQueueFilter(filter);
                 return Task.CompletedTask;
@@ -239,7 +239,7 @@ namespace PQShell.Modern.Telemetry
             _resolver = resolver;
             _coordinator = coordinator;
             ClipToBounds = true;
-            Height = Math.Max(46.0, _host.Metrics().LineHeight * 2.5);
+            Height = Math.Max(46.0, _resolver.BuildMetricsSnapshot().LineHeight * 2.5);
             AutomationProperties.SetName(this, "Cross-model audit configuration readout");
             AutomationProperties.SetAutomationId(this, "pq.telemetry.audit.config");
         }

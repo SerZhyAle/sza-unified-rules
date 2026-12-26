@@ -1,6 +1,6 @@
 {
   "contract": "RELEASE-LEDGER",
-  "contractVersion": "0.5",
+  "contractVersion": "0.6",
   "wireSchema": "1",
   "pinnedNow": "2026-12-14T12:00:00+00:00",
   "sourceHashRule": "SHA-256 of the source file with CRLF normalized to LF; vector files below are hashed as stored (UTF-8 without BOM, LF).",
@@ -8,15 +8,15 @@
   "sources": [
     {
       "path": "tools/harness/releases/_lib.ps1",
-      "sha256": "b3289a01073ff9f37f9ee984ad0bbc2b77170de750a24f8b688f12dfac94ca6f"
+      "sha256": "5a98e13e14da70a575d2169e8437e69bea9eff7d77d5a84fe8b3dbf77be73ad9"
     },
     {
       "path": "tools/harness/releases/release-ledger.ps1",
-      "sha256": "4995ebea6ff0a3fba88edaba99e5052048dc92fc59c1b26f55e20518b3512e8f"
+      "sha256": "27141be94a7e56cbb817b8513f81d8d7b46f7950790fcdaef74e53e6a777f6a0"
     },
     {
       "path": "tools/tests/generate-release-ledger-vectors.ps1",
-      "sha256": "eb6ce25578a2062ffe9855e8e717b73f30cbe25a47b1964ef14b6f4ed78c2ac8"
+      "sha256": "f80ae5029e98b874ab6f2788248b0feb3d8fbc3dce978cfc853b0fca0b7ea7d2"
     }
   ],
   "cases": [
@@ -82,13 +82,30 @@
       "id": "05-higher-major-schema",
       "expect": "refuse",
       "rules": [
-        "section 3"
+        "section 3",
+        "13"
       ],
       "channels": "05-higher-major-schema/channels.json",
       "builds": "05-higher-major-schema/builds.json",
       "history": "05-higher-major-schema/history.jsonl",
       "expected": "05-higher-major-schema/rl-05-higher-major-schema.expected.json",
-      "summary": "Section 3 higher-major schema refusal: channels.json schema 2 and builds.json schema 2.0 are refused with messages naming the file and schema value."
+      "summary": "Section 3 higher-major schema refusal: channels.json schema 2, builds.json schema 2.0, and preflight.json schema 2 are refused with messages naming the file and schema value.",
+      "preflight": "05-higher-major-schema/preflight.json"
+    },
+    {
+      "id": "06-preflight-verdict",
+      "expect": "accept",
+      "rules": [
+        "11",
+        "13",
+        "section 3"
+      ],
+      "channels": "06-preflight-verdict/channels.json",
+      "builds": "06-preflight-verdict/builds.json",
+      "history": "06-preflight-verdict/history.jsonl",
+      "expected": "06-preflight-verdict/rl-06-preflight-verdict.expected.json",
+      "summary": "Rule 13 (0.6) optional preflight.json: forward-tolerant schema 1.1 with PASS verdict, version, commit, note, and unknown field extra; ledger snapshot and fold are unaffected.",
+      "preflight": "06-preflight-verdict/preflight.json"
     }
   ],
   "files": [
@@ -188,9 +205,39 @@
       "sha256": "09ad3dab8a7e1bcca677baf74ac36ebae47c5e15550329e42ff302bfdd706907"
     },
     {
+      "path": "05-higher-major-schema/preflight.json",
+      "bytes": 98,
+      "sha256": "73622c2e1a5dcbf31a8e9a2a04dbacd9703e7ea5f2d98d0a1a4c2e6734c0dc32"
+    },
+    {
       "path": "05-higher-major-schema/rl-05-higher-major-schema.expected.json",
-      "bytes": 778,
-      "sha256": "4e5d6b6bee0a3a84e61010fed37a2fe933408b19298ae3a5b4cb6ecea75e9fc0"
+      "bytes": 991,
+      "sha256": "a0af38b688bd0e7724a6907d42771e1a936b34df5d60d329d4258036277938b4"
+    },
+    {
+      "path": "06-preflight-verdict/builds.json",
+      "bytes": 192,
+      "sha256": "8ecdf8da281e4cbadec4757169947e0da5c987cbd23b5fff55bfc97808fe2322"
+    },
+    {
+      "path": "06-preflight-verdict/channels.json",
+      "bytes": 236,
+      "sha256": "0a61160cc95faed9811af6e99eb56862bcaf0bced2a3ab36d701efc3ddf3bb03"
+    },
+    {
+      "path": "06-preflight-verdict/history.jsonl",
+      "bytes": 116,
+      "sha256": "09ad3dab8a7e1bcca677baf74ac36ebae47c5e15550329e42ff302bfdd706907"
+    },
+    {
+      "path": "06-preflight-verdict/preflight.json",
+      "bytes": 180,
+      "sha256": "2196ada9c7c4717ae047628a84aa42979b05e1250660118c8969acc467812de5"
+    },
+    {
+      "path": "06-preflight-verdict/rl-06-preflight-verdict.expected.json",
+      "bytes": 1428,
+      "sha256": "3d4432525fd9193ba3b896ab98a299cafde16f0a8319ca0cc1bebca38ae5738d"
     }
   ]
 }

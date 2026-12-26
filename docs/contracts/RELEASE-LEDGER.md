@@ -3,12 +3,17 @@
 | Field | Value |
 | --- | --- |
 | Contract | `RELEASE-LEDGER` |
-| Version | 0.5, draft |
+| Version | 0.6, draft |
 | Home | the shared contracts catalog, domain `release-ledger/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **owner, writer and reader**: the canon ships the one writer, the probes, `pq releases` and the PQShell Releases tab; every application repository keeps a ledger |
 
 ## What this repo must do to stay conformant
 
+- Under 0.6 (CANONR-1092, rule 13), optional `<paths.releasesDir>/preflight.json` (`schema: "1"`, `verdict`, `version`,
+  `at`, optional `commit`, `note`) is written atomically by `tools/harness/releases/release-ledger.ps1 preflight` without
+  touching the four ledger files. Readers gating owner release confirmation or store staging in PQShell resolve
+  `paths.releasesDir/preflight.json` first and treat missing, `FAIL`, unreadable, invalid JSON, higher-major `schema`,
+  unversioned `PASS`, and other-version `PASS` as not passed (invariant 5).
 - Under 0.5 (CANONR-0452, aligning with `REPO-LAYOUT` 0.13 and `HARNESS-PROFILE` 0.28), new and migrated public
   repositories place their gitignored release ledger under `dev/releases/` (declared in `paths.releasesDir`), while
   `_profile.ps1` keeps the legacy `docs/releases` runtime fallback for unmigrated repos and `canon-home` keeps
@@ -42,11 +47,11 @@
 
 ## Evidence
 
-`tools/tests/release-ledger.tests.ps1` (fast suite): replays the `0.5` conformance vector corpus in the contracts
-catalog (`release-ledger/vectors/`, 5 cases: `01-baseline`, `02-superseded-fold`, `03-legacy-play-fold`,
-`04-unknown-fields`, `05-higher-major-schema`) generated deterministically by
+`tools/tests/release-ledger.tests.ps1` (fast suite): replays the `0.6` conformance vector corpus in the contracts
+catalog (`release-ledger/vectors/`, 6 cases: `01-baseline`, `02-superseded-fold`, `03-legacy-play-fold`,
+`04-unknown-fields`, `05-higher-major-schema`, `06-preflight-verdict`) generated deterministically by
 `tools/tests/generate-release-ledger-vectors.ps1` (mirrored byte-for-byte at
-`tools/tests/data/release-ledger-vectors/`), verifies SHA-256 manifest parity, and tests rules 2-12, `show`,
+`tools/tests/data/release-ledger-vectors/`), verifies SHA-256 manifest parity, and tests rules 2-13, `preflight`, `show`,
 `RELEASES.md` render, and the portfolio reader with stubbed probes and no network. On 2026-11-17 (S0092) a direct
 read-only run of the probes against doc-html-translate's public identities returned the live versions of GitHub,
 winget, the Microsoft Store, Chrome and Edge, and one public VS Code extension.

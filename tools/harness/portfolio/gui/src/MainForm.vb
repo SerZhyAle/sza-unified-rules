@@ -108,6 +108,11 @@ Partial Class MainForm
     Private _shownWalk As WalkSnapshot = Nothing
     Private _lastQueueStamp As String = ""
     Private _lastPassesStamp As String = ""
+    Private _lastReposRenderSig As String = ""
+    Private _lastWorkersRenderSig As String = ""
+    Private _lastWalkRenderSig As String = ""
+    Private _deferredRefreshPending As Boolean = False
+    Private _deferredReleasesPending As Boolean = False
     Private _lastGridThemeDark As Boolean? = Nothing
     Private _lastUnacceptedCount As Integer = 0
     Private _lastStalledCount As Integer = 0
@@ -721,16 +726,21 @@ Partial Class MainForm
 
         AddHandler dgvRepos.CellClick, AddressOf DgvRepos_CellClick
         AddHandler dgvRepos.CellDoubleClick, AddressOf DgvRepos_CellDoubleClick
+        AddHandler dgvRepos.CellMouseDown, AddressOf DgvRepos_CellMouseDown
         AddHandler dgvRepos.CellMouseUp, AddressOf DgvRepos_CellMouseUp
+        AddHandler dgvRepos.MouseUp, Sub() If _deferredRefreshPending OrElse _deferredReleasesPending Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         AddHandler dgvRepos.SelectionChanged, AddressOf DgvRepos_SelectionChanged
         AddHandler dgvWorkers.CellMouseUp, AddressOf DgvWorkers_CellMouseUp
+        AddHandler dgvWorkers.MouseUp, Sub() If _deferredRefreshPending OrElse _deferredReleasesPending Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         AddHandler dgvWorkers.SelectionChanged, AddressOf DgvWorkers_SelectionChanged
         AddHandler dgvWorkers.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvWorkers, e.RowIndex, "colWorkerRepo", "colWorkerTicket")
+        AddHandler dgvPasses.MouseUp, Sub() If _deferredRefreshPending OrElse _deferredReleasesPending Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         AddHandler dgvPasses.SelectionChanged, AddressOf DgvPasses_SelectionChanged
         AddHandler dgvPasses.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvPasses, e.RowIndex, "colPassRepo", "colPassTicket")
         If _dgvReleases IsNot Nothing Then AddHandler _dgvReleases.CellClick, AddressOf DgvReleases_CellClick
         AddHandler dgvQueue.CellClick, Sub(s, e) SteerFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")
         AddHandler dgvQueue.CellMouseUp, AddressOf DgvQueue_CellMouseUp
+        AddHandler dgvQueue.MouseUp, Sub() If _deferredRefreshPending OrElse _deferredReleasesPending Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         AddHandler dgvQueue.SelectionChanged, AddressOf DgvQueue_SelectionChanged
         AddHandler dgvQueue.CellDoubleClick, Sub(s, e) SteerAndOpenFromRow(dgvQueue, e.RowIndex, "colQRepo", "colQTicket")
 
@@ -748,7 +758,7 @@ Partial Class MainForm
                                             If IsDaemonConnected() Then
                                                 Dim freshSnap = Await _daemonClient.RequestSnapshotAsync(refresh:=True)
                                                 If IsDisposed Then Return
-                                                If freshSnap IsNot Nothing Then ApplyDaemonSnapshot(freshSnap, forceApply:=True)
+                                                If freshSnap IsNot Nothing AndAlso Not chkAutoRefresh.Checked Then ApplyDaemonSnapshot(freshSnap, forceApply:=True)
                                             End If
                                             RefreshInboxAsync(force:=True)
                                             RefreshReleasesAsync(force:=True)
@@ -838,6 +848,10 @@ Partial Class MainForm
         If _queueActionMenu IsNot Nothing Then ThemeService.ApplyMenuTheme(_queueActionMenu, ThemeService.Palette)
         _lastPassesStamp = ""
         _lastQueueStamp = ""
+        _lastReposRenderSig = ""
+        _lastWorkersRenderSig = ""
+        _lastWalkRenderSig = ""
+        _lastAppliedReleasesSig = ""
         RefreshAll()
         FillReleasesGrid()
     End Sub
@@ -905,6 +919,10 @@ Partial Class MainForm
 
     Public Sub RefreshAll()
         If _isRefreshing Then Return
+        If IsUserInteractingWithGridMenu() Then
+            _deferredRefreshPending = True
+            Return
+        End If
         _isRefreshing = True
 
         Try
@@ -1005,42 +1023,78 @@ Partial Class MainForm
                 tipMain.SetToolTip(lblNextCandidate, "Quick preview from the queue file while the full execution plan finishes loading")
             End If
 
-            ' 3. Workers (live elapsed/last-seen counters update each tick)
-            Dim workersState = SaveGridState(dgvWorkers, "colSlot")
-            dgvWorkers.Rows.Clear()
-            For Each w In workers
-                Dim repoText = w.Repository
-                Dim ticketText = w.Ticket
-                If repoText = "" AndAlso w.DrainCarry <> "" Then
-                    Dim colon = w.DrainCarry.IndexOf(":"c)
-                    If colon > 0 Then
-                        repoText = w.DrainCarry.Substring(0, colon)
-                        ticketText = w.DrainCarry.Substring(colon + 1)
-                    End If
+            ' 3. Workers - update in place when slot order is unchanged; skip when unchanged
+            Dim workersRenderSig = BuildWorkersRenderSignature(workers, isDarkNow)
+            If workersRenderSig <> _lastWorkersRenderSig OrElse dgvWorkers.Rows.Count <> workers.Count Then
+                Dim sameWorkerSlots = (dgvWorkers.Rows.Count = workers.Count)
+                If sameWorkerSlots Then
+                    For i = 0 To workers.Count - 1
+                        Dim existingSlot = dgvWorkers.Rows(i).Cells("colSlot").Value
+                        If existingSlot Is Nothing OrElse Not String.Equals(existingSlot.ToString(), workers(i).Slot.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal) Then
+                            sameWorkerSlots = False
+                            Exit For
+                        End If
+                    Next
                 End If
-                Dim idle = w.Alive AndAlso repoText = ""
-                Dim titleText = If(idle, "idle - waiting for work", w.Title)
-                Dim seenText = w.LastSeenText.Replace("last seen ", "")
-                Dim idx = dgvWorkers.Rows.Add(w.Slot, FormatAgentModel(w.Agent, w.Model), repoText, ticketText, titleText, w.Elapsed, seenText, If(w.Alive, "Alive", "Dead"))
-                Dim wRow = dgvWorkers.Rows(idx)
-                wRow.Tag = w
-                wRow.Cells("colSlot").ToolTipText = $"PID {w.Pid}"
-                If idle Then
-                    wRow.DefaultCellStyle.ForeColor = p.TextMuted
-                ElseIf w.Alive Then
-                    wRow.DefaultCellStyle.ForeColor = p.StatusSuccess
-                    wRow.DefaultCellStyle.Font = _boldWorkers
-                Else
-                    wRow.DefaultCellStyle.ForeColor = p.TextMuted
-                End If
-            Next
-            RestoreGridState(dgvWorkers, workersState, "colSlot")
-            ' A column that says "Alive" on every row says nothing: it shows only when a worker is dead.
-            dgvWorkers.Columns("colWorkerAlive").Visible = workers.Any(Function(w) Not w.Alive)
 
-            ' 4. Passes, newest first - rebuilt only when runs.jsonl, daemon snapshot or theme changed
+                Dim workersState As GridViewState = Nothing
+                If Not sameWorkerSlots Then
+                    workersState = SaveGridState(dgvWorkers, "colSlot")
+                    dgvWorkers.Rows.Clear()
+                End If
+
+                For i = 0 To workers.Count - 1
+                    Dim w = workers(i)
+                    Dim repoText = w.Repository
+                    Dim ticketText = w.Ticket
+                    If repoText = "" AndAlso w.DrainCarry <> "" Then
+                        Dim colon = w.DrainCarry.IndexOf(":"c)
+                        If colon > 0 Then
+                            repoText = w.DrainCarry.Substring(0, colon)
+                            ticketText = w.DrainCarry.Substring(colon + 1)
+                        End If
+                    End If
+                    Dim idle = w.Alive AndAlso repoText = ""
+                    Dim titleText = If(idle, "idle - waiting for work", w.Title)
+                    Dim seenText = w.LastSeenText.Replace("last seen ", "")
+                    Dim agentModel = FormatAgentModel(w.Agent, w.Model)
+                    Dim aliveText = If(w.Alive, "Alive", "Dead")
+                    Dim wRow As DataGridViewRow
+                    If sameWorkerSlots Then
+                        wRow = dgvWorkers.Rows(i)
+                        SetCellValueIfChanged(wRow.Cells("colSlot"), w.Slot)
+                        SetCellValueIfChanged(wRow.Cells("colWorkerAgent"), agentModel)
+                        SetCellValueIfChanged(wRow.Cells("colWorkerRepo"), repoText)
+                        SetCellValueIfChanged(wRow.Cells("colWorkerTicket"), ticketText)
+                        SetCellValueIfChanged(wRow.Cells("colWorkerTitle"), titleText)
+                        SetCellValueIfChanged(wRow.Cells("colElapsed"), w.Elapsed)
+                        SetCellValueIfChanged(wRow.Cells("colSeen"), seenText)
+                        SetCellValueIfChanged(wRow.Cells("colWorkerAlive"), aliveText)
+                    Else
+                        Dim idx = dgvWorkers.Rows.Add(w.Slot, agentModel, repoText, ticketText, titleText, w.Elapsed, seenText, aliveText)
+                        wRow = dgvWorkers.Rows(idx)
+                    End If
+                    wRow.Tag = w
+                    SetCellToolTipIfChanged(wRow.Cells("colSlot"), $"PID {w.Pid}")
+                    Dim desiredFore = If(idle, p.TextMuted, If(w.Alive, p.StatusSuccess, p.TextMuted))
+                    Dim desiredFont = If(Not idle AndAlso w.Alive, _boldWorkers, Nothing)
+                    If wRow.DefaultCellStyle.ForeColor <> desiredFore Then wRow.DefaultCellStyle.ForeColor = desiredFore
+                    If wRow.DefaultCellStyle.Font IsNot desiredFont Then wRow.DefaultCellStyle.Font = desiredFont
+                Next
+                If Not sameWorkerSlots Then
+                    RestoreGridState(dgvWorkers, workersState, "colSlot")
+                End If
+                ' A column that says "Alive" on every row says nothing: it shows only when a worker is dead.
+                Dim showAlive = workers.Any(Function(w) Not w.Alive)
+                If dgvWorkers.Columns("colWorkerAlive").Visible <> showAlive Then
+                    dgvWorkers.Columns("colWorkerAlive").Visible = showAlive
+                End If
+                _lastWorkersRenderSig = workersRenderSig
+            End If
+
+            ' 4. Passes, newest first - rebuilt only when runs.jsonl, recent pass content, or theme changed
             Dim passesStamp = If(useDaemonSnap,
-                $"daemon:{_daemonSnapshot.Seq}:{If(_daemonSnapshot.RecentPasses IsNot Nothing, _daemonSnapshot.RecentPasses.Count, 0)}",
+                $"daemon:{BuildPassesRenderSignature(_daemonSnapshot.RecentPasses)}",
                 PortfolioState.GetRecentPassesStamp())
             If passesStamp <> _lastPassesStamp OrElse Not themeSame Then
                 _lastPassesStamp = passesStamp
@@ -1077,9 +1131,11 @@ Partial Class MainForm
             ' PORTFOLIO_QUEUE.md, the walk reading or the theme changed. Until the first reading, the file's rows in file
             ' order.
             Dim walkNow = If(_walk IsNot Nothing AndAlso _walk.Ok, _walk, Nothing)
-            If queue.Stamp <> _lastQueueStamp OrElse Not themeSame OrElse walkNow IsNot _shownWalk Then
+            Dim walkRenderSig = BuildWalkRenderSignature(walkNow)
+            If queue.Stamp <> _lastQueueStamp OrElse Not themeSame OrElse walkRenderSig <> _lastWalkRenderSig Then
                 _lastQueueStamp = queue.Stamp
                 _shownWalk = walkNow
+                _lastWalkRenderSig = walkRenderSig
                 Dim queueState = SaveGridState(dgvQueue, "colQRepo", "colQTicket")
                 dgvQueue.Rows.Clear()
                 If walkNow IsNot Nothing Then
@@ -1110,78 +1166,113 @@ Partial Class MainForm
                 RestoreGridState(dgvQueue, queueState, "colQRepo", "colQTicket")
             End If
 
-            ' 5. Repositories
-            Dim reposState = SaveGridState(dgvRepos, "colKey")
+            ' 5. Repositories - update in place when project keys/order are unchanged; skip when unchanged
             Dim releaseMap = BuildReleaseLookup()
-            dgvRepos.Rows.Clear()
-            For Each r In repos
-                Dim baseStatusText = If(r.IsHeld, If(r.RegistryHold, "Held (reg)", "Held"), If(r.Enabled, "Enabled", "Disabled"))
-                Dim statusText = If(r.ReleasePrepOpen, $"{baseStatusText} (prep: {r.ReleasePrepPhase})", If(r.ReleasePrepWarning <> "", $"{baseStatusText} (prep!)", baseStatusText))
-                Dim queuedText = ""
-                If r.RunnableRows > 0 AndAlso r.IdleRows > 0 Then
-                    queuedText = $"{r.RunnableRows} (+{r.IdleRows} idle)"
-                ElseIf r.IdleRows > 0 Then
-                    queuedText = $"0 ({r.IdleRows} idle)"
-                ElseIf r.RunnableRows > 0 Then
-                    queuedText = CStr(r.RunnableRows)
+            Dim reposRenderSig = BuildReposRenderSignature(repos, releaseMap, isDarkNow)
+            If reposRenderSig <> _lastReposRenderSig OrElse dgvRepos.Rows.Count <> repos.Count Then
+                Dim sameRepoKeys = (dgvRepos.Rows.Count = repos.Count)
+                If sameRepoKeys Then
+                    For i = 0 To repos.Count - 1
+                        Dim existingKey = If(dgvRepos.Rows(i).Cells("colKey").Value?.ToString(), "")
+                        If Not String.Equals(existingKey, repos(i).Key, StringComparison.Ordinal) Then
+                            sameRepoKeys = False
+                            Exit For
+                        End If
+                    Next
                 End If
 
-                Dim idx = dgvRepos.Rows.Add()
-                Dim row = dgvRepos.Rows(idx)
-                row.Cells("colOrder").Value = idx + 1
-                row.Cells("colKey").Value = r.Key
-                Dim relCell = row.Cells("colRelease")
-                If r.CurrentRelease <> "" Then
-                    relCell.Value = r.CurrentRelease
-                    relCell.ToolTipText = $"Current release in preparation: {r.CurrentRelease} (current-next-release in {PortfolioState.GetTicketQueuePath(r)})"
-                Else
-                    relCell.Value = "-"
-                    relCell.ToolTipText = $"No numeric current-next-release marker in {PortfolioState.GetTicketQueuePath(r)}"
-                    relCell.Style.ForeColor = p.TextMuted
+                Dim reposState As GridViewState = Nothing
+                If Not sameRepoKeys Then
+                    reposState = SaveGridState(dgvRepos, "colKey")
+                    dgvRepos.Rows.Clear()
                 End If
-                row.Cells("colStatus").Value = statusText
-                row.Cells("colQueued").Value = queuedText
-                If r.RunnableRows = 0 AndAlso r.IdleRows > 0 Then
-                    row.Cells("colQueued").Style.ForeColor = p.StatusWarning
-                End If
-                row.Tag = r
-                row.Cells("colKey").ToolTipText = r.Path
-                row.Cells("colQueued").ToolTipText = $"{r.RunnableRows} the runner would take, of {r.QueuedRows} rows in the queue file (blocked, idle-held, held and unknown rows are not taken)" &
-                    If(r.IdleRows > 0, $"; {r.IdleRows} idle-held: passed over until edited or moved (click cell to list in console)", "")
-                FillInboxCells(row, r.Key, p)
-                FillRepoReleaseCells(row, releaseMap, r.Key, p)
-                row.Cells("colOrder").ToolTipText = $"rank {r.Rank}"
-                row.Cells("colActions").ToolTipText = $"Actions for '{r.Key}': Quiz, New spec, Ticket queue, Explorer, VS Code, Claude, Hold/Release, Start worker"
 
-                Dim repoHealth As RepoHealthEntry = Nothing
-                Dim isDegraded = (_repoHealth.TryGetValue(r.Key, repoHealth) AndAlso repoHealth IsNot Nothing AndAlso repoHealth.IsDegraded)
-                Dim statusCell = row.Cells("colStatus")
-                If isDegraded Then
-                    row.Cells("colStatus").Value = FormatDegradedRepoStatus(statusText, repoHealth)
-                    ApplyDegradedStatusCellStyle(statusCell, isDarkNow)
-                    Dim degradedTip = BuildDegradedRepoTooltip(r, repoHealth)
-                    statusCell.ToolTipText = degradedTip
-                    row.Cells("colKey").ToolTipText = $"{r.Path}{Environment.NewLine}{degradedTip}"
-                Else
-                    If r.IsHeld Then
-                        ApplyHeldStatusCellStyle(statusCell, isDarkNow)
-                    ElseIf Not r.Enabled Then
-                        statusCell.Style.ForeColor = p.TextMuted
+                For idx = 0 To repos.Count - 1
+                    Dim r = repos(idx)
+                    Dim baseStatusText = If(r.IsHeld, If(r.RegistryHold, "Held (reg)", "Held"), If(r.Enabled, "Enabled", "Disabled"))
+                    Dim statusText = If(r.ReleasePrepOpen, $"{baseStatusText} (prep: {r.ReleasePrepPhase})", If(r.ReleasePrepWarning <> "", $"{baseStatusText} (prep!)", baseStatusText))
+                    Dim queuedText = ""
+                    If r.RunnableRows > 0 AndAlso r.IdleRows > 0 Then
+                        queuedText = $"{r.RunnableRows} (+{r.IdleRows} idle)"
+                    ElseIf r.IdleRows > 0 Then
+                        queuedText = $"0 ({r.IdleRows} idle)"
+                    ElseIf r.RunnableRows > 0 Then
+                        queuedText = CStr(r.RunnableRows)
+                    End If
+
+                    Dim row As DataGridViewRow
+                    If sameRepoKeys Then
+                        row = dgvRepos.Rows(idx)
                     Else
-                        statusCell.Style.ForeColor = p.StatusSuccess
+                        Dim addedIdx = dgvRepos.Rows.Add()
+                        row = dgvRepos.Rows(addedIdx)
                     End If
-                    If r.Enabled AndAlso String.IsNullOrWhiteSpace(r.PermissionMode) Then
-                        statusCell.Style.ForeColor = p.StatusDanger
-                        statusCell.ToolTipText = "No permission mode is configured; worker start refuses. Set permissionMode in the registry."
-                    ElseIf r.ReleasePrepOpen Then
-                        Dim frozenNote = If(r.ReleasePrepPhase = "window-freeze" OrElse r.ReleasePrepPhase = "docs" OrElse r.ReleasePrepPhase = "gate", "; window freeze active", "")
-                        statusCell.ToolTipText = $"Release preparation open (phase: {r.ReleasePrepPhase}{frozenNote})"
-                    ElseIf r.ReleasePrepWarning <> "" Then
-                        statusCell.ToolTipText = r.ReleasePrepWarning
+
+                    SetCellValueIfChanged(row.Cells("colOrder"), idx + 1)
+                    SetCellValueIfChanged(row.Cells("colKey"), r.Key)
+                    Dim relCell = row.Cells("colRelease")
+                    If r.CurrentRelease <> "" Then
+                        SetCellValueIfChanged(relCell, r.CurrentRelease)
+                        SetCellToolTipIfChanged(relCell, $"Current release in preparation: {r.CurrentRelease} (current-next-release in {PortfolioState.GetTicketQueuePath(r)})")
+                        SetCellStyleColors(relCell, Color.Empty, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                    Else
+                        SetCellValueIfChanged(relCell, "-")
+                        SetCellToolTipIfChanged(relCell, $"No numeric current-next-release marker in {PortfolioState.GetTicketQueuePath(r)}")
+                        SetCellStyleColors(relCell, p.TextMuted, Color.Empty, Color.Empty, Color.Empty, Nothing)
                     End If
+
+                    Dim queuedCell = row.Cells("colQueued")
+                    SetCellValueIfChanged(queuedCell, queuedText)
+                    SetCellStyleColors(queuedCell, If(r.RunnableRows = 0 AndAlso r.IdleRows > 0, p.StatusWarning, Color.Empty), Color.Empty, Color.Empty, Color.Empty, Nothing)
+                    row.Tag = r
+                    Dim keyTip = r.Path
+                    SetCellToolTipIfChanged(queuedCell, $"{r.RunnableRows} the runner would take, of {r.QueuedRows} rows in the queue file (blocked, idle-held, held and unknown rows are not taken)" &
+                        If(r.IdleRows > 0, $"; {r.IdleRows} idle-held: passed over until edited or moved (click cell to list in console)", ""))
+                    FillInboxCells(row, r.Key, p)
+                    FillRepoReleaseCells(row, releaseMap, r.Key, p)
+                    SetCellToolTipIfChanged(row.Cells("colOrder"), $"rank {r.Rank}")
+                    SetCellToolTipIfChanged(row.Cells("colActions"), $"Actions for '{r.Key}': Quiz, New spec, Ticket queue, Explorer, VS Code, Claude, Hold/Release, Start worker")
+
+                    Dim repoHealth As RepoHealthEntry = Nothing
+                    Dim isDegraded = (_repoHealth.TryGetValue(r.Key, repoHealth) AndAlso repoHealth IsNot Nothing AndAlso repoHealth.IsDegraded)
+                    Dim statusCell = row.Cells("colStatus")
+                    If isDegraded Then
+                        SetCellValueIfChanged(statusCell, FormatDegradedRepoStatus(statusText, repoHealth))
+                        ApplyDegradedStatusCellStyle(statusCell, isDarkNow)
+                        Dim degradedTip = BuildDegradedRepoTooltip(r, repoHealth)
+                        SetCellToolTipIfChanged(statusCell, degradedTip)
+                        keyTip = $"{r.Path}{Environment.NewLine}{degradedTip}"
+                    Else
+                        SetCellValueIfChanged(statusCell, statusText)
+                        Dim repoStatusTip = ""
+                        If r.IsHeld Then
+                            ApplyHeldStatusCellStyle(statusCell, isDarkNow)
+                        ElseIf r.Enabled AndAlso String.IsNullOrWhiteSpace(r.PermissionMode) Then
+                            SetCellStyleColors(statusCell, p.StatusDanger, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                            repoStatusTip = "No permission mode is configured; worker start refuses. Set permissionMode in the registry."
+                        ElseIf Not r.Enabled Then
+                            SetCellStyleColors(statusCell, p.TextMuted, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                        Else
+                            SetCellStyleColors(statusCell, p.StatusSuccess, Color.Empty, Color.Empty, Color.Empty, Nothing)
+                        End If
+                        If repoStatusTip = "" Then
+                            If r.ReleasePrepOpen Then
+                                Dim frozenNote = If(r.ReleasePrepPhase = "window-freeze" OrElse r.ReleasePrepPhase = "docs" OrElse r.ReleasePrepPhase = "gate", "; window freeze active", "")
+                                repoStatusTip = $"Release preparation open (phase: {r.ReleasePrepPhase}{frozenNote})"
+                            ElseIf r.ReleasePrepWarning <> "" Then
+                                repoStatusTip = r.ReleasePrepWarning
+                            End If
+                        End If
+                        SetCellToolTipIfChanged(statusCell, repoStatusTip)
+                    End If
+                    SetCellToolTipIfChanged(row.Cells("colKey"), keyTip)
+                Next
+
+                If Not sameRepoKeys Then
+                    RestoreGridState(dgvRepos, reposState, "colKey")
                 End If
-            Next
-            RestoreGridState(dgvRepos, reposState, "colKey")
+                _lastReposRenderSig = reposRenderSig
+            End If
             UpdateSteerTargetButtons()
             BroadcastDetachedPanelsSnapshot()
             BroadcastProjectWorkspacesContext()
@@ -1222,30 +1313,32 @@ Partial Class MainForm
         For Each c In InboxColumns
             Dim cell = row.Cells(c.Column)
             If reason IsNot Nothing Then
-                cell.Value = placeholder
-                cell.ToolTipText = reason
-                cell.Style.ForeColor = If(placeholder = "!", p.StatusWarning, p.TextMuted)
+                SetCellValueIfChanged(cell, placeholder)
+                SetCellToolTipIfChanged(cell, reason)
+                SetCellStyleColors(cell, If(placeholder = "!", p.StatusWarning, p.TextMuted), Color.Empty, Color.Empty, Color.Empty, Nothing)
                 Continue For
             End If
             Dim n = _inbox.Tickets(repoKey, c.Kind).Count
             Dim unaccCount = If(c.Kind = "chain", _inbox.UnacceptedFor(repoKey).Count, 0)
+            Dim cellText = ""
             If n > 0 AndAlso unaccCount > 0 Then
-                cell.Value = $"{n}+{unaccCount}"
+                cellText = $"{n}+{unaccCount}"
             ElseIf n > 0 Then
-                cell.Value = CStr(n)
+                cellText = CStr(n)
             ElseIf unaccCount > 0 Then
-                cell.Value = $"+{unaccCount}"
-            Else
-                cell.Value = ""
+                cellText = $"+{unaccCount}"
             End If
+            SetCellValueIfChanged(cell, cellText)
             Dim tip = $"{n} {c.Meaning}"
             If unaccCount > 0 Then tip &= $"; +{unaccCount} held only by unaccepted Implemented blocker(s)"
             tip &= $"; read {_inbox.ReadAt:HH:mm:ss}"
             If n > 0 OrElse unaccCount > 0 Then
                 tip &= " - click to list them in the console"
-                cell.Style.ForeColor = p.StatusWarning
+                SetCellStyleColors(cell, p.StatusWarning, Color.Empty, Color.Empty, Color.Empty, Nothing)
+            Else
+                SetCellStyleColors(cell, Color.Empty, Color.Empty, Color.Empty, Color.Empty, Nothing)
             End If
-            cell.ToolTipText = tip
+            SetCellToolTipIfChanged(cell, tip)
         Next
     End Sub
 
@@ -2359,6 +2452,18 @@ Partial Class MainForm
         End If
     End Sub
 
+    Private Sub DgvRepos_CellMouseDown(sender As Object, e As DataGridViewCellMouseEventArgs)
+        If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
+        If Not dgvRepos.Rows(e.RowIndex).Selected Then
+            dgvRepos.ClearSelection()
+            dgvRepos.Rows(e.RowIndex).Selected = True
+        End If
+        Dim targetCell = dgvRepos.Rows(e.RowIndex).Cells(Math.Max(0, e.ColumnIndex))
+        If dgvRepos.CurrentCell IsNot targetCell Then
+            dgvRepos.CurrentCell = targetCell
+        End If
+    End Sub
+
     Private Sub DgvRepos_CellMouseUp(sender As Object, e As DataGridViewCellMouseEventArgs)
         If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
         dgvRepos.ClearSelection()
@@ -2368,6 +2473,157 @@ Partial Class MainForm
         If r Is Nothing Then Return
         ShowRepoActionsMenu(r, Cursor.Position)
     End Sub
+
+    Private Function IsUserInteractingWithGridMenu() As Boolean
+        If (_repoActionMenu IsNot Nothing AndAlso _repoActionMenu.Visible) OrElse
+           (_workerActionMenu IsNot Nothing AndAlso _workerActionMenu.Visible) OrElse
+           (_queueActionMenu IsNot Nothing AndAlso _queueActionMenu.Visible) Then
+            Return True
+        End If
+        If (Control.MouseButtons And (MouseButtons.Left Or MouseButtons.Right)) <> MouseButtons.None Then
+            Dim pt = Cursor.Position
+            If IsCursorOverGrid(dgvRepos, pt) OrElse
+               IsCursorOverGrid(dgvWorkers, pt) OrElse
+               IsCursorOverGrid(dgvQueue, pt) OrElse
+               IsCursorOverGrid(dgvPasses, pt) OrElse
+               IsCursorOverGrid(_dgvReleases, pt) Then
+                Return True
+            End If
+        End If
+        Return False
+    End Function
+
+    Private Shared Function IsCursorOverGrid(grid As DataGridView, screenPt As Point) As Boolean
+        Return grid IsNot Nothing AndAlso grid.Visible AndAlso grid.IsHandleCreated AndAlso
+               grid.RectangleToScreen(grid.ClientRectangle).Contains(screenPt)
+    End Function
+
+    Private Sub FlushDeferredRefreshIfIdle()
+        If IsDisposed OrElse IsUserInteractingWithGridMenu() Then Return
+        If _deferredReleasesPending Then
+            _deferredReleasesPending = False
+            FillReleasesGrid()
+        End If
+        If _deferredRefreshPending Then
+            _deferredRefreshPending = False
+            RefreshAll()
+        End If
+    End Sub
+
+    Private Shared Sub SetCellValueIfChanged(cell As DataGridViewCell, newValue As Object)
+        If Not Object.Equals(cell.Value, newValue) Then
+            cell.Value = newValue
+        End If
+    End Sub
+
+    Private Shared Sub SetCellToolTipIfChanged(cell As DataGridViewCell, newTip As String)
+        Dim tip = If(newTip, "")
+        If Not String.Equals(cell.ToolTipText, tip, StringComparison.Ordinal) Then
+            cell.ToolTipText = tip
+        End If
+    End Sub
+
+    Private Shared Sub SetCellStyleColors(cell As DataGridViewCell, fore As Color, back As Color, selFore As Color, selBack As Color, font As Font)
+        If cell.Style.ForeColor <> fore Then cell.Style.ForeColor = fore
+        If cell.Style.BackColor <> back Then cell.Style.BackColor = back
+        If cell.Style.SelectionForeColor <> selFore Then cell.Style.SelectionForeColor = selFore
+        If cell.Style.SelectionBackColor <> selBack Then cell.Style.SelectionBackColor = selBack
+        If cell.Style.Font IsNot font Then cell.Style.Font = font
+    End Sub
+
+    Friend Shared Function BuildWorkersRenderSignature(workers As List(Of WorkerInfo), isDark As Boolean) As String
+        Dim sb As New StringBuilder()
+        sb.Append(If(isDark, "D", "L")).Append("|"c)
+        If workers IsNot Nothing Then
+            For Each w In workers
+                sb.Append(w.Slot).Append(":"c).Append(w.Pid).Append(":"c).Append(If(w.Alive, "1", "0")).Append(":"c) _
+                  .Append(w.Repository).Append(":"c).Append(w.Ticket).Append(":"c).Append(w.DrainCarry).Append(":"c) _
+                  .Append(w.Title).Append(":"c).Append(w.Agent).Append(":"c).Append(w.Model).Append(":"c) _
+                  .Append(w.Elapsed).Append(":"c).Append(w.LastSeenText).Append(";"c)
+            Next
+        End If
+        Return sb.ToString()
+    End Function
+
+    Friend Shared Function BuildPassesRenderSignature(passes As List(Of PassInfo)) As String
+        If passes Is Nothing OrElse passes.Count = 0 Then Return "0"
+        Dim sb As New StringBuilder()
+        sb.Append(passes.Count).Append("|"c)
+        For Each p In passes.Take(25)
+            sb.Append(p.Run).Append(":"c).Append(p.Pass).Append(":"c).Append(p.Repo).Append(":"c).Append(p.Id).Append(":"c) _
+              .Append(p.FinishedAt).Append(":"c).Append(p.Outcome).Append(":"c).Append(p.StatusBefore).Append(":"c) _
+              .Append(p.StatusAfter).Append(":"c).Append(p.ExitCode).Append(":"c).Append(p.Seconds).Append(";"c)
+        Next
+        Return sb.ToString()
+    End Function
+
+    Friend Shared Function BuildInboxRenderSignature(inbox As InboxSnapshot) As String
+        If inbox Is Nothing Then Return "null"
+        If Not inbox.Ok Then Return "err|" & inbox.ErrorText
+        Dim sb As New StringBuilder()
+        sb.Append("ok|").Append(inbox.Skipped.Count).Append("|"c).Append(inbox.Unaccepted.Count).Append("|"c).Append(inbox.Stalled.Count).Append("|"c)
+        For Each kv In inbox.Lists.OrderBy(Function(x) x.Key, StringComparer.Ordinal)
+            sb.Append(kv.Key).Append("="c).Append(If(kv.Value IsNot Nothing, kv.Value.Count, 0)).Append(";"c)
+        Next
+        For Each kv In inbox.Skipped.OrderBy(Function(x) x.Key, StringComparer.Ordinal)
+            sb.Append("s:").Append(kv.Key).Append("="c).Append(kv.Value).Append(";"c)
+        Next
+        For Each t In inbox.Unaccepted
+            sb.Append("u:").Append(t.Repo).Append(":"c).Append(t.Id).Append(";"c)
+        Next
+        Return sb.ToString()
+    End Function
+
+    Friend Shared Function BuildWalkRenderSignature(walk As WalkSnapshot) As String
+        If walk Is Nothing Then Return "null"
+        If Not walk.Ok Then Return "err|" & walk.ErrorText
+        Dim sb As New StringBuilder()
+        sb.Append("ok|").Append(walk.Order).Append("|"c).Append(walk.Fill).Append("|"c).Append(walk.Rows.Count).Append("|"c)
+        For Each row In walk.Rows
+            sb.Append(row.N).Append(":"c).Append(row.Repo).Append(":"c).Append(row.Id).Append(":"c) _
+              .Append(row.Status).Append(":"c).Append(row.State).Append(":"c).Append(row.Why).Append(":"c) _
+              .Append(row.Slots).Append(":"c).Append(row.Frees).Append(";"c)
+        Next
+        Return sb.ToString()
+    End Function
+
+    Friend Shared Function BuildReleasesRenderSignature(releases As ReleasesSnapshot) As String
+        If releases Is Nothing Then Return "null"
+        If Not releases.Ok Then Return "err|" & releases.ErrorText
+        Dim sb As New StringBuilder()
+        sb.Append("ok|").Append(releases.Repos.Count).Append("|"c)
+        For Each r In releases.Repos
+            sb.Append(r.Key).Append(":"c).Append(If(r.HasLedger, "1", "0")).Append(":"c) _
+              .Append(r.ErrorText).Append(":"c).Append(r.LastBuild).Append(":"c).Append(r.LastBuildAt).Append(":"c) _
+              .Append(r.Unpublished.Count).Append(":"c).Append(r.Warnings.Count).Append("|"c)
+            For Each kv In r.Cells.OrderBy(Function(x) x.Key, StringComparer.Ordinal)
+                sb.Append(kv.Key).Append("="c).Append(kv.Value.Severity).Append("/"c).Append(kv.Value.Text).Append(","c)
+            Next
+            sb.Append(";"c)
+        Next
+        Return sb.ToString()
+    End Function
+
+    Private Function BuildReposRenderSignature(repos As List(Of RepoInfo), releaseMap As Dictionary(Of String, ReleaseRepo), isDark As Boolean) As String
+        Dim sb As New StringBuilder()
+        sb.Append(If(isDark, "D", "L")).Append("|"c) _
+          .Append(BuildInboxRenderSignature(_inbox)).Append("|"c) _
+          .Append(BuildReleasesRenderSignature(_releases)).Append("|"c)
+        If repos IsNot Nothing Then
+            For Each r In repos
+                Dim h As RepoHealthEntry = Nothing
+                _repoHealth.TryGetValue(r.Key, h)
+                sb.Append(r.Key).Append(":"c).Append(r.Rank).Append(":"c).Append(r.CurrentRelease).Append(":"c) _
+                  .Append(If(r.IsHeld, "1", "0")).Append(":"c).Append(If(r.RegistryHold, "1", "0")).Append(":"c) _
+                  .Append(If(r.Enabled, "1", "0")).Append(":"c).Append(r.PermissionMode).Append(":"c) _
+                  .Append(If(r.ReleasePrepOpen, "1", "0")).Append(":"c).Append(r.ReleasePrepPhase).Append(":"c) _
+                  .Append(r.ReleasePrepWarning).Append(":"c).Append(r.RunnableRows).Append(":"c) _
+                  .Append(r.IdleRows).Append(":"c).Append(r.QueuedRows).Append(":"c) _
+                  .Append(If(h IsNot Nothing AndAlso h.IsDegraded, "D:" & h.State & ":" & h.Reason, "H")).Append(";"c)
+            Next
+        End If
+        Return sb.ToString()
+    End Function
 
     Private Sub DgvWorkers_CellMouseUp(sender As Object, e As DataGridViewCellMouseEventArgs)
         If e.Button <> MouseButtons.Right OrElse e.RowIndex < 0 Then Return
@@ -2406,6 +2662,7 @@ Partial Class MainForm
 
         menu.Items.AddRange({mSpec, New ToolStripSeparator(), mTail, mStop})
         ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
+        AddHandler menu.Closed, Sub() If Not IsDisposed Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         _workerActionMenu = menu
         menu.Show(screenPoint)
     End Sub
@@ -2448,6 +2705,7 @@ Partial Class MainForm
 
         menu.Items.AddRange({mStartSession, mProjectSession, New ToolStripSeparator(), mSpec})
         ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
+        AddHandler menu.Closed, Sub() If Not IsDisposed Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         _queueActionMenu = menu
         menu.Show(screenPoint)
     End Sub
@@ -2527,6 +2785,7 @@ Partial Class MainForm
 
         menu.Items.AddRange({mWorkspace, mProjectSession, mLauncher, New ToolStripSeparator(), mQuiz, mSpec, mQueue, mPopoutQueue, New ToolStripSeparator(), mExplorer, mCode, mClaude, New ToolStripSeparator(), mHoldToggle, New ToolStripSeparator(), mStart})
         ThemeService.ApplyMenuTheme(menu, ThemeService.Palette)
+        AddHandler menu.Closed, Sub() If Not IsDisposed Then BeginInvoke(Sub() FlushDeferredRefreshIfIdle())
         _repoActionMenu = menu
         menu.Show(screenPoint)
     End Sub

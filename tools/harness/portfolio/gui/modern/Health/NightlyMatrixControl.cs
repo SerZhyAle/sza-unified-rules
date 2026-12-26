@@ -584,7 +584,7 @@ namespace PQShell.Modern.Health
 
             var commands = new[]
             {
-                new KitCommand("health.nightly.toggle-expand", "Expand / Collapse", _ =>
+                new KitCommand("health.nightly.toggle-expand", "Expand / Collapse", ctx =>
                 {
                     NightlyMatrixRowViewModel? sel = this.controller.SelectedRow;
                     if (sel != null && sel.CanExpand)
@@ -601,7 +601,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedRow?.CanExpand == true,
                     Description = "Expand or collapse failing test details for the selected project.",
                 },
-                new KitCommand("health.nightly.copy", "Copy Failures", _ =>
+                new KitCommand("health.nightly.copy", "Copy Failures", ctx =>
                 {
                     _ = this.controller.CopyFailures();
                     return Task.CompletedTask;
@@ -612,7 +612,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedRow?.CanCopyFailures == true,
                     Description = "Copy exact failing test names for the selected project.",
                 },
-                new KitCommand("health.nightly.open-ticket", "Open Linked Ticket", _ =>
+                new KitCommand("health.nightly.open-ticket", "Open Linked Ticket", ctx =>
                 {
                     _ = this.controller.OpenLinkedTicket();
                     return Task.CompletedTask;
@@ -624,7 +624,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedRow?.CanOpenLinkedTicket == true,
                     Description = "Open the linked bug ticket for the selected project.",
                 },
-                new KitCommand("health.nightly.draft-bug", "Draft Bug Ticket", _ =>
+                new KitCommand("health.nightly.draft-bug", "Draft Bug Ticket", ctx =>
                 {
                     _ = this.controller.DraftBugTicket();
                     return Task.CompletedTask;
@@ -636,7 +636,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedRow?.CanDraftBugTicket == true,
                     Description = "Open New Spec pre-filled with exact failing test names.",
                 },
-                new KitCommand("health.nightly.fix-session", "Start Fix Session", _ =>
+                new KitCommand("health.nightly.fix-session", "Start Fix Session", ctx =>
                 {
                     _ = this.controller.StartFixSession();
                     return Task.CompletedTask;
@@ -647,7 +647,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => this.controller.SelectedRow?.CanStartFixSession == true,
                     Description = "Launch an interactive AI fix session for the selected nightly failure.",
                 },
-                new KitCommand("health.nightly.trigger", "Trigger Nightly Check", _ =>
+                new KitCommand("health.nightly.trigger", "Trigger Nightly Check", ctx =>
                 {
                     _ = this.controller.TriggerNightlyCheck();
                     return Task.CompletedTask;

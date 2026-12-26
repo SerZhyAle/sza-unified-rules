@@ -147,7 +147,7 @@ namespace PQShell.Modern.Telemetry
                 BuildTabCommand("telemetry.tab.audit", "Cross-Audit & Adoption", "action.audit", TelemetrySubSection.AuditAdoption, "Ctrl+4"),
                 BuildTabCommand("telemetry.tab.chat", "Agent Chat", "action.chat", TelemetrySubSection.AgentChat, "Ctrl+5"),
                 BuildTabCommand("telemetry.tab.recent", "Recent Passes", "action.report", TelemetrySubSection.RecentPasses, "Ctrl+6"),
-                new KitCommand("telemetry.refresh", "Refresh", async _ =>
+                new KitCommand("telemetry.refresh", "Refresh", async ctx =>
                 {
                     await _coordinator.RefreshAllAsync().ConfigureAwait(true);
                 })
@@ -160,7 +160,7 @@ namespace PQShell.Modern.Telemetry
                     LiveCaption = () => _coordinator.IsBusy ? "Refreshing.." : "Refresh",
                     Description = "Reload telemetry runs, breakers, cross-audit queue, adoption snapshot, and agent chat."
                 },
-                new KitCommand("telemetry.export", "Export Web Report..", async _ =>
+                new KitCommand("telemetry.export", "Export Web Report..", async ctx =>
                 {
                     _ = await _coordinator.ExportWebReportAsync().ConfigureAwait(true);
                 })
@@ -181,7 +181,7 @@ namespace PQShell.Modern.Telemetry
             TelemetrySubSection section,
             string shortcut)
         {
-            return new KitCommand(id, caption, _ =>
+            return new KitCommand(id, caption, ctx =>
             {
                 _coordinator.SetActiveSubSection(section);
                 return Task.CompletedTask;
@@ -306,7 +306,7 @@ namespace PQShell.Modern.Telemetry
             _resolver = resolver;
             _coordinator = coordinator;
             ClipToBounds = true;
-            Height = Math.Max(26.0, _host.Metrics().LineHeight * 1.45);
+            Height = Math.Max(26.0, _resolver.BuildMetricsSnapshot().LineHeight * 1.45);
             AutomationProperties.SetName(this, "Active telemetry section status");
             AutomationProperties.SetAutomationId(this, "pq.telemetry.status");
         }

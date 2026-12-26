@@ -424,17 +424,17 @@ namespace PQShell.Modern.Ui
             _findBar = new DockPanel { LastChildFill = true, Visibility = Visibility.Collapsed };
             var findCommands = new[]
             {
-                new KitCommand("wb.find.prev", "Prev", _ =>
+                new KitCommand("wb.find.prev", "Prev", ctx =>
                 {
                     MoveFindMatch(next: false);
                     return Task.CompletedTask;
                 }) { Glyph = "action.prev", Place = CommandPlace.Bar, Shortcut = "Shift+F3" },
-                new KitCommand("wb.find.next", "Next", _ =>
+                new KitCommand("wb.find.next", "Next", ctx =>
                 {
                     MoveFindMatch(next: true);
                     return Task.CompletedTask;
                 }) { Glyph = "action.next", Place = CommandPlace.Bar, Shortcut = "F3" },
-                new KitCommand("wb.find.case", "Case", _ =>
+                new KitCommand("wb.find.case", "Case", ctx =>
                 {
                     _findCaseSensitive = !_findCaseSensitive;
                     RunEditorFind(_findBox?.Text);
@@ -444,7 +444,7 @@ namespace PQShell.Modern.Ui
                     Place = CommandPlace.Bar,
                     LiveCaption = () => _findCaseSensitive ? "Aa: On" : "Aa: Off"
                 },
-                new KitCommand("wb.find.close", "Close", _ =>
+                new KitCommand("wb.find.close", "Close", ctx =>
                 {
                     CloseFindBar();
                     return Task.CompletedTask;
@@ -714,22 +714,22 @@ namespace PQShell.Modern.Ui
 
             var commands = new List<KitCommand>
             {
-                new KitCommand("wb.view.preview", mode == TicketWorkbenchViewMode.Preview ? "[Preview]" : "Preview", _ =>
+                new KitCommand("wb.view.preview", mode == TicketWorkbenchViewMode.Preview ? "[Preview]" : "Preview", ctx =>
                 {
                     SetViewMode(TicketWorkbenchViewMode.Preview);
                     return Task.CompletedTask;
                 }) { Glyph = "action.preview", Place = CommandPlace.Bar, CanRun = _ => hasEntry },
-                new KitCommand("wb.view.split", mode == TicketWorkbenchViewMode.Split ? "[Split]" : "Split", _ =>
+                new KitCommand("wb.view.split", mode == TicketWorkbenchViewMode.Split ? "[Split]" : "Split", ctx =>
                 {
                     SetViewMode(TicketWorkbenchViewMode.Split);
                     return Task.CompletedTask;
                 }) { Glyph = "action.view-split", Place = CommandPlace.Bar, CanRun = _ => hasEntry },
-                new KitCommand("wb.view.edit", mode == TicketWorkbenchViewMode.Edit ? "[Edit]" : "Edit", _ =>
+                new KitCommand("wb.view.edit", mode == TicketWorkbenchViewMode.Edit ? "[Edit]" : "Edit", ctx =>
                 {
                     SetViewMode(TicketWorkbenchViewMode.Edit);
                     return Task.CompletedTask;
                 }) { Glyph = "action.edit", Place = CommandPlace.Bar, CanRun = _ => hasEntry },
-                new KitCommand("wb.save", "Save", _ =>
+                new KitCommand("wb.save", "Save", ctx =>
                 {
                     SaveActiveTab();
                     return Task.CompletedTask;
@@ -740,39 +740,39 @@ namespace PQShell.Modern.Ui
                     CanRun = _ => hasEntry && !readOnly && (entry?.IsDirty ?? false),
                     DisabledReason = _ => !hasEntry ? "No ticket open." : (readOnly ? TicketWorkbenchTabManager.ArchivedReadOnlyBadge : "No unsaved changes.")
                 },
-                new KitCommand("wb.undo", "Undo", _ =>
+                new KitCommand("wb.undo", "Undo", ctx =>
                 {
                     ActiveEntry?.Editor.Undo();
                     return Task.CompletedTask;
                 }) { Glyph = "nav.back", Place = CommandPlace.More, Shortcut = "Ctrl+Z", CanRun = _ => hasEntry && !readOnly && (entry?.Editor.CanUndo ?? false) },
-                new KitCommand("wb.redo", "Redo", _ =>
+                new KitCommand("wb.redo", "Redo", ctx =>
                 {
                     ActiveEntry?.Editor.Redo();
                     return Task.CompletedTask;
                 }) { Glyph = "nav.forward", Place = CommandPlace.More, Shortcut = "Ctrl+Y", CanRun = _ => hasEntry && !readOnly && (entry?.Editor.CanRedo ?? false) },
-                new KitCommand("wb.find", "Find", _ =>
+                new KitCommand("wb.find", "Find", ctx =>
                 {
                     OpenFindBar();
                     return Task.CompletedTask;
                 }) { Glyph = "nav.search", Place = CommandPlace.Bar, Shortcut = "Ctrl+F", CanRun = _ => hasEntry },
-                new KitCommand("wb.status", "Status..", _ => Task.CompletedTask)
+                new KitCommand("wb.status", "Status..", ctx => Task.CompletedTask)
                 {
                     Place = CommandPlace.Bar,
                     Submenu = () => BuildStatusTransitionCommands(entry),
                     CanRun = _ => hasEntry && !readOnly,
                     DisabledReason = _ => !hasEntry ? "No ticket open." : TicketWorkbenchTabManager.ArchivedReadOnlyBadge
                 },
-                new KitCommand("wb.toggle-gallery", _tabManager.GalleryVisible ? "Attachments: On" : "Attachments: Off", _ =>
+                new KitCommand("wb.toggle-gallery", _tabManager.GalleryVisible ? "Attachments: On" : "Attachments: Off", ctx =>
                 {
                     _tabManager.SetGalleryVisible(!_tabManager.GalleryVisible);
                     return Task.CompletedTask;
                 }) { Glyph = "action.attach", Place = CommandPlace.Bar },
-                new KitCommand("wb.toggle-timeline", _tabManager.TimelineVisible ? "Timeline: On" : "Timeline: Off", _ =>
+                new KitCommand("wb.toggle-timeline", _tabManager.TimelineVisible ? "Timeline: On" : "Timeline: Off", ctx =>
                 {
                     _tabManager.SetTimelineVisible(!_tabManager.TimelineVisible);
                     return Task.CompletedTask;
                 }) { Glyph = "action.report", Place = CommandPlace.Bar },
-                new KitCommand("wb.reload", "Reload", _ =>
+                new KitCommand("wb.reload", "Reload", ctx =>
                 {
                     if (entry != null) _tabManager.ReloadTab(entry.TabKey);
                     return Task.CompletedTask;
@@ -783,7 +783,7 @@ namespace PQShell.Modern.Ui
             {
                 if (_onTearOffRequested != null)
                 {
-                    commands.Add(new KitCommand("wb.tearoff", "Tear Off", _ =>
+                    commands.Add(new KitCommand("wb.tearoff", "Tear Off", ctx =>
                     {
                         if (entry != null) _onTearOffRequested(entry.TabKey);
                         return Task.CompletedTask;
@@ -796,7 +796,7 @@ namespace PQShell.Modern.Ui
                     });
                 }
 
-                commands.Add(new KitCommand("wb.close-tab", "Close Tab", async _ =>
+                commands.Add(new KitCommand("wb.close-tab", "Close Tab", async ctx =>
                 {
                     if (entry != null) await HandleTabCloseRequested(entry.TabKey).ConfigureAwait(true);
                 })
@@ -808,7 +808,7 @@ namespace PQShell.Modern.Ui
             }
             else if (_onRedockRequested != null)
             {
-                commands.Add(new KitCommand("wb.redock", "Re-dock", _ =>
+                commands.Add(new KitCommand("wb.redock", "Re-dock", ctx =>
                 {
                     _onRedockRequested(_singleTabKey);
                     return Task.CompletedTask;
@@ -844,7 +844,7 @@ namespace PQShell.Modern.Ui
                 string capturedStatus = status;
                 string capturedTabKey = entry.TabKey;
                 TicketWorkbenchDocument capturedDoc = entry.Document;
-                items.Add(new KitCommand("wb.status." + capturedStatus.Replace(' ', '-').ToLowerInvariant(), capturedStatus, async _ =>
+                items.Add(new KitCommand("wb.status." + capturedStatus.Replace(' ', '-').ToLowerInvariant(), capturedStatus, async ctx =>
                 {
                     PortfolioCliResult result = await _statusAction.ChangeStatusAsync(capturedDoc, capturedStatus).ConfigureAwait(true);
                     Report(result.Message, result.Success);
@@ -872,25 +872,25 @@ namespace PQShell.Modern.Ui
 
             var commands = new[]
             {
-                new KitCommand("wb.conflict.diff", _diffVisible ? "Hide Diff" : "Inspect Diff", _ =>
+                new KitCommand("wb.conflict.diff", _diffVisible ? "Hide Diff" : "Inspect Diff", ctx =>
                 {
                     ToggleConflictDiff(entry);
                     return Task.CompletedTask;
                 }) { Place = CommandPlace.Bar },
-                new KitCommand("wb.conflict.backup", "Save Backup Copy", _ =>
+                new KitCommand("wb.conflict.backup", "Save Backup Copy", ctx =>
                 {
                     TicketConflictResolutionResult res = entry.Editor.ResolveConflict(_tabManager.PersistenceService, TicketConflictResolution.SaveBackupCopy);
                     Report(res.Message, res.Success);
                     return Task.CompletedTask;
                 }) { Place = CommandPlace.Bar },
-                new KitCommand("wb.conflict.reload", "Reload From Disk", _ =>
+                new KitCommand("wb.conflict.reload", "Reload From Disk", ctx =>
                 {
                     TicketConflictResolutionResult res = entry.Editor.ResolveConflict(_tabManager.PersistenceService, TicketConflictResolution.ReloadFromDisk);
                     _diffVisible = false;
                     Report(res.Message, res.Success);
                     return Task.CompletedTask;
                 }) { Place = CommandPlace.Bar },
-                new KitCommand("wb.conflict.overwrite", "Overwrite Deliberately", _ =>
+                new KitCommand("wb.conflict.overwrite", "Overwrite Deliberately", ctx =>
                 {
                     TicketConflictResolutionResult res = entry.Editor.ResolveConflict(_tabManager.PersistenceService, TicketConflictResolution.OverwriteDeliberately);
                     if (res.Success) _diffVisible = false;
@@ -920,7 +920,7 @@ namespace PQShell.Modern.Ui
 
             var commands = new[]
             {
-                new KitCommand("wb.status.revert", "Revert Status Line", _ =>
+                new KitCommand("wb.status.revert", "Revert Status Line", ctx =>
                 {
                     entry.Editor.RevertStatusHeaderEdit();
                     Report("Restored header **Status:** line. Use Status.. to run update.ps1.", true);

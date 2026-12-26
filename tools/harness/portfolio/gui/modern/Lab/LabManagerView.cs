@@ -253,7 +253,7 @@ namespace PQShell.Modern.Lab
             SetAutoPreviewEnabled(!previewController.AutoPreviewEnabled);
         }
 
-        public LabImageCopyResult CopyLatestImage(Func<string, ImageMetadata?, bool>? clipboardWriter = null)
+        public LabImageCopyResult CopyLatestImage(Func<string, PQShell.Modern.Surfaces.ImageMetadata?, bool>? clipboardWriter = null)
         {
             ThrowIfDisposed();
             LabImageCopyResult result = previewController.CopyLatestImage(clipboardWriter);
@@ -733,7 +733,7 @@ namespace PQShell.Modern.Lab
 
             var previewCmdList = new[]
             {
-                new KitCommand("lab.preview.capture", "Capture Screenshot", async _ =>
+                new KitCommand("lab.preview.capture", "Capture Screenshot", async ctx =>
                 {
                     _ = await this.controller.CaptureSelectedScreenshotAsync().ConfigureAwait(true);
                 })
@@ -744,7 +744,7 @@ namespace PQShell.Modern.Lab
                     CanRun = _ => this.controller.PreviewState.CanCapture,
                     Description = "Capture a live screenshot from the selected target.",
                 },
-                new KitCommand("lab.preview.auto", "Auto-preview (5 s)", _ =>
+                new KitCommand("lab.preview.auto", "Auto-preview (5 s)", ctx =>
                 {
                     this.controller.ToggleAutoPreview();
                     return Task.CompletedTask;
@@ -756,7 +756,7 @@ namespace PQShell.Modern.Lab
                     CanRun = _ => this.controller.PreviewState.CanToggleAutoPreview,
                     Description = "Opt-in 5-second auto-refresh while the preview pane stays open (default OFF).",
                 },
-                new KitCommand("lab.preview.copy", "Copy Image", _ =>
+                new KitCommand("lab.preview.copy", "Copy Image", ctx =>
                 {
                     _ = this.controller.CopyLatestImage(CopyPngFileToWpfClipboard);
                     return Task.CompletedTask;
@@ -767,7 +767,7 @@ namespace PQShell.Modern.Lab
                     CanRun = _ => this.controller.PreviewState.CanCopyOrSave,
                     Description = "Copy the captured screenshot to the clipboard.",
                 },
-                new KitCommand("lab.preview.save", "Save Image..", _ =>
+                new KitCommand("lab.preview.save", "Save Image..", ctx =>
                 {
                     SaveLatestImageViaDialog();
                     return Task.CompletedTask;
@@ -778,7 +778,7 @@ namespace PQShell.Modern.Lab
                     CanRun = _ => this.controller.PreviewState.CanCopyOrSave,
                     Description = "Save the captured screenshot as a PNG file.",
                 },
-                new KitCommand("lab.preview.retry", "Retry", async _ =>
+                new KitCommand("lab.preview.retry", "Retry", async ctx =>
                 {
                     _ = await this.controller.CaptureSelectedScreenshotAsync().ConfigureAwait(true);
                 })
@@ -789,7 +789,7 @@ namespace PQShell.Modern.Lab
                     CanRun = _ => this.controller.PreviewState.CanCapture,
                     Description = "Retry screenshot capture.",
                 },
-                new KitCommand("lab.preview.hide", "Hide Preview", _ =>
+                new KitCommand("lab.preview.hide", "Hide Preview", ctx =>
                 {
                     this.controller.SetPreviewPaneVisible(false);
                     return Task.CompletedTask;
@@ -874,7 +874,7 @@ namespace PQShell.Modern.Lab
             return Math.Clamp(1.0 - (clamped / safeTotal), 0.35, 0.80);
         }
 
-        private static bool CopyPngFileToWpfClipboard(string imagePath, ImageMetadata? metadata)
+        private static bool CopyPngFileToWpfClipboard(string imagePath, PQShell.Modern.Surfaces.ImageMetadata? metadata)
         {
             _ = metadata;
             try
@@ -973,14 +973,14 @@ namespace PQShell.Modern.Lab
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException || ex is InvalidOperationException)
                     {
                         loadedImagePath = string.Empty;
-                        imagePreviewHost.SetImage(null, new ImageMetadata());
+                        imagePreviewHost.SetImage(null, new PQShell.Modern.Surfaces.ImageMetadata());
                     }
                 }
             }
             else if (loadedImagePath.Length > 0)
             {
                 loadedImagePath = string.Empty;
-                imagePreviewHost.SetImage(null, new ImageMetadata());
+                imagePreviewHost.SetImage(null, new PQShell.Modern.Surfaces.ImageMetadata());
             }
 
             statusOverlay.Update(state);

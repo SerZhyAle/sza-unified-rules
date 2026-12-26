@@ -206,7 +206,7 @@ Public NotInheritable Class PaletteIndexService
     Private Function GetTicketEntry(repo As RepoInfo) As TicketCacheEntry
         Dim journalPath = _context.JournalPathProvider(repo)
         If String.IsNullOrWhiteSpace(journalPath) Then Return Nothing
-        Dim now = _context.NowUtcProvider()
+        Dim now = _context.NowUtcProvider.Invoke()
         Dim cacheKey = repo.Key & "|" & journalPath
         SyncLock _cacheLock
             Dim hit As TicketCacheEntry = Nothing
@@ -307,13 +307,13 @@ Public NotInheritable Class PaletteIndexService
         Dim repos = SafeRepos()
         Dim workers As List(Of WorkerInfo)
         Try
-            workers = If(_context.WorkersProvider(), New List(Of WorkerInfo)())
+            workers = If(_context.WorkersProvider.Invoke(), New List(Of WorkerInfo)())
         Catch
             workers = New List(Of WorkerInfo)()
         End Try
         Dim paused = False
         Try
-            Dim stopState = _context.StopInfoProvider()
+            Dim stopState = _context.StopInfoProvider.Invoke()
             paused = stopState IsNot Nothing AndAlso stopState.Paused
         Catch
             paused = False
@@ -370,7 +370,7 @@ Public NotInheritable Class PaletteIndexService
 
     Private Function BuildSkills() As List(Of PaletteItem)
         Dim items As New List(Of PaletteItem)()
-        Dim source = _context.SkillsProvider()
+        Dim source = _context.SkillsProvider.Invoke()
         If source Is Nothing Then Return items
         For Each skill In source
             If skill Is Nothing Then Continue For
@@ -431,13 +431,13 @@ Public NotInheritable Class PaletteIndexService
         Dim items As New List(Of PaletteItem)()
         items.Add(New PaletteItem With {
             .Id = MainWindowId,
-            .Title = If(_context.MainWindowTitleProvider(), "PQShell"),
+            .Title = If(_context.MainWindowTitleProvider.Invoke(), "PQShell"),
             .Subtitle = "Main window",
             .Category = PaletteCategory.OpenWindows,
             .Kind = PaletteItemKind.OpenWindow,
             .ActionPayload = MainWindowId
         })
-        Dim windows = _context.OpenWindowsProvider()
+        Dim windows = _context.OpenWindowsProvider.Invoke()
         If windows Is Nothing Then Return items
         For Each info In windows
             If info Is Nothing Then Continue For
@@ -466,8 +466,8 @@ Public NotInheritable Class PaletteIndexService
     Private Function BuildWorkspacePresets() As List(Of PaletteItem)
         Dim items As New List(Of PaletteItem)()
         Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        AddPresets(items, seen, _context.SavedPresetsProvider(), "saved")
-        AddPresets(items, seen, _context.StarterPresetsProvider(), "starter")
+        AddPresets(items, seen, _context.SavedPresetsProvider.Invoke(), "saved")
+        AddPresets(items, seen, _context.StarterPresetsProvider.Invoke(), "starter")
         Return items
     End Function
 
@@ -492,7 +492,7 @@ Public NotInheritable Class PaletteIndexService
 
     Private Function SafeRepos() As List(Of RepoInfo)
         Try
-            Dim repos = _context.ReposProvider()
+            Dim repos = _context.ReposProvider.Invoke()
             If repos Is Nothing Then Return New List(Of RepoInfo)()
             Return repos.Where(Function(r) r IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(r.Key)).ToList()
         Catch

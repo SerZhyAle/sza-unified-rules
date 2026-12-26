@@ -160,10 +160,10 @@ Public Partial Class FormProjectWorkspace
         Return $"{key} | PQShell"
     End Function
 
-    Public Shared Function IsGroupExpanded(group As ProjectPackageGroup, overrides As IDictionary(Of String, Boolean)) As Boolean
+    Public Shared Function IsGroupExpanded(group As ProjectPackageGroup, groupOverrides As IDictionary(Of String, Boolean)) As Boolean
         If group Is Nothing Then Return False
         Dim saved As Boolean
-        If overrides IsNot Nothing AndAlso overrides.TryGetValue(group.PackageKey, saved) Then
+        If groupOverrides IsNot Nothing AndAlso groupOverrides.TryGetValue(group.PackageKey, saved) Then
             Return saved
         End If
         Return group.DefaultExpanded
@@ -186,10 +186,10 @@ Public Partial Class FormProjectWorkspace
         Dim count = group.Tickets.Count
         parts.Add(If(count = 1, "1 ticket", $"{count.ToString(CultureInfo.InvariantCulture)} tickets"))
 
-        Dim activeCount = group.Tickets.Count(Function(t) t.IsTaken OrElse String.Equals(t.Status, "In Progress", StringComparison.OrdinalIgnoreCase))
+        Dim activeCount = Enumerable.Count(group.Tickets, Function(t) t.IsTaken OrElse String.Equals(t.Status, "In Progress", StringComparison.OrdinalIgnoreCase))
         If activeCount > 0 Then parts.Add($"{activeCount.ToString(CultureInfo.InvariantCulture)} active")
 
-        Dim pinnedCount = group.Tickets.Count(Function(t) t.IsPinned)
+        Dim pinnedCount = Enumerable.Count(group.Tickets, Function(t) t.IsPinned)
         If pinnedCount > 0 Then parts.Add($"{pinnedCount.ToString(CultureInfo.InvariantCulture)} pinned")
 
         If Not expanded Then parts.Add("click to expand")
@@ -1094,7 +1094,7 @@ Public Partial Class FormProjectWorkspace
     Private Sub OpenTicketSpec(ticket As ProjectTicketRow)
         If ticket Is Nothing OrElse String.IsNullOrWhiteSpace(ticket.Id) Then Return
         If _callbacks.OpenTicketSpec IsNot Nothing Then
-            _callbacks.OpenTicketSpec(_repoKey, ticket.Id)
+            _callbacks.OpenTicketSpec.Invoke(_repoKey, ticket.Id)
             Return
         End If
         If Not String.IsNullOrWhiteSpace(ticket.SpecFilePath) AndAlso File.Exists(ticket.SpecFilePath) Then

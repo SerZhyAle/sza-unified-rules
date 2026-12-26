@@ -21,6 +21,9 @@
         append a publication event - the release and store-publish flows call it at each channel step
     release-ledger confirm ...  the same as publish with -Source manual: a hand confirmation of a channel that has no
                                 probe (a forum post, a VR store) or that the probe cannot see
+    release-ledger preflight -Verdict PASS|FAIL -Version <v> [-Note <t>] [-Commit <sha>] [-At <iso time>] [-Json]
+        record the pre-flight verdict for one candidate version in <releasesDir>/preflight.json (RELEASE-LEDGER 0.6
+        rule 13); works even before channels.json exists and leaves the four ledger files untouched
     release-ledger show [-Key <k>] [-Json]
         the current state: last builds, the live version and the in-flight versions per channel, release builds no
         channel carries yet, and the ledger's warnings
@@ -67,6 +70,8 @@ param(
     [string]$Rollout,
     [string]$Source,
     [string]$At,
+    [string]$Verdict,
+    [string]$Commit,
     [int]$Last = 0,
     [switch]$Json,
     [switch]$DryRun,
@@ -89,7 +94,7 @@ if ($Help -or [string]::IsNullOrWhiteSpace($Verb)) {
     Get-Help $PSCommandPath -Detailed | Out-String | Write-Output
     exit $(if ($Help) { 0 } else { 2 })
 }
-$verbs = @('init', 'build', 'publish', 'confirm', 'show', 'history', 'render', 'probe', 'import')
+$verbs = @('init', 'build', 'publish', 'confirm', 'preflight', 'show', 'history', 'render', 'probe', 'import')
 if ($verbs -cnotcontains $Verb) { Stop-Rl 2 "unknown verb '$Verb' (one of: $($verbs -join ', '))" }
 
 # ---- where ----
@@ -253,6 +258,22 @@ if ($Verb -ceq 'publish' -or $Verb -ceq 'confirm') {
     try { Add-RlEvents -Dir $dir -Events @($e) } catch { Stop-Rl 1 "history.jsonl was not written: $($_.Exception.Message)" }
     Write-RlRenderOrStop
     Write-Output "release-ledger: $Key $($c.package) $($e.version) $State ($Source) recorded in $relDir"
+    exit 0
+}
+
+# ---- preflight ----
+
+if ($Verb -ceq 'preflight') {
+    if ([string]::IsNullOrWhiteSpace($Verdict)) { Stop-Rl 2 '-Verdict is required (PASS or FAIL)' }
+    $normVerdict = $Verdict.Trim().ToUpperInvariant()
+    if ($script:RlPreflightVerdicts -cnotcontains $normVerdict) { Stop-Rl 2 "-Verdict must be one of: $($script:RlPreflightVerdicts -join ', ')" }
+    if ([string]::IsNullOrWhiteSpace($Version)) { Stop-Rl 2 '-Version is required' }
+    if ($At -and $null -eq (ConvertTo-RlInstant $At)) { Stop-Rl 2 "-At '$At' is not an ISO 8601 time" }
+    try {
+        $rec = Set-RlPreflight -Dir $dir -Verdict $normVerdict -Version $Version -At $At -Note $Note -Commit $Commit
+    } catch { Stop-Rl 1 "preflight.json was not written: $($_.Exception.Message)" }
+    if ($Json) { $rec | ConvertTo-Json -Depth 10; exit 0 }
+    Write-Output "release-ledger: preflight $($rec.verdict) $($rec.version) recorded in $relDir/preflight.json"
     exit 0
 }
 

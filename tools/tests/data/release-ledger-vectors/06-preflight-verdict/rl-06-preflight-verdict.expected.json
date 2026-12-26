@@ -1,0 +1,66 @@
+{
+  "caseId": "06-preflight-verdict",
+  "expect": "accept",
+  "pinnedNow": "2026-12-14T12:00:00+00:00",
+  "snapshot": {
+    "channelsDeclared": true,
+    "packages": [
+      "app"
+    ],
+    "builds": [
+      {
+        "package": "app",
+        "flavor": "x64",
+        "kind": "release",
+        "version": "1.4",
+        "builtAt": "2026-12-13T12:00:00+00:00"
+      }
+    ],
+    "channels": [
+      {
+        "key": "github",
+        "channel": "github",
+        "kind": "github",
+        "package": "app",
+        "title": "",
+        "declared": true,
+        "status": "live",
+        "live": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-12-01T10:00:00+00:00",
+          "source": "release"
+        },
+        "inFlight": [],
+        "superseded": [],
+        "last": {
+          "version": "1.0",
+          "state": "live",
+          "at": "2026-12-01T10:00:00+00:00",
+          "source": "release"
+        },
+        "events": 1,
+        "legacyApi": 0
+      }
+    ],
+    "unpublished": [
+      {
+        "package": "app",
+        "flavor": "x64",
+        "version": "1.4",
+        "builtAt": "2026-12-13T12:00:00+00:00",
+        "days": 1
+      }
+    ],
+    "events": 1,
+    "warnings": []
+  },
+  "preflight": {
+    "exists": true,
+    "verdict": "PASS",
+    "version": "1.4",
+    "at": "2026-12-14T12:00:00+00:00",
+    "commit": "0123456789abcdef",
+    "note": "all gates green"
+  }
+}

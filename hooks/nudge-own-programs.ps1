@@ -1163,6 +1163,628 @@ function Get-ReadReplaceWritePyMatch([string]$Code, [string]$Head, [string]$Glob
     return [pscustomobject]@{ head = $Head; variant = 'literal' }
 }
 
+function Split-UnquotedPipes([string]$text) {
+    $parts = New-Object System.Collections.Generic.List[string]
+    $sb = New-Object System.Text.StringBuilder
+    $inS = $false; $inD = $false
+    $len = $text.Length
+    for ($i = 0; $i -lt $len; $i++) {
+        $ch = $text[$i]
+        if ($inS) {
+            if ($ch -eq "'") { $inS = $false }
+            [void]$sb.Append($ch)
+            continue
+        }
+        if ($inD) {
+            if ($ch -eq '`' -and ($i + 1) -lt $len) {
+                [void]$sb.Append($ch)
+                [void]$sb.Append($text[$i + 1])
+                $i++
+                continue
+            }
+            if ($ch -eq '"') { $inD = $false }
+            [void]$sb.Append($ch)
+            continue
+        }
+        if ($ch -eq "'") { $inS = $true; [void]$sb.Append($ch); continue }
+        if ($ch -eq '"') { $inD = $true; [void]$sb.Append($ch); continue }
+        if ($ch -eq '|') {
+            if (($i + 1) -lt $len -and $text[$i + 1] -eq '|') {
+                [void]$sb.Append('||')
+                $i++
+                continue
+            }
+            [void]$parts.Add($sb.ToString())
+            [void]$sb.Clear()
+            continue
+        }
+        [void]$sb.Append($ch)
+    }
+    [void]$parts.Add($sb.ToString())
+    return $parts.ToArray()
+}
+
+function Test-SingleDirLeafGlob([string]$RawPath) {
+    if ([string]::IsNullOrWhiteSpace($RawPath)) { return $false }
+    if ($RawPath -match '[\[\]{}]' -or $RawPath -match '\*\*') { return $false }
+    if ($RawPath -match '::' -or $RawPath -match '(?<![\w$])[A-Za-z]{2,}:') { return $false }
+    if ($RawPath -match '(?i)^/(?:proc|dev|sys)(?![\w-])') { return $false }
+    if ($RawPath -match '\s$' -or $RawPath -match '(?<=[A-Za-z0-9_])\.+$') { return $false }
+    $lastSep = $RawPath.LastIndexOfAny([char[]]@('/', '\'))
+    if ($lastSep -ge 0) {
+        $dirPart = $RawPath.Substring(0, $lastSep)
+        $leafPart = $RawPath.Substring($lastSep + 1)
+    } else {
+        $dirPart = ''
+        $leafPart = $RawPath
+    }
+    if ([string]::IsNullOrEmpty($leafPart)) { return $false }
+    if ($leafPart -notmatch '[*?]') { return $false }
+    if ($dirPart -match '[*?]') { return $false }
+    if ($leafPart -match ':') { return $false }
+    if ($dirPart -match ':' -and $dirPart -notmatch '^[A-Za-z]:(?:$|[/\\][^:]*$)') { return $false }
+    return $true
+}
+
+function Get-PipedGciMatch([string]$Clause) {
+    if ([string]::IsNullOrWhiteSpace($Clause)) { return $null }
+    $trimmed = $Clause.Trim()
+    if ($trimmed -notmatch '(?i)^(?:Get-ChildItem|gci)(?:\s|$)') { return $null }
+    $stages = @(Split-UnquotedPipes $trimmed)
+    if ($stages.Count -lt 2) { return $null }
+    if ($stages[1].Trim() -match '(?i)^(?:Measure-Object|measure)(?:\s|$)') { return $null }
+
+    $excl = [pscustomobject]@{ action = 'exclude' }
+    $allowedProps = @('name', 'fullname', 'length', 'lastwritetime', 'lastwritetimeutc')
+    $sortMap = @{
+        'lastwritetime'    = 'mtime'
+        'lastwritetimeutc' = 'mtime'
+        'name'             = 'name'
+        'length'           = 'size'
+    }
+
+    # Helper to unwrap matching outer single or double quotes.
+    $unquote = {
+        param([string]$tok)
+        if ($tok.Length -ge 2 -and (($tok[0] -eq '"' -and $tok[-1] -eq '"') -or ($tok[0] -eq "'" -and $tok[-1] -eq "'"))) {
+            return $tok.Substring(1, $tok.Length - 2)
+        }
+        return $tok
+    }
+
+    # Parse stage 0 (Get-ChildItem / gci).
+    $s0 = $stages[0].Trim()
+    if ($s0 -match '\$\(') { return $excl }
+    $rest0 = ($s0 -replace '(?i)^(?:Get-ChildItem|gci)', '').Trim()
+    $t0 = @([regex]::Matches($rest0, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value })
+    $recurse = $false
+    $isFile = $false
+    $isDir = $false
+    $depth = $null
+    $hasFilter = $false
+    $hasLeafGlob = $false
+    $pathCount = 0
+    $i = 0
+    while ($i -lt $t0.Count) {
+        $tok = $t0[$i]
+        $low = $tok.ToLowerInvariant()
+        if ($low -eq '-recurse') { $recurse = $true; $i++; continue }
+        if ($low -eq '-file') { $isFile = $true; $i++; continue }
+        if ($low -in @('-directory', '-dir')) { $isDir = $true; $i++; continue }
+        if ($low -eq '-depth') {
+            if (($i + 1) -ge $t0.Count) { return $excl }
+            $dv = & $unquote $t0[$i + 1]
+            if ($dv -notmatch '^\d+$') { return $excl }
+            $depth = [int]$dv
+            $i += 2
+            continue
+        }
+        if ($low -in @('-path', '-literalpath')) {
+            if (($i + 1) -ge $t0.Count) { return $excl }
+            $pval = $t0[$i + 1]
+            $i += 2
+            $isQuoted = ($pval.Length -ge 2 -and ($pval[0] -in @('"', "'")))
+            $rawP = & $unquote $pval
+            if (-not $isQuoted -and $rawP -match '[,$~<>]') { return $excl }
+            if ($isQuoted -and $pval[0] -eq '"' -and $rawP -match '\$') { return $excl }
+            if ($rawP -match '[\[\]{}]') { return $excl }
+            if ($rawP -match '[*?]') {
+                if ($low -eq '-literalpath') { return $excl }
+                if (-not (Test-SingleDirLeafGlob $rawP)) { return $excl }
+                $hasLeafGlob = $true
+            } else {
+                if ($rawP -match '::' -or $rawP -match '(?<![\w$])[A-Za-z]{2,}:') { return $excl }
+                if ($rawP -match '(?i)^/(?:proc|dev|sys)(?![\w-])') { return $excl }
+                if ($rawP -match '[^./\\\s"'']\.(?:[A-Za-z0-9]{1,8})?$') { return $excl }
+                if ($rawP -match '\s$') { return $excl }
+            }
+            $pathCount++
+            if ($pathCount -gt 1) { return $excl }
+            continue
+        }
+        if ($low -eq '-filter') {
+            if (($i + 1) -ge $t0.Count) { return $excl }
+            $hasFilter = $true
+            $i += 2
+            continue
+        }
+        if ($low -match '^2>(?:\$null|/dev/null)$') { $i++; continue }
+        if ($low -eq '2>' -and ($i + 1) -lt $t0.Count -and $t0[$i + 1].ToLowerInvariant() -in @('$null', '/dev/null')) {
+            $i += 2
+            continue
+        }
+        if ($tok -match '[<>]') { return $excl }
+        if ($tok.StartsWith('-')) { return $excl }
+        # Positional path operand.
+        $isQuoted = ($tok.Length -ge 2 -and ($tok[0] -in @('"', "'")))
+        $rawP = & $unquote $tok
+        if (-not $isQuoted -and $rawP -match '[,$~]') { return $excl }
+        if ($isQuoted -and $tok[0] -eq '"' -and $rawP -match '\$') { return $excl }
+        if ($rawP -match '[\[\]{}]') { return $excl }
+        if ($rawP -match '[*?]') {
+            if (-not (Test-SingleDirLeafGlob $rawP)) { return $excl }
+            $hasLeafGlob = $true
+        } else {
+            if ($rawP -match '::' -or $rawP -match '(?<![\w$])[A-Za-z]{2,}:') { return $excl }
+            if ($rawP -match '(?i)^/(?:proc|dev|sys)(?![\w-])') { return $excl }
+            if ($rawP -match '[^./\\\s"'']\.(?:[A-Za-z0-9]{1,8})?$') { return $excl }
+            if ($rawP -match '\s$') { return $excl }
+        }
+        $pathCount++
+        if ($pathCount -gt 1) { return $excl }
+        $i++
+    }
+    if ($isFile -and $isDir) { return $excl }
+    if ($hasLeafGlob -and ($recurse -or ($null -ne $depth) -or $hasFilter)) { return $excl }
+    $type = if ($isFile) { 'file' } elseif ($isDir) { 'dir' } else { 'all' }
+
+    # Parse stages 1..N-1 in strict monotonic order:
+    # 0 = Sort-Object, 1 = Select-Object, 2 = Format-Table, 3 = Out-String
+    $order = -1
+    $sortField = $null
+    $sortDesc = $false
+    $hasSelect = $false
+    $hasLimit = $false
+    $limitVal = $null
+
+    for ($si = 1; $si -lt $stages.Count; $si++) {
+        $st = $stages[$si].Trim()
+        if ($st -eq '') { return $excl }
+        if ($st -match '[<>]') { return $excl }
+        if ($st -match '\$\(') { return $excl }
+        $mHead = [regex]::Match($st, '^(?<cmd>\S+)(?<rest>.*)$')
+        if (-not $mHead.Success) { return $excl }
+        $cmd = $mHead.Groups['cmd'].Value.ToLowerInvariant()
+        $rest = $mHead.Groups['rest'].Value.Trim()
+        $toks = @([regex]::Matches($rest, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value })
+
+        if ($cmd -in @('sort-object', 'sort')) {
+            if ($order -ge 0) { return $excl }
+            if ($rest -match '[{}]') { return $excl }
+            $order = 0
+            $sortPropCount = 0
+            $ti = 0
+            while ($ti -lt $toks.Count) {
+                $tk = $toks[$ti]
+                $tl = $tk.ToLowerInvariant()
+                if ($tl -in @('-descending', '-desc')) { $sortDesc = $true; $ti++; continue }
+                if ($tl -in @('-ascending', '-asc')) { $sortDesc = $false; $ti++; continue }
+                if ($tl -eq '-property') { $ti++; continue }
+                if ($tk.StartsWith('-')) { return $excl }
+                $parts = @($tk.Split(',') | ForEach-Object { (& $unquote $_.Trim()).ToLowerInvariant() })
+                foreach ($pp in $parts) {
+                    if ($pp -eq '' -or -not $sortMap.ContainsKey($pp)) { return $excl }
+                    $sortPropCount++
+                    if ($sortPropCount -gt 1) { return $excl }
+                    $sortField = $sortMap[$pp]
+                }
+                $ti++
+            }
+            if ($sortPropCount -ne 1) { return $excl }
+            continue
+        }
+        if ($cmd -in @('select-object', 'select')) {
+            if ($order -ge 1) { return $excl }
+            if ($rest -match '[{}*]' -or $rest -match '@\{') { return $excl }
+            $order = 1
+            $hasSelect = $true
+            $propCount = 0
+            $ti = 0
+            while ($ti -lt $toks.Count) {
+                $tk = $toks[$ti]
+                $tl = $tk.ToLowerInvariant()
+                if ($tl -eq '-first') {
+                    if (($ti + 1) -ge $toks.Count) { return $excl }
+                    $lv = & $unquote $toks[$ti + 1]
+                    if ($lv -notmatch '^[1-9]\d*$') { return $excl }
+                    $hasLimit = $true
+                    $limitVal = [int]$lv
+                    $ti += 2
+                    continue
+                }
+                if ($tl -in @('-expandproperty', '-expand')) {
+                    if (($ti + 1) -ge $toks.Count) { return $excl }
+                    $ep = (& $unquote $toks[$ti + 1]).ToLowerInvariant()
+                    if ($allowedProps -notcontains $ep) { return $excl }
+                    $propCount++
+                    $ti += 2
+                    continue
+                }
+                if ($tl -eq '-property') { $ti++; continue }
+                if ($tk.StartsWith('-')) { return $excl }
+                $parts = @($tk.Split(','))
+                foreach ($rawPart in $parts) {
+                    $pp = (& $unquote $rawPart.Trim()).ToLowerInvariant()
+                    if ($pp -eq '') {
+                        if ($parts.Count -gt 1 -and $rawPart -eq '') { continue }
+                        return $excl
+                    }
+                    if ($allowedProps -notcontains $pp) { return $excl }
+                    $propCount++
+                }
+                $ti++
+            }
+            if (-not $hasLimit -and $propCount -eq 0) { return $excl }
+            continue
+        }
+        if ($cmd -in @('format-table', 'ft')) {
+            if ($order -lt 0 -or $order -ge 2) { return $excl }
+            if ($rest -match '[{}*]' -or $rest -match '@\{') { return $excl }
+            $order = 2
+            $ti = 0
+            while ($ti -lt $toks.Count) {
+                $tk = $toks[$ti]
+                $tl = $tk.ToLowerInvariant()
+                if ($tl -in @('-autosize', '-auto', '-wrap', '-hidetableheaders', '-force', '-property')) { $ti++; continue }
+                if ($tk.StartsWith('-')) { return $excl }
+                $parts = @($tk.Split(','))
+                foreach ($rawPart in $parts) {
+                    $pp = (& $unquote $rawPart.Trim()).ToLowerInvariant()
+                    if ($pp -eq '') {
+                        if ($parts.Count -gt 1 -and $rawPart -eq '') { continue }
+                        return $excl
+                    }
+                    if ($allowedProps -notcontains $pp) { return $excl }
+                }
+                $ti++
+            }
+            continue
+        }
+        if ($cmd -eq 'out-string') {
+            if ($order -lt 0 -or $order -ge 3) { return $excl }
+            $order = 3
+            $ti = 0
+            while ($ti -lt $toks.Count) {
+                $tk = $toks[$ti]
+                $tl = $tk.ToLowerInvariant()
+                if ($tl -in @('-stream', '-nonewline')) { $ti++; continue }
+                if ($tl -eq '-width') {
+                    if (($ti + 1) -ge $toks.Count) { return $excl }
+                    $wv = & $unquote $toks[$ti + 1]
+                    if ($wv -notmatch '^[1-9]\d*$') { return $excl }
+                    $ti += 2
+                    continue
+                }
+                return $excl
+            }
+            continue
+        }
+        return $excl
+    }
+
+    if (-not ($hasSelect -or ($sortField -eq 'mtime'))) { return $excl }
+
+    $cliParts = [System.Collections.Generic.List[string]]::new()
+    $mcpParts = [System.Collections.Generic.List[string]]::new()
+    $cliParts.Add('filedo list <dir>')
+    $mcpParts.Add('path=<dir>')
+
+    if ($hasLeafGlob) {
+        $cliParts.Add('--depth 1')
+        $cliParts.Add('--name "<leaf-glob>"')
+        $mcpParts.Add('depth=1')
+        $mcpParts.Add('name=["<leaf-glob>"]')
+    } else {
+        if ($hasFilter) {
+            $cliParts.Add('--name <glob>')
+            $mcpParts.Add('name=[<glob>]')
+        }
+        if ($null -ne $depth) {
+            $fdDepth = $depth + 1
+            $cliParts.Add("--depth $fdDepth")
+            $mcpParts.Add("depth=$fdDepth")
+        } elseif (-not $recurse) {
+            $cliParts.Add('--depth 1')
+            $mcpParts.Add('depth=1')
+        }
+    }
+    $cliParts.Add("--type $type")
+    $mcpParts.Add("type=`"$type`"")
+    if ($sortField) {
+        $dirFlag = if ($sortDesc) { '--desc' } else { '--asc' }
+        $dirMcp = if ($sortDesc) { 'desc=true' } else { 'asc=true' }
+        $cliParts.Add("--sort $sortField $dirFlag")
+        $mcpParts.Add("sort=`"$sortField`", $dirMcp")
+    }
+    if ($hasLimit) {
+        $cliParts.Add("--limit $limitVal")
+        $mcpParts.Add("limit=$limitVal")
+    }
+    $cliParts.Add('--json')
+
+    return [pscustomobject]@{
+        action    = 'match'
+        guardHint = ($cliParts -join ' ')
+        mcpHint   = "filedo MCP list($($mcpParts -join ', '))"
+    }
+}
+
+function Get-ItemMetaMatch([string]$Clause) {
+    if ([string]::IsNullOrWhiteSpace($Clause)) { return $null }
+    $trimmed = $Clause.Trim()
+    $excl = [pscustomobject]@{ action = 'exclude' }
+    $unquoted = Remove-QuotedStrings $trimmed
+    if ($unquoted -match '(?i)\b(?:for|foreach|while|do|until|switch|foreach-object|where-object|where|select-string|sls|set-itemproperty|sp|set-item|remove-item|copy-item|move-item|rename-item)\b') { return $excl }
+    if ($unquoted -match '[{}]') { return $excl }
+    if ($unquoted -match '(?<![=!<>])=(?!=)') { return $excl }
+    if ($trimmed -match '\$\(') { return $excl }
+
+    $unquote = {
+        param([string]$tok)
+        if ($tok.Length -ge 2 -and (($tok[0] -eq '"' -and $tok[-1] -eq '"') -or ($tok[0] -eq "'" -and $tok[-1] -eq "'"))) {
+            return $tok.Substring(1, $tok.Length - 2)
+        }
+        return $tok
+    }
+
+    $parseSingleGetItem = {
+        param([string]$callText)
+        if ($callText -notmatch '(?i)^Get-Item\s+(.+)$') { return $null }
+        $rest = $Matches[1].Trim()
+        $toks = @([regex]::Matches($rest, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value })
+        $pathCount = 0
+        $isDriveRoot = $false
+        $idx = 0
+        while ($idx -lt $toks.Count) {
+            $tok = $toks[$idx]
+            $low = $tok.ToLowerInvariant()
+            if ($low -in @('-path', '-literalpath')) {
+                if (($idx + 1) -ge $toks.Count) { return $null }
+                $pval = $toks[$idx + 1]
+                $idx += 2
+            } elseif ($low -in @('-erroraction', '-ea')) {
+                if (($idx + 1) -ge $toks.Count) { return $null }
+                $ev = (& $unquote $toks[$idx + 1]).ToLowerInvariant()
+                if ($ev -notin @('silentlycontinue', 'ignore', 'stop', 'continue')) { return $null }
+                $idx += 2
+                continue
+            } elseif ($low -match '^2>(?:\$null|/dev/null)$') {
+                $idx++
+                continue
+            } elseif ($low -eq '2>' -and ($idx + 1) -lt $toks.Count -and $toks[$idx + 1].ToLowerInvariant() -in @('$null', '/dev/null')) {
+                $idx += 2
+                continue
+            } elseif ($tok -match '[<>]' -or $tok.StartsWith('-')) {
+                return $null
+            } else {
+                $pval = $tok
+                $idx++
+            }
+            $isQuoted = ($pval.Length -ge 2 -and ($pval[0] -in @('"', "'")))
+            $rawP = & $unquote $pval
+            if ([string]::IsNullOrEmpty($rawP)) { return $null }
+            if (-not $isQuoted -and ($rawP -match '[,$~<>|;&()]' -or $rawP.StartsWith('~'))) { return $null }
+            if ($isQuoted -and $pval[0] -eq '"' -and $rawP -match '[$`]') { return $null }
+            if ($rawP -match '[*?\[\]{}]') { return $null }
+            if ($rawP -match '::' -or $rawP -match '(?<![\w$])[A-Za-z]{2,}:') { return $null }
+            if ($rawP -match '(?i)^/(?:proc|dev|sys)(?![\w-])') { return $null }
+            if ($rawP -match '\s$' -or $rawP -match '(?<=[A-Za-z0-9_])\.+$') { return $null }
+            $isDriveRoot = ($rawP -match '^[A-Za-z]:[\\/]?$')
+            $pathCount++
+            if ($pathCount -gt 1) { return $null }
+        }
+        if ($pathCount -ne 1) { return $null }
+        return [pscustomobject]@{ isDriveRoot = $isDriveRoot }
+    }
+
+    $testOutStringStage = {
+        param([string[]]$toks)
+        $ti = 0
+        while ($ti -lt $toks.Count) {
+            $tk = $toks[$ti]
+            $tl = $tk.ToLowerInvariant()
+            if ($tl -in @('-stream', '-nonewline')) { $ti++; continue }
+            if ($tl -eq '-width') {
+                if (($ti + 1) -ge $toks.Count) { return $false }
+                $wv = & $unquote $toks[$ti + 1]
+                if ($wv -notmatch '^[1-9]\d*$') { return $false }
+                $ti += 2
+                continue
+            }
+            return $false
+        }
+        return $true
+    }
+
+    $stages = @(Split-UnquotedPipes $trimmed)
+    $s0 = $stages[0].Trim()
+
+    if ($s0.StartsWith('(')) {
+        if ($s0 -notmatch '^\((?<inner>[^()]+)\)\.(?<prop>[A-Za-z][A-Za-z0-9_.]*)$') { return $excl }
+        $parsed = & $parseSingleGetItem $Matches['inner'].Trim()
+        if ($null -eq $parsed) { return $excl }
+        $prop = $Matches['prop'].ToLowerInvariant()
+        $allowedScalarProps = @('length', 'lastwritetime', 'lastwritetimeutc', 'creationtime', 'creationtimeutc', 'versioninfo', 'versioninfo.fileversion', 'versioninfo.productversion', 'psdrive.free')
+        if ($allowedScalarProps -notcontains $prop) { return $excl }
+        if ($stages.Count -gt 1) {
+            if ($prop -eq 'versioninfo') {
+                $verProps = @('fileversion', 'productversion')
+                $order = -1
+                for ($si = 1; $si -lt $stages.Count; $si++) {
+                    $st = $stages[$si].Trim()
+                    if ($st -eq '' -or $st -match '[<>]' -or $st -match '\$\(') { return $excl }
+                    $mHead = [regex]::Match($st, '^(?<cmd>\S+)(?<rest>.*)$')
+                    if (-not $mHead.Success) { return $excl }
+                    $cmd = $mHead.Groups['cmd'].Value.ToLowerInvariant()
+                    $rest = $mHead.Groups['rest'].Value.Trim()
+                    $toks = @([regex]::Matches($rest, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value })
+                    if ($cmd -in @('select-object', 'select')) {
+                        if ($order -ge 0 -or $rest -match '[{}*]' -or $rest -match '@\{') { return $excl }
+                        $order = 0
+                        $propCount = 0
+                        $ti = 0
+                        while ($ti -lt $toks.Count) {
+                            $tk = $toks[$ti]; $tl = $tk.ToLowerInvariant()
+                            if ($tl -in @('-expandproperty', '-expand')) {
+                                if (($ti + 1) -ge $toks.Count) { return $excl }
+                                $ep = (& $unquote $toks[$ti + 1]).ToLowerInvariant()
+                                if ($verProps -notcontains $ep) { return $excl }
+                                $propCount++; $ti += 2; continue
+                            }
+                            if ($tl -eq '-property') { $ti++; continue }
+                            if ($tk.StartsWith('-')) { return $excl }
+                            $parts = @($tk.Split(','))
+                            foreach ($rawPart in $parts) {
+                                $pp = (& $unquote $rawPart.Trim()).ToLowerInvariant()
+                                if ($pp -eq '') { if ($parts.Count -gt 1 -and $rawPart -eq '') { continue }; return $excl }
+                                if ($verProps -notcontains $pp) { return $excl }
+                                $propCount++
+                            }
+                            $ti++
+                        }
+                        if ($propCount -eq 0) { return $excl }
+                        continue
+                    }
+                    if ($cmd -in @('format-list', 'fl', 'format-table', 'ft')) {
+                        if ($order -ge 1 -or $rest -match '[{}*]' -or $rest -match '@\{') { return $excl }
+                        $order = 1
+                        $ti = 0
+                        while ($ti -lt $toks.Count) {
+                            $tk = $toks[$ti]; $tl = $tk.ToLowerInvariant()
+                            if ($tl -in @('-autosize', '-auto', '-wrap', '-hidetableheaders', '-force', '-property')) { $ti++; continue }
+                            if ($tk.StartsWith('-')) { return $excl }
+                            $parts = @($tk.Split(','))
+                            foreach ($rawPart in $parts) {
+                                $pp = (& $unquote $rawPart.Trim()).ToLowerInvariant()
+                                if ($pp -eq '') { if ($parts.Count -gt 1 -and $rawPart -eq '') { continue }; return $excl }
+                                if ($verProps -notcontains $pp) { return $excl }
+                            }
+                            $ti++
+                        }
+                        continue
+                    }
+                    if ($cmd -eq 'out-string') {
+                        if ($order -ge 2) { return $excl }
+                        $order = 2
+                        if (-not (& $testOutStringStage $toks)) { return $excl }
+                        continue
+                    }
+                    return $excl
+                }
+            } else {
+                $order = -1
+                for ($si = 1; $si -lt $stages.Count; $si++) {
+                    $st = $stages[$si].Trim()
+                    if ($st -eq '' -or $st -match '[<>]' -or $st -match '\$\(') { return $excl }
+                    $mHead = [regex]::Match($st, '^(?<cmd>\S+)(?<rest>.*)$')
+                    if (-not $mHead.Success) { return $excl }
+                    $cmd = $mHead.Groups['cmd'].Value.ToLowerInvariant()
+                    $rest = $mHead.Groups['rest'].Value.Trim()
+                    $toks = @([regex]::Matches($rest, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value })
+                    if ($cmd -eq 'out-string' -and $order -lt 0) {
+                        $order = 0
+                        if (-not (& $testOutStringStage $toks)) { return $excl }
+                        continue
+                    }
+                    return $excl
+                }
+            }
+        }
+        $mHint = if ($parsed.isDriveRoot -or $prop -eq 'psdrive.free') { '' } else { 'filedo MCP file_info(path=<path>)' }
+        return [pscustomobject]@{
+            action    = 'match'
+            guardHint = 'filedo <path> info --json'
+            mcpHint   = $mHint
+        }
+    }
+
+    if ($s0 -match '(?i)^Get-Item(?:\s|$)') {
+        $parsed = & $parseSingleGetItem $s0
+        if ($null -eq $parsed) { return $excl }
+        $allowedItemProps = @('name', 'fullname', 'length', 'lastwritetime', 'lastwritetimeutc', 'creationtime', 'creationtimeutc', 'versioninfo')
+        $order = -1
+        for ($si = 1; $si -lt $stages.Count; $si++) {
+            $st = $stages[$si].Trim()
+            if ($st -eq '' -or $st -match '[<>]' -or $st -match '\$\(') { return $excl }
+            $mHead = [regex]::Match($st, '^(?<cmd>\S+)(?<rest>.*)$')
+            if (-not $mHead.Success) { return $excl }
+            $cmd = $mHead.Groups['cmd'].Value.ToLowerInvariant()
+            $rest = $mHead.Groups['rest'].Value.Trim()
+            $toks = @([regex]::Matches($rest, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value })
+            if ($cmd -in @('select-object', 'select')) {
+                if ($order -ge 0 -or $rest -match '[{}*]' -or $rest -match '@\{') { return $excl }
+                $order = 0
+                $propCount = 0
+                $ti = 0
+                while ($ti -lt $toks.Count) {
+                    $tk = $toks[$ti]; $tl = $tk.ToLowerInvariant()
+                    if ($tl -in @('-expandproperty', '-expand')) {
+                        if (($ti + 1) -ge $toks.Count) { return $excl }
+                        $ep = (& $unquote $toks[$ti + 1]).ToLowerInvariant()
+                        if ($allowedItemProps -notcontains $ep) { return $excl }
+                        $propCount++; $ti += 2; continue
+                    }
+                    if ($tl -eq '-property') { $ti++; continue }
+                    if ($tk.StartsWith('-')) { return $excl }
+                    $parts = @($tk.Split(','))
+                    foreach ($rawPart in $parts) {
+                        $pp = (& $unquote $rawPart.Trim()).ToLowerInvariant()
+                        if ($pp -eq '') { if ($parts.Count -gt 1 -and $rawPart -eq '') { continue }; return $excl }
+                        if ($allowedItemProps -notcontains $pp) { return $excl }
+                        $propCount++
+                    }
+                    $ti++
+                }
+                if ($propCount -eq 0) { return $excl }
+                continue
+            }
+            if ($cmd -in @('format-list', 'fl', 'format-table', 'ft')) {
+                if ($order -ge 1 -or $rest -match '[{}*]' -or $rest -match '@\{') { return $excl }
+                $order = 1
+                $ti = 0
+                while ($ti -lt $toks.Count) {
+                    $tk = $toks[$ti]; $tl = $tk.ToLowerInvariant()
+                    if ($tl -in @('-autosize', '-auto', '-wrap', '-hidetableheaders', '-force', '-property')) { $ti++; continue }
+                    if ($tk.StartsWith('-')) { return $excl }
+                    $parts = @($tk.Split(','))
+                    foreach ($rawPart in $parts) {
+                        $pp = (& $unquote $rawPart.Trim()).ToLowerInvariant()
+                        if ($pp -eq '') { if ($parts.Count -gt 1 -and $rawPart -eq '') { continue }; return $excl }
+                        if ($allowedItemProps -notcontains $pp) { return $excl }
+                    }
+                    $ti++
+                }
+                continue
+            }
+            if ($cmd -eq 'out-string') {
+                if ($order -ge 2) { return $excl }
+                $order = 2
+                if (-not (& $testOutStringStage $toks)) { return $excl }
+                continue
+            }
+            return $excl
+        }
+        $mHint = if ($parsed.isDriveRoot) { '' } else { 'filedo MCP file_info(path=<path>)' }
+        return [pscustomobject]@{
+            action    = 'match'
+            guardHint = 'filedo <path> info --json'
+            mcpHint   = $mHint
+        }
+    }
+
+    return $excl
+}
+
 try {
     $raw = [Console]::In.ReadToEnd()
     if ([string]::IsNullOrWhiteSpace($raw)) { Allow }
@@ -1468,8 +2090,44 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                 $guardRuleExcluded = $false
                 if ($famGuard -and $null -ne $fam.PSObject.Properties['guardRules'] -and $null -ne $fam.guardRules) {
                     foreach ($rule in @($fam.guardRules)) {
-                        if ($null -ne $rule.PSObject.Properties['evaluator'] -and $rule.evaluator) { continue }
                         $rHeads = @($rule.heads | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                        if ($null -ne $rule.PSObject.Properties['evaluator'] -and $rule.evaluator) {
+                            if ([string]$rule.evaluator -eq 'pipedGci') {
+                                if ($rHeads -notcontains $leaf) { continue }
+                                $pgRes = Get-PipedGciMatch $clause
+                                if ($null -eq $pgRes) { continue }
+                                $guardRuleMatched = $true
+                                if ($pgRes.action -eq 'exclude' -or $clauseGlobalExcluded -or $famGuardExcl) {
+                                    $guardRuleExcluded = $true
+                                    break
+                                }
+                                $ruleStage = if ($null -ne $rule.PSObject.Properties['guardStage'] -and $rule.guardStage) { ([string]$rule.guardStage).Trim().ToLowerInvariant() } else { $famStage }
+                                if (Test-GuardStageActive $ruleStage $pilotActive) {
+                                    Add-GuardHit $prog $leaf $pgRes.guardHint $pgRes.mcpHint $clauseCovered
+                                } else {
+                                    Add-FamilyHit $fam $clauseCovered
+                                }
+                                break
+                            }
+                            if ([string]$rule.evaluator -eq 'getItemMeta') {
+                                if ($rHeads -notcontains $leaf) { continue }
+                                $gmRes = Get-ItemMetaMatch $clause
+                                if ($null -eq $gmRes) { continue }
+                                $guardRuleMatched = $true
+                                if ($gmRes.action -eq 'exclude' -or $clauseGlobalExcluded -or $famGuardExcl) {
+                                    $guardRuleExcluded = $true
+                                    break
+                                }
+                                $ruleStage = if ($null -ne $rule.PSObject.Properties['guardStage'] -and $rule.guardStage) { ([string]$rule.guardStage).Trim().ToLowerInvariant() } else { $famStage }
+                                if (Test-GuardStageActive $ruleStage $pilotActive) {
+                                    Add-GuardHit $prog $leaf $gmRes.guardHint $gmRes.mcpHint $clauseCovered
+                                } else {
+                                    Add-FamilyHit $fam $clauseCovered
+                                }
+                                break
+                            }
+                            continue
+                        }
                         if ($rHeads -notcontains $leaf) { continue }
                         $ruleOk = $true
                         if ($null -ne $rule.PSObject.Properties['regex'] -and $rule.regex) {

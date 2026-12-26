@@ -181,7 +181,7 @@ namespace PQShell.Modern.Telemetry
             _resolver = resolver;
             _coordinator = coordinator;
             ClipToBounds = true;
-            Height = Math.Max(46.0, _host.Metrics().LineHeight * 2.5);
+            Height = Math.Max(46.0, _resolver.BuildMetricsSnapshot().LineHeight * 2.5);
             AutomationProperties.SetName(this, "Comparison verdict summary");
             AutomationProperties.SetAutomationId(this, "pq.telemetry.compare.verdict");
         }

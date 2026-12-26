@@ -18,6 +18,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PQShell.Modern.Host;
+using PQShell.Modern.Surfaces;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Controls;
 using Sza.UiKit.Model;
@@ -674,7 +675,7 @@ namespace PQShell.Modern.InboxQuiz
 
             var commands = new[]
             {
-                new KitCommand("inbox.question.submit", "Answer ticket", async _ =>
+                new KitCommand("inbox.question.submit", "Answer ticket", async ctx =>
                 {
                     _ = await _controller.SubmitAnswerAsync().ConfigureAwait(true);
                 })
@@ -689,7 +690,7 @@ namespace PQShell.Modern.InboxQuiz
                         : "Busy.",
                     Description = "Write this answer immediately to every affected ticket shown above.",
                 },
-                new KitCommand("inbox.question.dictate", "Dictate", async _ =>
+                new KitCommand("inbox.question.dictate", "Dictate", async ctx =>
                 {
                     _ = await _controller.DictateCustomAnswerAsync().ConfigureAwait(true);
                 })
@@ -701,7 +702,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.IsVoiceDictationVisible && _controller.SelectedGroup != null && !_controller.IsBusy,
                     Description = "Dictate a custom answer without submitting automatically.",
                 },
-                new KitCommand("inbox.question.ai-quiz", "Discuss in AI Quiz session", async _ =>
+                new KitCommand("inbox.question.ai-quiz", "Discuss in AI Quiz session", async ctx =>
                 {
                     _ = await _controller.DiscussSelectedInAiQuizAsync().ConfigureAwait(true);
                 })
@@ -712,7 +713,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.SelectedGroup != null && !_controller.IsBusy,
                     Description = "Open a focused AI Quiz session for the ticket.",
                 },
-                new KitCommand("inbox.question.workbench", "Open Workbench", _ =>
+                new KitCommand("inbox.question.workbench", "Open Workbench", ctx =>
                 {
                     _ = _controller.OpenTicketInWorkbench();
                     return Task.CompletedTask;
@@ -835,7 +836,7 @@ namespace PQShell.Modern.InboxQuiz
             {
                 QuestionTicketChipInfo info = infoList[i];
                 KitCommand? openCmd = _controller.IsOpenWorkbenchVisible
-                    ? new KitCommand("inbox.question.chip." + info.TicketRef, info.TicketRef, _ =>
+                    ? new KitCommand("inbox.question.chip." + info.TicketRef, info.TicketRef, ctx =>
                     {
                         _ = _controller.OpenTicketInWorkbench(info.TicketRef);
                         return Task.CompletedTask;

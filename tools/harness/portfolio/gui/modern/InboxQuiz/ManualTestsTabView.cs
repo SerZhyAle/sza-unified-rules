@@ -22,6 +22,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PQShell.Modern.Host;
+using PQShell.Modern.Surfaces;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Controls;
 using Sza.UiKit.Model;
@@ -804,7 +805,7 @@ namespace PQShell.Modern.InboxQuiz
 
             var commands = new[]
             {
-                new KitCommand("inbox.manual.pass", "Pass", async _ =>
+                new KitCommand("inbox.manual.pass", "Pass", async ctx =>
                 {
                     _ = await _controller.PassSelectedAsync().ConfigureAwait(true);
                 })
@@ -815,7 +816,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanPass,
                     Description = "Record this manual device test as passed and remove it from waiting.",
                 },
-                new KitCommand("inbox.manual.fail", "Fail with notes", async _ =>
+                new KitCommand("inbox.manual.fail", "Fail with notes", async ctx =>
                 {
                     _ = await _controller.FailSelectedAsync().ConfigureAwait(true);
                 })
@@ -829,7 +830,7 @@ namespace PQShell.Modern.InboxQuiz
                         : "Busy.",
                     Description = "Record failure notes and staged screenshots, returning the ticket to Partial.",
                 },
-                new KitCommand("inbox.manual.dictate", "Dictate", async _ =>
+                new KitCommand("inbox.manual.dictate", "Dictate", async ctx =>
                 {
                     _ = await _controller.DictateNotesAsync().ConfigureAwait(true);
                 })
@@ -841,7 +842,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.IsVoiceDictationVisible && _controller.SelectedItem != null && !_controller.IsBusy,
                     Description = "Dictate test notes without submitting automatically.",
                 },
-                new KitCommand("inbox.manual.attach", "Attach Screenshot", _ =>
+                new KitCommand("inbox.manual.attach", "Attach Screenshot", ctx =>
                 {
                     AttachFilesViaDialog();
                     return Task.CompletedTask;
@@ -852,7 +853,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.SelectedItem != null && !_controller.IsBusy,
                     Description = "Pick screenshot files to copy non-overwriting to attachments/.",
                 },
-                new KitCommand("inbox.manual.paste", "Paste Screenshot", _ =>
+                new KitCommand("inbox.manual.paste", "Paste Screenshot", ctx =>
                 {
                     PasteScreenshotFromClipboard();
                     return Task.CompletedTask;
@@ -863,7 +864,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.SelectedItem != null && !_controller.IsBusy,
                     Description = "Paste a screenshot image or file list from the clipboard.",
                 },
-                new KitCommand("inbox.manual.launch-build", "Launch Build / Open Folder", async _ =>
+                new KitCommand("inbox.manual.launch-build", "Launch Build / Open Folder", async ctx =>
                 {
                     _ = await _controller.LaunchSelectedBuildAsync().ConfigureAwait(true);
                 })
@@ -874,7 +875,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanLaunchBuild,
                     Description = "Open the latest build or app folder without running a publish or release.",
                 },
-                new KitCommand("inbox.manual.ai-quiz", "Discuss in AI Quiz session", async _ =>
+                new KitCommand("inbox.manual.ai-quiz", "Discuss in AI Quiz session", async ctx =>
                 {
                     _ = await _controller.DiscussSelectedInAiQuizAsync().ConfigureAwait(true);
                 })
@@ -885,7 +886,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanDiscussInAiQuiz,
                     Description = "Open a focused AI Quiz session for this ticket.",
                 },
-                new KitCommand("inbox.manual.workbench", "Open Workbench", _ =>
+                new KitCommand("inbox.manual.workbench", "Open Workbench", ctx =>
                 {
                     _ = _controller.OpenSelectedInWorkbench();
                     return Task.CompletedTask;
@@ -1010,7 +1011,7 @@ namespace PQShell.Modern.InboxQuiz
                 {
                     Tone = info.IsActive ? Tone.Info : Tone.Neutral,
                     ToolTip = $"Filter manual device checks by {info.Label}.",
-                    Command = new KitCommand("inbox.manual.platform." + info.Label, label, _ =>
+                    Command = new KitCommand("inbox.manual.platform." + info.Label, label, ctx =>
                     {
                         _controller.SetPlatformFilter(target);
                         return Task.CompletedTask;
@@ -1031,7 +1032,7 @@ namespace PQShell.Modern.InboxQuiz
                 {
                     Tone = Tone.Info,
                     ToolTip = $"Remove staged file {_controller.PendingAttachmentPaths[i]}.",
-                    Command = new KitCommand("inbox.manual.remove-att." + idx, name, _ =>
+                    Command = new KitCommand("inbox.manual.remove-att." + idx, name, ctx =>
                     {
                         _controller.RemoveAttachmentAt(idx);
                         return Task.CompletedTask;
@@ -1044,7 +1045,7 @@ namespace PQShell.Modern.InboxQuiz
                 {
                     Tone = Tone.Info,
                     ToolTip = "Remove staged clipboard screenshot.",
-                    Command = new KitCommand("inbox.manual.remove-clip", "Clipboard PNG", _ =>
+                    Command = new KitCommand("inbox.manual.remove-clip", "Clipboard PNG", ctx =>
                     {
                         _controller.ClearPendingAttachments();
                         return Task.CompletedTask;

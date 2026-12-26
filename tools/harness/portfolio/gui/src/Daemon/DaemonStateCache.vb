@@ -631,7 +631,7 @@ Public NotInheritable Class DaemonStateCache
         Dim events = RefreshScope(DaemonRefreshScope.All, Nothing, force:=False)
         If emitSummaryEvent Then
             Dim snap = GetSnapshot()
-            Dim degradedCount = snap.RepoHealth.Values.Count(Function(h) h.IsDegraded)
+            Dim degradedCount = Enumerable.Count(snap.RepoHealth.Values, Function(h) h.IsDegraded)
             Dim evt = _ringBuffer.AppendPayload(
                 DaemonDeltaKinds.SnapshotRefreshed,
                 "portfolio",
@@ -785,7 +785,7 @@ Public NotInheritable Class DaemonStateCache
                 End If
             End SyncLock
             If changed Then
-                Dim aliveCount = workersList.Count(Function(w) w.Alive)
+                Dim aliveCount = Enumerable.Count(workersList, Function(w) w.Alive)
                 Dim evt = _ringBuffer.AppendPayload(
                     DaemonDeltaKinds.WorkersUpdated,
                     "portfolio",
@@ -846,7 +846,7 @@ Public NotInheritable Class DaemonStateCache
                 End If
             End SyncLock
             If changed Then
-                Dim heldCount = limitsSnap.Pools.Count(Function(p) p.Held)
+                Dim heldCount = Enumerable.Count(limitsSnap.Pools, Function(p) p.Held)
                 Dim evt = _ringBuffer.AppendPayload(
                     DaemonDeltaKinds.ProviderLimitsUpdated,
                     "portfolio",
@@ -1002,7 +1002,7 @@ Public NotInheritable Class DaemonStateCache
             New With {
                 .source = "on-demand",
                 .poolCount = snapshot.Pools.Count,
-                .heldCount = snapshot.Pools.Count(Function(p) p.Held)
+                .heldCount = Enumerable.Count(snapshot.Pools, Function(p) p.Held)
             })
         RaiseDeltaEmitted(evt)
         Return evt

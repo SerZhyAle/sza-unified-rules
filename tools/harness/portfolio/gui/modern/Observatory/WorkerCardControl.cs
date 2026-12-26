@@ -79,7 +79,7 @@ namespace PQShell.Modern.Observatory
                 resolver.ThemeOrScaleChanged -= OnThemeOrScaleChanged;
                 flushTimer.Stop();
             };
-            MouseDoubleClick += OnCardDoubleClick;
+            MouseLeftButtonDown += (s, e) => { if (e.ClickCount == 2) OnCardDoubleClick(s, e); };
         }
 
         /// <summary>Slot of the card, raised when the owner asks for the expanded view (double-click or Inspect).</summary>
@@ -357,8 +357,8 @@ namespace PQShell.Modern.Observatory
             BorderThickness = new Thickness(alert.Badge.Length > 0 ? border * 2 : border);
             CornerRadius = new CornerRadius(radius);
             Margin = new Thickness(gap);
-            FontFamily = family;
-            FontSize = text;
+            System.Windows.Documents.TextElement.SetFontFamily(this, family);
+            System.Windows.Documents.TextElement.SetFontSize(this, text);
 
             header.Background = headFill;
             header.Padding = new Thickness(gutter, gap, gutter, gap);

@@ -15,6 +15,7 @@ In `paths.releasesDir` of the repository's profile, `docs/releases` by default, 
 | `builds.json` | `build` | the last build of each package, flavor and kind |
 | `history.jsonl` | `publish`, `confirm`, `probe`, `import` | every publication event, append-only |
 | `RELEASES.md` | every write | the human view - a render target, never edited |
+| `preflight.json` | `preflight` (optional) | the pre-flight verdict (`PASS`/`FAIL`) for one candidate version (`RELEASE-LEDGER` 0.6 rule 13) |
 
 ## The verbs
 
@@ -24,6 +25,7 @@ In `paths.releasesDir` of the repository's profile, `docs/releases` by default, 
 | `build -Package -Kind release\|test\|debug -Version [-Flavor] [-Artifact] [-Note]` | records the last build of that package, flavor and kind |
 | `publish -Key -Version -State [-Ref] [-Url] [-Note] [-Track] [-Rollout] [-At]` | a publication event, `source: release` |
 | `confirm` (same arguments) | the same, `source: manual` - a channel no probe can see, confirmed by hand with its URL |
+| `preflight -Verdict PASS\|FAIL -Version <v> [-Note] [-Commit] [-At] [-Json]` | writes optional `preflight.json` atomically without touching the four ledger files |
 | `show [-Key] [-Json]` | last builds, the live and in-flight version per channel, release builds no channel carries |
 | `history [-Key] [-Package] [-Last n] [-Json]` | every event, newest first |
 | `render` | rewrites `RELEASES.md` |

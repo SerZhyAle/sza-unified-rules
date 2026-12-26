@@ -11,6 +11,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using PQShell.Modern.Host;
+using PQShell.Modern.Surfaces;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Controls;
 using Sza.UiKit.Model;
@@ -426,7 +427,7 @@ namespace PQShell.Modern.Voice
 
             var commands = new[]
             {
-                new KitCommand("voice.strip.language", "Language", _ => Task.CompletedTask)
+                new KitCommand("voice.strip.language", "Language", ctx => Task.CompletedTask)
                 {
                     Glyph = "action.mic",
                     Place = CommandPlace.Bar,
@@ -434,7 +435,7 @@ namespace PQShell.Modern.Voice
                     Submenu = BuildLanguageSubmenu,
                     Description = "Select speech recognition language (Auto, Russian, Ukrainian, English)."
                 },
-                new KitCommand("voice.strip.pause-resume", "Pause", _ =>
+                new KitCommand("voice.strip.pause-resume", "Pause", ctx =>
                 {
                     _controller.TogglePauseResume();
                     return Task.CompletedTask;
@@ -446,7 +447,7 @@ namespace PQShell.Modern.Voice
                     CanRun = _ => _controller.CanPauseOrResume,
                     Description = "Pause or resume the active recording."
                 },
-                new KitCommand("voice.strip.cancel", "Cancel", _ =>
+                new KitCommand("voice.strip.cancel", "Cancel", ctx =>
                 {
                     _controller.Cancel();
                     return Task.CompletedTask;
@@ -457,7 +458,7 @@ namespace PQShell.Modern.Voice
                     CanRun = _ => _controller.CanCancel,
                     Description = "Cancel and discard the current recording."
                 },
-                new KitCommand("voice.strip.finish", "Finish", async _ =>
+                new KitCommand("voice.strip.finish", "Finish", async ctx =>
                 {
                     _ = await _controller.FinishAsync().ConfigureAwait(true);
                 })
@@ -468,7 +469,7 @@ namespace PQShell.Modern.Voice
                     CanRun = _ => _controller.CanFinish,
                     Description = "Stop recording and transcribe locally while preserving the audio clip."
                 },
-                new KitCommand("voice.strip.mic-settings", "Mic settings..", _ =>
+                new KitCommand("voice.strip.mic-settings", "Mic settings..", ctx =>
                 {
                     _controller.OpenMicPrivacySettings();
                     return Task.CompletedTask;
@@ -510,7 +511,7 @@ namespace PQShell.Modern.Voice
 
         private KitCommand BuildLanguageChoice(string id, string label, ModernVoiceLanguageMode mode)
         {
-            return new KitCommand(id, label, _ =>
+            return new KitCommand(id, label, ctx =>
             {
                 _controller.SelectLanguage(mode);
                 return Task.CompletedTask;

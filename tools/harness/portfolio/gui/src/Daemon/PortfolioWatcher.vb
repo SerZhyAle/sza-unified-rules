@@ -72,7 +72,7 @@ Public NotInheritable Class PortfolioWatcher
         End Get
     End Property
 
-    Public ReadOnly Property MaxDebounceDelayMs As Integer
+    Public ReadOnly Property EffectiveMaxDebounceDelayMs As Integer
         Get
             Return _maxDebounceDelayMs
         End Get

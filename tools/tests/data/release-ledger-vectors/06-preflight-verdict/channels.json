@@ -1,0 +1,17 @@
+{
+  "schema": "1",
+  "packages": [
+    {
+      "id": "app",
+      "title": "Example App"
+    }
+  ],
+  "channels": [
+    {
+      "key": "github",
+      "channel": "github",
+      "package": "app",
+      "repo": "example/app"
+    }
+  ]
+}

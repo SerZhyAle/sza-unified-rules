@@ -155,9 +155,13 @@ namespace PQShell.Modern.Modules
                     SectionId = "operations",
                     SectionTitle = "Operations",
                     IdentityInk = "pq.releases",
-                    Purpose = "Track release queues, repository readiness, and channel status.",
+                    Purpose = "Monitor multi-channel release status, unbuilt ticket backlogs, release prep, phone build delivery, safe store staging, and audited Go gates.",
                     SupportedHostModes = PqModuleHostMode.Both,
-                    Order = 50
+                    Order = 50,
+                    DefaultTearOffWidth = 1180,
+                    DefaultTearOffHeight = 760,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 500
                 },
                 new PqModuleDescriptor
                 {

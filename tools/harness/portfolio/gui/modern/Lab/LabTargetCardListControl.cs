@@ -1617,7 +1617,7 @@ namespace PQShell.Modern.Lab
             warningRetryBar = new KitCommandBar(
                 new[]
                 {
-                    new KitCommand("lab.warnings.retry", "Retry", _ =>
+                    new KitCommand("lab.warnings.retry", "Retry", ctx =>
                     {
                         this.controller.RetryRefresh();
                         if (this.feed is LabCoordinator coord)
@@ -1653,7 +1653,7 @@ namespace PQShell.Modern.Lab
 
             var commands = new[]
             {
-                new KitCommand("lab.target.owner-hold", "Owner Hold", async _ =>
+                new KitCommand("lab.target.owner-hold", "Owner Hold", async ctx =>
                 {
                     _ = await this.controller.ToggleOwnerHoldAsync().ConfigureAwait(true);
                 })
@@ -1665,7 +1665,7 @@ namespace PQShell.Modern.Lab
                     LiveCaption = () => this.controller.SelectedCard?.IsOwnerHoldActive == true ? "Release Owner Hold" : "Owner Hold",
                     Description = "Protect the selected target from automated runs using the optional inline note.",
                 },
-                new KitCommand("lab.target.wake", "Wake / Start", async _ =>
+                new KitCommand("lab.target.wake", "Wake / Start", async ctx =>
                 {
                     _ = await this.controller.WakeTargetAsync().ConfigureAwait(true);
                 })
@@ -1676,7 +1676,7 @@ namespace PQShell.Modern.Lab
                     DisabledReason = _ => this.controller.SelectedCard?.WakeDisabledReason ?? "Select a Windows stage first.",
                     Description = "Start or wake the selected Windows stage.",
                 },
-                new KitCommand("lab.target.sleep", "Save / Sleep", async _ =>
+                new KitCommand("lab.target.sleep", "Save / Sleep", async ctx =>
                 {
                     _ = await this.controller.SleepTargetAsync().ConfigureAwait(true);
                 })
@@ -1687,7 +1687,7 @@ namespace PQShell.Modern.Lab
                     DisabledReason = _ => this.controller.SelectedCard?.SleepDisabledReason ?? "Select a Windows stage first.",
                     Description = "Save the selected Windows stage VM to reclaim host memory.",
                 },
-                new KitCommand("lab.target.health", "Check Health", async _ =>
+                new KitCommand("lab.target.health", "Check Health", async ctx =>
                 {
                     _ = await this.controller.CheckHealthAsync().ConfigureAwait(true);
                 })
@@ -1698,7 +1698,7 @@ namespace PQShell.Modern.Lab
                     DisabledReason = _ => this.controller.SelectedCard?.CheckHealthDisabledReason ?? "Select a Windows stage first.",
                     Description = "Run a live health check on the selected Windows stage (disabled under Owner Hold).",
                 },
-                new KitCommand("lab.target.screenshot", "Capture Screenshot", _ =>
+                new KitCommand("lab.target.screenshot", "Capture Screenshot", ctx =>
                 {
                     _ = this.controller.RequestCaptureScreenshot();
                     return Task.CompletedTask;
@@ -1711,7 +1711,7 @@ namespace PQShell.Modern.Lab
                     DisabledReason = _ => this.controller.SelectedCard?.CaptureDisabledReason ?? "Select a reachable target first.",
                     Description = "Capture a live screenshot from the selected target without waking sleeping stages.",
                 },
-                new KitCommand("lab.target.install-apk", "Install & Launch", _ => Task.CompletedTask)
+                new KitCommand("lab.target.install-apk", "Install & Launch", ctx => Task.CompletedTask)
                 {
                     Glyph = LabThemeAdapter.GlyphApk,
                     Place = CommandPlace.Bar,
@@ -1791,7 +1791,7 @@ namespace PQShell.Modern.Lab
                 {
                     Tone = vm.IsActive ? Tone.Info : Tone.Neutral,
                     ToolTip = "Show " + vm.Label,
-                    Command = new KitCommand("lab.filter." + LabTargetFilterHelper.ToToken(vm.Filter), text, _ =>
+                    Command = new KitCommand("lab.filter." + LabTargetFilterHelper.ToToken(vm.Filter), text, ctx =>
                     {
                         controller.SetFilter(target);
                         return Task.CompletedTask;
@@ -1817,7 +1817,7 @@ namespace PQShell.Modern.Lab
                 string caption = string.IsNullOrWhiteSpace(apk.Version)
                     ? $"{apk.RepoKey}: {apk.ApkFileName}"
                     : $"{apk.RepoKey} ({apk.Version}): {apk.ApkFileName}";
-                items[i] = new KitCommand("lab.install." + i, caption, async _ =>
+                items[i] = new KitCommand("lab.install." + i, caption, async ctx =>
                 {
                     _ = await controller.InstallAndLaunchApkAsync(apk).ConfigureAwait(true);
                 })

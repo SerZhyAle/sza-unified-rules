@@ -132,7 +132,7 @@ Public NotInheritable Class LauncherCommandProvider
 
         Dim seenActionIds As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
-        Dim grouped = LauncherDiscoveryService.DiscoverGrouped(cleanRepo, cleanPath, _harnessRoot, includePresets:=False)
+        Dim grouped = LauncherDiscoveryService.DiscoverGrouped(cleanRepo, cleanPath, _harnessRoot, includeCustomPresets:=False)
         If grouped IsNot Nothing Then
             For Each cat In LauncherCategoryMetadata.GetOrderedCategories()
                 Dim bucket As List(Of LauncherAction) = Nothing

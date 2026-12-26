@@ -207,7 +207,7 @@ namespace PQShell.Modern.Telemetry
             _coordinator = coordinator;
             Focusable = true;
             ClipToBounds = true;
-            Height = Math.Max(94.0, _host.Metrics().LineHeight * 5.1);
+            Height = Math.Max(94.0, _resolver.BuildMetricsSnapshot().LineHeight * 5.1);
             AutomationProperties.SetName(this, "Read-only circuit breaker replay slider");
             AutomationProperties.SetAutomationId(this, "pq.telemetry.breakers.slider");
             AutomationProperties.SetHelpText(this, "Drag or press Left/Right/PageUp/PageDown/Home/End to scrub replay snapshots.");
@@ -489,11 +489,11 @@ namespace PQShell.Modern.Telemetry
                     var rect = new Rect(gap, y, cardW, cardH);
                     dc.DrawRoundedRectangle(cardBg, borderPen, rect, m.CornerRadius, m.CornerRadius);
 
-                    (string pillText, Brush? pillBg) = r.Status switch
+                    var (pillText, pillBg) = r.Status switch
                     {
-                        RouteBreakerStatus.Tripped => ("[TRIPPED] Tripped", dangerBrush),
-                        RouteBreakerStatus.Probing => ("[PROBING] Probing", warningBrush),
-                        _ => ("[OPEN] Open", okBrush)
+                        RouteBreakerStatus.Tripped => ("[TRIPPED] Tripped", (Brush?)dangerBrush),
+                        RouteBreakerStatus.Probing => ("[PROBING] Probing", (Brush?)warnBrush),
+                        _ => ("[OPEN] Open", (Brush?)okBrush)
                     };
 
                     FormattedText pillFt = MakeText(pillText, m.SmallTextSize, accentInk, FontWeights.SemiBold, ppd, 160.0);

@@ -112,6 +112,18 @@ namespace PQShell.Modern.Host
 
         public string LabSelectedTargetKey => _state.LabSelectedTargetKey;
 
+        public string ReleasesViewMode => _state.ReleasesViewMode;
+
+        public int ReleasesOverdueBacklogThreshold => _state.ReleasesOverdueBacklogThreshold;
+
+        public bool ReleasesPrepPaneVisible => _state.ReleasesPrepPaneVisible;
+
+        public int ReleasesPrepPaneWidth => _state.ReleasesPrepPaneWidth;
+
+        public string ReleasesSelectedRepo => _state.ReleasesSelectedRepo;
+
+        public string ReleasesFilterMode => _state.ReleasesFilterMode;
+
         public WorkbenchPreferencesRecord WorkbenchPreferences => _state.Workbench;
 
         public InboxQuizPreferencesRecord InboxQuizPreferences => _state.InboxQuiz;
@@ -142,6 +154,7 @@ namespace PQShell.Modern.Host
         public event EventHandler? TelemetrySettingsChanged;
         public event EventHandler? HealthHubSettingsChanged;
         public event EventHandler? LabSettingsChanged;
+        public event EventHandler? ReleasesSettingsChanged;
         public event EventHandler? CodeChangesSettingsChanged;
         public event EventHandler? WorkbenchPreferencesChanged;
         public event EventHandler? InboxQuizPreferencesChanged;
@@ -551,6 +564,95 @@ namespace PQShell.Modern.Host
                 ModernUiStateStore.Save(_state, _rootOverride);
             }
             LabSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetReleasesViewMode(string? mode, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeReleasesViewMode(mode);
+            if (string.Equals(_state.ReleasesViewMode, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.ReleasesViewMode = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ReleasesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetReleasesOverdueBacklogThreshold(int threshold, bool persist = true)
+        {
+            int normalized = ModernUiStateStore.NormalizeReleasesOverdueBacklogThreshold(threshold);
+            if (_state.ReleasesOverdueBacklogThreshold == normalized)
+            {
+                return;
+            }
+            _state.ReleasesOverdueBacklogThreshold = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ReleasesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetReleasesPrepPaneVisible(bool visible, bool persist = true)
+        {
+            if (_state.ReleasesPrepPaneVisible == visible)
+            {
+                return;
+            }
+            _state.ReleasesPrepPaneVisible = visible;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ReleasesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetReleasesPrepPaneWidth(int width, bool persist = true)
+        {
+            int normalized = ModernUiStateStore.NormalizeReleasesPrepPaneWidth(width);
+            if (_state.ReleasesPrepPaneWidth == normalized)
+            {
+                return;
+            }
+            _state.ReleasesPrepPaneWidth = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ReleasesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetReleasesSelectedRepo(string? repoKey, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeReleasesSelectedRepo(repoKey);
+            if (string.Equals(_state.ReleasesSelectedRepo, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.ReleasesSelectedRepo = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ReleasesSettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetReleasesFilterMode(string? filterMode, bool persist = true)
+        {
+            string normalized = ModernUiStateStore.NormalizeReleasesFilterMode(filterMode);
+            if (string.Equals(_state.ReleasesFilterMode, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _state.ReleasesFilterMode = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+            ReleasesSettingsChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public void SetHealthHubViewMode(string mode, bool persist = true)

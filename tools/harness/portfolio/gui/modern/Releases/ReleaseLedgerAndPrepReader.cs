@@ -1214,6 +1214,18 @@ namespace PQShell.Modern.Releases
             }
         }
 
+        /// <summary>Resolves the repository's configured releases directory (paths.releasesDir or default docs/releases).</summary>
+        internal static string ResolveReleasesDir(string? repoPath)
+        {
+            string root = (repoPath ?? string.Empty).Trim();
+            if (root.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            return ResolveRepoPaths(root, new List<string>()).ReleasesDir;
+        }
+
         private static RepoProfilePaths ResolveRepoPaths(string repoPath, List<string> warnings)
         {
             string releasesRel = DefaultReleasesRelativeDir;

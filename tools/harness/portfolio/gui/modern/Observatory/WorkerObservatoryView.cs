@@ -286,8 +286,8 @@ namespace PQShell.Modern.Observatory
             double small = resolver.ResolveMetric("TextSmall", 11.0);
 
             Background = resolver.ResolveBrush(this, "SurfaceWindow");
-            FontFamily = new FontFamily(host.FontFamilyName);
-            FontSize = text;
+            System.Windows.Documents.TextElement.SetFontFamily(this, new FontFamily(host.FontFamilyName));
+            System.Windows.Documents.TextElement.SetFontSize(this, text);
 
             headerBar.Background = resolver.ResolveBrush(this, "SurfaceRaised");
             headerBar.BorderBrush = resolver.ResolveBrush(this, "Border");

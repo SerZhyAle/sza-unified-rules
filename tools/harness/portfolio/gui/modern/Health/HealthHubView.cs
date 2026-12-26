@@ -534,7 +534,7 @@ namespace PQShell.Modern.Health
 
             var commands = new[]
             {
-                new KitCommand("health.hub.run-watch", "Run Daily Watch Now", async _ =>
+                new KitCommand("health.hub.run-watch", "Run Daily Watch Now", async ctx =>
                 {
                     _ = await controller.RunDailyWatchNowAsync().ConfigureAwait(true);
                 })
@@ -546,7 +546,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => !controller.IsDailyWatchRunning,
                     Description = "Run a read-only Daily Watch refresh and reload the hub live on completion.",
                 },
-                new KitCommand("health.hub.refresh", "Refresh View", _ =>
+                new KitCommand("health.hub.refresh", "Refresh View", ctx =>
                 {
                     controller.RefreshView();
                     return Task.CompletedTask;
@@ -557,7 +557,7 @@ namespace PQShell.Modern.Health
                     CanRun = _ => !controller.IsDailyWatchRunning,
                     Description = "Reload canonical nightly, Daily Watch, outreach, and snooze files.",
                 },
-                new KitCommand("health.hub.cancel-watch", "Cancel Watch", _ =>
+                new KitCommand("health.hub.cancel-watch", "Cancel Watch", ctx =>
                 {
                     controller.CancelDailyWatchRefresh();
                     return Task.CompletedTask;

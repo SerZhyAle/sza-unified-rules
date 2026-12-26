@@ -16,6 +16,7 @@ using PQShell.Modern.Data;
 using PQShell.Modern.Host;
 using PQShell.Modern.Modules;
 using PQShell.Modern.State;
+using PQShell.Modern.Tables;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Controls;
 using Sza.UiKit.Model;

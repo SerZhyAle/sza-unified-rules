@@ -11,6 +11,7 @@ using PQShell.Modern.Host;
 using PQShell.Modern.InboxQuiz;
 using PQShell.Modern.Lab;
 using PQShell.Modern.Observatory;
+using PQShell.Modern.Releases;
 using PQShell.Modern.RemoteBridge;
 using PQShell.Modern.Tables;
 using PQShell.Modern.Telemetry;
@@ -49,6 +50,8 @@ namespace PQShell.Modern.Modules
         public ILabManagerFeed? LabManagerFeed => LabManagerModule?.Feed;
         public CodeChangesPanelModule? CodeChangesModule { get; private set; }
         public ICodeChangesFeed? CodeChangesFeed => CodeChangesModule?.Feed;
+        public ReleaseCommandCenterPanelModule? ReleaseCenterModule { get; private set; }
+        public IReleaseCommandCenterFeed? ReleaseCenterFeed => ReleaseCenterModule?.Feed;
         public TelemetryObservabilityPanelModule? TelemetryModule { get; private set; }
         public TicketWorkbenchModule? TicketWorkbenchModule { get; private set; }
         public DependencyGraphModule? DependencyGraphModule { get; private set; }
@@ -99,6 +102,10 @@ namespace PQShell.Modern.Modules
             if (module is CodeChangesPanelModule codeChangesModule)
             {
                 CodeChangesModule = codeChangesModule;
+            }
+            if (module is ReleaseCommandCenterPanelModule releaseCenterModule)
+            {
+                ReleaseCenterModule = releaseCenterModule;
             }
             if (module is TelemetryObservabilityPanelModule telemetryModule)
             {
@@ -214,7 +221,7 @@ namespace PQShell.Modern.Modules
                     PqSurfaceIds.TicketWorkbench => workbenchModule,
                     PqSurfaceIds.InboxQuiz => CreateInboxQuizModule(registry, captured, host, coordinator, consoleHost, workbenchModule),
                     PqSurfaceIds.DependencyGraph => CreateDependencyGraphModule(registry, captured, host, dataService, coordinator, workbenchModule, consoleController),
-                    PqSurfaceIds.Releases => new ReleasesPanelModule(captured, host, coordinator, consoleHost),
+                    PqSurfaceIds.Releases => CreateReleasesModule(registry, captured, host, coordinator, consoleHost),
                     PqSurfaceIds.HealthHub => CreateHealthHubModule(registry, captured, host, dataService, consoleController),
                     PqSurfaceIds.LabManager => CreateLabManagerModule(registry, captured, host, dataService, consoleController),
                     PqSurfaceIds.WorkerObservatory => CreateWorkerObservatoryModule(registry, captured, host, coordinator, consoleHost, workbenchModule, codeChangesModule),
@@ -294,6 +301,19 @@ namespace PQShell.Modern.Modules
         {
             var module = new CodeChangesPanelModule(descriptor, host, dataService);
             registry.CodeChangesModule = module;
+            return module;
+        }
+
+        private static ReleaseCommandCenterPanelModule CreateReleasesModule(
+            PqModuleRegistry registry,
+            PqModuleDescriptor descriptor,
+            PqKitHost host,
+            DashboardActionCoordinator coordinator,
+            CommandLogConsoleHost consoleHost)
+        {
+            var legacyReleases = new ReleasesPanelModule(descriptor, host, coordinator, consoleHost);
+            var module = new ReleaseCommandCenterPanelModule(descriptor, host, coordinator, consoleHost, legacyReleases);
+            registry.ReleaseCenterModule = module;
             return module;
         }
 

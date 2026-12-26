@@ -718,7 +718,7 @@ namespace PQShell.Modern.InboxQuiz
 
             var commands = new[]
             {
-                new KitCommand("inbox.approval.approve", "Approve", async _ =>
+                new KitCommand("inbox.approval.approve", "Approve", async ctx =>
                 {
                     _ = await _controller.ApproveSelectedAsync().ConfigureAwait(true);
                 })
@@ -729,7 +729,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanApprove,
                     Description = "Approve this specification individually and write the decision immediately.",
                 },
-                new KitCommand("inbox.approval.request-changes", "Request Changes", async _ =>
+                new KitCommand("inbox.approval.request-changes", "Request Changes", async ctx =>
                 {
                     _ = await _controller.RequestChangesSelectedAsync().ConfigureAwait(true);
                 })
@@ -740,7 +740,7 @@ namespace PQShell.Modern.InboxQuiz
                     DisabledReason = _ => string.IsNullOrWhiteSpace(_controller.FeedbackText) ? "Enter change feedback first." : "Busy.",
                     Description = "Save feedback and keep this specification in BlockQuestions.",
                 },
-                new KitCommand("inbox.approval.dictate", "Dictate", async _ =>
+                new KitCommand("inbox.approval.dictate", "Dictate", async ctx =>
                 {
                     _ = await _controller.DictateFeedbackAsync().ConfigureAwait(true);
                 })
@@ -752,7 +752,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.IsVoiceDictationVisible && _controller.SelectedItem != null && !_controller.IsBusy,
                     Description = "Dictate change feedback without submitting automatically.",
                 },
-                new KitCommand("inbox.approval.reject", "Reject", async _ =>
+                new KitCommand("inbox.approval.reject", "Reject", async ctx =>
                 {
                     _ = await _controller.RejectSelectedAsync().ConfigureAwait(true);
                 })
@@ -764,7 +764,7 @@ namespace PQShell.Modern.InboxQuiz
                     DisabledReason = _ => string.IsNullOrWhiteSpace(_controller.RejectReasonText) ? "Enter a rejection reason first." : "Busy.",
                     Description = "Reject and archive this specification with your reason.",
                 },
-                new KitCommand("inbox.approval.copy", "Copy spec", _ =>
+                new KitCommand("inbox.approval.copy", "Copy spec", ctx =>
                 {
                     _ = _controller.CopySelectedMarkdown();
                     return Task.CompletedTask;
@@ -775,7 +775,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanCopyFullMarkdown,
                     Description = "Copy the full specification Markdown to the clipboard.",
                 },
-                new KitCommand("inbox.approval.ai-quiz", "Discuss in AI Quiz session", async _ =>
+                new KitCommand("inbox.approval.ai-quiz", "Discuss in AI Quiz session", async ctx =>
                 {
                     _ = await _controller.DiscussSelectedInAiQuizAsync().ConfigureAwait(true);
                 })
@@ -786,7 +786,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanDiscussInAiQuiz,
                     Description = "Open a focused AI Quiz session for this exact ticket.",
                 },
-                new KitCommand("inbox.approval.workbench", "Open Workbench", _ =>
+                new KitCommand("inbox.approval.workbench", "Open Workbench", ctx =>
                 {
                     _ = _controller.OpenSelectedInWorkbench();
                     return Task.CompletedTask;

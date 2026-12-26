@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Fast standalone checks for PQShell.Modern Release Center DTOs and passive readers (CANONR-1083).
+    Fast standalone checks for PQShell.Modern Release Center DTOs, readers, services, Go gate, hooks, coordinator, interface controllers, shell badge formatter, and state mapper (CANONR-1083, CANONR-1084, CANONR-1085, CANONR-1086, CANONR-1087).
 .DESCRIPTION
     Compiles tools/harness/portfolio/gui/modern/Releases/*.cs with Add-Type (pure .NET via
     /define:PQSHELL_RELEASES_CORE_ONLY, /nullable:enable, /warnaserror, zero WPF, zero network calls)
@@ -23,7 +23,7 @@
       6  ReadDeliverySummary (LATEST + *.sha256 sidecars, artifact names, timestamp, missing root/
          LATEST/version dir without creating directories, path traversal refusal) and
          ReadLastDailyWatchAt (finishedAt, startedAt fallback, missing file, corrupt JSON warning)
-      7  static guards across modern/Releases/*.cs (zero WPF, zero sockets/network, zero file writes,
+      7  static guards across modern/Releases/*.cs (zero WPF outside the interface halves, zero sockets/network, zero file writes,
          zero auto-probe timers, zero upload/tag/push commands, zero Process.Start outside IReleaseCommandCenterFeed,
          zero product literals, zero ellipsis) plus negative self-check catching every forbidden class
       8  ProcessReleaseCliRunner allowlist (4 canonical commands accepted, publish/confirm/commit/tag/push/upload/SetStatus refused)
@@ -33,6 +33,23 @@
          throwing-notifier isolation, and exit 2/3/4/corrupt-JSON/traversal failure diagnostics
      11  Safe Store Staging PASS/FAIL/MANUAL checklist parsing (STORE_PUBLISHING.md anchors, WACK-COMMAND.txt,
          listing merge next step, missing preflight never fabricated PASS, uploaded=true fail-closed)
+     12  Audited Owner Go Gate (strict refusals on project/version/preflight/mode mismatches, atomic append-only
+         JSONL audit persistence and newest-first read-back, corrupt line isolation, guided session hook launch)
+     13  ReleaseCenterNavigationHooks (Empty capability flags, defense-in-depth guided session approval checks,
+         OpenTicketWorkbench & OpenReleaseNotes primary/fallback, NotifyAndroidDelivery guards & exception isolation)
+     14  ReleaseCommandCenterCoordinator (stamp-gated passive refresh with zero auto-probes across ledger/prep/
+         LATEST/daily-watch/approvals, OverdueThreshold clamping/re-eval & overdue-first sorting, single-flight
+         concurrency guards, Go Gate + Android notify wiring, idempotent Dispose)
+     15  ReleaseCenterThemeAdapter roles in light/dark/contrast, 4.5:1 ink on fill, non-color badges
+     16  ReleaseMatrixController 8-column cells, no-ledger/unreadable honesty, backlog highlight, five
+         filter chips, overdue threshold, selection
+     17  ProjectReleasePrepController pane lines, blocker and Play-command actions, probe, delivery and
+         staging readouts
+     18  Go confirmation: preflight missing/FAIL/unversioned/other-version/invalid stays disabled, exact
+         project and version, verdict reread at submit, guided session without a launcher
+     19  ReleaseCommandCenterViewController banner, selection sync, pane toggle, disposal
+     20  W2/W3/W8, zero-hex, and house-style guards over all modern/Releases/*.cs
+     21  ReleaseShellBadgeFormatter and ReleaseCenterStateMapper pure-.NET unit checks (CANONR-1087)
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -78,7 +95,7 @@ function Write-Utf8([string]$Path, [string]$Content) {
 try {
     # ---- 1: sources inventory and pure-.NET Add-Type compile ----
     $sources = @([IO.Directory]::GetFiles($srcDir, '*.cs') | Sort-Object)
-    $expected = 'BuildDeliveryService.cs,IReleaseCommandCenterFeed.cs,ReleaseCenterModels.cs,ReleaseLedgerAndPrepReader.cs,ReleaseProbeAndStagingService.cs'
+    $expected = 'BuildDeliveryService.cs,IReleaseCommandCenterFeed.cs,ProjectReleasePrepPane.cs,ReleaseCenterModels.cs,ReleaseCenterNavigationHooks.cs,ReleaseCenterThemeAdapter.cs,ReleaseCommandCenterCoordinator.cs,ReleaseCommandCenterPanelModule.cs,ReleaseCommandCenterView.cs,ReleaseGoConfirmationDialog.cs,ReleaseGoGateService.cs,ReleaseLedgerAndPrepReader.cs,ReleaseMatrixControl.cs,ReleaseProbeAndStagingService.cs'
     $actual = ($sources | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ','
     Assert-Check '1.1 sources inventory' ($actual -ceq $expected) "expected=$expected actual=$actual"
 
@@ -493,15 +510,20 @@ APP-0003_later 26-12-20 10:00 Draft
     )
 
     # ---- 7: static guards with negative self-check ----
-    function Test-ReleaseSourceForbidden([string]$Text, [bool]$AllowProcessRunner = $false) {
+    function Test-ReleaseSourceForbidden([string]$Text, [bool]$AllowProcessRunner = $false, [bool]$AllowAuditAppend = $false) {
         $rules = [ordered]@{
             'wpf'      = '\bSystem\.Windows\b|\bPresentationFramework\b'
             'network'  = '\b(HttpClient|WebClient|WebRequest|TcpListener|TcpClient|UdpClient|Socket|HttpListener|NetworkStream|SslStream)\b'
-            'writes'   = '\bFile\.(Write|Append|Delete|Move|Copy)\w*|\bFileAccess\.(Write|ReadWrite)\b|\bDirectory\.(CreateDirectory|Delete|Move)\w*'
             'timer'    = '\b(DispatcherTimer|PeriodicTimer|System\.Timers|System\.Threading\.Timer|new\s+Timer\s*\()\b'
             'release'  = '(?i)\b(git\s+tag|git\s+push|gh\s+release\s+create|msstore\s+(submit|publish)|Store-Submission\.ps1|release\.ps1)\b'
             'product'  = '(?i)\b(FastMediaSorter|CyrFlip|serzhyale|FMS_)\b'
             'ellipsis' = '\.\.\.'
+        }
+        if (-not $AllowAuditAppend) {
+            $rules['writes'] = '\bFile\.(Write|Append|Delete|Move|Copy)\w*|\bFileAccess\.(Write|ReadWrite)\b|\bDirectory\.(CreateDirectory|Delete|Move)\w*'
+        }
+        else {
+            $rules['audit-write-only'] = '\bFile\.(Write|Delete|Move|Copy)\w*|\bFileMode\.(Create|CreateNew|Truncate|OpenOrCreate)\b|\bDirectory\.(Delete|Move)\w*'
         }
         if (-not $AllowProcessRunner) {
             $rules['process'] = '\bSystem\.Diagnostics\.Process\b|\bProcess\.Start\b|\bProcessStartInfo\b'
@@ -517,14 +539,20 @@ APP-0003_later 26-12-20 10:00 Draft
     foreach ($file in $sources) {
         $name = [IO.Path]::GetFileName($file)
         $allowProc = ($name -ceq 'IReleaseCommandCenterFeed.cs')
-        $bad = @(Test-ReleaseSourceForbidden ([IO.File]::ReadAllText($file)) -AllowProcessRunner:$allowProc)
+        $allowAudit = ($name -ceq 'ReleaseGoGateService.cs')
+        $text = [IO.File]::ReadAllText($file)
+        $bad = @(Test-ReleaseSourceForbidden $text -AllowProcessRunner:$allowProc -AllowAuditAppend:$allowAudit)
+        # The interface halves live behind the core-only switch; only the pure part must be free of WPF.
+        $pure = [regex]::Replace($text, '(?ms)^#if !PQSHELL_RELEASES_CORE_ONLY\r?$.*?^#endif\r?$', '')
+        if ($pure -notmatch '\bSystem\.Windows\b|\bPresentationFramework\b') { $bad = @($bad | Where-Object { $_ -cne 'wpf' }) }
         if ($bad.Count -gt 0) {
             $violations.Add("${name}: $($bad -join ',')")
         }
     }
     $negHits = @(Test-ReleaseSourceForbidden 'System.Windows.Window; new HttpClient(); File.WriteAllText("a","b"); new PeriodicTimer(); git push; Process.Start("x"); // FastMediaSorter ...')
+    $negAuditHits = @(Test-ReleaseSourceForbidden 'File.Delete("a"); FileMode.Truncate; Directory.Move("a","b");' -AllowAuditAppend:$true)
     Assert-Check '7.1 static guard clean on Releases/*.cs' ($violations.Count -eq 0) ($violations -join '; ')
-    Assert-Check '7.2 static guard negative self-check catches all 8 classes' ($negHits.Count -eq 8) ($negHits -join ',')
+    Assert-Check '7.2 static guard negative self-check catches all 8 classes + non-append audit writes' ($negHits.Count -eq 8 -and $negAuditHits.Count -eq 1) "neg=$($negHits -join ',') audit=$($negAuditHits -join ',')"
 
     # ---- 8: ProcessReleaseCliRunner allowlist ----
     $ProcRunner = [PQShell.Modern.Releases.ProcessReleaseCliRunner]
@@ -790,7 +818,7 @@ APP-0003_later 26-12-20 10:00 Draft
         ($stageReq.Arguments -join ' ') -ceq "-Project sample -Version 26.1225.2200.0 -OutDir $c11Out -Json"
     ) "verdict=$($sManual.OverallVerdict) pf=$($sManual.PreflightVerdict) m=$($sManual.ManualCount)"
 
-    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{"verdict":"PASS"}'
+    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{"schema":"1","verdict":"PASS","version":"26.1225.2200.0","at":"2026-12-25T22:00:00Z"}'
     $stagePassRunner = $DelegateRunner::new([Func[PQShell.Modern.Releases.ReleaseCliRequest, PQShell.Modern.Releases.ReleaseCliResponse]]{
         param($req)
         $json = @{
@@ -845,6 +873,711 @@ APP-0003_later 26-12-20 10:00 Draft
         @($sBadResp.Steps | Where-Object { $_.Step -ceq 'frozen-anchor-verify' -and $_.Status -eq $StageStatusEnum::Fail }).Count -eq 1 -and
         -not $sExit2.Ok -and $sExit2.OverallVerdict -ceq 'FAIL' -and $sExit2.Message.Contains('MsixBuildMissing')
     )
+
+    $sPfSvc = $ProbeStageSvc::new('C:\harness', $c9Port, $stagePassRunner, $reader, $null)
+    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{"schema":"1","verdict":"PASS","at":"2026-12-25T22:00:00Z"}'
+    $sUnver = $sPfSvc.StageStoreAsync('sample', '26.1225.2200.0', $c11Out, $c11Repo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{"schema":"1","verdict":"PASS","version":"26.1225.2100.0","at":"2026-12-25T22:00:00Z"}'
+    $sOther = $sPfSvc.StageStoreAsync('sample', '26.1225.2200.0', $c11Out, $c11Repo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{"schema":"1","verdict":"FAIL","version":"26.1225.2200.0","at":"2026-12-25T22:00:00Z"}'
+    $sFailPf = $sPfSvc.StageStoreAsync('sample', '26.1225.2200.0', $c11Out, $c11Repo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{not-json'
+    $sInvalidPf = $sPfSvc.StageStoreAsync('sample', '26.1225.2200.0', $c11Out, $c11Repo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{"schema":"2","verdict":"PASS","version":"26.1225.2200.0","at":"2026-12-25T22:00:00Z"}'
+    $sMajorPf = $sPfSvc.StageStoreAsync('sample', '26.1225.2200.0', $c11Out, $c11Repo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    # Version core match (26.1225.2200 vs 26.1225.2200.0) and omitted version re-evaluated against parsedVersion.
+    Write-Utf8 (Join-Path $c11Repo 'docs\releases\preflight.json') '{"schema":"1","verdict":"PASS","version":"26.1225.2200","at":"2026-12-25T22:00:00Z"}'
+    $sCorePass = $sPfSvc.StageStoreAsync('sample', '26.1225.2200.0', $c11Out, $c11Repo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $sParsedPass = $sPfSvc.StageStoreAsync('sample', $null, $c11Out, $c11Repo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    # Profile paths.releasesDir takes precedence over legacy docs/releases/preflight.json.
+    $c11ProfRepo = New-ScratchDir 'case11-profile-repo'
+    Write-Utf8 (Join-Path $c11ProfRepo 'STORE_PUBLISHING.md') @"
+# Store Publishing
+| Field | Value |
+| --- | --- |
+| ``Package/Identity/Name`` | ``SZA.SampleApp`` |
+| ``Package/Identity/Publisher`` | ``$frozenPub`` |
+| ``Package/Properties/PublisherDisplayName`` | ``SZA`` |
+"@
+    Write-Utf8 (Join-Path $c11ProfRepo '.sza-profile.json') '{"paths":{"releasesDir":"dev/releases"}}'
+    Write-Utf8 (Join-Path $c11ProfRepo 'docs\releases\preflight.json') '{"schema":"1","verdict":"FAIL","version":"26.1225.2200.0","at":"2026-12-25T22:00:00Z"}'
+    Write-Utf8 (Join-Path $c11ProfRepo 'dev\releases\preflight.json') '{"schema":"1","verdict":"PASS","version":"26.1225.2200.0","at":"2026-12-25T22:00:00Z"}'
+    $sProfPass = $sPfSvc.StageStoreAsync('sample', '26.1225.2200.0', $c11Out, $c11ProfRepo, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    Assert-Check '11.4 staging enforces invariant 5 preflight version/schema checks & honours paths.releasesDir' (
+        $sUnver.OverallVerdict -ceq 'MANUAL' -and $sUnver.PreflightVerdict -ceq 'UNVERSIONED' -and
+        $sOther.OverallVerdict -ceq 'MANUAL' -and $sOther.PreflightVerdict -ceq 'OTHER-VERSION' -and
+        $sFailPf.OverallVerdict -ceq 'FAIL' -and $sFailPf.PreflightVerdict -ceq 'FAIL' -and
+        $sInvalidPf.OverallVerdict -ceq 'FAIL' -and $sInvalidPf.PreflightVerdict -ceq 'INVALID' -and
+        $sMajorPf.OverallVerdict -ceq 'FAIL' -and $sMajorPf.PreflightVerdict -ceq 'INVALID' -and
+        $sCorePass.OverallVerdict -ceq 'PASS' -and $sCorePass.PreflightVerdict -ceq 'PASS' -and
+        $sParsedPass.OverallVerdict -ceq 'PASS' -and $sParsedPass.PreflightVerdict -ceq 'PASS' -and
+        $sProfPass.OverallVerdict -ceq 'PASS' -and $sProfPass.PreflightVerdict -ceq 'PASS'
+    ) "unver=$($sUnver.PreflightVerdict) other=$($sOther.PreflightVerdict) fail=$($sFailPf.PreflightVerdict) inv=$($sInvalidPf.PreflightVerdict) maj=$($sMajorPf.PreflightVerdict) core=$($sCorePass.PreflightVerdict) parsed=$($sParsedPass.PreflightVerdict) prof=$($sProfPass.PreflightVerdict)"
+
+    # ---- 12: Audited Owner Go Gate ----
+    $GoGateType = [PQShell.Modern.Releases.ReleaseGoGateService]
+    $GoReqType = [PQShell.Modern.Releases.ReleaseGoRequest]
+    $GoRecType = [PQShell.Modern.Releases.ReleaseGoApprovalRecord]
+    $HooksType = [PQShell.Modern.Releases.ReleaseCenterNavigationHooks]
+    $HookResType = [PQShell.Modern.Releases.ReleaseHookResult]
+    $CoordType = [PQShell.Modern.Releases.ReleaseCommandCenterCoordinator]
+    $NavKindEnum = [PQShell.Modern.Releases.ReleaseNavigationActionKind]
+
+    $c12Port = New-ScratchDir 'case12-portfolio'
+    $c12ClockNow = [DateTimeOffset]::Parse('2026-12-25T20:00:00Z')
+    $c12Gate = $GoGateType::new($c12Port, $null, [Func[DateTimeOffset]]{ return $script:c12ClockNow })
+
+    function New-GoReq([hashtable]$Overrides = @{}) {
+        $props = @{
+            ProjectKey              = 'AlphaApp'
+            Version                 = '26.1225.2000'
+            ConfirmedProjectKey     = 'AlphaApp'
+            ConfirmedVersion        = '26.1225.2000'
+            OwnerConfirmationPhrase = 'GO AlphaApp 26.1225.2000'
+            ExplicitConfirmed       = $true
+            PreflightVerdict        = 'PASS'
+            Channels                = [string[]]@('github', 'winget')
+            OwnerNote               = 'Verified locally'
+            Mode                    = 'record-go'
+        }
+        foreach ($k in $Overrides.Keys) { $props[$k] = $Overrides[$k] }
+        return [PQShell.Modern.Releases.ReleaseGoRequest]$props
+    }
+
+    $badReqs = @(
+        (New-GoReq @{ ConfirmedProjectKey = 'alphaapp' }), # case mismatch
+        (New-GoReq @{ ConfirmedVersion = '26.1225.2001' }),
+        (New-GoReq @{ OwnerConfirmationPhrase = '   ' }),
+        (New-GoReq @{ ExplicitConfirmed = $false }),
+        (New-GoReq @{ PreflightVerdict = '' }),
+        (New-GoReq @{ PreflightVerdict = 'FAIL' }),
+        (New-GoReq @{ PreflightVerdict = 'MANUAL' }),
+        (New-GoReq @{ PreflightVerdict = 'pass' }),
+        (New-GoReq @{ Mode = 'auto-upload' }),
+        (New-GoReq @{ ProjectKey = '../escape'; ConfirmedProjectKey = '../escape' })
+    )
+    $allRefused = $true
+    foreach ($br in $badReqs) {
+        $res = $c12Gate.RecordOwnerGoApproval($br)
+        if ($res.Ok -or $res.Outcome -ne $OutcomeEnum::Refused) { $allRefused = $false }
+    }
+    Assert-Check '12.1 Go Gate refuses mismatched project/version/phrase/flag/preflight/mode/traversal without creating audit file' (
+        $allRefused -and -not [IO.File]::Exists($c12Gate.AuditFilePath)
+    ) "refused=$allRefused exists=$([IO.File]::Exists($c12Gate.AuditFilePath))"
+
+    $g1 = $c12Gate.RecordOwnerGoApproval((New-GoReq @{ Channels = [string[]]@('github', 'winget', 'GitHub') }))
+    $script:c12ClockNow = [DateTimeOffset]::Parse('2026-12-25T20:05:00Z')
+    $g2 = $c12Gate.RecordOwnerGoApproval((New-GoReq @{ ProjectKey = 'BetaTool'; ConfirmedProjectKey = 'BetaTool'; Version = '1.2.3'; ConfirmedVersion = '1.2.3'; Channels = [string[]]@('play'); OwnerNote = 'Second' }))
+    $script:c12ClockNow = [DateTimeOffset]::Parse('2026-12-25T20:10:00Z')
+    $g3 = $c12Gate.RecordOwnerGoApproval((New-GoReq @{ Version = '26.1225.2010'; ConfirmedVersion = '26.1225.2010'; OwnerNote = 'Newest Alpha' }))
+
+    $rawAuditLines = @([IO.File]::ReadAllLines($c12Gate.AuditFilePath) | Where-Object { $_.Trim().Length -gt 0 })
+    $firstJson = $rawAuditLines[0] | ConvertFrom-Json
+    $expectedKeys = 'approvedAtUtc,channels,mode,ownerNote,preflightVerdict,project,version'
+    $actualKeys = (($firstJson.PSObject.Properties | ForEach-Object { $_.Name }) | Sort-Object) -join ','
+    # Append a corrupt line to prove read-back warning isolation.
+    [IO.File]::AppendAllText($c12Gate.AuditFilePath, "{corrupt-audit-line`n", [Text.UTF8Encoding]::new($false))
+    $auditWarnings = [Collections.Generic.List[string]]::new()
+    $allRecent = $c12Gate.ReadRecentApprovals($null, 10, $auditWarnings)
+    $alphaRecent = $c12Gate.ReadRecentApprovals('alphaapp', 10)
+    $latestAlpha = $c12Gate.GetLatestApproval('AlphaApp')
+    Assert-Check '12.2 Go Gate atomic append-only JSONL exact schema, newest-first read-back & corrupt line warning isolation' (
+        $g1.Ok -and $g2.Ok -and $g3.Ok -and
+        $rawAuditLines.Count -eq 3 -and
+        $actualKeys -ceq $expectedKeys -and
+        $firstJson.project -ceq 'AlphaApp' -and $firstJson.preflightVerdict -ceq 'PASS' -and
+        $firstJson.mode -ceq 'record-go' -and (@($firstJson.channels) -join ',') -ceq 'github,winget' -and
+        $allRecent.Count -eq 3 -and $allRecent[0].ProjectKey -ceq 'AlphaApp' -and $allRecent[0].Version -ceq '26.1225.2010' -and
+        $allRecent[1].ProjectKey -ceq 'BetaTool' -and
+        $alphaRecent.Count -eq 2 -and $null -ne $latestAlpha -and $latestAlpha.Version -ceq '26.1225.2010' -and
+        $auditWarnings.Count -eq 1
+    ) "keys=$actualKeys count=$($allRecent.Count) warns=$($auditWarnings.Count)"
+
+    $c12GuidPort = New-ScratchDir 'case12-guided'
+    $c12GuidGate = $GoGateType::new($c12GuidPort, $null, [Func[DateTimeOffset]]{ return [DateTimeOffset]::Parse('2026-12-25T21:00:00Z') })
+    $capturedSessionReq = $null
+    $sessionCalls = 0
+    $guidedHooks = [PQShell.Modern.Releases.ReleaseCenterNavigationHooks]@{
+        OpenGuidedReleaseSessionHandler = [Func[PQShell.Modern.Releases.GuidedReleaseSessionRequest, Threading.CancellationToken, Threading.Tasks.Task[PQShell.Modern.Releases.ReleaseHookResult]]]{
+            param($sReq, $ct)
+            $script:capturedSessionReq = $sReq
+            $script:sessionCalls++
+            return [Threading.Tasks.Task]::FromResult($HookResType::Success('deck launched'))
+        }
+    }
+    $guidedBad = $c12GuidGate.LaunchGuidedReleaseSessionAsync((New-GoReq @{ PreflightVerdict = 'FAIL'; Mode = 'guided-session' }), $guidedHooks, 'C:\repo\alpha', [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $guidedUnwired = $c12GuidGate.LaunchGuidedReleaseSessionAsync((New-GoReq @{ Mode = 'guided-session' }), $HooksType::Empty, 'C:\repo\alpha', [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $noWritesBeforeOk = -not [IO.File]::Exists($c12GuidGate.AuditFilePath) -and $sessionCalls -eq 0
+    $guidedOk = $c12GuidGate.LaunchGuidedReleaseSessionAsync((New-GoReq @{ Mode = 'guided-session' }), $guidedHooks, 'C:\repo\alpha', [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $guidedRows = $c12GuidGate.ReadRecentApprovals('AlphaApp', 5)
+    Assert-Check '12.3 guided session refuses red preflight/unwired hook cleanly, then writes guided-session row & invokes /sza:release prompt' (
+        -not $guidedBad.Ok -and $guidedBad.Outcome -eq $OutcomeEnum::Refused -and
+        -not $guidedUnwired.Ok -and $guidedUnwired.Outcome -eq $OutcomeEnum::Refused -and
+        $noWritesBeforeOk -and
+        $guidedOk.Ok -and $guidedOk.SessionLaunched -and $sessionCalls -eq 1 -and
+        $guidedRows.Count -eq 1 -and $guidedRows[0].Mode -ceq 'guided-session' -and
+        $capturedSessionReq.Prompt.Contains('/sza:release AlphaApp 26.1225.2000') -and
+        $capturedSessionReq.Prompt.Contains('Preflight verdict: PASS')
+    ) "calls=$($sessionCalls) rows=$($guidedRows.Count) ok=$($guidedOk.Ok)"
+
+    # ---- 13: ReleaseCenterNavigationHooks ----
+    $emptyHooks = $HooksType::Empty
+    $emptyAllFalse = -not $emptyHooks.CanInvoke($NavKindEnum::OpenGuidedReleaseSession) -and
+        -not $emptyHooks.CanInvoke($NavKindEnum::OpenTicketWorkbench) -and
+        -not $emptyHooks.CanInvoke($NavKindEnum::OpenReleaseNotes) -and
+        -not $emptyHooks.CanInvoke($NavKindEnum::NotifyAndroidDelivery)
+    $emptyTicket = $emptyHooks.OpenTicketWorkbench([PQShell.Modern.Releases.ReleaseTicketTarget]@{ RepoKey = 'alpha'; TicketId = 'APP-0001' })
+    $emptyNotes = $emptyHooks.OpenReleaseNotes([PQShell.Modern.Releases.ReleaseNotesTarget]@{ RepoKey = 'alpha'; FilePath = 'C:\r\CHANGELOG.md' })
+    Assert-Check '13.1 Empty hooks report all capabilities false and return Unavailable' (
+        $emptyAllFalse -and -not $emptyTicket.Handled -and -not $emptyTicket.Rejected -and -not $emptyNotes.Handled
+    )
+
+    $directCalls = 0
+    $guardHooks = [PQShell.Modern.Releases.ReleaseCenterNavigationHooks]@{
+        OpenGuidedReleaseSessionHandler = [Func[PQShell.Modern.Releases.GuidedReleaseSessionRequest, Threading.CancellationToken, Threading.Tasks.Task[PQShell.Modern.Releases.ReleaseHookResult]]]{
+            param($sReq, $ct)
+            $script:directCalls++
+            return [Threading.Tasks.Task]::FromResult($HookResType::Success('ok'))
+        }
+    }
+    $rejNoRec = $guardHooks.OpenGuidedReleaseSessionAsync([PQShell.Modern.Releases.GuidedReleaseSessionRequest]@{ ProjectKey = 'A'; Version = '1.0'; Prompt = 'go' }, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $rejMismatch = $guardHooks.OpenGuidedReleaseSessionAsync([PQShell.Modern.Releases.GuidedReleaseSessionRequest]@{
+        ProjectKey = 'A'; Version = '2.0'; Prompt = 'go'
+        ApprovalRecord = [PQShell.Modern.Releases.ReleaseGoApprovalRecord]@{ ProjectKey = 'A'; Version = '1.0'; PreflightVerdict = 'PASS' }
+    }, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $rejRed = $guardHooks.OpenGuidedReleaseSessionAsync([PQShell.Modern.Releases.GuidedReleaseSessionRequest]@{
+        ProjectKey = 'A'; Version = '1.0'; Prompt = 'go'
+        ApprovalRecord = [PQShell.Modern.Releases.ReleaseGoApprovalRecord]@{ ProjectKey = 'A'; Version = '1.0'; PreflightVerdict = 'FAIL' }
+    }, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    Assert-Check '13.2 OpenGuidedReleaseSessionAsync enforces defense-in-depth ApprovalRecord match and PASS preflight' (
+        $rejNoRec.Rejected -and $rejMismatch.Rejected -and $rejRed.Rejected -and $directCalls -eq 0
+    )
+
+    $fbHooks = [PQShell.Modern.Releases.ReleaseCenterNavigationHooks]@{
+        OpenTicketWorkbenchHandler = [Func[PQShell.Modern.Releases.ReleaseTicketTarget, PQShell.Modern.Releases.ReleaseHookResult]]{ param($t) return $HookResType::Unavailable('not mounted') }
+        FallbackOpenSpecHandler    = [Func[PQShell.Modern.Releases.ReleaseTicketTarget, PQShell.Modern.Releases.ReleaseHookResult]]{ param($t) return $HookResType::Success("opened $($t.TargetKey)") }
+        OpenReleaseNotesHandler    = [Func[PQShell.Modern.Releases.ReleaseNotesTarget, PQShell.Modern.Releases.ReleaseHookResult]]{ param($t) throw 'viewer crash' }
+        FallbackOpenReleaseNotesHandler = [Func[PQShell.Modern.Releases.ReleaseNotesTarget, PQShell.Modern.Releases.ReleaseHookResult]]{ param($t) return $HookResType::Success("fallback $($t.FilePath)") }
+        NotifyAndroidDeliveryHandler = [Func[PQShell.Modern.Releases.ReleaseDeliveryResult, PQShell.Modern.Releases.ReleaseHookResult]]{ param($d) return $HookResType::Success("notified $($d.ProjectKey) $($d.Version)") }
+    }
+    $tRes = $fbHooks.OpenTicketWorkbench([PQShell.Modern.Releases.ReleaseTicketTarget]@{ RepoKey = 'alpha'; TicketId = 'APP-0007' })
+    $nRes = $fbHooks.OpenReleaseNotes([PQShell.Modern.Releases.ReleaseNotesTarget]@{ RepoKey = 'alpha'; FilePath = 'C:\r\NOTES.md' })
+    $nBad = $fbHooks.OpenReleaseNotes([PQShell.Modern.Releases.ReleaseNotesTarget]@{ RepoKey = 'alpha'; FilePath = "C:\r\bad`npath" })
+    $dRej = $fbHooks.NotifyAndroidDelivery([PQShell.Modern.Releases.ReleaseDeliveryResult]@{ Ok = $false; Delivered = $false; ProjectKey = 'alpha'; Version = '1.0' })
+    $dGood = $fbHooks.NotifyAndroidDelivery([PQShell.Modern.Releases.ReleaseDeliveryResult]@{ Ok = $true; Delivered = $true; ProjectKey = 'alpha'; Version = '1.0' })
+    $throwBridge = [PQShell.Modern.Releases.ReleaseCenterNavigationHooks]@{
+        NotifyAndroidDeliveryHandler = [Func[PQShell.Modern.Releases.ReleaseDeliveryResult, PQShell.Modern.Releases.ReleaseHookResult]]{ param($d) throw 'hub offline' }
+    }
+    $dThrow = $throwBridge.NotifyAndroidDelivery([PQShell.Modern.Releases.ReleaseDeliveryResult]@{ Ok = $true; Delivered = $true; ProjectKey = 'alpha'; Version = '1.0' })
+    Assert-Check '13.3 Ticket/Notes fallback, control-char refusal, Android notify validation & exception isolation' (
+        $tRes.Handled -and $tRes.UsedFallback -and $tRes.Message.Contains('alpha:APP-0007') -and
+        $nRes.Handled -and $nRes.UsedFallback -and $nBad.Rejected -and
+        $dRej.Rejected -and $dGood.Handled -and
+        -not $dThrow.Handled -and $dThrow.Message.Contains('hub offline')
+    )
+
+    # ---- 14: ReleaseCommandCenterCoordinator ----
+    $c14Port = New-ScratchDir 'case14-portfolio'
+    $c14Del = New-ScratchDir 'case14-delivery'
+    $c14Alpha = New-BacklogRepo 'case14-alpha' 10 0 $false
+    $c14Beta = New-BacklogRepo 'case14-beta' 4 0 $false
+    Write-Utf8 (Join-Path $c14Port 'repos.json') (@{
+        repos = @(
+            @{ key = 'beta'; path = $c14Beta; rank = 1 }
+            @{ key = 'alpha'; path = $c14Alpha; rank = 2 }
+        )
+    } | ConvertTo-Json -Depth 6)
+    Write-Utf8 (Join-Path $c14Port 'daily-watch-run.json') '{"finishedAt":"2026-12-25T10:00:00Z"}'
+    Write-Utf8 (Join-Path $c14Del 'alpha\LATEST') "2026.1225.1000`n"
+    Write-Utf8 (Join-Path $c14Del 'alpha\2026.1225.1000\alpha.apk') 'apk-bytes'
+
+    $c14CliCalls = 0
+    $c14Notified = [Collections.Generic.List[string]]::new()
+    $c14Hooks = [PQShell.Modern.Releases.ReleaseCenterNavigationHooks]@{
+        NotifyAndroidDeliveryHandler = [Func[PQShell.Modern.Releases.ReleaseDeliveryResult, PQShell.Modern.Releases.ReleaseHookResult]]{
+            param($d)
+            $c14Notified.Add("$($d.ProjectKey):$($d.Version)")
+            return $HookResType::Success('published')
+        }
+    }
+    $c14CountingRunner = $DelegateRunner::new([Func[PQShell.Modern.Releases.ReleaseCliRequest, PQShell.Modern.Releases.ReleaseCliResponse]]{
+        param($req)
+        $script:c14CliCalls++
+        if ($req.ScriptName -ceq 'build-deliver.ps1') {
+            $json = @{
+                project = 'alpha'; version = '2026.1225.2100'; delivered = $true
+                root = $c14Del; dir = (Join-Path $c14Del 'alpha\2026.1225.2100')
+                artifacts = @((Join-Path $c14Del 'alpha\2026.1225.2100\alpha.apk'))
+                sha256 = @(('e' * 64)); at = '2026-12-25T21:00:00Z'
+            } | ConvertTo-Json -Compress
+            return [PQShell.Modern.Releases.ReleaseCliResponse]@{ ExitCode = 0; StandardOutput = $json }
+        }
+        return [PQShell.Modern.Releases.ReleaseCliResponse]@{ ExitCode = 0; StandardOutput = 'same gh unchanged' }
+    })
+
+    $coord = $CoordType::new('C:\harness', $c14Port, $c14Del, $c14CountingRunner, $reader, $null, $null, $null, $c14Hooks)
+    $snapEvents = 0
+    $coord.add_SnapshotUpdated([EventHandler[PQShell.Modern.Releases.ReleaseSnapshotUpdatedEventArgs]]{ param($s, $e) $script:snapEvents++ })
+
+    $rInit = $coord.RefreshIfChanged()
+    $rNoop = $coord.RefreshIfChanged()
+    $reloadsAfterNoop = $coord.ReloadCount
+    $orderDefault = ($coord.LatestSnapshot.Repos | ForEach-Object { $_.Key }) -join ','
+
+    # Touch each watched surface and confirm stamp-gated passive reload with zero CLI probes.
+    Write-Utf8 (Join-Path $c14Alpha 'docs\releases\channels.json') '{"schema":"1","packages":[{"id":"p"}],"channels":[{"key":"gh","channel":"github","package":"p"},{"key":"wg","channel":"winget","package":"p"}]}'
+    $rCh = $coord.RefreshIfChanged()
+    Write-Utf8 (Join-Path $c14Alpha 'docs\releases\preflight.json') '{"schema":"1","verdict":"PASS","version":"1.0","at":"2026-12-25T11:00:00Z"}'
+    $rPf = $coord.RefreshIfChanged()
+    Write-Utf8 (Join-Path $c14Alpha 'PLAN\release-prep.json') '{"schema":1,"open":true,"phase":"docs"}'
+    $rPrep = $coord.RefreshIfChanged()
+    Write-Utf8 (Join-Path $c14Del 'alpha\LATEST') "2026.1225.1001`n"
+    $rLat = $coord.RefreshIfChanged()
+    Write-Utf8 (Join-Path $c14Port 'daily-watch-run.json') '{"finishedAt":"2026-12-25T11:30:00Z"}'
+    $rDw = $coord.RefreshIfChanged()
+    $goViaCoord = $coord.RecordOwnerGoApprovalAsync((New-GoReq @{ ProjectKey = 'alpha'; ConfirmedProjectKey = 'alpha'; Mode = 'record-go' }), [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $reloadsAfterGo = $coord.ReloadCount
+    $rGoNoop = $coord.RefreshIfChanged()
+
+    Assert-Check '14.1 stamp-gated passive refresh watches ledger/preflight/prep/LATEST/daily-watch/approvals with zero auto-probes' (
+        $rInit -and -not $rNoop -and $reloadsAfterNoop -eq 1 -and
+        $rCh -and $rPf -and $rPrep -and $rLat -and $rDw -and
+        $goViaCoord.Ok -and $reloadsAfterGo -eq 7 -and -not $rGoNoop -and
+        $c14CliCalls -eq 0 -and $snapEvents -eq 7
+    ) "init=$rInit noop=$rNoop ch=$rCh pf=$rPf prep=$rPrep lat=$rLat dw=$rDw reloads=$reloadsAfterGo cli=$c14CliCalls"
+
+    $coord.OverdueThreshold = 0 # clamps to 1
+    $clampedLow = $coord.OverdueThreshold
+    $coord.OverdueThreshold = 999 # clamps to 500
+    $clampedHigh = $coord.OverdueThreshold
+    $coord.OverdueThreshold = 4
+    $bothOverdue = @($coord.LatestSnapshot.Repos | Where-Object { $_.IsBacklogOverdue }).Count
+    $coord.OverdueThreshold = 10
+    Assert-Check '14.2 OverdueThreshold defaults to 10, clamps 1..500, sorts overdue-first, and re-evaluates live' (
+        $orderDefault -ceq 'alpha,beta' -and $clampedLow -eq 1 -and $clampedHigh -eq 500 -and $bothOverdue -eq 2
+    ) "order=$orderDefault low=$clampedLow high=$clampedHigh both=$bothOverdue"
+
+    # Single-flight concurrency guards using TaskCompletionSource gates.
+    $probeTcs = [Threading.Tasks.TaskCompletionSource[PQShell.Modern.Releases.ReleaseCliResponse]]::new()
+    $buildTcs = [Threading.Tasks.TaskCompletionSource[PQShell.Modern.Releases.ReleaseCliResponse]]::new()
+    $stageTcs = [Threading.Tasks.TaskCompletionSource[PQShell.Modern.Releases.ReleaseCliResponse]]::new()
+    $sfProbeCalls = 0
+    $sfBuildCalls = 0
+    $sfStageCalls = 0
+    $sfRunner = $DelegateRunner::new([Func[PQShell.Modern.Releases.ReleaseCliRequest, Threading.CancellationToken, Threading.Tasks.Task[PQShell.Modern.Releases.ReleaseCliResponse]]]{
+        param($req, $ct)
+        if ($req.ScriptName -ceq 'release-ledger.ps1' -or $req.ScriptName -ceq 'pq.ps1') {
+            $script:sfProbeCalls++
+            return $probeTcs.Task
+        }
+        if ($req.ScriptName -ceq 'build-deliver.ps1') {
+            $script:sfBuildCalls++
+            return $buildTcs.Task
+        }
+        $script:sfStageCalls++
+        return $stageTcs.Task
+    })
+    $sfCoord = $CoordType::new('C:\harness', $c14Port, $c14Del, $sfRunner, $reader, $null, $null, $null, $c14Hooks)
+    $null = $sfCoord.RefreshNow()
+
+    $pTask1 = $sfCoord.ProbeProjectAsync('alpha', $true, [Threading.CancellationToken]::None)
+    $pTaskDup = $sfCoord.ProbeProjectAsync('alpha', $true, [Threading.CancellationToken]::None)
+    $pAllBlocked = $sfCoord.ProbeAllChannelsAsync($null, $true, [Threading.CancellationToken]::None)
+    $dupProbeRes = $pTaskDup.GetAwaiter().GetResult()
+    $allBlockedRes = $pAllBlocked.GetAwaiter().GetResult()
+    $probeTcs.SetResult([PQShell.Modern.Releases.ReleaseCliResponse]@{ ExitCode = 0; StandardOutput = 'same gh unchanged' })
+    $null = $pTask1.GetAwaiter().GetResult()
+
+    $bTask1 = $sfCoord.BuildAndDeliverAsync('alpha', $null, $c14Del, [Threading.CancellationToken]::None)
+    $bTaskDup = $sfCoord.BuildAndDeliverAsync('alpha', $null, $c14Del, [Threading.CancellationToken]::None)
+    $dupBuildRes = $bTaskDup.GetAwaiter().GetResult()
+    $buildTcs.SetResult([PQShell.Modern.Releases.ReleaseCliResponse]@{
+        ExitCode = 0
+        StandardOutput = (@{
+            project = 'alpha'; version = '2026.1225.2105'; delivered = $true
+            root = $c14Del; dir = (Join-Path $c14Del 'alpha\2026.1225.2105')
+            artifacts = @((Join-Path $c14Del 'alpha\2026.1225.2105\alpha.apk'))
+            sha256 = @(('f' * 64)); at = '2026-12-25T21:05:00Z'
+        } | ConvertTo-Json -Compress)
+    })
+    $bDone1 = $bTask1.GetAwaiter().GetResult()
+
+    $sTask1 = $sfCoord.StageStoreAsync('alpha', '26.1225.2105.0', $c14Del, [Threading.CancellationToken]::None)
+    $sTaskDup = $sfCoord.StageStoreAsync('alpha', '26.1225.2105.0', $c14Del, [Threading.CancellationToken]::None)
+    $dupStageRes = $sTaskDup.GetAwaiter().GetResult()
+    $stageTcs.SetResult([PQShell.Modern.Releases.ReleaseCliResponse]@{ ExitCode = 2; StandardError = 'no msix' })
+    $null = $sTask1.GetAwaiter().GetResult()
+
+    Assert-Check '14.3 single-flight guards block duplicate probe/all-probe/build/stage and fire Android notify through coordinator' (
+        $dupProbeRes.AlreadyInFlight -and $dupProbeRes.Outcome -eq $OutcomeEnum::Skipped -and
+        $allBlockedRes.AlreadyInFlight -and $allBlockedRes.Outcome -eq $OutcomeEnum::Skipped -and
+        $dupBuildRes.AlreadyInFlight -and $dupBuildRes.Outcome -eq $OutcomeEnum::Skipped -and
+        $dupStageRes.AlreadyInFlight -and $dupStageRes.Outcome -eq $OutcomeEnum::Skipped -and -not $dupStageRes.Uploaded -and
+        $sfProbeCalls -eq 1 -and $sfBuildCalls -eq 1 -and $sfStageCalls -eq 1 -and
+        $bDone1.Ok -and $bDone1.AndroidNotificationSent -and $c14Notified.Contains('alpha:2026.1225.2105')
+    ) "p=$sfProbeCalls b=$sfBuildCalls s=$sfStageCalls notified=$($c14Notified -join ',')"
+
+    $sfCoord.Dispose()
+    $sfCoord.Dispose() # idempotent
+    $disposedThrew = $false
+    try { $null = $sfCoord.RefreshNow() } catch [ObjectDisposedException] { $disposedThrew = $true }
+    Assert-Check '14.4 coordinator Dispose is idempotent and rejects post-dispose RefreshNow' (
+        $sfCoord.IsDisposed -and $disposedThrew
+    )
+
+    # ---- 15: ReleaseCenterThemeAdapter (CANONR-1086) ----
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $root 'tools\harness\portfolio\gui\modern\packages\uikit\Sza.UiKit.0.19.1.nupkg'))
+    try {
+        $sr = [IO.StreamReader]::new($zip.GetEntry('content/uikit-tokens.json').Open())
+        $tokens = $sr.ReadToEnd() | ConvertFrom-Json
+        $sr.Dispose()
+    }
+    finally {
+        $zip.Dispose()
+    }
+
+    function Get-Luminance([string]$Hex) {
+        $h = $Hex.TrimStart('#')
+        $h = $h.Substring($h.Length - 6)
+        $c = foreach ($i in 0, 2, 4) {
+            $v = [Convert]::ToInt32($h.Substring($i, 2), 16) / 255.0
+            if ($v -le 0.03928) { $v / 12.92 } else { [Math]::Pow(($v + 0.055) / 1.055, 2.4) }
+        }
+        return 0.2126 * $c[0] + 0.7152 * $c[1] + 0.0722 * $c[2]
+    }
+
+    $Theme = [PQShell.Modern.Releases.ReleaseCenterThemeAdapter]
+    $tones = @($Theme::AllTones())
+    $toneIssues = [Collections.Generic.List[string]]::new()
+    foreach ($themeName in 'light', 'dark', 'contrast') {
+        $roles = $tokens.themes.$themeName.roles
+        $names = $roles.PSObject.Properties.Name
+        foreach ($tone in $tones) {
+            $missing = @($tone.FillRole, $tone.InkRole, $tone.BorderRole | Where-Object { $names -cnotcontains $_ })
+            if ($missing.Count) { $toneIssues.Add("$themeName missing $($missing -join ',')"); continue }
+            $a = Get-Luminance $roles.($tone.InkRole)
+            $b = Get-Luminance $roles.($tone.FillRole)
+            $ratio = ([Math]::Max($a, $b) + 0.05) / ([Math]::Min($a, $b) + 0.05)
+            if ($ratio -lt 4.5) { $toneIssues.Add(('{0} {1} on {2} {3:N2}' -f $themeName, $tone.InkRole, $tone.FillRole, $ratio)) }
+        }
+    }
+    Assert-Check '15.1 theme roles exist in light/dark/contrast with 4.5:1 ink on fill' (
+        $tones.Count -gt 10 -and $toneIssues.Count -eq 0
+    ) (($toneIssues | Select-Object -Unique) -join '; ')
+    $usedBadges = @($tones | ForEach-Object { $_.Badge } | Where-Object { $_ } | Sort-Object -Unique)
+    $allBadges = @($Theme::AllBadges | Sort-Object -Unique)
+    Assert-Check '15.2 eleven distinct non-color badges, all produced by some tone' (
+        $allBadges.Count -eq 11 -and ($usedBadges -join ' ') -ceq ($allBadges -join ' ')
+    ) "used=$($usedBadges -join ' ')"
+
+    # ---- 16: ReleaseMatrixController ----
+    $c16Port = New-ScratchDir 'case16-portfolio'
+    $c16Del = New-ScratchDir 'case16-delivery'
+    $c16Alpha = New-BacklogRepo 'case16-alpha' 10 0 $false
+    Write-Utf8 (Join-Path $c16Alpha 'docs\releases\channels.json') '{"schema":"1","packages":[{"id":"p"}],"channels":[{"key":"gh","channel":"github","package":"p"},{"key":"pl","channel":"play","package":"p"}]}'
+    Write-Utf8 (Join-Path $c16Alpha 'docs\releases\history.jsonl') (@(
+        '{"at":"2026-12-10T09:00:00Z","key":"gh","package":"p","version":"1.0","state":"live","source":"release"}'
+        '{"at":"2026-12-11T09:00:00Z","key":"pl","package":"p","version":"1.0","state":"submitted","source":"manual"}'
+    ) -join "`n")
+    Write-Utf8 (Join-Path $c16Alpha 'PLAN\release-prep.json') '{"schema":1,"open":true,"phase":"docs"}'
+    Write-Utf8 (Join-Path $c16Alpha 'PLAN\RELEASE_QUEUE.md') "# Release Queue`ncurrent-next-release: 42`n42`nAPP-0006_blk 26-12-20 10:00 BlockExternal`n"
+    [IO.File]::AppendAllText((Join-Path $c16Alpha 'PLAN\spec-catalog.jsonl'), "`n" + '{"id":"APP-0006","name":"blk","status":"BlockExternal","file":"PLAN/APP-0006_blk.md"}')
+    $c16Beta = New-BacklogRepo 'case16-beta' 4 0 $false
+    Write-Utf8 (Join-Path $c16Beta 'docs\releases\history.jsonl') '{"at":"2026-12-10T09:00:00Z","key":"gh","package":"p","version":"1.0","state":"blocked","source":"probe"}'
+    $c16NoLed = New-ScratchDir 'case16-noled'
+    $c16Broken = New-ScratchDir 'case16-broken'
+    Write-Utf8 (Join-Path $c16Broken 'docs\releases\channels.json') '{corrupt'
+    Write-Utf8 (Join-Path $c16Port 'repos.json') (@{
+        repos = @(
+            @{ key = 'alpha'; path = $c16Alpha; rank = 1 }
+            @{ key = 'beta'; path = $c16Beta; rank = 2 }
+            @{ key = 'noled'; path = $c16NoLed; rank = 3 }
+            @{ key = 'broken'; path = $c16Broken; rank = 4 }
+        )
+    } | ConvertTo-Json -Depth 6)
+    $c16Runner = $DelegateRunner::new([Func[PQShell.Modern.Releases.ReleaseCliRequest, PQShell.Modern.Releases.ReleaseCliResponse]]{
+        param($req)
+        if ($req.ScriptName -ceq 'build-deliver.ps1') {
+            $json = @{
+                project = 'alpha'; version = '2026.1225.2100'; delivered = $true
+                root = $c16Del; dir = (Join-Path $c16Del 'alpha\2026.1225.2100')
+                artifacts = @((Join-Path $c16Del 'alpha\2026.1225.2100\alpha.apk'))
+                sha256 = @(('a' * 64)); at = '2026-12-25T21:00:00Z'
+            } | ConvertTo-Json -Compress
+            return [PQShell.Modern.Releases.ReleaseCliResponse]@{ ExitCode = 0; StandardOutput = $json }
+        }
+        if ($req.ScriptName -ceq 'stage-store-publish.ps1') {
+            return [PQShell.Modern.Releases.ReleaseCliResponse]@{ ExitCode = 2; StandardError = 'no msix' }
+        }
+        return [PQShell.Modern.Releases.ReleaseCliResponse]@{ ExitCode = 0; StandardOutput = 'recorded    gh       1.1 live' }
+    })
+    $c16Coord = $CoordType::new('C:\harness', $c16Port, $c16Del, $c16Runner, $reader)
+    $null = $c16Coord.RefreshNow()
+    $matrix = [PQShell.Modern.Releases.ReleaseMatrixController]::new($c16Coord)
+    $rows = @{}
+    foreach ($r in $matrix.AllRows) { $rows[$r.Key] = $r }
+    $noLedCells = @($rows['noled'].Cells.Values | ForEach-Object { $_.Text } | Sort-Object -Unique) -join '|'
+    Assert-Check '16.1 8-column cells with non-color badges and honest no-ledger / unreadable rows' (
+        $rows['alpha'].Cells.Count -eq 8 -and
+        $rows['alpha'].Cells['github'].Text -ceq '[LIVE] 1.0' -and
+        $rows['alpha'].Cells['play'].Text -ceq '[WAIT] 1.0' -and
+        $rows['alpha'].Cells['winget'].Text -ceq '-' -and
+        $noLedCells -ceq '[NONE] no ledger' -and $rows['noled'].ProjectNote.Contains('records no releases yet') -and
+        $rows['broken'].Cells['github'].Text -ceq '[ERR] unreadable' -and $rows['broken'].ProjectNote.StartsWith('[ERR]')
+    ) "gh=$($rows['alpha'].Cells['github'].Text) play=$($rows['alpha'].Cells['play'].Text) noled=$noLedCells broken=$($rows['broken'].Cells['github'].Text)"
+    Assert-Check '16.2 closed-without-build text, amber highlight and overdue-first sort key' (
+        [PQShell.Modern.Releases.ReleaseMatrixController]::BacklogColumnHeader -ceq 'Closed without build' -and
+        $rows['alpha'].BacklogText -ceq '[OVERDUE] 10' -and $rows['alpha'].BacklogTone.FillRole -ceq 'WarningTint' -and
+        $rows['beta'].BacklogText -ceq '4' -and $rows['noled'].BacklogText -ceq 'unknown' -and
+        $rows['alpha'].BacklogSortKey -gt $rows['beta'].BacklogSortKey -and $rows['beta'].BacklogSortKey -gt $rows['noled'].BacklogSortKey
+    ) "alpha=$($rows['alpha'].BacklogText) beta=$($rows['beta'].BacklogText)"
+    $chips = @($matrix.FilterChips | ForEach-Object { $_.Caption }) -join '; '
+    $matrix.Filter = [PQShell.Modern.Releases.ReleaseMatrixFilter]::Overdue
+    $filtered = @($matrix.VisibleRows | ForEach-Object { $_.Key }) -join ','
+    $activeChip = @($matrix.FilterChips | Where-Object { $_.IsActive })[0].Caption
+    $matrix.Filter = [PQShell.Modern.Releases.ReleaseMatrixFilter]::All
+    Assert-Check '16.3 All / Overdue / In Flight / Blocked-Error / In Prep filter chips' (
+        $chips -ceq '[x] All (4); Overdue (1); In Flight (1); Blocked/Error (2); In Prep (1)' -and
+        $filtered -ceq 'alpha' -and $activeChip -ceq '[x] Overdue (1)'
+    ) "chips=$chips filtered=$filtered"
+    $script:selections = 0
+    $matrix.add_SelectionChanged([EventHandler]{ $script:selections++ })
+    $matrix.Select('alpha')
+    $matrix.Select('alpha')
+    $matrix.OverdueThreshold = 4
+    $overdueAtFour = @($matrix.AllRows | Where-Object { $_.IsOverdue }).Count
+    $matrix.OverdueThreshold = 999
+    $clamped = $matrix.OverdueThreshold
+    $matrix.OverdueThreshold = 10
+    Assert-Check '16.4 threshold control clamps and re-highlights; selection raises once per project' (
+        $overdueAtFour -eq 2 -and $clamped -eq 500 -and $script:selections -eq 1 -and $matrix.SelectedRow.Key -ceq 'alpha'
+    ) "at4=$overdueAtFour clamped=$clamped selections=$($script:selections)"
+
+    # ---- 17: ProjectReleasePrepController ----
+    $c17Opened = [Collections.Generic.List[string]]::new()
+    $c17Copied = [Collections.Generic.List[string]]::new()
+    $c17Hooks = [PQShell.Modern.Releases.ReleaseCenterNavigationHooks]@{
+        OpenTicketWorkbenchHandler = [Func[PQShell.Modern.Releases.ReleaseTicketTarget, PQShell.Modern.Releases.ReleaseHookResult]]{
+            param($t)
+            $c17Opened.Add($t.TargetKey)
+            return $HookResType::Success('opened')
+        }
+    }
+    $pane = [PQShell.Modern.Releases.ProjectReleasePrepController]::new(
+        $c16Coord,
+        [Func[PQShell.Modern.Releases.ReleaseCenterNavigationHooks]]{ return $c17Hooks },
+        [Func[string, int, Collections.Generic.IReadOnlyList[PQShell.Modern.Releases.ReleaseGoApprovalRecord]]]{ param($p, $n) return , $c16Coord.ReadRecentApprovals($p, $n) },
+        [Action[string]]{ param($text) $c17Copied.Add($text) })
+    $empty = @($pane.Lines)
+    $pane.SetProject('alpha')
+    function Get-PaneText { @($pane.Lines | ForEach-Object { $_.Tone.Compose($_.Text) }) -join "`n" }
+    $before = Get-PaneText
+    $actions = @($pane.Lines | Where-Object { $_.IsActionable } | ForEach-Object { $_.ActionId }) -join ','
+    Assert-Check '17.1 pane lines: phase, freeze, blockers, delivery, probe and approval placeholders' (
+        $empty.Count -eq 1 -and
+        $before.Contains('Active release: 42') -and $before.Contains('Prep phase: docs') -and $before.Contains('[FREEZE] Window freeze is active.') -and
+        $before.Contains('Blockers before release (1)') -and $before.Contains('no delivery recorded') -and
+        $before.Contains('Not probed in this session.') -and $before.Contains('Not staged in this session.') -and
+        $before.Contains('None recorded.') -and $before.Contains('[OVERDUE] Closed without build: 10') -and
+        $actions -ceq 'blocker:APP-0006,copy-play:pl'
+    ) "actions=$actions text=$before"
+    $pane.Invoke('blocker:APP-0006')
+    $pane.Invoke('copy-play:pl')
+    Assert-Check '17.2 blocker opens the workbench and the Play confirm command is copied' (
+        ($c17Opened -join ',') -ceq 'alpha:APP-0006' -and $c17Copied.Count -eq 1 -and $c17Copied[0].Contains('confirm -RepoRoot')
+    ) "opened=$($c17Opened -join ',') copied=$($c17Copied.Count)"
+    $null = $pane.ProbeAsync([Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $null = $pane.BuildAndDeliverAsync([Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $null = $pane.StageStoreAsync([Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $after = Get-PaneText
+    Assert-Check '17.3 probe change, delivered version and SHA-256, staging checklist and upload notice' (
+        $after.Contains('[LIVE] newly published: gh') -and
+        $after.Contains('Version: 2026.1225.2100') -and $after.Contains('SHA-256') -and $after.Contains('a' * 64) -and
+        $after.Contains('[MANUAL] preflight') -and $after.Contains('Nothing was uploaded.') -and
+        -not $pane.IsBuilding -and -not $pane.IsProbing -and -not $pane.IsStaging
+    ) "text=$after"
+
+    # ---- 18: Owner Go confirmation ----
+    $c18Port = New-ScratchDir 'case18-portfolio'
+    $c18Repo = New-BacklogRepo 'case18-alpha' 1 0 $false
+    $c18Builds = Join-Path $c18Repo 'docs\releases\builds.json'
+    Write-Utf8 $c18Builds '{"schema":"1","builds":[{"package":"p","flavor":"f","kind":"release","version":"1.0","builtAt":"2026-12-20T10:15:45Z"}]}'
+    Write-Utf8 (Join-Path $c18Port 'repos.json') (@{ repos = @(@{ key = 'alpha'; path = $c18Repo; rank = 1 }) } | ConvertTo-Json -Depth 6)
+    $c18Coord = $CoordType::new('C:\harness', $c18Port, $c16Del, $c16Runner, $reader)
+    $c18Row = @($c18Coord.RefreshNow().Repos)[0]
+    $c18Verdict = Join-Path $c18Repo 'docs\releases\preflight.json'
+    $c18Audit = Join-Path $c18Port 'release-approvals.jsonl'
+    $GoDialog = [PQShell.Modern.Releases.ReleaseGoDialogController]
+    function New-Dialog([string]$Mode = 'record-go') { $GoDialog::new($c18Coord, $c18Row, $Mode, $false, $null) }
+    function Submit-Dialog($Dialog, [string]$Project, [string]$Version) {
+        $Dialog.SubmitAsync($Project, $Version, 'note', [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    }
+
+    $missing = New-Dialog
+    $missingResult = Submit-Dialog $missing 'alpha' '1.0'
+    $seen = [Collections.Generic.List[string]]::new()
+    $seen.Add($missing.Preflight.Verdict)
+    $blocked = -not $missing.CanConfirm
+    foreach ($content in '{"verdict":"FAIL","version":"1.0"}', '{"verdict":"PASS"}', '{"verdict":"PASS","version":"0.9"}', '{broken') {
+        Write-Utf8 $c18Verdict $content
+        $d = New-Dialog
+        $seen.Add($d.Preflight.Verdict)
+        $blocked = $blocked -and -not $d.CanConfirm -and $d.BlockedReason.Length -gt 0
+    }
+    Assert-Check '18.1 missing, FAIL, unversioned, other-version and invalid preflight keep confirmation disabled' (
+        $blocked -and ($seen -join ',') -ceq 'MISSING,FAIL,UNVERSIONED,OTHER-VERSION,INVALID' -and
+        -not $missingResult.Ok -and -not [IO.File]::Exists($c18Audit)
+    ) "seen=$($seen -join ',')"
+
+    Write-Utf8 $c18Verdict '{"verdict":"PASS","version":"v1.0"}'
+    $ready = New-Dialog
+    $badCase = $ready.Validate('Alpha', '1.0')
+    $badVersion = $ready.Validate('alpha', '1.1')
+    Write-Utf8 $c18Verdict '{"verdict":"FAIL","version":"1.0"}'
+    $stale = Submit-Dialog $ready 'alpha' '1.0'
+    $guided = $GoDialog::new($c18Coord, $c18Row, 'guided-session', $false, $null)
+    Write-Utf8 $c18Verdict '{"verdict":"PASS","version":"1.0"}'
+    $guidedNoHook = $GoDialog::new($c18Coord, $c18Row, 'guided-session', $false, $null)
+    Assert-Check '18.2 exact project and version, verdict reread at submit, guided session needs a launcher' (
+        $ready.Version -ceq '1.0' -and $badCase.Contains('project key exactly') -and $badVersion.Contains('version exactly') -and
+        -not $stale.Ok -and -not $guided.CanConfirm -and
+        -not $guidedNoHook.CanConfirm -and $guidedNoHook.BlockedReason.Contains('launcher') -and
+        -not [IO.File]::Exists($c18Audit)
+    ) "version=$($ready.Version) stale=$($stale.Message)"
+
+    $good = New-Dialog
+    $emptyError = $good.Validate('alpha', '1.0')
+    $recorded = Submit-Dialog $good 'alpha' '1.0'
+    Assert-Check '18.3 matching confirmation records one audited Go and states that nothing is uploaded' (
+        $good.CanConfirm -and $emptyError -ceq '' -and $recorded.Ok -and
+        @([IO.File]::ReadAllLines($c18Audit) | Where-Object { $_ }).Count -eq 1 -and
+        $recorded.ApprovalRecord.Version -ceq '1.0' -and $recorded.ApprovalRecord.PreflightVerdict -ceq 'PASS' -and
+        $good.EffectText.Contains('Nothing is uploaded, tagged or pushed') -and $good.ConfirmCaption -ceq 'Record Go'
+    ) "ok=$($recorded.Ok) msg=$($recorded.Message)"
+
+    Write-Utf8 $c18Builds '{"schema":"1","builds":[{"package":"p","flavor":"f","kind":"debug","version":"1.1","builtAt":"2026-12-21T10:00:00Z"}]}'
+    $debugRow = @($c18Coord.RefreshNow().Repos)[0]
+    $afterDebug = $GoDialog::new($c18Coord, $debugRow, 'record-go', $false, $null)
+    Assert-Check '18.4 a newer debug build does not displace the version the preflight judged' (
+        $afterDebug.Version -ceq '1.0' -and $afterDebug.CanConfirm
+    ) "version=$($afterDebug.Version) reason=$($afterDebug.BlockedReason)"
+
+    $c18ProfRepo = New-ScratchDir 'case18-profile'
+    Write-Utf8 (Join-Path $c18ProfRepo '.sza-profile.json') '{"paths":{"releasesDir":"custom/rel"}}'
+    Write-Utf8 (Join-Path $c18ProfRepo 'docs\releases\preflight.json') '{"schema":"1","verdict":"FAIL","version":"2.0","at":"2026-12-25T12:00:00Z"}'
+    Write-Utf8 (Join-Path $c18ProfRepo 'custom\rel\preflight.json') '{"schema":"1","verdict":"PASS","version":"2.0","at":"2026-12-25T12:00:00Z"}'
+    $pfCustom = [PQShell.Modern.Releases.ReleasePreflightReader]::Read($c18ProfRepo, '2.0')
+    Write-Utf8 (Join-Path $c18ProfRepo 'custom\rel\preflight.json') '{"schema":"2","verdict":"PASS","version":"2.0","at":"2026-12-25T12:00:00Z"}'
+    $pfSchema2 = [PQShell.Modern.Releases.ReleasePreflightReader]::Read($c18ProfRepo, '2.0')
+    Assert-Check '18.5 ReleasePreflightReader honours paths.releasesDir and refuses schema 2' (
+        $pfCustom.AllowsGo -and $pfCustom.FilePath.EndsWith('custom\rel\preflight.json') -and
+        -not $pfSchema2.AllowsGo -and $pfSchema2.Verdict -ceq 'INVALID'
+    ) "custom=$($pfCustom.Verdict)/$($pfCustom.FilePath) schema2=$($pfSchema2.Verdict)"
+
+    # ---- 19: ReleaseCommandCenterViewController ----
+    $view = [PQShell.Modern.Releases.ReleaseCommandCenterViewController]::new($c16Coord)
+    $healthy = [PQShell.Modern.Releases.ReleaseCommandCenterViewController]::new($c18Coord)
+    $view.Reload()
+    $bannerText = $view.Banner.Text
+    $script:viewEvents = 0
+    $view.add_StateChanged([EventHandler]{ $script:viewEvents++ })
+    $view.Matrix.Select('beta')
+    $synced = $view.Prep.ProjectKey
+    $view.TogglePane()
+    $paneHidden = -not $view.IsPaneVisible
+    $eventsBefore = $script:viewEvents
+    $view.Dispose()
+    $view.Dispose()
+    $null = $c16Coord.RefreshNow()
+    $view.Matrix.Select('alpha')
+    Assert-Check '19.1 unreadable-ledger banner, selection sync, pane toggle and unsubscribe on dispose' (
+        $bannerText.StartsWith('[ERR] 1 project(s)') -and -not $healthy.Banner.Visible -and
+        $synced -ceq 'beta' -and $paneHidden -and $eventsBefore -ge 1 -and
+        $script:viewEvents -eq $eventsBefore -and $view.Prep.ProjectKey -ceq 'beta'
+    ) "banner=$bannerText healthy=$($healthy.Banner.Text) synced=$synced events=$eventsBefore/$($script:viewEvents)"
+    $healthy.Dispose()
+    $matrix.Dispose()
+    $pane.Dispose()
+
+    # ---- 20: W2/W3/W8, zero-hex, and house-style guards over every module file ----
+    $uiRules = [ordered]@{
+        'W2-control'         = '\bnew\s+(?:System\.Windows\.Controls\.(?:Primitives\.)?)?(?:Button|ToggleButton|RepeatButton|CheckBox|RadioButton|TextBox|PasswordBox|RichTextBox|ComboBox|ListBox|ListView|DataGrid|TreeView|TabControl|TabItem|Slider|ProgressBar|Expander|GroupBox|Menu|MenuItem|ContextMenu|ToolBar|StatusBar|ScrollViewer|ScrollBar|Label|Calendar|DatePicker|ToolTip|Image|TextBlock|Border|Separator)\b'
+        'W2-template'        = '\b(?:ControlTemplate|DataTemplate|ItemsPanelTemplate|FrameworkElementFactory)\b|\bnew\s+(?:System\.Windows\.)?(?:Style|Trigger|DataTrigger|MultiTrigger|MultiDataTrigger)\b'
+        'W2-kit-style'       = '"(?:Kit|Dialog)\.[A-Za-z0-9_.]+"'
+        'W2-window-subclass' = ':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b'
+        'W3-colour'          = '\b(?:Colors\.|Brushes\.|SystemColors\.|(?:System\.Windows\.Media\.)?Color\.From(?:Argb|Rgb|ScRgb)|(?:System\.Drawing\.)?Color\.FromArgb|ColorConverter|BrushConverter)\b|\bnew\s+(?:System\.Windows\.Media\.)?SolidColorBrush\b|"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"'
+        'W8-winforms'        = '\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b'
+        'house-style'        = '\.\.\.|[\u2013\u2014]'
+    }
+    $uiViolations = [Collections.Generic.List[string]]::new()
+    foreach ($file in $sources) {
+        $code = [regex]::Replace([IO.File]::ReadAllText($file), '(?m)//[^\r\n]*$', '')
+        foreach ($rule in $uiRules.GetEnumerator()) {
+            if ([regex]::IsMatch($code, $rule.Value)) { $uiViolations.Add("$([IO.Path]::GetFileName($file)): $($rule.Key)") }
+        }
+    }
+    $samples = 'new Button();', 'new DataTemplate();', '"Kit.Primary"', 'class Bad : KitWindow', '"#AABBCC"', 'MessageBox.Show("x");', 'wait...'
+    $caught = @(foreach ($sample in $samples) { if (@($uiRules.Values | Where-Object { $sample -cmatch $_ }).Count) { 1 } }).Count
+    Assert-Check '20.1 UI-standard, zero-hex and house-style guards pass on all module files' (
+        $caught -eq $samples.Count -and $uiViolations.Count -eq 0
+    ) "caught=$caught violations=$($uiViolations -join '; ')"
+
+    # ---- 21: ReleaseShellBadgeFormatter and ReleaseCenterStateMapper (CANONR-1087) ----
+    $BadgeFmt = [PQShell.Modern.Releases.ReleaseShellBadgeFormatter]
+    $BadgeTone = [PQShell.Modern.Releases.ReleaseBadgeVisualTone]
+    $StateMapper = [PQShell.Modern.Releases.ReleaseCenterStateMapper]
+    $MatrixFilter = [PQShell.Modern.Releases.ReleaseMatrixFilter]
+
+    $clearBadge = $BadgeFmt::Format($null)
+    $emptySnapBadge = $BadgeFmt::Format([PQShell.Modern.Releases.ReleaseCenterSnapshot]@{ Repos = [PQShell.Modern.Releases.ReleaseProjectMatrixRow[]]@() })
+
+    $chReview = [PQShell.Modern.Releases.ReleaseChannelEntry]@{ Key = 'ms'; Kind = 'msstore'; State = $ChState::InReview }
+    $chBlocked = [PQShell.Modern.Releases.ReleaseChannelEntry]@{ Key = 'pl'; Kind = 'play'; State = $ChState::Blocked }
+    $reviewCols = [Collections.Generic.Dictionary[string, Collections.Generic.IReadOnlyList[PQShell.Modern.Releases.ReleaseChannelEntry]]]::new([StringComparer]::Ordinal)
+    $reviewCols['msstore'] = [PQShell.Modern.Releases.ReleaseChannelEntry[]]@($chReview)
+    $blockedCols = [Collections.Generic.Dictionary[string, Collections.Generic.IReadOnlyList[PQShell.Modern.Releases.ReleaseChannelEntry]]]::new([StringComparer]::Ordinal)
+    $blockedCols['play'] = [PQShell.Modern.Releases.ReleaseChannelEntry[]]@($chBlocked)
+    $rowInReview = [PQShell.Modern.Releases.ReleaseProjectMatrixRow]@{
+        Key = 'r-review'; HasLedger = $true; IsBacklogOverdue = $false
+        ChannelsByColumn = $reviewCols
+    }
+    $rowOverdue = [PQShell.Modern.Releases.ReleaseProjectMatrixRow]@{
+        Key = 'r-overdue'; HasLedger = $true; IsBacklogOverdue = $true; ClosedWithoutBuildCount = 12
+    }
+    $rowBlocked = [PQShell.Modern.Releases.ReleaseProjectMatrixRow]@{
+        Key = 'r-blocked'; HasLedger = $true; IsBacklogOverdue = $false
+        ChannelsByColumn = $blockedCols
+    }
+
+    $infoBadge = $BadgeFmt::Format([PQShell.Modern.Releases.ReleaseCenterSnapshot]@{ Repos = [PQShell.Modern.Releases.ReleaseProjectMatrixRow[]]@($rowInReview) })
+    $warnBadge = $BadgeFmt::Format([PQShell.Modern.Releases.ReleaseCenterSnapshot]@{ Repos = [PQShell.Modern.Releases.ReleaseProjectMatrixRow[]]@($rowOverdue) })
+    $dangerBadge = $BadgeFmt::Format([PQShell.Modern.Releases.ReleaseCenterSnapshot]@{ Repos = [PQShell.Modern.Releases.ReleaseProjectMatrixRow[]]@($rowBlocked) })
+    $comboBadge = $BadgeFmt::Format([PQShell.Modern.Releases.ReleaseCenterSnapshot]@{ Repos = [PQShell.Modern.Releases.ReleaseProjectMatrixRow[]]@($rowOverdue, $rowBlocked, $rowInReview) })
+    Assert-Check '21.1 ReleaseShellBadgeFormatter tones and badge text across clear/info/warn/danger/combined' (
+        $clearBadge.VisualTone -eq $BadgeTone::Neutral -and $clearBadge.NavBadgeText -ceq '' -and $clearBadge.StatusSegmentText -ceq 'Releases: Clear' -and
+        $emptySnapBadge.VisualTone -eq $BadgeTone::Neutral -and
+        $infoBadge.VisualTone -eq $BadgeTone::Info -and $infoBadge.InFlightCount -eq 1 -and $infoBadge.NavBadgeText -ceq '1' -and
+        $warnBadge.VisualTone -eq $BadgeTone::Warning -and $warnBadge.OverdueCount -eq 1 -and $warnBadge.NavBadgeText -ceq '1' -and $warnBadge.StatusSegmentText.Contains('1 overdue') -and
+        $dangerBadge.VisualTone -eq $BadgeTone::Danger -and $dangerBadge.BlockedOrErrorCount -eq 1 -and $dangerBadge.NavBadgeText -ceq '1!' -and
+        $comboBadge.VisualTone -eq $BadgeTone::Danger -and $comboBadge.NavBadgeText -ceq '1+1!' -and $comboBadge.StatusSegmentText.Contains('1 blocked') -and $comboBadge.StatusSegmentText.Contains('1 overdue') -and $comboBadge.StatusSegmentText.Contains('1 in review')
+    ) "clear=$($clearBadge.StatusSegmentText) info=$($infoBadge.NavBadgeText) warn=$($warnBadge.StatusSegmentText) danger=$($dangerBadge.NavBadgeText) combo=$($comboBadge.NavBadgeText)/$($comboBadge.StatusSegmentText)"
+
+    $mapperOk =
+        ($StateMapper::NormalizeViewMode('invalid') -ceq 'command-center') -and
+        ($StateMapper::NormalizeViewMode('CLASSIC') -ceq 'classic-table') -and
+        ($StateMapper::NormalizeViewMode('table') -ceq 'classic-table') -and
+        ($StateMapper::NormalizeFilterMode('bogus') -ceq 'all') -and
+        ($StateMapper::NormalizeFilterMode('OVERDUE') -ceq 'overdue') -and
+        ($StateMapper::NormalizeFilterMode('inflight') -ceq 'in-flight') -and
+        ($StateMapper::NormalizeFilterMode('blocked/error') -ceq 'blocked') -and
+        ($StateMapper::NormalizeFilterMode('prep') -ceq 'in-prep') -and
+        ($StateMapper::ParseFilter('in-flight') -eq $MatrixFilter::InFlight) -and
+        ($StateMapper::ParseFilter('blocked') -eq $MatrixFilter::BlockedOrError) -and
+        ($StateMapper::ToFilterToken($MatrixFilter::BlockedOrError) -ceq 'blocked') -and
+        ($StateMapper::ToFilterToken($MatrixFilter::InPrep) -ceq 'in-prep') -and
+        ($StateMapper::ToFilterToken($MatrixFilter::All) -ceq 'all')
+    Assert-Check '21.2 ReleaseCenterStateMapper normalizes view modes and filter tokens cleanly' $mapperOk
 }
 finally {
     if (-not $KeepScratch -and [IO.Directory]::Exists($scratch)) {

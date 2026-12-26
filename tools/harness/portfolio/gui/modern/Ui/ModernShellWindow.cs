@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -16,6 +17,7 @@ using PQShell.Modern.InboxQuiz;
 using PQShell.Modern.Lab;
 using PQShell.Modern.Modules;
 using PQShell.Modern.Observatory;
+using PQShell.Modern.Releases;
 using PQShell.Modern.RemoteBridge;
 using PQShell.Modern.State;
 using PQShell.Modern.Surfaces;
@@ -214,6 +216,19 @@ namespace PQShell.Modern.Ui
             }
             _remoteBridge.SetHighRiskHooks(new ShellRemoteHighRiskHooks(this));
             _remoteBridge.SetSessionLabHooks(new ShellRemoteSessionLabHooks(this));
+            Registry.ReleaseCenterModule?.SetNavigationHooks(BuildReleaseCenterNavigationHooks());
+            if (Registry.ReleaseCenterFeed != null)
+            {
+                Registry.ReleaseCenterFeed.SnapshotUpdated += OnReleaseCenterSnapshotUpdated;
+            }
+            try
+            {
+                _ = Registry.ReleaseCenterModule?.Coordinator.RefreshIfChanged();
+            }
+            catch
+            {
+                // Startup passive releases badge read must never fail opening the shell or probe stores.
+            }
             _externalControlWindow = new ExternalControlWindow(Host, _remoteBridge.ViewModel);
 
             Host.ExternalControlEnabledReader = () => _remoteBridge.IsEnabled;
@@ -248,6 +263,8 @@ namespace PQShell.Modern.Ui
         public ILabManagerFeed? LabManagerFeed => Registry.LabManagerFeed;
         public CodeChangesPanelModule? CodeChangesModule => Registry.CodeChangesModule;
         public ICodeChangesFeed? CodeChangesFeed => Registry.CodeChangesFeed;
+        public ReleaseCommandCenterPanelModule? ReleaseCenterModule => Registry.ReleaseCenterModule;
+        public IReleaseCommandCenterFeed? ReleaseCenterFeed => Registry.ReleaseCenterFeed;
         public TelemetryObservabilityPanelModule? TelemetryModule => Registry.TelemetryModule;
         public TicketWorkbenchModule? TicketWorkbenchModule => Registry.TicketWorkbenchModule;
         public DependencyGraphModule? DependencyGraphModule => Registry.DependencyGraphModule;
@@ -361,7 +378,7 @@ namespace PQShell.Modern.Ui
                             EnvironmentVariables = env
                         };
                         TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
-                        Registry.TerminalDeckModule.DeckController.ActivateSession(session.SessionId);
+                        Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
                         NavigateToModule(PqSurfaceIds.TerminalDeck);
                         return new SelectiveSessionLaunchResult
                         {
@@ -399,7 +416,7 @@ namespace PQShell.Modern.Ui
                     };
 
                     TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
-                    Registry.TerminalDeckModule.DeckController.ActivateSession(session.SessionId);
+                    Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
                     NavigateToModule(PqSurfaceIds.TerminalDeck);
                     return InboxAiQuizEscalationResult.Succeeded(
                         $"Opened AI Quiz session ({plan.SlashCommand}) in Session Deck.",
@@ -527,6 +544,162 @@ namespace PQShell.Modern.Ui
             refresh();
         }
 
+        private ReleaseCenterNavigationHooks BuildReleaseCenterNavigationHooks()
+        {
+            return new ReleaseCenterNavigationHooks
+            {
+                OpenGuidedReleaseSessionHandler = (request, ct) =>
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        return Task.FromResult(ReleaseHookResult.Unavailable("Guided release session launch was cancelled."));
+                    }
+                    if (Registry.TerminalDeckModule == null)
+                    {
+                        return Task.FromResult(ReleaseHookResult.Unavailable("Session Deck is not registered."));
+                    }
+
+                    string workDir = !string.IsNullOrWhiteSpace(request.RepoPath)
+                        ? request.RepoPath
+                        : (ResolveRepoRootForKey(request.ProjectKey) ?? DataService.PortfolioRoot);
+                    var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["SZA_RELEASE_PROJECT"] = request.ProjectKey,
+                        ["SZA_RELEASE_VERSION"] = request.Version,
+                        ["SZA_RELEASE_PREFLIGHT"] = request.PreflightVerdict,
+                        ["SZA_RELEASE_GO_PROMPT"] = request.Prompt
+                    };
+                    var startReq = new TerminalSessionStartRequest
+                    {
+                        ProjectKey = request.ProjectKey,
+                        SessionType = TerminalSessionType.Agent,
+                        Title = string.IsNullOrWhiteSpace(request.Title)
+                            ? $"Guided Release - {request.ProjectKey} {request.Version}"
+                            : request.Title,
+                        WorkingDirectory = workDir,
+                        Command = "pwsh -NoLogo -NoProfile -NoExit -Command \"Write-Host ('GUIDED RELEASE: ' + $env:SZA_RELEASE_PROJECT + ' ' + $env:SZA_RELEASE_VERSION + ' (preflight ' + $env:SZA_RELEASE_PREFLIGHT + ')') -ForegroundColor Yellow; Write-Host $env:SZA_RELEASE_GO_PROMPT\"",
+                        EnvironmentVariables = env
+                    };
+
+                    TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                    Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
+                    NavigateToModule(PqSurfaceIds.TerminalDeck);
+                    return Task.FromResult(ReleaseHookResult.Success(
+                        $"Opened guided release session for {request.ProjectKey} {request.Version} in Session Deck."));
+                },
+                FallbackOpenGuidedReleaseSessionHandler = async (request, ct) =>
+                {
+                    _coordinator.Console.Append(
+                        $"Guided release prompt ({request.ProjectKey} {request.Version}):{Environment.NewLine}{request.Prompt}",
+                        CommandLogTone.Info);
+                    string workDir = !string.IsNullOrWhiteSpace(request.RepoPath)
+                        ? request.RepoPath
+                        : (ResolveRepoRootForKey(request.ProjectKey) ?? DataService.PortfolioRoot);
+                    SelectiveSessionLaunchResult launched = await _selectiveSessionLauncher.LaunchAsync(
+                        new SelectiveSessionRequest
+                        {
+                            RepoKey = request.ProjectKey,
+                            TicketId = request.Version,
+                            Target = $"{request.ProjectKey}:{request.Version}",
+                            WorkingDirectory = workDir
+                        },
+                        ct).ConfigureAwait(false);
+                    return launched.Launched
+                        ? ReleaseHookResult.Fallback(launched.Message)
+                        : ReleaseHookResult.Unavailable(launched.Message);
+                },
+                OpenTicketWorkbenchHandler = target =>
+                {
+                    foreach (IPqPanelModule module in Registry.Modules)
+                    {
+                        if (module is ITicketWorkbenchOpener opener
+                            && opener.OpenTicket(target.RepoKey, target.TicketId, string.IsNullOrWhiteSpace(target.SpecPath) ? null : target.SpecPath))
+                        {
+                            NavigateToModule(module.Id);
+                            return ReleaseHookResult.Success($"Opened {target.TargetKey} in {module.Title}.");
+                        }
+                    }
+                    return ReleaseHookResult.Unavailable("Ticket Workbench is not registered.");
+                },
+                FallbackOpenSpecHandler = target =>
+                {
+                    string? path = !string.IsNullOrWhiteSpace(target.SpecPath)
+                        ? target.SpecPath
+                        : DataService.FindTicketSpecPath(target.RepoKey, target.TicketId);
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        _coordinator.Console.Append($"No spec file found for {target.TargetKey}.", CommandLogTone.Warning);
+                        return ReleaseHookResult.Unavailable($"No spec file found for {target.TargetKey}.");
+                    }
+                    PqShellLauncher.OpenFile(path, _coordinator.Console);
+                    return ReleaseHookResult.Fallback($"Opened spec file for {target.TargetKey}.");
+                },
+                OpenReleaseNotesHandler = target =>
+                {
+                    string? path = !string.IsNullOrWhiteSpace(target.FilePath) ? target.FilePath : null;
+                    if (string.IsNullOrWhiteSpace(path) && !string.IsNullOrWhiteSpace(target.RepoPath))
+                    {
+                        string candidate = Path.Combine(target.RepoPath, "docs", "releases", "RELEASES.md");
+                        if (File.Exists(candidate))
+                        {
+                            path = candidate;
+                        }
+                    }
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        path = DataService.GetProjectReleaseNotesPath(new PortfolioReleaseRepoItem
+                        {
+                            Key = target.RepoKey,
+                            Path = target.RepoPath
+                        });
+                    }
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        return ReleaseHookResult.Unavailable($"No RELEASES.md found for '{target.RepoKey}'.");
+                    }
+                    PqShellLauncher.OpenFile(path, _coordinator.Console);
+                    return ReleaseHookResult.Success($"Opened RELEASES.md for {target.RepoKey}.");
+                },
+                NotifyAndroidDeliveryHandler = delivery =>
+                {
+                    bool connected = _remoteBridge.IsListening
+                        || _remoteBridge.ActiveConnectionCount > 0
+                        || _remoteBridge.ActiveStreamCount > 0;
+                    if (!connected)
+                    {
+                        return ReleaseHookResult.Unavailable("RemoteBridge is offline; Android companion was not notified.");
+                    }
+
+                    string? debugApkPath = delivery.Artifacts.FirstOrDefault(
+                        a => RemoteBuildProgressTracker.IsDebugApkName(Path.GetFileName(a)));
+                    if (!string.IsNullOrWhiteSpace(debugApkPath))
+                    {
+                        string buildId = _remoteBridge.StreamAdapters.Builds.NewBuildId();
+                        _ = _remoteBridge.StreamAdapters.Builds.Report(buildId, delivery.ProjectKey, RemoteBuildProgressTracker.StageQueued, delivery.Version);
+                        _ = _remoteBridge.StreamAdapters.Builds.Report(buildId, delivery.ProjectKey, RemoteBuildProgressTracker.StageDelivering, delivery.Version);
+                        _ = _remoteBridge.StreamAdapters.Builds.Report(buildId, delivery.ProjectKey, RemoteBuildProgressTracker.StageReady, delivery.Version, debugApkPath);
+                    }
+
+                    var alertPayload = new
+                    {
+                        project = delivery.ProjectKey,
+                        version = delivery.Version,
+                        deliveredAtUtc = delivery.DeliveredAtUtc,
+                        artifacts = delivery.ArtifactNames,
+                        sha256ByArtifact = delivery.Sha256ByArtifact
+                    };
+                    _remoteBridge.StreamHub.Publish(
+                        RemoteStreamTopics.Alerts,
+                        "alerts.build-delivered",
+                        JsonSerializer.Serialize(alertPayload, RemoteJson.Options),
+                        delivery.ProjectKey,
+                        delivery.Version);
+
+                    return ReleaseHookResult.Success($"Notified connected Android companion for {delivery.ProjectKey} {delivery.Version}.");
+                }
+            };
+        }
+
         private HealthNavigationHooks BuildHealthNavigationHooks()
         {
             return new HealthNavigationHooks
@@ -605,7 +778,7 @@ namespace PQShell.Modern.Ui
                     try
                     {
                         TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
-                        Registry.TerminalDeckModule.DeckController.ActivateSession(session.SessionId);
+                        Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
                         NavigateToModule(PqSurfaceIds.TerminalDeck);
                         return HealthHookResult.Success($"Opened draft AI session '{title}' in Session Deck.");
                     }
@@ -874,6 +1047,7 @@ namespace PQShell.Modern.Ui
                 bool isHealthHub = string.Equals(captured.Id, PqSurfaceIds.HealthHub, StringComparison.Ordinal);
                 bool isLabManager = string.Equals(captured.Id, PqSurfaceIds.LabManager, StringComparison.Ordinal);
                 bool isInboxQuiz = string.Equals(captured.Id, PqSurfaceIds.InboxQuiz, StringComparison.Ordinal);
+                bool isReleases = string.Equals(captured.Id, PqSurfaceIds.Releases, StringComparison.Ordinal);
                 bucket.Entries.Add(new PageNode(captured.Id, captured.Title, captured.IconId)
                 {
                     IdentityInk = captured.IdentityInk,
@@ -883,20 +1057,24 @@ namespace PQShell.Modern.Ui
                         ? () => HealthHubBadgeFormatter.Format(Registry.HealthHubFeed?.CurrentBadge).NavBadgeText
                         : (isLabManager
                             ? () => LabShellBadgeFormatter.Format(Registry.LabManagerFeed?.LatestSnapshot).NavBadgeText
-                            : (isInboxQuiz
-                                ? () =>
-                                {
-                                    int waiting = Registry.InboxQuizModule?.GetCurrentSnapshot().Counts.TotalWaiting ?? 0;
-                                    return waiting > 0 ? waiting.ToString(CultureInfo.InvariantCulture) : string.Empty;
-                                }
-                                : null)),
+                            : (isReleases
+                                ? () => ReleaseShellBadgeFormatter.Format(Registry.ReleaseCenterFeed?.LatestSnapshot).NavBadgeText
+                                : (isInboxQuiz
+                                    ? () =>
+                                    {
+                                        int waiting = Registry.InboxQuizModule?.GetCurrentSnapshot().Counts.TotalWaiting ?? 0;
+                                        return waiting > 0 ? waiting.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                                    }
+                                    : null))),
                     BadgeTone = isHealthHub
                         ? () => ToKitBadgeTone(HealthHubBadgeFormatter.Format(Registry.HealthHubFeed?.CurrentBadge).VisualTone)
                         : (isLabManager
                             ? () => ToKitLabBadgeTone(LabShellBadgeFormatter.Format(Registry.LabManagerFeed?.LatestSnapshot).VisualTone)
-                            : (isInboxQuiz
-                                ? () => (Registry.InboxQuizModule?.GetCurrentSnapshot().Counts.TotalWaiting ?? 0) > 0 ? Tone.Info : Tone.Neutral
-                                : null)),
+                            : (isReleases
+                                ? () => ToKitReleaseBadgeTone(ReleaseShellBadgeFormatter.Format(Registry.ReleaseCenterFeed?.LatestSnapshot).VisualTone)
+                                : (isInboxQuiz
+                                    ? () => (Registry.InboxQuizModule?.GetCurrentSnapshot().Counts.TotalWaiting ?? 0) > 0 ? Tone.Info : Tone.Neutral
+                                    : null))),
                     Content = () => AttachShellCommands(captured, captured.GetOrCreateContent(PqModuleHostMode.Tab))
                 });
             }
@@ -1121,17 +1299,21 @@ namespace PQShell.Modern.Ui
             DashboardCue banner = PqDashboardFormatters.FormatWorkerBanner(_cachedStopState, _cachedWorkers);
             HealthShellBadgeSnapshot healthBadge = HealthHubBadgeFormatter.Format(Registry.HealthHubFeed?.CurrentBadge);
             LabShellBadgeSnapshot labBadge = LabShellBadgeFormatter.Format(Registry.LabManagerFeed?.LatestSnapshot);
+            ReleaseShellBadgeSnapshot releaseBadge = ReleaseShellBadgeFormatter.Format(Registry.ReleaseCenterFeed?.LatestSnapshot);
             Tone baseTone = DashboardUiHelpers.ToUiTone(banner.Tone);
             Tone healthTone = ToKitBadgeTone(healthBadge.VisualTone);
             Tone labTone = ToKitLabBadgeTone(labBadge.VisualTone);
-            Tone combinedTone = (healthTone == Tone.Danger || (healthTone == Tone.Warning && baseTone != Tone.Danger))
-                ? healthTone
-                : ((labTone == Tone.Warning && baseTone != Tone.Danger) ? labTone : baseTone);
+            Tone releaseTone = ToKitReleaseBadgeTone(releaseBadge.VisualTone);
+            Tone combinedTone = (healthTone == Tone.Danger || releaseTone == Tone.Danger)
+                ? Tone.Danger
+                : ((healthTone == Tone.Warning || releaseTone == Tone.Warning || labTone == Tone.Warning) && baseTone != Tone.Danger
+                    ? Tone.Warning
+                    : baseTone);
 
             return new StatusLine
             {
                 Tone = combinedTone,
-                Text = $"{banner.Text} | {healthBadge.StatusSegmentText} | {labBadge.StatusSegmentText} | Repos: {_cachedRepoCount} | External control: {_remoteBridge.FormatShellStatusBadge()} | Theme: {theme} | Density: {Host.DensityMode}",
+                Text = $"{banner.Text} | {healthBadge.StatusSegmentText} | {releaseBadge.StatusSegmentText} | {labBadge.StatusSegmentText} | Repos: {_cachedRepoCount} | External control: {_remoteBridge.FormatShellStatusBadge()} | Theme: {theme} | Density: {Host.DensityMode}",
                 Command = new KitCommand(
                     "shell.health-hub.badge",
                     healthBadge.CommandCaption,
@@ -1166,6 +1348,35 @@ namespace PQShell.Modern.Ui
                 LabBadgeVisualTone.Info => Tone.Info,
                 _ => Tone.Neutral
             };
+        }
+
+        private static Tone ToKitReleaseBadgeTone(ReleaseBadgeVisualTone visualTone)
+        {
+            return visualTone switch
+            {
+                ReleaseBadgeVisualTone.Danger => Tone.Danger,
+                ReleaseBadgeVisualTone.Warning => Tone.Warning,
+                ReleaseBadgeVisualTone.Info => Tone.Info,
+                _ => Tone.Neutral
+            };
+        }
+
+        private void OnReleaseCenterSnapshotUpdated(object? sender, ReleaseSnapshotUpdatedEventArgs e)
+        {
+            Action refresh = () =>
+            {
+                MainWindow?.RefreshStatus();
+                if (_tearOffWindows.TryGetValue(PqSurfaceIds.Releases, out KitWindow? tearOff))
+                {
+                    tearOff.RefreshStatus();
+                }
+            };
+            if (MainWindow != null && !MainWindow.Dispatcher.CheckAccess())
+            {
+                _ = MainWindow.Dispatcher.BeginInvoke(refresh);
+                return;
+            }
+            refresh();
         }
 
         private void OnLabSnapshotUpdated(object? sender, LabSnapshotUpdatedEventArgs e)
@@ -1220,6 +1431,14 @@ namespace PQShell.Modern.Ui
                 catch
                 {
                     // Passive lab badge refresh must never block status snapshot updates.
+                }
+                try
+                {
+                    _ = Registry.ReleaseCenterModule?.Coordinator.RefreshIfChanged();
+                }
+                catch
+                {
+                    // Passive releases badge refresh must never block status snapshot updates.
                 }
                 MainWindow?.RefreshStatus();
             }
@@ -1689,6 +1908,10 @@ namespace PQShell.Modern.Ui
             {
                 Registry.LabManagerFeed.SnapshotUpdated -= OnLabSnapshotUpdated;
             }
+            if (Registry.ReleaseCenterFeed != null)
+            {
+                Registry.ReleaseCenterFeed.SnapshotUpdated -= OnReleaseCenterSnapshotUpdated;
+            }
             if (Registry.InboxQuizModule != null)
             {
                 Registry.InboxQuizModule.SnapshotUpdated -= OnInboxQuizSnapshotUpdated;
@@ -1730,6 +1953,7 @@ namespace PQShell.Modern.Ui
             Registry.TicketWorkbenchModule?.Dispose();
             Registry.HealthHubModule?.Dispose();
             Registry.LabManagerModule?.Dispose();
+            Registry.ReleaseCenterModule?.Dispose();
             Registry.CodeChangesModule?.Dispose();
             Registry.TelemetryModule?.Dispose();
             Registry.WorkerObservatoryModule?.Dispose();

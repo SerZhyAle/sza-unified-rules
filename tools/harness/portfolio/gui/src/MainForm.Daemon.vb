@@ -17,6 +17,10 @@ Partial Class MainForm
     Private _daemonStayAlive As Boolean = False
     Private _suppressStayAliveEvent As Boolean = False
     Private _daemonSnapshotPullQueued As Integer = 0
+    Private _daemonSnapshotPullPending As Integer = 0
+    Private _lastAppliedInboxSig As String = ""
+    Private _lastAppliedWalkSig As String = ""
+    Private _lastAppliedReleasesSig As String = ""
     Private _initialDaemonProbesRequested As Boolean = False
 
     Private Shared ReadOnly DaemonPayloadJsonOptions As New JsonSerializerOptions With {
@@ -289,7 +293,6 @@ Partial Class MainForm
                                      Dim entry = JsonSerializer.Deserialize(Of RepoHealthEntry)(e.Delta.Payload.Value.GetRawText(), DaemonPayloadJsonOptions)
                                      If entry IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(entry.RepoKey) Then
                                          _repoHealth(entry.RepoKey) = entry
-                                         RefreshAll()
                                      End If
                                  Catch
                                  End Try
@@ -305,25 +308,26 @@ Partial Class MainForm
 
     Private Sub ScheduleDaemonSnapshotPull(immediate As Boolean)
         If IsDisposed OrElse Not IsDaemonConnected() Then Return
-        If Interlocked.CompareExchange(_daemonSnapshotPullQueued, 1, 0) <> 0 Then Return
+        If Interlocked.CompareExchange(_daemonSnapshotPullQueued, 1, 0) <> 0 Then
+            Interlocked.Exchange(_daemonSnapshotPullPending, 1)
+            Return
+        End If
 
         Dim ignored = Task.Run(Async Function() As Task
                                    Try
                                        If Not immediate Then
-                                           Await Task.Delay(60).ConfigureAwait(False)
+                                           Await Task.Delay(400).ConfigureAwait(False)
                                        End If
                                        Dim client = _daemonClient
                                        If client Is Nothing OrElse Not client.IsConnected Then Return
-                                       Dim snap = Await client.RequestSnapshotAsync(refresh:=False).ConfigureAwait(False)
-                                       If snap Is Nothing Then Return
-                                       InvokeOnUiThread(Sub()
-                                                            If IsDisposed Then Return
-                                                            _daemonLastSyncUtc = DateTime.UtcNow
-                                                            ApplyDaemonSnapshot(snap, forceApply:=chkAutoRefresh.Checked)
-                                                        End Sub)
+                                       ' RequestSnapshotAsync already invokes ApplySnapshot -> SnapshotReceived -> ApplyDaemonSnapshot once.
+                                       Await client.RequestSnapshotAsync(refresh:=False).ConfigureAwait(False)
                                    Catch
                                    Finally
                                        Interlocked.Exchange(_daemonSnapshotPullQueued, 0)
+                                       If Interlocked.Exchange(_daemonSnapshotPullPending, 0) <> 0 AndAlso Not IsDisposed Then
+                                           ScheduleDaemonSnapshotPull(immediate:=False)
+                                       End If
                                    End Try
                                End Function)
     End Sub
@@ -343,21 +347,38 @@ Partial Class MainForm
 
         Dim releasesChanged = False
         If snap.Inbox IsNot Nothing AndAlso snap.Inbox.Ok Then
-            _inbox = snap.Inbox
-            _lastInboxStamp = PortfolioState.GetInboxSourceStamp()
+            Dim inboxSig = BuildInboxRenderSignature(snap.Inbox)
+            If Not String.Equals(inboxSig, _lastAppliedInboxSig, StringComparison.Ordinal) Then
+                _inbox = snap.Inbox
+                _lastAppliedInboxSig = inboxSig
+                _lastInboxStamp = PortfolioState.GetInboxSourceStamp()
+            End If
         End If
         If snap.Walk IsNot Nothing AndAlso snap.Walk.Ok Then
-            _walk = snap.Walk
-            _lastWalkStamp = PortfolioState.GetInboxSourceStamp()
+            Dim walkSig = BuildWalkRenderSignature(snap.Walk)
+            If Not String.Equals(walkSig, _lastAppliedWalkSig, StringComparison.Ordinal) Then
+                _walk = snap.Walk
+                _lastAppliedWalkSig = walkSig
+                _lastWalkStamp = PortfolioState.GetInboxSourceStamp()
+            End If
         End If
         If snap.Releases IsNot Nothing AndAlso snap.Releases.Ok Then
-            releasesChanged = (_releases Is Nothing OrElse _releases IsNot snap.Releases)
-            _releases = snap.Releases
-            _lastReleasesStamp = PortfolioState.GetReleasesSourceStamp()
+            Dim releasesSig = BuildReleasesRenderSignature(snap.Releases)
+            If Not String.Equals(releasesSig, _lastAppliedReleasesSig, StringComparison.Ordinal) Then
+                releasesChanged = True
+                _releases = snap.Releases
+                _lastAppliedReleasesSig = releasesSig
+                _lastReleasesStamp = PortfolioState.GetReleasesSourceStamp()
+            End If
         End If
 
         ApplyDaemonHealthAppearance()
         If forceApply Then
+            If IsUserInteractingWithGridMenu() Then
+                _deferredRefreshPending = True
+                If releasesChanged Then _deferredReleasesPending = True
+                Return
+            End If
             If releasesChanged Then FillReleasesGrid()
             RefreshAll()
         End If

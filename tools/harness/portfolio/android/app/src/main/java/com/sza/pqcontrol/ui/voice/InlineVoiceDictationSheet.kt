@@ -299,6 +299,8 @@ fun InlineVoiceDictationSheet(
                             onClick = onCancelRecording,
                         )
                     }
+
+                    VoiceRecorderPhase.UNDO_COUNTDOWN -> Unit
                 }
             }
 

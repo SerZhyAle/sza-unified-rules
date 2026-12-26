@@ -465,7 +465,7 @@ Public Class LauncherResourceCoordinator
     Public Function ReadLiveDeviceLeases() As List(Of LauncherDeviceLeaseEntry)
         If _options.DeviceLeaseReader IsNot Nothing Then
             Try
-                Dim custom = _options.DeviceLeaseReader()
+                Dim custom = _options.DeviceLeaseReader.Invoke()
                 Return If(custom IsNot Nothing, custom, New List(Of LauncherDeviceLeaseEntry)())
             Catch
                 Return New List(Of LauncherDeviceLeaseEntry)()
@@ -764,13 +764,13 @@ Public Class LauncherResourceCoordinator
     End Function
 
     Public Sub CleanupAllManualTokens()
-        Dim handles As List(Of LauncherManualTokenHandle)
+        Dim activeHandles As List(Of LauncherManualTokenHandle)
         SyncLock _localLock
-            handles = _activeManualHandles.Values.ToList()
+            activeHandles = _activeManualHandles.Values.ToList()
             _activeManualHandles.Clear()
         End SyncLock
 
-        For Each h In handles
+        For Each h In activeHandles
             ReleaseManualToken(h)
         Next
 
@@ -1069,7 +1069,7 @@ Public Class LauncherResourceCoordinator
     Private Function GetConnectedOnlineAdbTargets() As List(Of String)
         If _options.AdbTargetsProvider IsNot Nothing Then
             Try
-                Dim custom = _options.AdbTargetsProvider()
+                Dim custom = _options.AdbTargetsProvider.Invoke()
                 Return If(custom IsNot Nothing, custom, New List(Of String)())
             Catch
                 Return New List(Of String)()

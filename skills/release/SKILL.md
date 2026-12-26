@@ -295,6 +295,11 @@ Then run the canon's pre-release sweep and end it with a **written PASS/FAIL**: 
 a prior version, resources present, sane defaults, the core scenario end to end, performance. **A FAIL blocks
 the ship.** Known-red gates must be named and scoped, never silently skipped.
 
+Record that verdict in `<paths.releasesDir>/preflight.json` (`RELEASE-LEDGER` 0.6 rule 13) via
+`release-ledger preflight -Verdict PASS|FAIL -Version <version> [-Note "<summary>"] [-Commit <sha>]`
+(`tools/harness/releases/release-ledger.ps1`), so the Release Command Center's Owner Go confirmation and store staging
+verify the exact judged version (invariant 5).
+
 ## Phase 3 - Coverage-regression gate
 
 Compare the candidate against the last shipped build. **Stop** if any of these shrink: countries/regions, age

@@ -451,7 +451,7 @@ Public NotInheritable Class LauncherPrerequisiteService
         Dim nowUtc = GetNowUtc(options)
         If options IsNot Nothing AndAlso options.AdbDevicesOverride IsNot Nothing Then
             Try
-                Dim custom = options.AdbDevicesOverride()
+                Dim custom = options.AdbDevicesOverride.Invoke()
                 Return If(custom IsNot Nothing, New List(Of String)(custom), New List(Of String)())
             Catch
                 Return New List(Of String)()
@@ -541,11 +541,11 @@ Public NotInheritable Class LauncherPrerequisiteService
         End If
 
         Dim exts = GetSearchExtensions(toolName)
-        For Each dir In dirs.Distinct(StringComparer.OrdinalIgnoreCase)
+        For Each dirPath In dirs.Distinct(StringComparer.OrdinalIgnoreCase)
             Try
-                If Not Directory.Exists(dir) Then Continue For
+                If Not Directory.Exists(dirPath) Then Continue For
                 For Each ext In exts
-                    Dim candidate = Path.Combine(dir, toolName & ext)
+                    Dim candidate = Path.Combine(dirPath, toolName & ext)
                     If File.Exists(candidate) Then Return candidate
                 Next
             Catch
@@ -642,7 +642,7 @@ Public NotInheritable Class LauncherPrerequisiteService
 
     Private Shared Function GetNowUtc(options As LauncherPrerequisiteOptions) As DateTimeOffset
         If options IsNot Nothing AndAlso options.NowUtcProvider IsNot Nothing Then
-            Return options.NowUtcProvider().ToUniversalTime()
+            Return options.NowUtcProvider.Invoke().ToUniversalTime()
         End If
         Return DateTimeOffset.UtcNow
     End Function

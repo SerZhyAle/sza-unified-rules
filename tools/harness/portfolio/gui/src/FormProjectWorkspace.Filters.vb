@@ -704,7 +704,7 @@ Public Partial Class FormProjectWorkspace
         Dim queuePath = GetExpectedQueueDisplayPath()
         If Not String.IsNullOrWhiteSpace(queuePath) AndAlso File.Exists(queuePath) Then
             If _callbacks.OpenRawQueueFile IsNot Nothing AndAlso _repo IsNot Nothing Then
-                _callbacks.OpenRawQueueFile(_repo)
+                _callbacks.OpenRawQueueFile.Invoke(_repo)
                 Return
             End If
             Dim err = PqCli.OpenFileWithDefaultApp(queuePath)

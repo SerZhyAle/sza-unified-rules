@@ -177,8 +177,8 @@ namespace PQShell.Modern.Observatory
             var tone = controller.Presentation.Tone;
 
             Background = resolver.ResolveBrush(this, "SurfaceWindow");
-            FontFamily = new FontFamily(host.FontFamilyName);
-            FontSize = text;
+            System.Windows.Documents.TextElement.SetFontFamily(this, new FontFamily(host.FontFamilyName));
+            System.Windows.Documents.TextElement.SetFontSize(this, text);
 
             card.Background = resolver.ResolveBrush(this, "SurfaceRaised");
             card.BorderBrush = resolver.ResolveBrush(this, tone.BorderRole);

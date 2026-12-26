@@ -332,12 +332,13 @@ class VoiceTaskDeliveryCoordinator(
         queueStore.markQueued(packetId)
 
         var exportedToDrive = false
-        if (isOnline && directTransport != null) {
+        val activeTransport = directTransport
+        if (isOnline && activeTransport != null) {
             val queuedItem = queueStore.items.value.firstOrNull { it.packetId == packetId }
             if (queuedItem != null) {
                 queueStore.markSending(packetId)
                 val delivery = runCatching {
-                    directTransport.deliver(queuedItem)
+                    activeTransport.deliver(queuedItem)
                 }.getOrElse { err ->
                     CaptureDeliveryResult.Failed(err.message ?: err::class.java.simpleName)
                 }

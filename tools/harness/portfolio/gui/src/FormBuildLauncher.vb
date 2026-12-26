@@ -91,7 +91,7 @@ Public Class FormBuildLauncher
     Private _serviceSubscribed As Boolean = False
     Private _prereqCts As CancellationTokenSource = Nothing
     Private _runCts As CancellationTokenSource = Nothing
-    Private _elapsedTimer As Timer = Nothing
+    Private _elapsedTimer As System.Windows.Forms.Timer = Nothing
     Private _monoFont As Font = Nothing
     Private _boldFont As Font = Nothing
     Private _titleFont As Font = Nothing
@@ -258,7 +258,7 @@ Public Class FormBuildLauncher
         Me.Controls.Add(pnlTopBar)
         Me.CancelButton = btnClose
 
-        _elapsedTimer = New Timer With {.Interval = 1000, .Enabled = False}
+        _elapsedTimer = New System.Windows.Forms.Timer With {.Interval = 1000, .Enabled = False}
         AddHandler _elapsedTimer.Tick, AddressOf OnElapsedTick
 
         Me.ResumeLayout(False)

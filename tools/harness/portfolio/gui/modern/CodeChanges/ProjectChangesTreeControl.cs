@@ -703,7 +703,7 @@ namespace PQShell.Modern.CodeChanges
 
             var commands = new[]
             {
-                new KitCommand("changes.tree.refresh", "Refresh", async _ =>
+                new KitCommand("changes.tree.refresh", "Refresh", async ctx =>
                 {
                     _ = await _controller.RefreshActiveAsync().ConfigureAwait(true);
                 })
@@ -713,7 +713,7 @@ namespace PQShell.Modern.CodeChanges
                     CanRun = _ => !_controller.IsRefreshing && !_controller.IsScanningAll,
                     Description = "Refresh active and selected repositories."
                 },
-                new KitCommand("changes.tree.scan-all", "Scan all repos", async _ =>
+                new KitCommand("changes.tree.scan-all", "Scan all repos", async ctx =>
                 {
                     _ = await _controller.ScanAllReposAsync().ConfigureAwait(true);
                 })
@@ -724,7 +724,7 @@ namespace PQShell.Modern.CodeChanges
                     CanRun = _ => !_controller.IsScanningAll,
                     Description = "Scan every registered repository on demand."
                 },
-                new KitCommand("changes.tree.clear-pass", "Clear pass", _ =>
+                new KitCommand("changes.tree.clear-pass", "Clear pass", ctx =>
                 {
                     _controller.ClearPassContext();
                     return Task.CompletedTask;

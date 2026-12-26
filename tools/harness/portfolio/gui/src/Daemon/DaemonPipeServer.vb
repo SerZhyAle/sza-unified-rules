@@ -220,6 +220,7 @@ Public NotInheritable Class DaemonPipeServer
     Private Async Function AcceptLoopAsync(ct As CancellationToken) As Task
         While Not ct.IsCancellationRequested
             Dim pipe As NamedPipeServerStream = Nothing
+            Dim retryAfterError = False
             Try
                 pipe = DaemonProtocol.CreateServerPipe(_pipeName)
                 Await pipe.WaitForConnectionAsync(ct).ConfigureAwait(False)
@@ -233,13 +234,17 @@ Public NotInheritable Class DaemonPipeServer
                 If pipe IsNot Nothing Then pipe.Dispose()
                 RaiseServerError(ex)
                 If ct.IsCancellationRequested Then Exit While
+                retryAfterError = True
+            End Try
+
+            If retryAfterError Then
                 Try
                     Await Task.Delay(50, ct).ConfigureAwait(False)
                 Catch cancelEx As OperationCanceledException
                     Exit While
                 End Try
                 Continue While
-            End Try
+            End If
 
             If ct.IsCancellationRequested Then
                 pipe.Dispose()
@@ -492,6 +497,7 @@ Public NotInheritable Class DaemonPipeServer
         actionRequest As DaemonActionRequest,
         ct As CancellationToken) As Task
 
+        Dim errEnv As DaemonEnvelope = Nothing
         Try
             Dim result = Await _actionQueue.EnqueueAsync(actionRequest, ct).ConfigureAwait(False)
             Dim response As New DaemonEnvelope With {
@@ -506,9 +512,11 @@ Public NotInheritable Class DaemonPipeServer
             }
             Await SendEnvelopeAsync(session, response, ct).ConfigureAwait(False)
         Catch ex As Exception
-            Dim errEnv = DaemonProtocol.CreateErrorEnvelope(requestId, ex.Message)
-            Await SendEnvelopeAsync(session, errEnv, ct).ConfigureAwait(False)
+            errEnv = DaemonProtocol.CreateErrorEnvelope(requestId, ex.Message)
         End Try
+        If errEnv IsNot Nothing Then
+            Await SendEnvelopeAsync(session, errEnv, ct).ConfigureAwait(False)
+        End If
     End Function
 
     Private Async Function HandleSetStayAliveAsync(

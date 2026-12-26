@@ -251,7 +251,7 @@ Public NotInheritable Class SkillLaunchService
         If skill.RequiresVoiceHook Then
             Dim voiceReady = False
             Try
-                voiceReady = _context.VoiceAvailableProvider()
+                voiceReady = _context.VoiceAvailableProvider.Invoke()
             Catch
                 voiceReady = False
             End Try
@@ -641,7 +641,7 @@ Public NotInheritable Class SkillLaunchService
             item.TicketId = request.GetFieldValue("ticket")
             item.SafetyKind = effectiveSafety
             item.SafetyWarning = If(warningBanner, "")
-            _context.RecentRecorder(item, _context.PortfolioRoot)
+            _context.RecentRecorder.Invoke(item, _context.PortfolioRoot)
             Return True
         Catch
             Return False
@@ -780,7 +780,7 @@ Public NotInheritable Class SkillLaunchService
 
     Private Function SafeGetRepos() As List(Of RepoInfo)
         Try
-            Dim repos = _context.ReposProvider()
+            Dim repos = _context.ReposProvider.Invoke()
             If repos Is Nothing Then Return New List(Of RepoInfo)()
             Return repos
         Catch
@@ -790,7 +790,7 @@ Public NotInheritable Class SkillLaunchService
 
     Private Function SafeGetWorkers() As List(Of WorkerInfo)
         Try
-            Dim workers = _context.WorkersProvider()
+            Dim workers = _context.WorkersProvider.Invoke()
             If workers Is Nothing Then Return New List(Of WorkerInfo)()
             Return workers
         Catch

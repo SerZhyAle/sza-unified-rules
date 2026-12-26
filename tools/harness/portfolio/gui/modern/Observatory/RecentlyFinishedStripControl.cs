@@ -199,8 +199,8 @@ namespace PQShell.Modern.Observatory
             Background = resolver.ResolveBrush(this, "SurfaceRaised");
             BorderBrush = resolver.ResolveBrush(this, "Border");
             BorderThickness = new Thickness(0, border, 0, 0);
-            FontFamily = new FontFamily(host.FontFamilyName);
-            FontSize = text;
+            System.Windows.Documents.TextElement.SetFontFamily(this, new FontFamily(host.FontFamilyName));
+            System.Windows.Documents.TextElement.SetFontSize(this, text);
 
             headerBar.Padding = new Thickness(gutter, gap, gutter, gap);
             headerText.Foreground = resolver.ResolveBrush(this, "TextPrimary");

@@ -20,6 +20,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PQShell.Modern.Host;
+using PQShell.Modern.Surfaces;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Controls;
 using Sza.UiKit.Model;
@@ -898,7 +899,7 @@ namespace PQShell.Modern.InboxQuiz
             _topActionBar = new KitCommandBar(
                 new[]
                 {
-                    new KitCommand("inbox.workbench.refresh", "Refresh", async _ => { _ = await _controller.RefreshAsync(announceToast: true).ConfigureAwait(true); })
+                    new KitCommand("inbox.workbench.refresh", "Refresh", async ctx => { _ = await _controller.RefreshAsync(announceToast: true).ConfigureAwait(true); })
                     {
                         Glyph = "action.refresh", Place = CommandPlace.Bar, Shortcut = "F5",
                         CanRun = _ => !_controller.IsRefreshing,
@@ -1011,7 +1012,7 @@ namespace PQShell.Modern.InboxQuiz
                 {
                     Tone = info.IsActive ? Tone.Info : Tone.Neutral,
                     ToolTip = $"{info.Title} ({info.Shortcut})",
-                    Command = new KitCommand("inbox.tab.select." + kind, info.Title, _ => { _controller.SetActiveTab(tab); return Task.CompletedTask; }),
+                    Command = new KitCommand("inbox.tab.select." + kind, info.Title, ctx => { _controller.SetActiveTab(tab); return Task.CompletedTask; }),
                 };
             }
             return chips;
@@ -1030,7 +1031,7 @@ namespace PQShell.Modern.InboxQuiz
                 {
                     Tone = active ? Tone.Info : Tone.Neutral,
                     ToolTip = $"Sort by {label}",
-                    Command = new KitCommand("inbox.sort.select." + label.ToLowerInvariant(), label, _ => { _controller.SetSortMode(mode); return Task.CompletedTask; }),
+                    Command = new KitCommand("inbox.sort.select." + label.ToLowerInvariant(), label, ctx => { _controller.SetSortMode(mode); return Task.CompletedTask; }),
                 };
             }
             return chips;
@@ -1038,28 +1039,28 @@ namespace PQShell.Modern.InboxQuiz
 
         private KitCommand[] BuildFilterCommands() => new[]
         {
-            new KitCommand("inbox.filter.project", "Project", _ => Task.CompletedTask)
+            new KitCommand("inbox.filter.project", "Project", ctx => Task.CompletedTask)
             {
                 Glyph = "pq.workspace", Place = CommandPlace.Bar,
                 LiveCaption = () => string.IsNullOrWhiteSpace(_controller.Filter.ProjectKey) ? "Project: All" : "Project: " + _controller.Filter.ProjectKey,
                 Submenu = BuildProjectFilterMenu,
                 Description = "Filter all inbox tabs to a single project.",
             },
-            new KitCommand("inbox.filter.age", "Age", _ => Task.CompletedTask)
+            new KitCommand("inbox.filter.age", "Age", ctx => Task.CompletedTask)
             {
                 Glyph = "action.density", Place = CommandPlace.Bar,
                 LiveCaption = () => "Age: " + FormatAgeBucket(_controller.Filter.AgeBucket),
                 Submenu = BuildAgeFilterMenu,
                 Description = "Filter all inbox tabs by waiting age.",
             },
-            new KitCommand("inbox.filter.priority", "Priority", _ => Task.CompletedTask)
+            new KitCommand("inbox.filter.priority", "Priority", ctx => Task.CompletedTask)
             {
                 Glyph = "status.info", Place = CommandPlace.Bar,
                 LiveCaption = () => _controller.Filter.MinPriority.HasValue ? string.Format(CultureInfo.InvariantCulture, "Priority: >= {0}", _controller.Filter.MinPriority.Value) : "Priority: Any",
                 Submenu = BuildPriorityFilterMenu,
                 Description = "Filter all inbox tabs by minimum ticket priority.",
             },
-            new KitCommand("inbox.filter.clear", "Clear filters", _ => { _controller.ClearFilters(); return Task.CompletedTask; })
+            new KitCommand("inbox.filter.clear", "Clear filters", ctx => { _controller.ClearFilters(); return Task.CompletedTask; })
             {
                 Glyph = "action.clear", Place = CommandPlace.Bar,
                 Visible = () => _controller.HasActiveFilters,
@@ -1071,14 +1072,14 @@ namespace PQShell.Modern.InboxQuiz
         {
             var items = new List<KitCommand>
             {
-                new KitCommand("inbox.filter.project.all", "All projects", _ => { _controller.SetProjectFilter(string.Empty); return Task.CompletedTask; })
+                new KitCommand("inbox.filter.project.all", "All projects", ctx => { _controller.SetProjectFilter(string.Empty); return Task.CompletedTask; })
                 { Checked = () => string.IsNullOrWhiteSpace(_controller.Filter.ProjectKey) }
             };
             IReadOnlyList<string> projects = _controller.AvailableProjects;
             for (int i = 0; i < projects.Count; i++)
             {
                 string key = projects[i];
-                items.Add(new KitCommand("inbox.filter.project." + key, key, _ => { _controller.SetProjectFilter(key); return Task.CompletedTask; })
+                items.Add(new KitCommand("inbox.filter.project." + key, key, ctx => { _controller.SetProjectFilter(key); return Task.CompletedTask; })
                 { Checked = () => string.Equals(_controller.Filter.ProjectKey, key, StringComparison.OrdinalIgnoreCase) });
             }
             return items.ToArray();
@@ -1091,7 +1092,7 @@ namespace PQShell.Modern.InboxQuiz
             for (int i = 0; i < buckets.Length; i++)
             {
                 InboxAgeBucket bucket = buckets[i];
-                items[i] = new KitCommand("inbox.filter.age." + bucket, FormatAgeBucket(bucket), _ => { _controller.SetAgeFilter(bucket); return Task.CompletedTask; })
+                items[i] = new KitCommand("inbox.filter.age." + bucket, FormatAgeBucket(bucket), ctx => { _controller.SetAgeFilter(bucket); return Task.CompletedTask; })
                 { Checked = () => _controller.Filter.AgeBucket == bucket };
             }
             return items;
@@ -1104,7 +1105,7 @@ namespace PQShell.Modern.InboxQuiz
             for (int i = 0; i < options.Length; i++)
             {
                 (string id, string label, int? min) = options[i];
-                items[i] = new KitCommand("inbox.filter.priority." + id, label, _ => { _controller.SetPriorityFilter(min); return Task.CompletedTask; })
+                items[i] = new KitCommand("inbox.filter.priority." + id, label, ctx => { _controller.SetPriorityFilter(min); return Task.CompletedTask; })
                 { Checked = () => _controller.Filter.MinPriority == min };
             }
             return items;
@@ -1230,10 +1231,10 @@ namespace PQShell.Modern.InboxQuiz
             Typeface bold = new Typeface(new FontFamily(_host.FontFamilyName), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
             Typeface body = new Typeface(new FontFamily(_host.FontFamilyName), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
             string hint = "Dismiss (Esc)";
-            var hintFt = new FormattedText(hint, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, body, Math.Max(10.0, m.BodyFontSize - 1.0), textMuted ?? textPrimary, ppd);
+            var hintFt = new FormattedText(hint, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, body, Math.Max(10.0, m.TextSize - 1.0), textMuted ?? textPrimary, ppd);
             double hintWidth = hintFt.WidthIncludingTrailingWhitespace;
             double pad = Math.Max(10.0, m.Gap);
-            var msgFt = new FormattedText(toast.DisplayText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold, m.BodyFontSize, textPrimary, ppd)
+            var msgFt = new FormattedText(toast.DisplayText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold, m.TextSize, textPrimary, ppd)
             {
                 MaxTextWidth = Math.Max(40.0, width - pad * 3.0 - hintWidth - 8.0),
                 MaxLineCount = 1,

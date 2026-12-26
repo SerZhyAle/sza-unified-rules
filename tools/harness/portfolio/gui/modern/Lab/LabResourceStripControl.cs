@@ -553,7 +553,7 @@ namespace PQShell.Modern.Lab
 
             var commands = new List<KitCommand>
             {
-                new KitCommand("lab.strip.sweep-stale", "Sweep Stale", async _ =>
+                new KitCommand("lab.strip.sweep-stale", "Sweep Stale", async ctx =>
                 {
                     _ = await this.controller.SweepStaleAsync().ConfigureAwait(true);
                 })
@@ -567,7 +567,7 @@ namespace PQShell.Modern.Lab
                         : "No stale device leases to sweep.",
                     Description = "Clean up stale device leases via device-lease.ps1 -Verb Sweep -Json.",
                 },
-                new KitCommand("lab.strip.refresh", "Refresh", _ =>
+                new KitCommand("lab.strip.refresh", "Refresh", ctx =>
                 {
                     _ = this.controller.RefreshPassive();
                     if (this.feed is LabCoordinator coord)
@@ -582,7 +582,7 @@ namespace PQShell.Modern.Lab
                     CanRun = _ => !this.controller.State.IsBusy,
                     Description = "Passive refresh of lab inventory without waking sleeping stages.",
                 },
-                new KitCommand("lab.strip.rest-idle", "Rest All Idle Targets", async _ =>
+                new KitCommand("lab.strip.rest-idle", "Rest All Idle Targets", async ctx =>
                 {
                     _ = await this.controller.RestAllIdleTargetsAsync().ConfigureAwait(true);
                 })
@@ -596,7 +596,7 @@ namespace PQShell.Modern.Lab
 
             if (this.onTogglePreview != null)
             {
-                commands.Add(new KitCommand("lab.strip.toggle-preview", "Preview", _ =>
+                commands.Add(new KitCommand("lab.strip.toggle-preview", "Preview", ctx =>
                 {
                     this.onTogglePreview();
                     return Task.CompletedTask;

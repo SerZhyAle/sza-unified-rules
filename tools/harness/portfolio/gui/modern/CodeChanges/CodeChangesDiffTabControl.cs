@@ -427,7 +427,7 @@ namespace PQShell.Modern.CodeChanges
 
             var actions = new[]
             {
-                new KitCommand("changes.tab.refresh", "Refresh", async _ =>
+                new KitCommand("changes.tab.refresh", "Refresh", async ctx =>
                 {
                     _ = await _controller.RefreshAsync().ConfigureAwait(true);
                 })
@@ -437,7 +437,7 @@ namespace PQShell.Modern.CodeChanges
                     CanRun = _ => !_controller.Tree.IsRefreshing && !_controller.Tree.IsScanningAll,
                     Description = "Refresh active and selected repositories and reload the current diff."
                 },
-                new KitCommand("changes.tab.scan-all", "Scan all", async _ =>
+                new KitCommand("changes.tab.scan-all", "Scan all", async ctx =>
                 {
                     _ = await _controller.ScanAllAsync().ConfigureAwait(true);
                 })
@@ -448,7 +448,7 @@ namespace PQShell.Modern.CodeChanges
                     CanRun = _ => !_controller.Tree.IsScanningAll,
                     Description = "Scan all registered repositories on demand."
                 },
-                new KitCommand("changes.tab.commit", "Commit changes..", async _ =>
+                new KitCommand("changes.tab.commit", "Commit changes..", async ctx =>
                 {
                     _ = await _controller.TriggerCommitChangesAsync().ConfigureAwait(true);
                 })

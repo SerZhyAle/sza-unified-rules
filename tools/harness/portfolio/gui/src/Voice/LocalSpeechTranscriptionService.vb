@@ -170,8 +170,8 @@ Public Class LocalSpeechTranscriptionService
 
         Dim searchDirs As New List(Of String)()
         If extraSearchDirs IsNot Nothing Then
-            For Each dir In extraSearchDirs
-                If Not String.IsNullOrWhiteSpace(dir) Then searchDirs.Add(dir.Trim())
+            For Each dirPath In extraSearchDirs
+                If Not String.IsNullOrWhiteSpace(dirPath) Then searchDirs.Add(dirPath.Trim())
             Next
         End If
 
@@ -194,11 +194,11 @@ Public Class LocalSpeechTranscriptionService
         End If
 
         Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        For Each dir In searchDirs
-            If String.IsNullOrWhiteSpace(dir) OrElse Not seen.Add(dir) Then Continue For
-            If Not Directory.Exists(dir) Then Continue For
+        For Each dirPath In searchDirs
+            If String.IsNullOrWhiteSpace(dirPath) OrElse Not seen.Add(dirPath) Then Continue For
+            If Not Directory.Exists(dirPath) Then Continue For
             For Each exeName In CliCandidates
-                Dim candidate = Path.Combine(dir, exeName)
+                Dim candidate = Path.Combine(dirPath, exeName)
                 If File.Exists(candidate) Then Return Path.GetFullPath(candidate)
             Next
         Next
@@ -226,12 +226,12 @@ Public Class LocalSpeechTranscriptionService
             probeDirs.Add(Path.Combine(userProfile, ".sza", "portfolio", "voice-models"))
         End If
 
-        For Each dir In probeDirs
-            If String.IsNullOrWhiteSpace(dir) OrElse Not Directory.Exists(dir) Then Continue For
+        For Each dirPath In probeDirs
+            If String.IsNullOrWhiteSpace(dirPath) OrElse Not Directory.Exists(dirPath) Then Continue For
             Try
-                Dim bins = Directory.GetFiles(dir, "ggml-*.bin")
+                Dim bins = Directory.GetFiles(dirPath, "ggml-*.bin")
                 If bins.Length > 0 Then Return Path.GetFullPath(bins(0))
-                Dim anyBin = Directory.GetFiles(dir, "*.bin")
+                Dim anyBin = Directory.GetFiles(dirPath, "*.bin")
                 If anyBin.Length > 0 Then Return Path.GetFullPath(anyBin(0))
             Catch
             End Try

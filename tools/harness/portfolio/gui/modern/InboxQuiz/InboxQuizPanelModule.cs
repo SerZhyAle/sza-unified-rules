@@ -474,7 +474,7 @@ namespace PQShell.Modern.InboxQuiz
         {
             return new[]
             {
-                new KitCommand("inbox.view.workbench", "Inbox & Quiz Workbench", _ =>
+                new KitCommand("inbox.view.workbench", "Inbox & Quiz Workbench", ctx =>
                 {
                     SetActiveViewMode(ModernUiStateStore.InboxQuizViewWorkbench, persist: true);
                     return Task.CompletedTask;
@@ -485,7 +485,7 @@ namespace PQShell.Modern.InboxQuiz
                     Checked = () => _moduleController.IsWorkbenchView,
                     Description = "Show the 5-tab Inbox & Quiz Workbench."
                 },
-                new KitCommand("inbox.view.queue", "Portfolio Queue", _ =>
+                new KitCommand("inbox.view.queue", "Portfolio Queue", ctx =>
                 {
                     SetActiveViewMode(ModernUiStateStore.InboxQuizViewPortfolioQueue, persist: true);
                     return Task.CompletedTask;
@@ -496,7 +496,7 @@ namespace PQShell.Modern.InboxQuiz
                     Checked = () => _moduleController.IsPortfolioQueueView,
                     Description = "Switch to the Portfolio Queue table and steering view."
                 },
-                new KitCommand("inbox.refresh", "Refresh", async _ =>
+                new KitCommand("inbox.refresh", "Refresh", async ctx =>
                 {
                     if (_moduleController.IsPortfolioQueueView)
                     {

@@ -639,11 +639,11 @@ Public Class ThemeService
     Private Shared Function SetWindowTheme(hwnd As IntPtr, subAppName As String, subIdList As String) As Integer
     End Function
 
-    Public Shared Sub EnableDoubleBuffering(dgv As DataGridView)
-        If dgv Is Nothing Then Return
+    Public Shared Sub EnableDoubleBuffering(ctrl As Control)
+        If ctrl Is Nothing Then Return
         Try
-            Dim prop = GetType(DataGridView).GetProperty("DoubleBuffered", BindingFlags.Instance Or BindingFlags.NonPublic)
-            prop?.SetValue(dgv, True, Nothing)
+            Dim prop = GetType(Control).GetProperty("DoubleBuffered", BindingFlags.Instance Or BindingFlags.NonPublic)
+            prop?.SetValue(ctrl, True, Nothing)
         Catch
         End Try
     End Sub

@@ -9,7 +9,8 @@
     are caught; 4 merge is deterministic apart from generatedAt and research files stay byte-identical; 5 a re-scan of
     a project keeps research, drops usedBy of a removed usage and marks the component unused; 6 triage bands follow
     contract rule 6 and a component without research is untriaged; 7 unknown fields survive in the catalog; 8 query
-    filters -Project -Risk -License -Verdict -Component -SharedOnly -Json.
+    filters -Project -Risk -License -Verdict -Component -SharedOnly -Json; 9 stage3Tickets round-trips into
+    catalog.json and renders deterministically in SUMMARY.md only when non-empty.
 #>
 [CmdletBinding()]
 param()
@@ -152,6 +153,53 @@ try {
         Assert-That ($r.Exit -eq 0 -and ($r.Out -join ' ') -match 'binary:ffmpeg') 'plain output'
         $r = Invoke-Tool 'query-library.ps1' @{ LibraryRoot = (Join-Path $scratch 'none') }
         Assert-That ($r.Exit -eq 2) 'missing catalog must exit 2'
+    }
+    Run-Case '9 stage3Tickets round-trips into catalog and renders deterministically in SUMMARY.md' {
+        $summaryPath = Join-Path $lib 'SUMMARY.md'
+        $baseSummary = Get-Content -LiteralPath $summaryPath -Raw
+        Assert-That ($baseSummary -notmatch '## Stage 3 approval proposals') 'baseline SUMMARY.md must omit Stage 3 section'
+
+        $lpPath = Join-Path $lib 'research\npm__left-pad.json'
+        $lpObj = Get-Content -LiteralPath $lpPath -Raw | ConvertFrom-Json -DateKind String
+        $lpObj.research | Add-Member -NotePropertyName 'stage3Tickets' -NotePropertyValue @() -Force
+        Save-Json $lpPath $lpObj
+        Assert-That ((Invoke-Tool 'merge-library.ps1' @{ LibraryRoot = $lib }).Exit -eq 0) 'merge with empty stage3Tickets'
+        $emptySummary = Get-Content -LiteralPath $summaryPath -Raw
+        Assert-That ($emptySummary -notmatch '## Stage 3 approval proposals') 'empty stage3Tickets must omit Stage 3 section'
+
+        $map = [ordered]@{
+            'binary__ffmpeg.json'   = @('app-a:T0003')
+            'nuget__strong.lib.json' = @('app-b:T0004')
+            'nuget__weak.lib.json'  = @('app-b:T0002', 'app-a:T0001', 'app-a:T0001')
+        }
+        foreach ($fn in $map.Keys) {
+            $p = Join-Path $lib "research\$fn"
+            $obj = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json -DateKind String
+            $obj.research | Add-Member -NotePropertyName 'stage3Tickets' -NotePropertyValue @($map[$fn]) -Force
+            Save-Json $p $obj
+        }
+        $vr = Invoke-Tool 'validate-inventory.ps1' @{ All = [switch]$true; LibraryRoot = $lib }
+        Assert-That ($vr.Exit -eq 0) "validate-inventory failed: $($vr.Out -join ' | ')"
+        Assert-That ((Invoke-Tool 'merge-library.ps1' @{ LibraryRoot = $lib }).Exit -eq 0) 'merge #1 with stage3Tickets'
+        $s1 = Get-Content -LiteralPath $summaryPath -Raw
+        Assert-That ((Invoke-Tool 'merge-library.ps1' @{ LibraryRoot = $lib }).Exit -eq 0) 'merge #2 with stage3Tickets'
+        $s2 = Get-Content -LiteralPath $summaryPath -Raw
+        Assert-That ($s1 -ceq $s2) 'SUMMARY.md must be deterministic with stage3Tickets'
+
+        $cat = Read-Catalog $lib
+        foreach ($cid in 'binary:ffmpeg', 'nuget:Strong.Lib', 'nuget:Weak.Lib') {
+            $entry = @($cat.components | Where-Object componentId -eq $cid)[0]
+            Assert-That (Test-DlHasProp $entry.research.research 'stage3Tickets') "$cid missing stage3Tickets in catalog.json"
+        }
+
+        Assert-That ($s1 -match '## Stage 3 approval proposals') 'SUMMARY.md missing Stage 3 heading'
+        $stage3Section = ($s1 -split '## Stage 3 approval proposals', 2)[1]
+        Assert-That ($stage3Section -match '\| Band \| Component \| Verdict \| Stage 3 proposals \|') 'missing Stage 3 table header'
+        $iP0 = $stage3Section.IndexOf('| P0 | binary:ffmpeg | keep | app-a:T0003 |')
+        $iP1 = $stage3Section.IndexOf('| P1 | nuget:Strong.Lib | keep | app-b:T0004 |')
+        $iP2 = $stage3Section.IndexOf('| P2 | nuget:Weak.Lib | keep | app-a:T0001, app-b:T0002 |')
+        Assert-That ($iP0 -ge 0 -and $iP1 -gt $iP0 -and $iP2 -gt $iP1) "unexpected Stage 3 row ordering or dedup: $stage3Section"
+        Assert-That ($stage3Section -notmatch 'npm:left-pad') 'empty stage3Tickets component must not appear in Stage 3 section'
     }
 }
 finally { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

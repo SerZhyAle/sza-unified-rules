@@ -16,6 +16,7 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sza.pqcontrol.data.build.AndroidApkInstaller
@@ -387,54 +388,47 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            PqControlTheme(
-                themeMode = uiState.themeMode,
-                sizeProfile = uiState.sizeProfile,
-            ) {
-                PqControlShell(
-                    state = uiState,
-                    widthBucket = widthBucket,
-                    seams = seams,
-                    onSelectDestination = viewModel::selectDestination,
-                    onSelectProject = viewModel::selectProject,
-                    onEnqueueTextTask = viewModel::enqueueQuickTextTask,
-                    onSelectThemeMode = viewModel::setThemeMode,
-                    onSelectSizeProfile = viewModel::setUiSizeProfile,
-                    onOpenPairing = viewModel::openPairingDialog,
-                    onDismissPairing = viewModel::dismissPairingDialog,
-                    onSubmitPairingPayload = viewModel::submitPairingPayload,
-                    onReconnectBridge = viewModel::reconnectBridge,
-                    onUnpairBridge = viewModel::unpairBridge,
-                    onCloseProjectQueue = viewModel::closeProjectQueueDetail,
-                    onProjectSearchChange = viewModel::updateProjectSearch,
-                    onSelectProjectFilter = viewModel::selectProjectFilter,
-                    onSelectProjectSort = viewModel::selectProjectSort,
-                    onClearProjectFilters = viewModel::clearProjectFilters,
-                    onRefreshProjectQueue = viewModel::refreshProjectQueue,
-                    onSteerTicket = viewModel::steerTicket,
-                    onDismissSteeringFeedback = viewModel::dismissSteeringFeedback,
-                    onPausePortfolio = viewModel::pausePortfolio,
-                    onResumePortfolio = viewModel::resumePortfolio,
-                    onRequestStopPortfolio = viewModel::requestStopPortfolio,
-                    onCancelStopPortfolio = viewModel::cancelStopPortfolio,
-                    onConfirmStopPortfolio = viewModel::confirmStopPortfolio,
-                    onRefreshDashboard = viewModel::refreshDashboard,
-                    onTriageUnavailable = viewModel::notifyTriageUnavailable,
-                    onWorkerScrolledUp = viewModel::onWorkerScrolledUp,
-                    onWorkerReachedBottom = viewModel::onWorkerReachedBottom,
-                    onJumpWorkerToLatest = viewModel::jumpWorkerToLatest,
-                    onStopWorkerAfterPass = viewModel::stopWorkerAfterPass,
-                    onRequestForceKill = viewModel::requestForceKill,
-                    onConfirmForceKillStepOne = viewModel::confirmForceKillStepOne,
-                    onConfirmForceKillStepTwo = viewModel::confirmForceKillStepTwo,
-                    onDismissForceKillDialog = viewModel::dismissForceKillDialog,
-                    onDismissWorkerSteeringFeedback = viewModel::dismissWorkerSteeringFeedback,
-                    onClearProviderLimit = viewModel::clearProviderLimit,
-                    onDismissLimitActionFeedback = viewModel::dismissLimitActionFeedback,
-                    onOpenBuildDeliverSheet = viewModel::openBuildDeliverSheet,
-                    onDismissBuildDeliverSheet = viewModel::dismissBuildDeliverSheet,
-                    onTriggerRemoteBuild = viewModel::triggerRemoteBuild,
-                    onTapInstallBuild = { projectKey ->
+            val cb = remember(viewModel) {
+                object {
+                    val onSelectDestination = viewModel::selectDestination
+                    val onEnqueueTextTask = viewModel::enqueueQuickTextTask
+                    val onSelectThemeMode = viewModel::setThemeMode
+                    val onSelectSizeProfile = viewModel::setUiSizeProfile
+                    val onOpenPairing = viewModel::openPairingDialog
+                    val onDismissPairing = viewModel::dismissPairingDialog
+                    val onSubmitPairingPayload = viewModel::submitPairingPayload
+                    val onReconnectBridge = viewModel::reconnectBridge
+                    val onUnpairBridge = viewModel::unpairBridge
+                    val onCloseProjectQueue = viewModel::closeProjectQueueDetail
+                    val onProjectSearchChange = viewModel::updateProjectSearch
+                    val onSelectProjectFilter = viewModel::selectProjectFilter
+                    val onSelectProjectSort = viewModel::selectProjectSort
+                    val onClearProjectFilters = viewModel::clearProjectFilters
+                    val onRefreshProjectQueue = viewModel::refreshProjectQueue
+                    val onSteerTicket = viewModel::steerTicket
+                    val onDismissSteeringFeedback = viewModel::dismissSteeringFeedback
+                    val onPausePortfolio = viewModel::pausePortfolio
+                    val onResumePortfolio = viewModel::resumePortfolio
+                    val onRequestStopPortfolio = viewModel::requestStopPortfolio
+                    val onCancelStopPortfolio = viewModel::cancelStopPortfolio
+                    val onConfirmStopPortfolio = viewModel::confirmStopPortfolio
+                    val onRefreshDashboard = viewModel::refreshDashboard
+                    val onTriageUnavailable = viewModel::notifyTriageUnavailable
+                    val onWorkerScrolledUp = viewModel::onWorkerScrolledUp
+                    val onWorkerReachedBottom = viewModel::onWorkerReachedBottom
+                    val onJumpWorkerToLatest = viewModel::jumpWorkerToLatest
+                    val onStopWorkerAfterPass = viewModel::stopWorkerAfterPass
+                    val onRequestForceKill = viewModel::requestForceKill
+                    val onConfirmForceKillStepOne = viewModel::confirmForceKillStepOne
+                    val onConfirmForceKillStepTwo = viewModel::confirmForceKillStepTwo
+                    val onDismissForceKillDialog = viewModel::dismissForceKillDialog
+                    val onDismissWorkerSteeringFeedback = viewModel::dismissWorkerSteeringFeedback
+                    val onClearProviderLimit = viewModel::clearProviderLimit
+                    val onDismissLimitActionFeedback = viewModel::dismissLimitActionFeedback
+                    val onOpenBuildDeliverSheet = viewModel::openBuildDeliverSheet
+                    val onDismissBuildDeliverSheet = viewModel::dismissBuildDeliverSheet
+                    val onTriggerRemoteBuild = viewModel::triggerRemoteBuild
+                    val onTapInstallBuild: (String) -> Unit = { projectKey ->
                         pendingInstallProjectKey = projectKey
                         viewModel.requestInstallBuild(
                             projectKey = projectKey,
@@ -445,130 +439,129 @@ class MainActivity : ComponentActivity() {
                                 AndroidApkInstaller.contentUriForApk(this@MainActivity, file, authority)
                             },
                         )
-                    },
-                    onSetAlertsEnabled = { enabled ->
+                    }
+                    val onSetAlertsEnabled: (Boolean) -> Unit = { enabled ->
                         viewModel.setAlertsEnabled(
                             enabled = enabled,
                             sdkInt = Build.VERSION.SDK_INT,
                             isPermissionGranted = AndroidNotificationPoster.hasPostNotificationsPermission(this@MainActivity),
                         )
-                    },
-                    onRequestNotificationPermissionPrompt = {
+                    }
+                    val onRequestNotificationPermissionPrompt: () -> Unit = {
                         viewModel.requestNotificationPermissionPrompt(
                             sdkInt = Build.VERSION.SDK_INT,
                             isPermissionGranted = AndroidNotificationPoster.hasPostNotificationsPermission(this@MainActivity),
                         )
-                    },
-                    onOpenNotificationSettings = {
+                    }
+                    val onOpenNotificationSettings: () -> Unit = {
                         runCatching {
                             startActivity(BatteryOptimizationNavigator.createAppNotificationSettingsIntent(this@MainActivity))
                         }
-                    },
-                    onSetAlertChannelEnabled = viewModel::setAlertChannelEnabled,
-                    onUpdateQuietHours = viewModel::updateQuietHours,
-                    onSetBackgroundSyncEnabled = viewModel::setBackgroundSyncEnabled,
-                    onOpenBatterySettings = {
+                    }
+                    val onSetAlertChannelEnabled = viewModel::setAlertChannelEnabled
+                    val onUpdateQuietHours = viewModel::updateQuietHours
+                    val onSetBackgroundSyncEnabled = viewModel::setBackgroundSyncEnabled
+                    val onOpenBatterySettings: () -> Unit = {
                         runCatching {
                             startActivity(BatteryOptimizationNavigator.createBatteryOptimizationSettingsIntent(this@MainActivity))
                         }
-                    },
-                    onOpenLiveSessions = viewModel::openLiveSessions,
-                    onCloseLiveSessions = viewModel::closeLiveSessions,
-                    onRefreshLiveSessions = viewModel::refreshLiveSessions,
-                    onSelectLiveSessionsFilter = viewModel::setLiveSessionsFilter,
-                    onUpdateLiveSessionsSearch = viewModel::updateLiveSessionsSearch,
-                    onAttachDesktopSession = { sessionId -> viewModel.attachToDesktopSession(sessionId) },
-                    onDetachLocalSessionView = viewModel::detachLocalSessionView,
-                    onOpenSessionLauncher = viewModel::openSessionLauncher,
-                    onDismissSessionLauncher = viewModel::dismissSessionLauncher,
-                    onSelectLauncherRuntime = viewModel::selectLauncherRuntime,
-                    onSelectLauncherPreset = viewModel::selectLauncherPreset,
-                    onLauncherPromptChange = viewModel::updateLauncherCustomPrompt,
-                    onInvokeLauncherVoice = {
+                    }
+                    val onOpenLiveSessions = viewModel::openLiveSessions
+                    val onCloseLiveSessions = viewModel::closeLiveSessions
+                    val onRefreshLiveSessions = viewModel::refreshLiveSessions
+                    val onSelectLiveSessionsFilter = viewModel::setLiveSessionsFilter
+                    val onUpdateLiveSessionsSearch = viewModel::updateLiveSessionsSearch
+                    val onAttachDesktopSession: (String) -> Unit = { sessionId -> viewModel.attachToDesktopSession(sessionId) }
+                    val onDetachLocalSessionView = viewModel::detachLocalSessionView
+                    val onOpenSessionLauncher = viewModel::openSessionLauncher
+                    val onDismissSessionLauncher = viewModel::dismissSessionLauncher
+                    val onSelectLauncherRuntime = viewModel::selectLauncherRuntime
+                    val onSelectLauncherPreset = viewModel::selectLauncherPreset
+                    val onLauncherPromptChange = viewModel::updateLauncherCustomPrompt
+                    val onInvokeLauncherVoice: () -> Unit = {
                         viewModel.invokeLauncherVoiceDictation(
-                            voiceCaptureSeam = seams.voiceCapture,
-                            inlineVoiceSeam = seams.inlineVoiceDictation,
+                            voiceCaptureSeam = viewModel.appVoiceCaptureSeam,
+                            inlineVoiceSeam = viewModel.appInlineVoiceDictationSeam,
                         )
-                    },
-                    onSubmitSessionLaunch = viewModel::submitSessionLaunch,
-                    onDismissSessionsFeedback = viewModel::dismissSessionsFeedback,
-                    onSelectSessionViewMode = viewModel::setSessionViewMode,
-                    onToggleSessionToolCall = viewModel::toggleSessionToolCall,
-                    onSessionScrolledUp = viewModel::onSessionScrolledUp,
-                    onSessionReachedBottom = viewModel::onSessionReachedBottom,
-                    onJumpSessionToLatest = viewModel::jumpSessionToLatest,
-                    onSessionReplyDraftChange = viewModel::updateSessionReplyDraft,
-                    onSendSessionReply = viewModel::sendSessionReply,
-                    onInvokeSessionReplyVoice = { sessionId, projectKey, ticketId ->
+                    }
+                    val onSubmitSessionLaunch = viewModel::submitSessionLaunch
+                    val onDismissSessionsFeedback = viewModel::dismissSessionsFeedback
+                    val onSelectSessionViewMode = viewModel::setSessionViewMode
+                    val onToggleSessionToolCall = viewModel::toggleSessionToolCall
+                    val onSessionScrolledUp = viewModel::onSessionScrolledUp
+                    val onSessionReachedBottom = viewModel::onSessionReachedBottom
+                    val onJumpSessionToLatest = viewModel::jumpSessionToLatest
+                    val onSessionReplyDraftChange = viewModel::updateSessionReplyDraft
+                    val onSendSessionReply = viewModel::sendSessionReply
+                    val onInvokeSessionReplyVoice: (String, String?, String?) -> Unit = { sessionId, projectKey, ticketId ->
                         viewModel.invokeSessionReplyVoice(
                             sessionId = sessionId,
                             projectKey = projectKey,
                             ticketId = ticketId,
-                            voiceCaptureSeam = seams.voiceCapture,
-                            inlineVoiceSeam = seams.inlineVoiceDictation,
+                            voiceCaptureSeam = viewModel.appVoiceCaptureSeam,
+                            inlineVoiceSeam = viewModel.appInlineVoiceDictationSeam,
                         )
-                    },
-                    onSendSessionQuickChip = viewModel::sendSessionQuickPromptChip,
-                    onSendSessionSpecialKey = viewModel::sendSessionSpecialKey,
-                    onInterruptSession = viewModel::interruptSession,
-                    onRequestStopSession = viewModel::requestStopSession,
-                    onConfirmStopSession = viewModel::confirmStopSession,
-                    onCancelStopSession = viewModel::cancelStopSession,
-                    onDismissSessionInteractiveFeedback = viewModel::dismissSessionInteractiveFeedback,
-                    onOpenSkillScriptRunner = viewModel::openSkillScriptRunner,
-                    onCloseSkillScriptRunner = viewModel::closeSkillScriptRunner,
-                    onRefreshSkillScriptCatalog = viewModel::refreshSkillScriptCatalog,
-                    onSelectRunnerFilter = viewModel::setRunnerFilter,
-                    onUpdateRunnerSearch = viewModel::updateRunnerSearch,
-                    onSelectRunnerItem = viewModel::selectRunnerItem,
-                    onDismissRunnerDraft = viewModel::dismissRunnerDraft,
-                    onUpdateRunnerDraftProject = viewModel::updateRunnerDraftProject,
-                    onUpdateRunnerDraftTicket = viewModel::updateRunnerDraftTicket,
-                    onUpdateRunnerDraftParameter = viewModel::updateRunnerDraftParameter,
-                    onSubmitRunnerDraft = viewModel::submitRunnerDraft,
-                    onConfirmRunnerDoubleStepOne = viewModel::confirmRunnerDoubleStepOne,
-                    onConfirmRunnerDoubleStepTwo = viewModel::confirmRunnerDoubleStepTwo,
-                    onDismissRunnerDoubleConfirm = viewModel::dismissRunnerDoubleConfirm,
-                    onDismissRunnerFeedback = viewModel::dismissRunnerFeedback,
-                    onOpenTestLab = viewModel::openTestLab,
-                    onCloseTestLab = viewModel::closeTestLab,
-                    onRefreshTestLab = viewModel::refreshTestLab,
-                    onSelectTestLabFilter = viewModel::setTestLabFilter,
-                    onUpdateTestLabSearch = viewModel::updateTestLabSearch,
-                    onSelectTestLabTarget = viewModel::selectTestLabTarget,
-                    onToggleTestLabOwnerHold = { target -> viewModel.toggleTestLabOwnerHold(target) },
-                    onWakeTestLabStage = viewModel::wakeTestLabStage,
-                    onSleepTestLabStage = viewModel::sleepTestLabStage,
-                    onCaptureTestLabScreenshot = viewModel::captureTestLabScreenshot,
-                    onRefreshActiveTestLabScreenshot = viewModel::refreshActiveTestLabScreenshot,
-                    onDismissTestLabScreenshot = viewModel::dismissTestLabScreenshot,
-                    onUpdateTestLabScreenshotTransform = viewModel::updateTestLabScreenshotTransform,
-                    onToggleTestLabScreenshotDoubleTap = viewModel::toggleTestLabScreenshotDoubleTap,
-                    onResetTestLabScreenshotZoom = viewModel::resetTestLabScreenshotZoom,
-                    onStepTestLabScreenshotZoom = viewModel::stepTestLabScreenshotZoom,
-                    onDismissTestLabFeedback = viewModel::dismissTestLabFeedback,
-                    onChooseShareNewTask = viewModel::chooseShareNewTask,
-                    onChooseShareAttachToActiveTest = viewModel::chooseShareAttachToActiveTest,
-                    onBackToShareChooser = viewModel::backToShareChooser,
-                    onSelectShareImage = viewModel::selectShareImage,
-                    onUpdateShareTaskProjectKey = viewModel::updateShareTaskProjectKey,
-                    onUpdateShareTaskText = viewModel::updateShareTaskText,
-                    onSubmitShareNewTask = viewModel::submitShareNewTask,
-                    onSelectShareActiveTest = viewModel::selectShareActiveTest,
-                    onDismissShareChooser = viewModel::dismissShareChooser,
-                    onSelectDeviceTestDecision = viewModel::selectDeviceTestDecision,
-                    onUpdateDeviceTestNote = viewModel::updateDeviceTestNote,
-                    onStartDeviceTestInlineDictation = viewModel::startDeviceTestInlineDictation,
-                    onLaunchDeviceTestPhotoPicker = {
+                    }
+                    val onSendSessionQuickChip = viewModel::sendSessionQuickPromptChip
+                    val onSendSessionSpecialKey = viewModel::sendSessionSpecialKey
+                    val onInterruptSession = viewModel::interruptSession
+                    val onRequestStopSession = viewModel::requestStopSession
+                    val onConfirmStopSession = viewModel::confirmStopSession
+                    val onCancelStopSession = viewModel::cancelStopSession
+                    val onDismissSessionInteractiveFeedback = viewModel::dismissSessionInteractiveFeedback
+                    val onOpenSkillScriptRunner = viewModel::openSkillScriptRunner
+                    val onCloseSkillScriptRunner = viewModel::closeSkillScriptRunner
+                    val onRefreshSkillScriptCatalog = viewModel::refreshSkillScriptCatalog
+                    val onSelectRunnerFilter = viewModel::setRunnerFilter
+                    val onUpdateRunnerSearch = viewModel::updateRunnerSearch
+                    val onSelectRunnerItem = viewModel::selectRunnerItem
+                    val onDismissRunnerDraft = viewModel::dismissRunnerDraft
+                    val onUpdateRunnerDraftProject = viewModel::updateRunnerDraftProject
+                    val onUpdateRunnerDraftTicket = viewModel::updateRunnerDraftTicket
+                    val onUpdateRunnerDraftParameter = viewModel::updateRunnerDraftParameter
+                    val onSubmitRunnerDraft = viewModel::submitRunnerDraft
+                    val onConfirmRunnerDoubleStepOne = viewModel::confirmRunnerDoubleStepOne
+                    val onConfirmRunnerDoubleStepTwo = viewModel::confirmRunnerDoubleStepTwo
+                    val onDismissRunnerDoubleConfirm = viewModel::dismissRunnerDoubleConfirm
+                    val onDismissRunnerFeedback = viewModel::dismissRunnerFeedback
+                    val onOpenTestLab = viewModel::openTestLab
+                    val onCloseTestLab = viewModel::closeTestLab
+                    val onRefreshTestLab = viewModel::refreshTestLab
+                    val onSelectTestLabFilter = viewModel::setTestLabFilter
+                    val onUpdateTestLabSearch = viewModel::updateTestLabSearch
+                    val onSelectTestLabTarget = viewModel::selectTestLabTarget
+                    val onWakeTestLabStage = viewModel::wakeTestLabStage
+                    val onSleepTestLabStage = viewModel::sleepTestLabStage
+                    val onCaptureTestLabScreenshot = viewModel::captureTestLabScreenshot
+                    val onRefreshActiveTestLabScreenshot = viewModel::refreshActiveTestLabScreenshot
+                    val onDismissTestLabScreenshot = viewModel::dismissTestLabScreenshot
+                    val onUpdateTestLabScreenshotTransform = viewModel::updateTestLabScreenshotTransform
+                    val onToggleTestLabScreenshotDoubleTap = viewModel::toggleTestLabScreenshotDoubleTap
+                    val onResetTestLabScreenshotZoom = viewModel::resetTestLabScreenshotZoom
+                    val onStepTestLabScreenshotZoom = viewModel::stepTestLabScreenshotZoom
+                    val onDismissTestLabFeedback = viewModel::dismissTestLabFeedback
+                    val onChooseShareNewTask = viewModel::chooseShareNewTask
+                    val onChooseShareAttachToActiveTest = viewModel::chooseShareAttachToActiveTest
+                    val onBackToShareChooser = viewModel::backToShareChooser
+                    val onSelectShareImage = viewModel::selectShareImage
+                    val onUpdateShareTaskProjectKey = viewModel::updateShareTaskProjectKey
+                    val onUpdateShareTaskText = viewModel::updateShareTaskText
+                    val onSubmitShareNewTask = viewModel::submitShareNewTask
+                    val onSelectShareActiveTest = viewModel::selectShareActiveTest
+                    val onDismissShareChooser = viewModel::dismissShareChooser
+                    val onSelectDeviceTestDecision = viewModel::selectDeviceTestDecision
+                    val onUpdateDeviceTestNote = viewModel::updateDeviceTestNote
+                    val onStartDeviceTestInlineDictation = viewModel::startDeviceTestInlineDictation
+                    val onLaunchDeviceTestPhotoPicker: () -> Unit = {
                         pickDeviceTestScreenshotLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
-                    },
-                    onRemoveDeviceTestScreenshot = viewModel::removeDeviceTestScreenshot,
-                    onSubmitDeviceTestSignOff = viewModel::submitDeviceTestSignOff,
-                    onDismissDeviceTestSignOffSheet = viewModel::dismissDeviceTestSignOffSheet,
-                    onSelectVoiceLanguage = viewModel::selectVoiceLanguage,
-                    onStartVoiceRecording = {
+                    }
+                    val onRemoveDeviceTestScreenshot = viewModel::removeDeviceTestScreenshot
+                    val onSubmitDeviceTestSignOff = viewModel::submitDeviceTestSignOff
+                    val onDismissDeviceTestSignOffSheet = viewModel::dismissDeviceTestSignOffSheet
+                    val onSelectVoiceLanguage = viewModel::selectVoiceLanguage
+                    val onStartVoiceRecording: () -> Unit = {
                         val hasMic = VoicePermissionNavigator.hasMicrophoneHardware(this@MainActivity)
                         val hasPerm = VoicePermissionNavigator.hasRecordAudioPermission(this@MainActivity)
                         val permanentlyDenied = !hasPerm &&
@@ -585,73 +578,273 @@ class MainActivity : ComponentActivity() {
                             hasRecordAudioPermission = hasPerm,
                             isPermanentlyDenied = permanentlyDenied,
                         )
-                    },
-                    onPauseVoiceRecording = viewModel::pauseVoiceRecording,
-                    onResumeVoiceRecording = viewModel::resumeVoiceRecording,
-                    onFinishVoiceRecording = viewModel::finishVoiceRecording,
-                    onCancelVoiceRecording = viewModel::cancelVoiceRecording,
-                    onPollVoiceMeterTick = viewModel::pollVoiceMeterTick,
-                    onVoiceEditableTextChange = viewModel::updateVoiceEditableText,
-                    onSelectVoiceProjectOverride = viewModel::selectVoiceProjectOverride,
-                    onSelectVoiceTaskTypeOverride = viewModel::selectVoiceTaskTypeOverride,
-                    onToggleVoicePin = viewModel::setVoicePinTicket,
-                    onOpenVoiceAppSettings = {
+                    }
+                    val onPauseVoiceRecording = viewModel::pauseVoiceRecording
+                    val onResumeVoiceRecording = viewModel::resumeVoiceRecording
+                    val onFinishVoiceRecording = viewModel::finishVoiceRecording
+                    val onCancelVoiceRecording = viewModel::cancelVoiceRecording
+                    val onPollVoiceMeterTick = viewModel::pollVoiceMeterTick
+                    val onVoiceEditableTextChange = viewModel::updateVoiceEditableText
+                    val onSelectVoiceProjectOverride = viewModel::selectVoiceProjectOverride
+                    val onSelectVoiceTaskTypeOverride = viewModel::selectVoiceTaskTypeOverride
+                    val onToggleVoicePin = viewModel::setVoicePinTicket
+                    val onOpenVoiceAppSettings: () -> Unit = {
                         runCatching {
                             startActivity(VoicePermissionNavigator.createOpenAppSettingsIntent(this@MainActivity))
                         }
-                    },
-                    onSubmitVoiceTask = viewModel::submitVoiceTask,
-                    onConfirmVoiceInlineInsert = viewModel::confirmVoiceInlineInsert,
-                    onFlushVoiceQueue = viewModel::flushVoiceQueueNow,
-                    onDismissVoiceCapture = viewModel::dismissVoiceCapture,
-                    onTickVoiceUndoWindow = viewModel::tickVoiceUndoWindow,
-                    onUndoPendingVoiceSend = viewModel::undoPendingVoiceSend,
-                    onEditPendingVoiceSend = viewModel::editPendingVoiceSend,
-                    onSendVoiceNowFromUndo = viewModel::sendVoiceNowFromUndo,
-                    onSetVoiceUndoWindowSeconds = viewModel::setVoiceUndoWindowSeconds,
-                    onTapVoiceDeliveryConfirmation = viewModel::onTapVoiceDeliveryConfirmation,
-                    onDismissVoiceDeliveryConfirmation = viewModel::dismissVoiceDeliveryConfirmation,
-                    onDismissVoiceDeliveryStatusSheet = viewModel::dismissVoiceDeliveryStatusSheet,
-                    onOpenTriageDeck = viewModel::openTriageDeck,
-                    onCloseTriageDeck = viewModel::closeTriageDeck,
-                    onRefreshTriageDeck = viewModel::refreshTriageDeck,
-                    onSelectTriageTab = viewModel::selectTriageTab,
-                    onSelectTriageProjectFilter = viewModel::selectTriageProjectFilter,
-                    onRequestApproveSpec = viewModel::requestApproveSpec,
-                    onConfirmApproveSpec = viewModel::confirmApproveSpec,
-                    onOpenRequestChangesSheet = viewModel::openRequestChangesSheet,
-                    onUpdateRequestChangesText = viewModel::updateRequestChangesText,
-                    onSubmitRequestChanges = viewModel::submitRequestChanges,
-                    onOpenRejectSpecSheet = viewModel::openRejectSpecSheet,
-                    onUpdateRejectReasonText = viewModel::updateRejectReasonText,
-                    onSubmitRejectSpec = viewModel::submitRejectSpec,
-                    onAnswerTriageQuestion = viewModel::answerTriageQuestion,
-                    onOpenOwnerActionDoneSheet = viewModel::openOwnerActionDoneSheet,
-                    onUpdateOwnerActionObservedText = viewModel::updateOwnerActionObservedText,
-                    onSubmitOwnerActionDone = viewModel::submitOwnerActionDone,
-                    onDeferOwnerAction = viewModel::deferOwnerAction,
-                    onStartTriageInlineDictation = viewModel::startTriageInlineDictation,
-                    onDismissTriageSheet = viewModel::dismissTriageSheet,
-                    onDismissTriageFeedback = viewModel::dismissTriageFeedback,
-                    onSelectDeviceTestPlatform = viewModel::selectDeviceTestPlatform,
-                    onOpenDeviceTestSignOff = viewModel::openDeviceTestSignOff,
-                    onFlushOfflineDeviceTests = viewModel::flushOfflineDeviceTests,
-                    onDismissDeviceTestFeedback = viewModel::dismissDeviceTestFeedback,
-                    onOpenSpecReader = viewModel::openSpecReader,
-                    onCloseSpecReader = viewModel::closeSpecReader,
-                    onRefreshSpecReader = viewModel::refreshSpecReader,
-                    onOpenSpecImageLightbox = viewModel::openSpecImageLightbox,
-                    onUpdateSpecImageTransform = viewModel::updateSpecImageTransform,
-                    onDoubleTapSpecImageZoom = viewModel::doubleTapSpecImageZoom,
-                    onResetSpecImageZoom = viewModel::resetSpecImageZoom,
-                    onCloseSpecImageLightbox = viewModel::closeSpecImageLightbox,
-                    onToggleSpecVoiceClip = viewModel::toggleSpecVoiceClip,
-                    onSeekSpecVoice = viewModel::seekSpecVoice,
-                    onPollSpecVoiceProgress = viewModel::pollSpecVoiceProgress,
-                    onReleaseSpecReaderMedia = viewModel::releaseSpecReaderMedia,
-                    onCloseReportReader = viewModel::closeReportReader,
-                    onSelectReportKind = viewModel::selectReportKind,
-                    onRefreshReportReader = viewModel::refreshReportReader,
+                    }
+                    val onSubmitVoiceTask = viewModel::submitVoiceTask
+                    val onConfirmVoiceInlineInsert = viewModel::confirmVoiceInlineInsert
+                    val onFlushVoiceQueue = viewModel::flushVoiceQueueNow
+                    val onDismissVoiceCapture = viewModel::dismissVoiceCapture
+                    val onTickVoiceUndoWindow = viewModel::tickVoiceUndoWindow
+                    val onUndoPendingVoiceSend = viewModel::undoPendingVoiceSend
+                    val onEditPendingVoiceSend = viewModel::editPendingVoiceSend
+                    val onSendVoiceNowFromUndo = viewModel::sendVoiceNowFromUndo
+                    val onSetVoiceUndoWindowSeconds = viewModel::setVoiceUndoWindowSeconds
+                    val onTapVoiceDeliveryConfirmation = viewModel::onTapVoiceDeliveryConfirmation
+                    val onDismissVoiceDeliveryConfirmation = viewModel::dismissVoiceDeliveryConfirmation
+                    val onDismissVoiceDeliveryStatusSheet = viewModel::dismissVoiceDeliveryStatusSheet
+                    val onOpenTriageDeck = viewModel::openTriageDeck
+                    val onCloseTriageDeck = viewModel::closeTriageDeck
+                    val onRefreshTriageDeck = viewModel::refreshTriageDeck
+                    val onSelectTriageTab = viewModel::selectTriageTab
+                    val onSelectTriageProjectFilter = viewModel::selectTriageProjectFilter
+                    val onRequestApproveSpec = viewModel::requestApproveSpec
+                    val onConfirmApproveSpec = viewModel::confirmApproveSpec
+                    val onOpenRequestChangesSheet = viewModel::openRequestChangesSheet
+                    val onUpdateRequestChangesText = viewModel::updateRequestChangesText
+                    val onSubmitRequestChanges = viewModel::submitRequestChanges
+                    val onOpenRejectSpecSheet = viewModel::openRejectSpecSheet
+                    val onUpdateRejectReasonText = viewModel::updateRejectReasonText
+                    val onSubmitRejectSpec = viewModel::submitRejectSpec
+                    val onAnswerTriageQuestion = viewModel::answerTriageQuestion
+                    val onOpenOwnerActionDoneSheet = viewModel::openOwnerActionDoneSheet
+                    val onUpdateOwnerActionObservedText = viewModel::updateOwnerActionObservedText
+                    val onSubmitOwnerActionDone = viewModel::submitOwnerActionDone
+                    val onDeferOwnerAction = viewModel::deferOwnerAction
+                    val onStartTriageInlineDictation = viewModel::startTriageInlineDictation
+                    val onDismissTriageSheet = viewModel::dismissTriageSheet
+                    val onDismissTriageFeedback = viewModel::dismissTriageFeedback
+                    val onSelectDeviceTestPlatform = viewModel::selectDeviceTestPlatform
+                    val onOpenDeviceTestSignOff = viewModel::openDeviceTestSignOff
+                    val onFlushOfflineDeviceTests = viewModel::flushOfflineDeviceTests
+                    val onDismissDeviceTestFeedback = viewModel::dismissDeviceTestFeedback
+                    val onOpenSpecReader = viewModel::openSpecReader
+                    val onCloseSpecReader = viewModel::closeSpecReader
+                    val onRefreshSpecReader = viewModel::refreshSpecReader
+                    val onOpenSpecImageLightbox = viewModel::openSpecImageLightbox
+                    val onUpdateSpecImageTransform = viewModel::updateSpecImageTransform
+                    val onDoubleTapSpecImageZoom = viewModel::doubleTapSpecImageZoom
+                    val onResetSpecImageZoom = viewModel::resetSpecImageZoom
+                    val onCloseSpecImageLightbox = viewModel::closeSpecImageLightbox
+                    val onToggleSpecVoiceClip = viewModel::toggleSpecVoiceClip
+                    val onSeekSpecVoice = viewModel::seekSpecVoice
+                    val onPollSpecVoiceProgress = viewModel::pollSpecVoiceProgress
+                    val onReleaseSpecReaderMedia = viewModel::releaseSpecReaderMedia
+                    val onCloseReportReader = viewModel::closeReportReader
+                    val onSelectReportKind = viewModel::selectReportKind
+                    val onRefreshReportReader = viewModel::refreshReportReader
+                }
+            }
+
+            PqControlTheme(
+                themeMode = uiState.themeMode,
+                sizeProfile = uiState.sizeProfile,
+            ) {
+                PqControlShell(
+                    state = uiState,
+                    widthBucket = widthBucket,
+                    seams = seams,
+                    onSelectDestination = cb.onSelectDestination,
+                    onSelectProject = { projectKey -> viewModel.selectProject(projectKey) },
+                    onEnqueueTextTask = cb.onEnqueueTextTask,
+                    onSelectThemeMode = cb.onSelectThemeMode,
+                    onSelectSizeProfile = cb.onSelectSizeProfile,
+                    onOpenPairing = cb.onOpenPairing,
+                    onDismissPairing = cb.onDismissPairing,
+                    onSubmitPairingPayload = cb.onSubmitPairingPayload,
+                    onReconnectBridge = cb.onReconnectBridge,
+                    onUnpairBridge = cb.onUnpairBridge,
+                    onCloseProjectQueue = cb.onCloseProjectQueue,
+                    onProjectSearchChange = cb.onProjectSearchChange,
+                    onSelectProjectFilter = cb.onSelectProjectFilter,
+                    onSelectProjectSort = cb.onSelectProjectSort,
+                    onClearProjectFilters = cb.onClearProjectFilters,
+                    onRefreshProjectQueue = cb.onRefreshProjectQueue,
+                    onSteerTicket = cb.onSteerTicket,
+                    onDismissSteeringFeedback = cb.onDismissSteeringFeedback,
+                    onPausePortfolio = cb.onPausePortfolio,
+                    onResumePortfolio = cb.onResumePortfolio,
+                    onRequestStopPortfolio = cb.onRequestStopPortfolio,
+                    onCancelStopPortfolio = cb.onCancelStopPortfolio,
+                    onConfirmStopPortfolio = cb.onConfirmStopPortfolio,
+                    onRefreshDashboard = cb.onRefreshDashboard,
+                    onTriageUnavailable = cb.onTriageUnavailable,
+                    onWorkerScrolledUp = cb.onWorkerScrolledUp,
+                    onWorkerReachedBottom = cb.onWorkerReachedBottom,
+                    onJumpWorkerToLatest = cb.onJumpWorkerToLatest,
+                    onStopWorkerAfterPass = cb.onStopWorkerAfterPass,
+                    onRequestForceKill = cb.onRequestForceKill,
+                    onConfirmForceKillStepOne = cb.onConfirmForceKillStepOne,
+                    onConfirmForceKillStepTwo = cb.onConfirmForceKillStepTwo,
+                    onDismissForceKillDialog = cb.onDismissForceKillDialog,
+                    onDismissWorkerSteeringFeedback = cb.onDismissWorkerSteeringFeedback,
+                    onClearProviderLimit = cb.onClearProviderLimit,
+                    onDismissLimitActionFeedback = cb.onDismissLimitActionFeedback,
+                    onOpenBuildDeliverSheet = cb.onOpenBuildDeliverSheet,
+                    onDismissBuildDeliverSheet = cb.onDismissBuildDeliverSheet,
+                    onTriggerRemoteBuild = cb.onTriggerRemoteBuild,
+                    onTapInstallBuild = cb.onTapInstallBuild,
+                    onSetAlertsEnabled = cb.onSetAlertsEnabled,
+                    onRequestNotificationPermissionPrompt = cb.onRequestNotificationPermissionPrompt,
+                    onOpenNotificationSettings = cb.onOpenNotificationSettings,
+                    onSetAlertChannelEnabled = cb.onSetAlertChannelEnabled,
+                    onUpdateQuietHours = cb.onUpdateQuietHours,
+                    onSetBackgroundSyncEnabled = cb.onSetBackgroundSyncEnabled,
+                    onOpenBatterySettings = cb.onOpenBatterySettings,
+                    onOpenLiveSessions = cb.onOpenLiveSessions,
+                    onCloseLiveSessions = cb.onCloseLiveSessions,
+                    onRefreshLiveSessions = cb.onRefreshLiveSessions,
+                    onSelectLiveSessionsFilter = cb.onSelectLiveSessionsFilter,
+                    onUpdateLiveSessionsSearch = cb.onUpdateLiveSessionsSearch,
+                    onAttachDesktopSession = cb.onAttachDesktopSession,
+                    onDetachLocalSessionView = cb.onDetachLocalSessionView,
+                    onOpenSessionLauncher = cb.onOpenSessionLauncher,
+                    onDismissSessionLauncher = cb.onDismissSessionLauncher,
+                    onSelectLauncherRuntime = cb.onSelectLauncherRuntime,
+                    onSelectLauncherPreset = cb.onSelectLauncherPreset,
+                    onLauncherPromptChange = cb.onLauncherPromptChange,
+                    onInvokeLauncherVoice = cb.onInvokeLauncherVoice,
+                    onSubmitSessionLaunch = cb.onSubmitSessionLaunch,
+                    onDismissSessionsFeedback = cb.onDismissSessionsFeedback,
+                    onSelectSessionViewMode = cb.onSelectSessionViewMode,
+                    onToggleSessionToolCall = cb.onToggleSessionToolCall,
+                    onSessionScrolledUp = cb.onSessionScrolledUp,
+                    onSessionReachedBottom = cb.onSessionReachedBottom,
+                    onJumpSessionToLatest = cb.onJumpSessionToLatest,
+                    onSessionReplyDraftChange = cb.onSessionReplyDraftChange,
+                    onSendSessionReply = cb.onSendSessionReply,
+                    onInvokeSessionReplyVoice = cb.onInvokeSessionReplyVoice,
+                    onSendSessionQuickChip = cb.onSendSessionQuickChip,
+                    onSendSessionSpecialKey = cb.onSendSessionSpecialKey,
+                    onInterruptSession = cb.onInterruptSession,
+                    onRequestStopSession = cb.onRequestStopSession,
+                    onConfirmStopSession = cb.onConfirmStopSession,
+                    onCancelStopSession = cb.onCancelStopSession,
+                    onDismissSessionInteractiveFeedback = cb.onDismissSessionInteractiveFeedback,
+                    onOpenSkillScriptRunner = cb.onOpenSkillScriptRunner,
+                    onCloseSkillScriptRunner = cb.onCloseSkillScriptRunner,
+                    onRefreshSkillScriptCatalog = cb.onRefreshSkillScriptCatalog,
+                    onSelectRunnerFilter = cb.onSelectRunnerFilter,
+                    onUpdateRunnerSearch = cb.onUpdateRunnerSearch,
+                    onSelectRunnerItem = cb.onSelectRunnerItem,
+                    onDismissRunnerDraft = cb.onDismissRunnerDraft,
+                    onUpdateRunnerDraftProject = cb.onUpdateRunnerDraftProject,
+                    onUpdateRunnerDraftTicket = cb.onUpdateRunnerDraftTicket,
+                    onUpdateRunnerDraftParameter = cb.onUpdateRunnerDraftParameter,
+                    onSubmitRunnerDraft = cb.onSubmitRunnerDraft,
+                    onConfirmRunnerDoubleStepOne = cb.onConfirmRunnerDoubleStepOne,
+                    onConfirmRunnerDoubleStepTwo = cb.onConfirmRunnerDoubleStepTwo,
+                    onDismissRunnerDoubleConfirm = cb.onDismissRunnerDoubleConfirm,
+                    onDismissRunnerFeedback = cb.onDismissRunnerFeedback,
+                    onOpenTestLab = cb.onOpenTestLab,
+                    onCloseTestLab = cb.onCloseTestLab,
+                    onRefreshTestLab = cb.onRefreshTestLab,
+                    onSelectTestLabFilter = cb.onSelectTestLabFilter,
+                    onUpdateTestLabSearch = cb.onUpdateTestLabSearch,
+                    onSelectTestLabTarget = cb.onSelectTestLabTarget,
+                    onToggleTestLabOwnerHold = { target -> viewModel.toggleTestLabOwnerHold(target) },
+                    onWakeTestLabStage = cb.onWakeTestLabStage,
+                    onSleepTestLabStage = cb.onSleepTestLabStage,
+                    onCaptureTestLabScreenshot = cb.onCaptureTestLabScreenshot,
+                    onRefreshActiveTestLabScreenshot = cb.onRefreshActiveTestLabScreenshot,
+                    onDismissTestLabScreenshot = cb.onDismissTestLabScreenshot,
+                    onUpdateTestLabScreenshotTransform = cb.onUpdateTestLabScreenshotTransform,
+                    onToggleTestLabScreenshotDoubleTap = cb.onToggleTestLabScreenshotDoubleTap,
+                    onResetTestLabScreenshotZoom = cb.onResetTestLabScreenshotZoom,
+                    onStepTestLabScreenshotZoom = cb.onStepTestLabScreenshotZoom,
+                    onDismissTestLabFeedback = cb.onDismissTestLabFeedback,
+                    onChooseShareNewTask = cb.onChooseShareNewTask,
+                    onChooseShareAttachToActiveTest = cb.onChooseShareAttachToActiveTest,
+                    onBackToShareChooser = cb.onBackToShareChooser,
+                    onSelectShareImage = cb.onSelectShareImage,
+                    onUpdateShareTaskProjectKey = cb.onUpdateShareTaskProjectKey,
+                    onUpdateShareTaskText = cb.onUpdateShareTaskText,
+                    onSubmitShareNewTask = cb.onSubmitShareNewTask,
+                    onSelectShareActiveTest = cb.onSelectShareActiveTest,
+                    onDismissShareChooser = cb.onDismissShareChooser,
+                    onSelectDeviceTestDecision = cb.onSelectDeviceTestDecision,
+                    onUpdateDeviceTestNote = cb.onUpdateDeviceTestNote,
+                    onStartDeviceTestInlineDictation = cb.onStartDeviceTestInlineDictation,
+                    onLaunchDeviceTestPhotoPicker = cb.onLaunchDeviceTestPhotoPicker,
+                    onRemoveDeviceTestScreenshot = cb.onRemoveDeviceTestScreenshot,
+                    onSubmitDeviceTestSignOff = cb.onSubmitDeviceTestSignOff,
+                    onDismissDeviceTestSignOffSheet = cb.onDismissDeviceTestSignOffSheet,
+                    onSelectVoiceLanguage = cb.onSelectVoiceLanguage,
+                    onStartVoiceRecording = cb.onStartVoiceRecording,
+                    onPauseVoiceRecording = cb.onPauseVoiceRecording,
+                    onResumeVoiceRecording = cb.onResumeVoiceRecording,
+                    onFinishVoiceRecording = cb.onFinishVoiceRecording,
+                    onCancelVoiceRecording = cb.onCancelVoiceRecording,
+                    onPollVoiceMeterTick = cb.onPollVoiceMeterTick,
+                    onVoiceEditableTextChange = cb.onVoiceEditableTextChange,
+                    onSelectVoiceProjectOverride = cb.onSelectVoiceProjectOverride,
+                    onSelectVoiceTaskTypeOverride = cb.onSelectVoiceTaskTypeOverride,
+                    onToggleVoicePin = cb.onToggleVoicePin,
+                    onOpenVoiceAppSettings = cb.onOpenVoiceAppSettings,
+                    onSubmitVoiceTask = cb.onSubmitVoiceTask,
+                    onConfirmVoiceInlineInsert = cb.onConfirmVoiceInlineInsert,
+                    onFlushVoiceQueue = cb.onFlushVoiceQueue,
+                    onDismissVoiceCapture = cb.onDismissVoiceCapture,
+                    onTickVoiceUndoWindow = cb.onTickVoiceUndoWindow,
+                    onUndoPendingVoiceSend = cb.onUndoPendingVoiceSend,
+                    onEditPendingVoiceSend = cb.onEditPendingVoiceSend,
+                    onSendVoiceNowFromUndo = cb.onSendVoiceNowFromUndo,
+                    onSetVoiceUndoWindowSeconds = cb.onSetVoiceUndoWindowSeconds,
+                    onTapVoiceDeliveryConfirmation = cb.onTapVoiceDeliveryConfirmation,
+                    onDismissVoiceDeliveryConfirmation = cb.onDismissVoiceDeliveryConfirmation,
+                    onDismissVoiceDeliveryStatusSheet = cb.onDismissVoiceDeliveryStatusSheet,
+                    onOpenTriageDeck = cb.onOpenTriageDeck,
+                    onCloseTriageDeck = cb.onCloseTriageDeck,
+                    onRefreshTriageDeck = cb.onRefreshTriageDeck,
+                    onSelectTriageTab = cb.onSelectTriageTab,
+                    onSelectTriageProjectFilter = cb.onSelectTriageProjectFilter,
+                    onRequestApproveSpec = cb.onRequestApproveSpec,
+                    onConfirmApproveSpec = cb.onConfirmApproveSpec,
+                    onOpenRequestChangesSheet = cb.onOpenRequestChangesSheet,
+                    onUpdateRequestChangesText = cb.onUpdateRequestChangesText,
+                    onSubmitRequestChanges = cb.onSubmitRequestChanges,
+                    onOpenRejectSpecSheet = cb.onOpenRejectSpecSheet,
+                    onUpdateRejectReasonText = cb.onUpdateRejectReasonText,
+                    onSubmitRejectSpec = cb.onSubmitRejectSpec,
+                    onAnswerTriageQuestion = cb.onAnswerTriageQuestion,
+                    onOpenOwnerActionDoneSheet = cb.onOpenOwnerActionDoneSheet,
+                    onUpdateOwnerActionObservedText = cb.onUpdateOwnerActionObservedText,
+                    onSubmitOwnerActionDone = cb.onSubmitOwnerActionDone,
+                    onDeferOwnerAction = cb.onDeferOwnerAction,
+                    onStartTriageInlineDictation = cb.onStartTriageInlineDictation,
+                    onDismissTriageSheet = cb.onDismissTriageSheet,
+                    onDismissTriageFeedback = cb.onDismissTriageFeedback,
+                    onSelectDeviceTestPlatform = cb.onSelectDeviceTestPlatform,
+                    onOpenDeviceTestSignOff = cb.onOpenDeviceTestSignOff,
+                    onFlushOfflineDeviceTests = cb.onFlushOfflineDeviceTests,
+                    onDismissDeviceTestFeedback = cb.onDismissDeviceTestFeedback,
+                    onOpenSpecReader = cb.onOpenSpecReader,
+                    onCloseSpecReader = cb.onCloseSpecReader,
+                    onRefreshSpecReader = cb.onRefreshSpecReader,
+                    onOpenSpecImageLightbox = cb.onOpenSpecImageLightbox,
+                    onUpdateSpecImageTransform = cb.onUpdateSpecImageTransform,
+                    onDoubleTapSpecImageZoom = cb.onDoubleTapSpecImageZoom,
+                    onResetSpecImageZoom = cb.onResetSpecImageZoom,
+                    onCloseSpecImageLightbox = cb.onCloseSpecImageLightbox,
+                    onToggleSpecVoiceClip = cb.onToggleSpecVoiceClip,
+                    onSeekSpecVoice = cb.onSeekSpecVoice,
+                    onPollSpecVoiceProgress = cb.onPollSpecVoiceProgress,
+                    onReleaseSpecReaderMedia = cb.onReleaseSpecReaderMedia,
+                    onCloseReportReader = cb.onCloseReportReader,
+                    onSelectReportKind = cb.onSelectReportKind,
+                    onRefreshReportReader = cb.onRefreshReportReader,
                 )
             }
         }

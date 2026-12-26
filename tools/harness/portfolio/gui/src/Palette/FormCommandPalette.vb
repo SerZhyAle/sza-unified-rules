@@ -1046,12 +1046,12 @@ Public Class FormCommandPalette
             Select Case item.Kind
                 Case PaletteItemKind.Project
                     If _callbacks.OpenProject IsNot Nothing Then
-                        _callbacks.OpenProject(item.RepoKey)
+                        _callbacks.OpenProject.Invoke(item.RepoKey)
                         Return True
                     End If
                 Case PaletteItemKind.Ticket
                     If _callbacks.OpenTicket IsNot Nothing Then
-                        _callbacks.OpenTicket(item.RepoKey, item.TicketId)
+                        _callbacks.OpenTicket.Invoke(item.RepoKey, item.TicketId)
                         Return True
                     End If
                     If PaletteNavigationHooks.HasOpenTicketWorkbench Then
@@ -1059,17 +1059,17 @@ Public Class FormCommandPalette
                     End If
                 Case PaletteItemKind.OpenWindow
                     If _callbacks.FocusWindow IsNot Nothing Then
-                        _callbacks.FocusWindow(item.ActionPayload)
+                        _callbacks.FocusWindow.Invoke(item.ActionPayload)
                         Return True
                     End If
                 Case PaletteItemKind.WorkspacePreset
                     If _callbacks.RestorePreset IsNot Nothing Then
-                        _callbacks.RestorePreset(item.ActionPayload)
+                        _callbacks.RestorePreset.Invoke(item.ActionPayload)
                         Return True
                     End If
                 Case PaletteItemKind.PortfolioAction
                     If _callbacks.ExecutePortfolioAction IsNot Nothing Then
-                        _callbacks.ExecutePortfolioAction(item.ActionPayload)
+                        _callbacks.ExecutePortfolioAction.Invoke(item.ActionPayload)
                         Return True
                     End If
                 Case PaletteItemKind.BuildRunScript

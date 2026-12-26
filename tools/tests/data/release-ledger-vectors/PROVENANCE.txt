@@ -1,10 +1,10 @@
-RELEASE-LEDGER 0.5 conformance vectors (wire schema "1"), generated and never hand-edited (_meta/RULES.md section 9).
+RELEASE-LEDGER 0.6 conformance vectors (wire schema "1"), generated and never hand-edited (_meta/RULES.md section 9).
 command: pwsh -NoProfile -File tools/tests/generate-release-ledger-vectors.ps1 -Out <dir>
 date: 2026-12-14 (2026-12-14T12:00:00+00:00 pinned)
 sources (LF-normalized SHA-256):
-b3289a01073ff9f37f9ee984ad0bbc2b77170de750a24f8b688f12dfac94ca6f  tools/harness/releases/_lib.ps1
-4995ebea6ff0a3fba88edaba99e5052048dc92fc59c1b26f55e20518b3512e8f  tools/harness/releases/release-ledger.ps1
-eb6ce25578a2062ffe9855e8e717b73f30cbe25a47b1964ef14b6f4ed78c2ac8  tools/tests/generate-release-ledger-vectors.ps1
+5a98e13e14da70a575d2169e8437e69bea9eff7d77d5a84fe8b3dbf77be73ad9  tools/harness/releases/_lib.ps1
+27141be94a7e56cbb817b8513f81d8d7b46f7950790fcdaef74e53e6a777f6a0  tools/harness/releases/release-ledger.ps1
+f80ae5029e98b874ab6f2788248b0feb3d8fbc3dce978cfc853b0fca0b7ea7d2  tools/tests/generate-release-ledger-vectors.ps1
 
 SHA-256 of each generated file:
 7bb634de1fbd3f9e0f39b455d38502040aee5e484dfee1d25befd34718f4958d  01-baseline/builds.json
@@ -26,5 +26,11 @@ d700873ab8ee104f3dc274cf1b02e02f42be8d4f70eefb55d4d50edb4cb9479d  04-unknown-fie
 1900520f92d3e05099a80b2e710a9160feae88b6d00be1fbb6675580cd3ec181  05-higher-major-schema/builds.json
 447e3a6d05bca3b80554ac1be7712045bea8215c78e1cb6a74d3458c5d4d0734  05-higher-major-schema/channels.json
 09ad3dab8a7e1bcca677baf74ac36ebae47c5e15550329e42ff302bfdd706907  05-higher-major-schema/history.jsonl
-4e5d6b6bee0a3a84e61010fed37a2fe933408b19298ae3a5b4cb6ecea75e9fc0  05-higher-major-schema/rl-05-higher-major-schema.expected.json
-9f810dea5005ed3e3bf0d227bce325026c463ca09f94393c9d5f470b340fc880  manifest.json
+73622c2e1a5dcbf31a8e9a2a04dbacd9703e7ea5f2d98d0a1a4c2e6734c0dc32  05-higher-major-schema/preflight.json
+a0af38b688bd0e7724a6907d42771e1a936b34df5d60d329d4258036277938b4  05-higher-major-schema/rl-05-higher-major-schema.expected.json
+8ecdf8da281e4cbadec4757169947e0da5c987cbd23b5fff55bfc97808fe2322  06-preflight-verdict/builds.json
+0a61160cc95faed9811af6e99eb56862bcaf0bced2a3ab36d701efc3ddf3bb03  06-preflight-verdict/channels.json
+09ad3dab8a7e1bcca677baf74ac36ebae47c5e15550329e42ff302bfdd706907  06-preflight-verdict/history.jsonl
+2196ada9c7c4717ae047628a84aa42979b05e1250660118c8969acc467812de5  06-preflight-verdict/preflight.json
+3d4432525fd9193ba3b896ab98a299cafde16f0a8319ca0cc1bebca38ae5738d  06-preflight-verdict/rl-06-preflight-verdict.expected.json
+078b00fddd591acbf61c0e630c69601aed168411218bcb8ba3b33158f4b75d8c  manifest.json

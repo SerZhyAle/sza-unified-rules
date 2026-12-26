@@ -75,7 +75,7 @@ namespace PQShell.Modern.Ui.Panels
             _tearOffContent = null;
         }
 
-        private PageContent BuildPage(string contextKey)
+        internal (PqDataTableHost<PortfolioReleaseRepoItem> Host, ListSpec<PortfolioReleaseRepoItem> Spec) BuildReleasesTable(string contextKey)
         {
             PqTableColumnMeta[] meta = PqDashboardColumns.GetReleasesColumns();
             var byId = meta.ToDictionary(m => m.Id, StringComparer.Ordinal);
@@ -132,7 +132,21 @@ namespace PQShell.Modern.Ui.Panels
                 r => r.Key,
                 defaultSortColumn: "repo");
 
-            var commands = new[]
+            var commands = BuildTableCommands();
+            ListSpec<PortfolioReleaseRepoItem> spec = table.BuildListSpec(
+                LoadReleasesAsync,
+                commands: commands,
+                emptyText: "No release targets found",
+                emptyDetail: "Run 'pq releases -Json' or register repositories to inspect release ledgers.",
+                filterText: r => $"{r.Key} {r.LastBuild} {r.ErrorText}",
+                details: BuildReleaseDetails,
+                defaultCommand: "releases.open-notes");
+            return (table, spec);
+        }
+
+        private KitCommand[] BuildTableCommands()
+        {
+            return new[]
             {
                 new KitCommand("releases.probe", "Probe channels", async ctx =>
                 {
@@ -167,6 +181,12 @@ namespace PQShell.Modern.Ui.Panels
                     Description = "Open the project's rendered RELEASES.md file."
                 }
             };
+        }
+
+        private PageContent BuildPage(string contextKey)
+        {
+            (PqDataTableHost<PortfolioReleaseRepoItem> table, _) = BuildReleasesTable(contextKey);
+            var commands = BuildTableCommands();
 
             SettingGroup probeGroup = new SettingGroup("releases.probe-summary", "Probe summary")
             {

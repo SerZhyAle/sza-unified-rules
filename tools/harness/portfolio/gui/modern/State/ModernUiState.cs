@@ -98,6 +98,12 @@ namespace PQShell.Modern.State
         public bool LabPreviewPaneVisible { get; set; } = ModernUiStateStore.DefaultLabPreviewPaneVisible;
         public int LabPreviewPaneWidth { get; set; } = ModernUiStateStore.DefaultLabPreviewPaneWidth;
         public string LabSelectedTargetKey { get; set; } = string.Empty;
+        public string ReleasesViewMode { get; set; } = ModernUiStateStore.ReleasesViewCommandCenter;
+        public int ReleasesOverdueBacklogThreshold { get; set; } = ModernUiStateStore.DefaultReleasesOverdueBacklogThreshold;
+        public bool ReleasesPrepPaneVisible { get; set; } = ModernUiStateStore.DefaultReleasesPrepPaneVisible;
+        public int ReleasesPrepPaneWidth { get; set; } = ModernUiStateStore.DefaultReleasesPrepPaneWidth;
+        public string ReleasesSelectedRepo { get; set; } = string.Empty;
+        public string ReleasesFilterMode { get; set; } = ModernUiStateStore.ReleasesFilterAll;
         public bool SeededFromLegacy { get; set; }
         public WorkbenchPreferencesRecord Workbench { get; set; } = new WorkbenchPreferencesRecord();
         public InboxQuizPreferencesRecord InboxQuiz { get; set; } = new InboxQuizPreferencesRecord();
@@ -156,6 +162,21 @@ namespace PQShell.Modern.State
         public const int DefaultLabPreviewPaneWidth = 420;
         public const int MinLabPreviewPaneWidth = 260;
         public const int MaxLabPreviewPaneWidth = 900;
+
+        public const string ReleasesViewCommandCenter = "command-center";
+        public const string ReleasesViewClassicTable = "classic-table";
+        public const int DefaultReleasesOverdueBacklogThreshold = 10;
+        public const int MinReleasesOverdueBacklogThreshold = 1;
+        public const int MaxReleasesOverdueBacklogThreshold = 500;
+        public const bool DefaultReleasesPrepPaneVisible = true;
+        public const int DefaultReleasesPrepPaneWidth = 420;
+        public const int MinReleasesPrepPaneWidth = 280;
+        public const int MaxReleasesPrepPaneWidth = 900;
+        public const string ReleasesFilterAll = "all";
+        public const string ReleasesFilterOverdue = "overdue";
+        public const string ReleasesFilterInFlight = "in-flight";
+        public const string ReleasesFilterBlocked = "blocked";
+        public const string ReleasesFilterInPrep = "in-prep";
 
         public const string TelemetryWindow24h = "24h";
         public const string TelemetryWindow7d = "7d";
@@ -498,6 +519,50 @@ namespace PQShell.Modern.State
             return string.IsNullOrWhiteSpace(raw) ? string.Empty : raw.Trim();
         }
 
+        public static string NormalizeReleasesViewMode(string? raw)
+        {
+            return (raw ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "classic-table" or "classic" or "table" or "legacy" => ReleasesViewClassicTable,
+                _ => ReleasesViewCommandCenter
+            };
+        }
+
+        public static int NormalizeReleasesOverdueBacklogThreshold(int value)
+        {
+            if (value <= 0)
+            {
+                return DefaultReleasesOverdueBacklogThreshold;
+            }
+            return Math.Clamp(value, MinReleasesOverdueBacklogThreshold, MaxReleasesOverdueBacklogThreshold);
+        }
+
+        public static int NormalizeReleasesPrepPaneWidth(int value)
+        {
+            if (value <= 0)
+            {
+                return DefaultReleasesPrepPaneWidth;
+            }
+            return Math.Clamp(value, MinReleasesPrepPaneWidth, MaxReleasesPrepPaneWidth);
+        }
+
+        public static string NormalizeReleasesSelectedRepo(string? raw)
+        {
+            return string.IsNullOrWhiteSpace(raw) ? string.Empty : raw.Trim();
+        }
+
+        public static string NormalizeReleasesFilterMode(string? raw)
+        {
+            return (raw ?? string.Empty).Trim().ToLowerInvariant() switch
+            {
+                "overdue" => ReleasesFilterOverdue,
+                "in-flight" or "inflight" or "in_flight" or "review" => ReleasesFilterInFlight,
+                "blocked" or "blocked-or-error" or "blocked_or_error" or "blocked/error" or "error" => ReleasesFilterBlocked,
+                "in-prep" or "inprep" or "in_prep" or "prep" => ReleasesFilterInPrep,
+                _ => ReleasesFilterAll
+            };
+        }
+
         public static string NormalizeInboxQuizSort(string? raw)
         {
             if (string.Equals(raw, InboxQuizSortOldest, StringComparison.OrdinalIgnoreCase))
@@ -708,6 +773,11 @@ namespace PQShell.Modern.State
             state.LabGroupFilter = NormalizeLabGroupFilter(state.LabGroupFilter);
             state.LabPreviewPaneWidth = NormalizeLabPreviewPaneWidth(state.LabPreviewPaneWidth);
             state.LabSelectedTargetKey = NormalizeLabSelectedTargetKey(state.LabSelectedTargetKey);
+            state.ReleasesViewMode = NormalizeReleasesViewMode(state.ReleasesViewMode);
+            state.ReleasesOverdueBacklogThreshold = NormalizeReleasesOverdueBacklogThreshold(state.ReleasesOverdueBacklogThreshold);
+            state.ReleasesPrepPaneWidth = NormalizeReleasesPrepPaneWidth(state.ReleasesPrepPaneWidth);
+            state.ReleasesSelectedRepo = NormalizeReleasesSelectedRepo(state.ReleasesSelectedRepo);
+            state.ReleasesFilterMode = NormalizeReleasesFilterMode(state.ReleasesFilterMode);
             state.Workbench = NormalizeWorkbench(state.Workbench);
             state.InboxQuiz = NormalizeInboxQuiz(state.InboxQuiz);
             state.Placements ??= new Dictionary<string, PlacementRecord>(StringComparer.Ordinal);

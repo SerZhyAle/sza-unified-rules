@@ -42,6 +42,15 @@ android {
         targetSdk = libs.versions.target.sdk.get().toInt()
         versionCode = derivedVersionCode
         versionName = derivedVersionName
+
+        fun gradleProp(name: String): String =
+            (providers.gradleProperty(name).orNull ?: "").trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
+        buildConfigField("String", "DEFAULT_PUBLIC_HOST", "\"${gradleProp("pqcontrol.defaultPublicHost")}\"")
+        buildConfigField("String", "DEFAULT_LAN_ADDRESS", "\"${gradleProp("pqcontrol.defaultLanAddress")}\"")
+        buildConfigField("String", "DEFAULT_PORT", "\"${gradleProp("pqcontrol.defaultPort")}\"")
+        buildConfigField("String", "DEFAULT_CERT_FINGERPRINT", "\"${gradleProp("pqcontrol.defaultCertFingerprint")}\"")
+        buildConfigField("String", "DEFAULT_SPKI_FINGERPRINT", "\"${gradleProp("pqcontrol.defaultSpkiFingerprint")}\"")
     }
 
     buildTypes {

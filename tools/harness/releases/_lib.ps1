@@ -26,6 +26,7 @@ $script:RlInFlightStates = @('pending', 'submitted', 'blocked', 'rejected')
 # RELEASE-LEDGER 0.4 rule 7: a newer event in one of these states supersedes an older in-flight version of the channel.
 $script:RlSupersedingStates = @('pending', 'submitted', 'live')
 $script:RlBuildKinds = @('release', 'test', 'debug')
+$script:RlPreflightVerdicts = @('PASS', 'FAIL')
 $script:RlSources = @('release', 'manual', 'probe', 'import')
 $script:RlIdPattern = '^[a-z0-9][a-z0-9-]*$'
 $script:RlUtf8 = [Text.UTF8Encoding]::new($false)
@@ -119,6 +120,7 @@ function Get-RlFiles {
         Builds   = Join-Path $Dir 'builds.json'
         History  = Join-Path $Dir 'history.jsonl'
         Render   = Join-Path $Dir 'RELEASES.md'
+        Preflight = Join-Path $Dir 'preflight.json'
         Lock     = Join-Path $Dir '.release-ledger.lock'
     }
 }
@@ -241,7 +243,64 @@ function Read-RlHistory {
     return [pscustomobject]@{ events = $events.ToArray(); warnings = $warnings.ToArray() }
 }
 
+function Read-RlPreflight {
+    # Optional preflight.json (RELEASE-LEDGER 0.6 rule 13). Absence is not an error and never counts as PASS.
+    param([Parameter(Mandatory)][string]$Dir)
+    $f = Get-RlFiles $Dir
+    if (-not (Test-SzaFileDoPath -Path $f.Preflight -PathType Leaf)) {
+        return [pscustomobject]@{ exists = $false; raw = $null; verdict = ''; version = ''; at = ''; note = ''; commit = '' }
+    }
+    $o = ConvertFrom-RlJson (Get-SzaFileDoText -Path $f.Preflight)
+    Test-RlSchema $o 'preflight.json'
+    return [pscustomobject]@{
+        exists  = $true
+        raw     = $o
+        verdict = [string](Get-RlProp $o 'verdict')
+        version = [string](Get-RlProp $o 'version')
+        at      = [string](Get-RlProp $o 'at')
+        note    = [string](Get-RlProp $o 'note')
+        commit  = [string](Get-RlProp $o 'commit')
+    }
+}
+
 # ---- writing (one lock per ledger folder) ----
+
+function Set-RlPreflight {
+    # Rule 13: atomic write of optional preflight.json without touching channels.json, builds.json, history.jsonl, or RELEASES.md.
+    param(
+        [Parameter(Mandatory)][string]$Dir,
+        [Parameter(Mandatory)][string]$Verdict,
+        [Parameter(Mandatory)][string]$Version,
+        [string]$At,
+        [string]$Note,
+        [string]$Commit
+    )
+    $normVerdict = $Verdict.Trim().ToUpperInvariant()
+    if ($script:RlPreflightVerdicts -cnotcontains $normVerdict) {
+        throw "release-ledger: -Verdict must be one of: $($script:RlPreflightVerdicts -join ', ') (got '$Verdict')"
+    }
+    $normVersion = $Version.Trim()
+    if ([string]::IsNullOrWhiteSpace($normVersion)) {
+        throw 'release-ledger: -Version is required'
+    }
+    if ($At -and $null -eq (ConvertTo-RlInstant $At)) {
+        throw "release-ledger: -At '$At' is not an ISO 8601 time"
+    }
+    $atText = if ($At) { $At } else { Get-RlNow }
+    $doc = [ordered]@{
+        schema  = '1'
+        verdict = $normVerdict
+        version = $normVersion
+        at      = $atText
+    }
+    if ($Commit) { $doc.commit = $Commit.Trim() }
+    if ($Note) { $doc.note = $Note }
+    $obj = [pscustomobject]$doc
+    Invoke-RlLocked -Dir $Dir -Body {
+        Write-RlText -Path (Get-RlFiles $Dir).Preflight -Text (($obj | ConvertTo-Json -Depth 10) + "`n")
+    }
+    return $obj
+}
 
 function Invoke-RlLocked {
     # The lock file is opened exclusively and deleted on close, so a crashed writer leaves nothing behind for git.

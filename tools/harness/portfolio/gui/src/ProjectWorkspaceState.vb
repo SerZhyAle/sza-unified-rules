@@ -1041,19 +1041,19 @@ Public NotInheritable Class ProjectWorkspaceState
         Dim root = PortfolioState.PortfolioRoot
         Dim sb As New StringBuilder()
         sb.Append(repo.Key).Append("|"c).Append(paths.Stamp)
-        sb.Append("|q="c).Append(PortfolioState.GetFileStamp(paths.ReleaseQueue))
-        sb.Append("|j="c).Append(PortfolioState.GetFileStamp(paths.Journal))
+        sb.Append("|q=").Append(PortfolioState.GetFileStamp(paths.ReleaseQueue))
+        sb.Append("|j=").Append(PortfolioState.GetFileStamp(paths.Journal))
         If paths.SpecsDir <> "" Then
-            sb.Append("|rp="c).Append(PortfolioState.GetFileStamp(Path.Combine(paths.SpecsDir, "release-prep.json")))
+            sb.Append("|rp=").Append(PortfolioState.GetFileStamp(Path.Combine(paths.SpecsDir, "release-prep.json")))
         End If
         If paths.ReleasesDir <> "" Then
-            sb.Append("|b="c).Append(PortfolioState.GetFileStamp(Path.Combine(paths.ReleasesDir, "builds.json")))
-            sb.Append("|c="c).Append(PortfolioState.GetFileStamp(Path.Combine(paths.ReleasesDir, "channels.json")))
+            sb.Append("|b=").Append(PortfolioState.GetFileStamp(Path.Combine(paths.ReleasesDir, "builds.json")))
+            sb.Append("|c=").Append(PortfolioState.GetFileStamp(Path.Combine(paths.ReleasesDir, "channels.json")))
         End If
-        sb.Append("|pq="c).Append(PortfolioState.GetFileStamp(PortfolioState.GetPortfolioQueuePath()))
-        sb.Append("|n="c).Append(PortfolioState.GetFileStamp(Path.Combine(root, "nightly.json")))
-        sb.Append("|s="c).Append(PortfolioState.GetFileStamp(Path.Combine(root, "PAUSE")))
-        sb.Append("|st="c).Append(PortfolioState.GetFileStamp(Path.Combine(root, "STOP")))
+        sb.Append("|pq=").Append(PortfolioState.GetFileStamp(PortfolioState.GetPortfolioQueuePath()))
+        sb.Append("|n=").Append(PortfolioState.GetFileStamp(Path.Combine(root, "nightly.json")))
+        sb.Append("|s=").Append(PortfolioState.GetFileStamp(Path.Combine(root, "PAUSE")))
+        sb.Append("|st=").Append(PortfolioState.GetFileStamp(Path.Combine(root, "STOP")))
         Return sb.ToString()
     End Function
 

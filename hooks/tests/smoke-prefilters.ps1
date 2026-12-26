@@ -369,7 +369,11 @@ foreach ($named in @(
     'Get-Content a.log -Wait',
     'schtasks /query',
     'where.exe git',
-    'New-Object IO.FileSystemWatcher'
+    'New-Object IO.FileSystemWatcher',
+    '(Get-Item CLAUDE.md).Length',
+    'Get-Item P:\ | Select-Object Length',
+    'ls CLAUDE.md',
+    'ls -d src'
 )) {
     Assert-Case "named Bash: $named" $ownPat (Json $named) 'match'
     if ($psOwnPat) { Assert-Case "named PS: $named" $psOwnPat (Json $named) 'match' }
@@ -428,6 +432,7 @@ function Get-FamilySampleCommand([string]$famId, [string]$head, [string]$source)
         'wmic'               { return 'wmic process get name' }
         'get-process'        { if ($source -eq 'guardRules') { return 'get-process | select Name,Path' } return 'get-process' }
         'gps'                { if ($source -eq 'guardRules') { return 'gps | select Name,Path' } return 'gps' }
+        'get-item'           { return '(Get-Item CLAUDE.md).Length' }
         default              { return "$head x" }
     }
 }
@@ -481,7 +486,7 @@ foreach ($skip in @(
     'Add-Content a.log hi',
     'tail -n 20',
     'echo --timeout 30',
-    'Get-Item . | where { $_.Exists }',
+    'Get-Date | where { $_.Year }',
     'dir C:\x',
     'sc start svc',
     'reg add HKCU\Demo',

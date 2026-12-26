@@ -619,7 +619,7 @@ Public NotInheritable Class SessionPreflightService
             Next
 
             If poolsInOrder.Count > 0 Then
-                Dim freeCount = poolsInOrder.Count(Function(p) Not IsPoolUnavailable(p))
+                Dim freeCount = Enumerable.Count(poolsInOrder, Function(p) Not IsPoolUnavailable(p))
                 If freeCount = 0 Then
                     findings.Add(New SessionPreflightFinding With {
                         .Kind = SessionPreflightIssueKind.ProviderRateLimit,
@@ -926,12 +926,12 @@ Public NotInheritable Class SessionPreflightService
         End If
 
         Dim seenDirs As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        For Each dir In dirs
-            If Not seenDirs.Add(dir) Then Continue For
+        For Each dirPath In dirs
+            If Not seenDirs.Add(dirPath) Then Continue For
             Try
-                If Not Directory.Exists(dir) Then Continue For
+                If Not Directory.Exists(dirPath) Then Continue For
                 For Each ext In exts
-                    Dim candidate = Path.Combine(dir, exeName & ext)
+                    Dim candidate = Path.Combine(dirPath, exeName & ext)
                     If File.Exists(candidate) Then Return candidate
                 Next
             Catch

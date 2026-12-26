@@ -37,7 +37,7 @@
     {"file":"skills/outreach-daily/SKILL.md","bytes":5769,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/portfolio-queue/SKILL.md","bytes":10821,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/promote/SKILL.md","bytes":10495,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
-    {"file":"skills/release/SKILL.md","bytes":49271,"date":"2026-12-23","reason":"CANONR-0712: documentation, pictures and full runs at release preparation"},
+    {"file":"skills/release/SKILL.md","bytes":49634,"date":"2026-12-26","reason":"CANONR-1092: Phase 2 invokes release-ledger preflight to record preflight.json (RELEASE-LEDGER 0.6 rule 13)"},
     {"file":"skills/scen/SKILL.md","bytes":9352,"date":"2026-12-23","reason":"CANONR-0712: documentation, pictures and full runs at release preparation"},
     {"file":"skills/site-audit/SKILL.md","bytes":9991,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/spec-all/SKILL.md","bytes":12806,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},

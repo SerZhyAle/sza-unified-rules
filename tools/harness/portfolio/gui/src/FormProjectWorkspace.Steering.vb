@@ -876,7 +876,7 @@ Public Partial Class FormProjectWorkspace
         If ProjectWorkspaceHooks.SelectiveSessionHandler IsNot Nothing Then
             _expectingWorkspaceSessionLaunch = True
             Try
-                ProjectWorkspaceHooks.SelectiveSessionHandler(Me, _repo, ticket)
+                ProjectWorkspaceHooks.SelectiveSessionHandler.Invoke(Me, _repo, ticket)
             Catch ex As Exception
                 ShowNoticeBanner($"Could not launch selective session: {ex.Message}", isWarning:=True)
                 _callbacks.LogMessage?.Invoke($"[{_repoKey}] Selective session handler failed: {ex.Message}")
@@ -906,7 +906,7 @@ Public Partial Class FormProjectWorkspace
 
     Private Sub OpenWorkspaceNewSpecAction()
         If _callbacks.OpenNewSpec IsNot Nothing Then
-            _callbacks.OpenNewSpec(_repoKey)
+            _callbacks.OpenNewSpec.Invoke(_repoKey)
             Return
         End If
 
@@ -922,7 +922,7 @@ Public Partial Class FormProjectWorkspace
     Private Sub TriggerVoiceTaskAction()
         If ProjectWorkspaceHooks.VoiceTaskHandler Is Nothing Then Return
         Try
-            ProjectWorkspaceHooks.VoiceTaskHandler(Me, _repo, GetSelectedTicketRow())
+            ProjectWorkspaceHooks.VoiceTaskHandler.Invoke(Me, _repo, GetSelectedTicketRow())
         Catch ex As Exception
             ShowNoticeBanner($"Could not start voice dictation: {ex.Message}", isWarning:=True)
             _callbacks.LogMessage?.Invoke($"[{_repoKey}] Voice task handler failed: {ex.Message}")
@@ -933,7 +933,7 @@ Public Partial Class FormProjectWorkspace
         _lastLoadedContextStamp = ""
         RefreshWorkspaceAsync(force:=True)
         If _callbacks.NotifyPortfolioMutation IsNot Nothing Then
-            _callbacks.NotifyPortfolioMutation(summary)
+            _callbacks.NotifyPortfolioMutation.Invoke(summary)
         Else
             If Not String.IsNullOrWhiteSpace(summary) Then
                 _callbacks.LogMessage?.Invoke(summary)

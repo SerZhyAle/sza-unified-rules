@@ -17,6 +17,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PQShell.Modern.Host;
+using PQShell.Modern.Surfaces;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Controls;
 using Sza.UiKit.Model;
@@ -688,7 +689,7 @@ namespace PQShell.Modern.InboxQuiz
 
             var extCommands = new[]
             {
-                new KitCommand("inbox.external.recheck", "Re-check", async _ =>
+                new KitCommand("inbox.external.recheck", "Re-check", async ctx =>
                 {
                     _ = await _controller.RecheckSelectedExternalAsync().ConfigureAwait(true);
                 })
@@ -699,7 +700,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanRecheckSelectedExternal,
                     Description = "Explicitly re-check the selected external store or PR wait.",
                 },
-                new KitCommand("inbox.external.recheck-all", "Re-check all visible", async _ =>
+                new KitCommand("inbox.external.recheck-all", "Re-check all visible", async ctx =>
                 {
                     _ = await _controller.RecheckVisibleExternalAsync().ConfigureAwait(true);
                 })
@@ -709,7 +710,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanRecheckAllVisibleExternal,
                     Description = "Explicitly re-check every visible external wait listed above.",
                 },
-                new KitCommand("inbox.external.ai-quiz", "Discuss in AI Quiz session", async _ =>
+                new KitCommand("inbox.external.ai-quiz", "Discuss in AI Quiz session", async ctx =>
                 {
                     _ = await _controller.DiscussSelectedExternalInAiQuizAsync().ConfigureAwait(true);
                 })
@@ -720,7 +721,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanDiscussSelectedExternalInAiQuiz,
                     Description = "Open a focused AI Quiz session for this ticket.",
                 },
-                new KitCommand("inbox.external.workbench", "Open Workbench", _ =>
+                new KitCommand("inbox.external.workbench", "Open Workbench", ctx =>
                 {
                     _ = _controller.OpenSelectedExternalInWorkbench();
                     return Task.CompletedTask;
@@ -765,7 +766,7 @@ namespace PQShell.Modern.InboxQuiz
 
             var stalledCommands = new[]
             {
-                new KitCommand("inbox.stalled.resume", "Resume", async _ =>
+                new KitCommand("inbox.stalled.resume", "Resume", async ctx =>
                 {
                     _ = await _controller.ResumeSelectedStalledAsync().ConfigureAwait(true);
                 })
@@ -776,7 +777,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanResumeSelectedStalled,
                     Description = "Lift hold or clear quarantine for the selected stalled ticket.",
                 },
-                new KitCommand("inbox.stalled.workbench", "Open Workbench", _ =>
+                new KitCommand("inbox.stalled.workbench", "Open Workbench", ctx =>
                 {
                     _ = _controller.OpenSelectedStalledInWorkbench();
                     return Task.CompletedTask;
@@ -788,7 +789,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanOpenSelectedStalledWorkbench,
                     Description = "Open this ticket in the Ticket Workbench.",
                 },
-                new KitCommand("inbox.stalled.session", "Launch Selective Session", async _ =>
+                new KitCommand("inbox.stalled.session", "Launch Selective Session", async ctx =>
                 {
                     _ = await _controller.LaunchSelectedStalledSessionAsync().ConfigureAwait(true);
                 })
@@ -799,7 +800,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanLaunchSelectedStalledSession,
                     Description = "Launch a selective session for this stalled ticket.",
                 },
-                new KitCommand("inbox.stalled.ai-quiz", "Discuss in AI Quiz session", async _ =>
+                new KitCommand("inbox.stalled.ai-quiz", "Discuss in AI Quiz session", async ctx =>
                 {
                     _ = await _controller.DiscussSelectedStalledInAiQuizAsync().ConfigureAwait(true);
                 })

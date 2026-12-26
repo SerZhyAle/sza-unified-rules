@@ -856,7 +856,7 @@ Public NotInheritable Class DaemonHost
         If doRestart Then
             Dim stayAliveNow = StayAlive
             If _options.SpawnUpdatedDaemon IsNot Nothing Then
-                _options.SpawnUpdatedDaemon(_canonicalExePath, _portfolioRoot, stayAliveNow)
+                _options.SpawnUpdatedDaemon.Invoke(_canonicalExePath, _portfolioRoot, stayAliveNow)
             Else
                 SpawnUpdatedDaemonProcess(_canonicalExePath, _portfolioRoot, stayAliveNow)
             End If

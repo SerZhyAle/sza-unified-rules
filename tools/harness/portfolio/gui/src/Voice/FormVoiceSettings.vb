@@ -440,13 +440,13 @@ Public Class FormVoiceSettings
                     lblHotkeyStatus.ForeColor = If(isDark, StatusErrorDarkFore, StatusErrorLightFore)
                     lblHotkeyStatus.BackColor = If(isDark, StatusErrorDarkBack, StatusErrorLightBack)
                 Case Else
-                    lblHotkeyStatus.ForeColor = ThemeService.Palette.TextSecondary
+                    lblHotkeyStatus.ForeColor = ThemeService.Palette.TextMuted
                     lblHotkeyStatus.BackColor = ThemeService.Palette.SurfaceSunken
             End Select
         End If
 
         If lblCloudNote IsNot Nothing Then
-            lblCloudNote.ForeColor = ThemeService.Palette.TextSecondary
+            lblCloudNote.ForeColor = ThemeService.Palette.TextMuted
         End If
     End Sub
 

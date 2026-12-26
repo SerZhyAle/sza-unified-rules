@@ -399,6 +399,7 @@ Public NotInheritable Class LauncherExecutionService
                                               ' Normal stop of the elapsed-time ticker.
                                           End Try
                                       End Function)
+                Dim capturedEx As Exception = Nothing
                 Try
                     Using timeoutCts As New CancellationTokenSource()
                         If timeoutSeconds > 0 Then timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds))
@@ -412,14 +413,19 @@ Public NotInheritable Class LauncherExecutionService
                             End Try
                         End Using
                     End Using
+                Catch ex As Exception
+                    capturedEx = ex
                 Finally
                     tickCts.Cancel()
-                    Try
-                        Await ticker.ConfigureAwait(False)
-                    Catch
-                        ' The ticker only ends by cancellation.
-                    End Try
                 End Try
+                Try
+                    Await ticker.ConfigureAwait(False)
+                Catch
+                    ' The ticker only ends by cancellation.
+                End Try
+                If capturedEx IsNot Nothing Then
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(capturedEx).Throw()
+                End If
             End Using
 
             Try

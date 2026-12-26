@@ -18,6 +18,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PQShell.Modern.Host;
+using PQShell.Modern.Surfaces;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Controls;
 using Sza.UiKit.Model;
@@ -760,7 +761,7 @@ namespace PQShell.Modern.InboxQuiz
 
             var commands = new[]
             {
-                new KitCommand("inbox.owner.done", "Done", async _ =>
+                new KitCommand("inbox.owner.done", "Done", async ctx =>
                 {
                     _ = await _controller.CompleteSelectedAsync().ConfigureAwait(true);
                 })
@@ -774,7 +775,7 @@ namespace PQShell.Modern.InboxQuiz
                         : "Busy.",
                     Description = "Mark this owner action done with your observed result.",
                 },
-                new KitCommand("inbox.owner.defer", "Defer", async _ =>
+                new KitCommand("inbox.owner.defer", "Defer", async ctx =>
                 {
                     _ = await _controller.DeferSelectedAsync().ConfigureAwait(true);
                 })
@@ -784,7 +785,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanDeferItem,
                     Description = "Defer this owner action via owner-acts.ps1 -Defer.",
                 },
-                new KitCommand("inbox.owner.defer-sitting", "Defer sitting", async _ =>
+                new KitCommand("inbox.owner.defer-sitting", "Defer sitting", async ctx =>
                 {
                     _ = await _controller.DeferSelectedSittingAsync().ConfigureAwait(true);
                 })
@@ -794,7 +795,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanDeferSitting,
                     Description = "Defer this entire sitting group via owner-acts.ps1 -Defer.",
                 },
-                new KitCommand("inbox.owner.dictate", "Dictate", async _ =>
+                new KitCommand("inbox.owner.dictate", "Dictate", async ctx =>
                 {
                     _ = await _controller.DictateObservedResultAsync().ConfigureAwait(true);
                 })
@@ -806,7 +807,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.IsVoiceDictationVisible && _controller.SelectedItem != null && !_controller.IsBusy,
                     Description = "Dictate the observed result without submitting automatically.",
                 },
-                new KitCommand("inbox.owner.ai-quiz", "Discuss in AI Quiz session", async _ =>
+                new KitCommand("inbox.owner.ai-quiz", "Discuss in AI Quiz session", async ctx =>
                 {
                     _ = await _controller.DiscussSelectedInAiQuizAsync().ConfigureAwait(true);
                 })
@@ -817,7 +818,7 @@ namespace PQShell.Modern.InboxQuiz
                     CanRun = _ => _controller.CanDiscussInAiQuiz,
                     Description = "Open a focused AI Quiz session for this ticket.",
                 },
-                new KitCommand("inbox.owner.workbench", "Open Workbench", _ =>
+                new KitCommand("inbox.owner.workbench", "Open Workbench", ctx =>
                 {
                     _ = _controller.OpenSelectedInWorkbench();
                     return Task.CompletedTask;

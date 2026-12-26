@@ -101,6 +101,7 @@ fun LiveDesktopSessionsScreen(
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
     val paneMode = AdaptiveSessionsLayoutResolver.resolve(widthBucket)
+    val activeAttached = panelState.activeAttachedSessionId?.let { panelState.attachedSessions[it] }
 
     BackHandler(onBack = onClose)
     BackHandler(
@@ -140,7 +141,6 @@ fun LiveDesktopSessionsScreen(
             isOnline = isOnline,
         )
     }
-    val activeAttached = panelState.activeAttachedSessionId?.let { panelState.attachedSessions[it] }
     val launchProjectKey = panelState.projectFilterKey ?: defaultProjectKey
 
     Column(

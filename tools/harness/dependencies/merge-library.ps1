@@ -103,6 +103,26 @@ else {
     [void]$sb.Append("| Component | Projects | Band |$nl| --- | ---: | --- |$nl")
     foreach ($c in $shared) { [void]$sb.Append("| $($c.componentId) | $(@($c.usedBy | ForEach-Object { $_.projectKey } | Select-Object -Unique).Count) | $($c.triageBand) |$nl") }
 }
+function Get-DlStage3Tickets($Component) {
+    if (-not $Component.Contains('research') -or -not (Test-DlHas $Component.research 'research')) { return ,@() }
+    $res = $Component.research.research
+    if (-not (Test-DlHas $res 'stage3Tickets')) { return ,@() }
+    $raw = $res.stage3Tickets
+    if ($null -eq $raw -or $raw -is [string] -or $raw -isnot [System.Collections.IEnumerable]) { return ,@() }
+    $items = @($raw | Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() } | Sort-Object -Unique -CaseSensitive)
+    return ,$items
+}
+$bandOrder = @{ P0 = 0; P1 = 1; P2 = 2; P3 = 3; P4 = 4; untriaged = 5 }
+$stage3 = @($components | Where-Object { (Get-DlStage3Tickets $_).Count -gt 0 } | Sort-Object -CaseSensitive @{ Expression = { if ($bandOrder.ContainsKey($_.triageBand)) { $bandOrder[$_.triageBand] } else { 99 } } }, @{ Expression = { $_.componentId } })
+if ($stage3.Count -gt 0) {
+    [void]$sb.Append("$nl$nl## Stage 3 approval proposals$nl$nl")
+    [void]$sb.Append("| Band | Component | Verdict | Stage 3 proposals |$nl| --- | --- | --- | --- |$nl")
+    foreach ($c in $stage3) {
+        $tickets = (Get-DlStage3Tickets $c) -join ', '
+        $ver = $c.research.research.verdict
+        [void]$sb.Append("| $($c.triageBand) | $($c.componentId) | $ver | $tickets |$nl")
+    }
+}
 [IO.File]::WriteAllText((Join-Path $LibraryRoot 'SUMMARY.md'), $sb.ToString(), $utf8)
 Write-Host "merge-library: $($components.Count) component(s) written to catalog.json and SUMMARY.md"
 exit 0

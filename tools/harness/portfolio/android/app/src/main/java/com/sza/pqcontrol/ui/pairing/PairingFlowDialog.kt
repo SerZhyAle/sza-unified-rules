@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.sza.pqcontrol.BuildConfig
 import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.bridge.PairingParseResult
 import com.sza.pqcontrol.data.bridge.PairingPayloadParser
@@ -58,12 +59,16 @@ fun GuidedPairingDialog(
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
 
-    var entryMode by remember { mutableStateOf(PairingEntryMode.QR_URI) }
+    val hasDefaultEndpoint = BuildConfig.DEFAULT_PORT.isNotBlank() &&
+        (BuildConfig.DEFAULT_PUBLIC_HOST.isNotBlank() || BuildConfig.DEFAULT_LAN_ADDRESS.isNotBlank())
+    var entryMode by remember {
+        mutableStateOf(if (hasDefaultEndpoint) PairingEntryMode.MANUAL else PairingEntryMode.QR_URI)
+    }
     var qrUriText by remember { mutableStateOf("") }
-    var publicHost by remember { mutableStateOf("") }
-    var lanAddress by remember { mutableStateOf("") }
-    var portText by remember { mutableStateOf("") }
-    var certFingerprint by remember { mutableStateOf("") }
+    var publicHost by remember { mutableStateOf(BuildConfig.DEFAULT_PUBLIC_HOST) }
+    var lanAddress by remember { mutableStateOf(BuildConfig.DEFAULT_LAN_ADDRESS) }
+    var portText by remember { mutableStateOf(BuildConfig.DEFAULT_PORT) }
+    var certFingerprint by remember { mutableStateOf(BuildConfig.DEFAULT_CERT_FINGERPRINT) }
     var pairingCode by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
 
@@ -284,11 +289,17 @@ fun GuidedPairingDialog(
                     val result = if (entryMode == PairingEntryMode.QR_URI) {
                         PairingPayloadParser.parseUri(qrUriText)
                     } else {
+                        val spkiPin = if (certFingerprint.trim().equals(BuildConfig.DEFAULT_CERT_FINGERPRINT, ignoreCase = true)) {
+                            BuildConfig.DEFAULT_SPKI_FINGERPRINT
+                        } else {
+                            ""
+                        }
                         PairingPayloadParser.validateManualInput(
                             publicHost = publicHost,
                             lanAddress = lanAddress,
                             portText = portText,
                             certFingerprint = certFingerprint,
+                            spkiFingerprint = spkiPin,
                             pairingCode = pairingCode,
                         )
                     }
