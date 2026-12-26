@@ -6,6 +6,7 @@ Imports System.IO.Pipes
 Imports System.Security.AccessControl
 Imports System.Security.Cryptography
 Imports System.Security.Principal
+Imports System.Text.Encodings.Web
 Imports System.Text.Json.Serialization
 
 Public Enum DaemonHealthState
@@ -75,14 +76,15 @@ Public NotInheritable Class DaemonProtocol
     Public Const MaxSupportedProtocolVersion As Integer = 1
     Public Const PipeNamePrefix As String = "sza-pqshell"
     Public Const PipeHashHexLength As Integer = 12
-    Public Const MaxFrameBytes As Integer = 4 * 1024 * 1024
+    Public Const MaxFrameBytes As Integer = 16 * 1024 * 1024
     Public Const DefaultEventBufferCapacity As Integer = 512
     Public Const PipeBufferSize As Integer = 65536
 
     Private Shared ReadOnly WireJsonOptions As New JsonSerializerOptions With {
         .WriteIndented = False,
         .DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        .PropertyNameCaseInsensitive = True
+        .PropertyNameCaseInsensitive = True,
+        .Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     }
 
     Private Sub New()

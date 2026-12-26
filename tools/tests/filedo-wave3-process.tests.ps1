@@ -28,6 +28,12 @@ $scratch = Join-Path ([IO.Path]::GetFullPath((Join-Path $repo 'temp/CANONR-0877'
 
 $savedDisable = $env:FILEDO_CLI_DISABLE
 $savedStats = $env:FILEDO_CLI_STATS_LOG
+$savedMcp = $env:FILEDO_CLI_MCP
+$savedMcpAfter = $env:FILEDO_CLI_MCP_AFTER
+$savedStateDir = $env:FILEDO_STATE_DIR
+$stateDir = Join-Path $scratch 'fd-state'
+[void][IO.Directory]::CreateDirectory($stateDir)
+$env:FILEDO_STATE_DIR = $stateDir
 $env:FILEDO_CLI_STATS_LOG = Join-Path $scratch 'stats.jsonl'
 Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
 
@@ -213,6 +219,74 @@ try {
         ($slotSrc -match 'slotSleepMs -ge 1000\) \{ Wait-SzaFileDoDuration') -and
         ($outreachSrc -match 'DelayMs -ge 1000\) \{ Wait-SzaFileDoDuration')
     )
+
+    # 7. CANONR-1111: query processes routes through resident `filedo mcp` when listed
+    if (Test-SzaFileDoCliOperation 'mcp') {
+        $env:FILEDO_CLI_MCP = '0'
+        Reset-SzaFileDoCliCache
+        $cliSelf = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
+        $cliAbsent = @(Get-SzaFileDoProcesses -ProcessId 999999)
+        $cliPwshRun = Test-SzaFileDoProcessRunning -Name 'pwsh'
+        $cliNoRun = Test-SzaFileDoProcessRunning -Name 'no_such_proc_xyz_1111'
+
+        Remove-Item Env:FILEDO_CLI_MCP -ErrorAction SilentlyContinue
+        $procLog = Join-Path $scratch 'proc-mcp-stats.jsonl'
+        $env:FILEDO_CLI_STATS_LOG = $procLog
+        $env:FILEDO_CLI_MCP_AFTER = '1'
+        Reset-SzaFileDoCliCache
+        $mcpSelf = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
+        $mcpAbsent = @(Get-SzaFileDoProcesses -ProcessId 999999)
+        $mcpPwshRun = Test-SzaFileDoProcessRunning -Name 'pwsh'
+        $mcpNoRun = Test-SzaFileDoProcessRunning -Name 'no_such_proc_xyz_1111'
+        $mcpWild = @(Get-SzaFileDoProcesses -Name 'pwsh*')
+        $procClient = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
+        $procListed = $null -ne $procClient -and (Test-SzaFileDoMcpToolListed -Client $procClient -Name 'processes')
+
+        Check '7a. MCP Get-SzaFileDoProcesses self matches CLI baseline' (
+            $mcpSelf.Count -eq 1 -and $cliSelf.Count -eq 1 -and
+            $mcpSelf[0].ProcessId -eq $cliSelf[0].ProcessId -and
+            $mcpSelf[0].Name -ceq $cliSelf[0].Name -and
+            $mcpSelf[0].Path -ceq $cliSelf[0].Path -and
+            $mcpSelf[0].ExactStartTime -eq $cliSelf[0].ExactStartTime -and
+            $mcpSelf[0].StartTicks -eq $cliSelf[0].StartTicks -and
+            [long]$mcpSelf[0].WorkingSetBytes -gt 0
+        ) "cli=$($cliSelf.Count) mcp=$($mcpSelf.Count)"
+        Check '7b. MCP absent PID, running/absent flags, and wildcard pwsh* match CLI' (
+            $cliAbsent.Count -eq 0 -and $mcpAbsent.Count -eq 0 -and
+            $cliPwshRun -eq $true -and $mcpPwshRun -eq $true -and
+            $cliNoRun -eq $false -and $mcpNoRun -eq $false -and
+            $mcpWild.Count -ge 1 -and (@($mcpWild | Where-Object { $_.Name -notlike 'pwsh*' }).Count -eq 0)
+        ) "cliAbs=$($cliAbsent.Count) mcpAbs=$($mcpAbsent.Count) wild=$($mcpWild.Count)"
+
+        $procRows = if ([IO.File]::Exists($procLog)) {
+            @([IO.File]::ReadAllLines($procLog) | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.operation -eq 'query processes' })
+        } else { @() }
+        if ($procListed) {
+            $procMcpRows = @($procRows | Where-Object { $_.way -eq 'filedo' -and $_.reason -eq 'mcp' })
+            Check '7c. All 5 query processes calls logged with way=filedo reason=mcp and client stays alive' (
+                $procRows.Count -eq 5 -and $procMcpRows.Count -eq 5 -and
+                $null -ne $procClient -and -not $procClient.Process.HasExited
+            ) "total=$($procRows.Count) mcp=$($procMcpRows.Count)"
+        } else {
+            Check '7c. No MCP rows when server omits processes' ((@($procRows | Where-Object { $_.reason -eq 'mcp' }).Count) -eq 0)
+        }
+
+        $procOffLog = Join-Path $scratch 'proc-off-stats.jsonl'
+        $env:FILEDO_CLI_STATS_LOG = $procOffLog
+        $env:FILEDO_CLI_MCP = '0'
+        $offSelf = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
+        $offRows = if ([IO.File]::Exists($procOffLog)) {
+            @([IO.File]::ReadAllLines($procOffLog) | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.operation -eq 'query processes' })
+        } else { @() }
+        Check '7d. FILEDO_CLI_MCP=0 closes client and logs empty reason for query processes' (
+            $null -eq $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient') -and
+            $offSelf.Count -eq 1 -and $offSelf[0].ProcessId -eq $PID -and
+            $offRows.Count -eq 1 -and $offRows[0].way -eq 'filedo' -and $offRows[0].reason -eq ''
+        ) "rows=$($offRows.Count)"
+        Remove-Item Env:FILEDO_CLI_MCP -ErrorAction SilentlyContinue
+        Remove-Item Env:FILEDO_CLI_MCP_AFTER -ErrorAction SilentlyContinue
+        Write-Host "filedo-wave3-process: processes listed by the server: $procListed"
+    }
 } finally {
     foreach ($p in $started) {
         try { if (-not $p.HasExited) { $p.Kill($true); $null = $p.WaitForExit(3000) } } catch { }
@@ -220,6 +294,9 @@ try {
     }
     if ($null -ne $savedDisable) { $env:FILEDO_CLI_DISABLE = $savedDisable } else { Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue }
     if ($null -ne $savedStats) { $env:FILEDO_CLI_STATS_LOG = $savedStats } else { Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue }
+    if ($null -ne $savedMcp) { $env:FILEDO_CLI_MCP = $savedMcp } else { Remove-Item Env:FILEDO_CLI_MCP -ErrorAction SilentlyContinue }
+    if ($null -ne $savedMcpAfter) { $env:FILEDO_CLI_MCP_AFTER = $savedMcpAfter } else { Remove-Item Env:FILEDO_CLI_MCP_AFTER -ErrorAction SilentlyContinue }
+    if ($null -ne $savedStateDir) { $env:FILEDO_STATE_DIR = $savedStateDir } else { Remove-Item Env:FILEDO_STATE_DIR -ErrorAction SilentlyContinue }
     Reset-SzaFileDoCliCache
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
 }

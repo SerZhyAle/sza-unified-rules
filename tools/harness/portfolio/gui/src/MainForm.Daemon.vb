@@ -26,6 +26,7 @@ Partial Class MainForm
     Private _lastAppliedSnapshotThemeDark As Boolean? = Nothing
     Private _deferredDaemonHealthPending As Boolean = False
     Private _initialDaemonProbesRequested As Boolean = False
+    Private _lastProbedDaemonPid As Integer = 0
 
     Private Shared ReadOnly DaemonPayloadJsonOptions As New JsonSerializerOptions With {
         .PropertyNameCaseInsensitive = True
@@ -427,16 +428,26 @@ Partial Class MainForm
     End Sub
 
     Private Sub TriggerInitialDaemonProbesIfNeeded()
-        If _initialDaemonProbesRequested OrElse IsDisposed Then Return
+        If IsDisposed Then Return
+        Dim hasUnhealthy = (_inbox Is Nothing OrElse Not _inbox.Ok) OrElse
+                           (_releases Is Nothing OrElse Not _releases.Ok) OrElse
+                           (_walk Is Nothing OrElse Not _walk.Ok)
+        Dim daemonChanged = (_daemonPid > 0 AndAlso _daemonPid <> _lastProbedDaemonPid)
+        If _initialDaemonProbesRequested AndAlso Not (daemonChanged AndAlso hasUnhealthy) Then Return
+
         _initialDaemonProbesRequested = True
+        If _daemonPid > 0 Then _lastProbedDaemonPid = _daemonPid
         Dim snap = _daemonSnapshot
-        If snap Is Nothing OrElse snap.Inbox Is Nothing OrElse Not snap.Inbox.Ok Then
+        If (snap Is Nothing OrElse snap.Inbox Is Nothing OrElse Not snap.Inbox.Ok) AndAlso
+           (_inbox Is Nothing OrElse Not _inbox.Ok) Then
             RefreshInboxAsync(force:=True)
         End If
-        If snap Is Nothing OrElse snap.Releases Is Nothing OrElse Not snap.Releases.Ok Then
+        If (snap Is Nothing OrElse snap.Releases Is Nothing OrElse Not snap.Releases.Ok) AndAlso
+           (_releases Is Nothing OrElse Not _releases.Ok) Then
             RefreshReleasesAsync(force:=True)
         End If
-        If snap Is Nothing OrElse snap.Walk Is Nothing OrElse Not snap.Walk.Ok Then
+        If (snap Is Nothing OrElse snap.Walk Is Nothing OrElse Not snap.Walk.Ok) AndAlso
+           (_walk Is Nothing OrElse Not _walk.Ok) Then
             RefreshWalkAsync(force:=True)
         End If
     End Sub
@@ -487,8 +498,18 @@ Partial Class MainForm
 
     Private Shared Function IsDaemonDisconnectedResult(result As DaemonActionResult) As Boolean
         Return result Is Nothing OrElse
-               (Not result.Ok AndAlso result.ExitCode = -1 AndAlso
-                String.Equals(result.ErrorOutput, "Daemon is not connected.", StringComparison.Ordinal))
+               (Not result.Ok AndAlso (result.Rejected OrElse result.ExitCode = -2 OrElse
+                (result.ExitCode = -1 AndAlso
+                 String.Equals(result.ErrorOutput, "Daemon is not connected.", StringComparison.Ordinal))))
+    End Function
+
+    Private Shared Function IsDaemonTransientReadFailure(result As DaemonActionResult) As Boolean
+        If IsDaemonDisconnectedResult(result) Then Return True
+        Dim err = If(result.ErrorOutput, "")
+        Return Not result.Ok AndAlso (
+            String.Equals(err, "Daemon connection closed.", StringComparison.Ordinal) OrElse
+            String.Equals(err, "Daemon client stopped.", StringComparison.Ordinal) OrElse
+            err.StartsWith("Serialized frame exceeds maximum allowed size", StringComparison.OrdinalIgnoreCase))
     End Function
 
     Friend Async Function RunDaemonUrgentOrCliAsync(verb As String, daemonArgs As String(), fallbackCliArgs As String()) As Task(Of CliResult)
@@ -524,7 +545,7 @@ Partial Class MainForm
         If client IsNot Nothing AndAlso client.IsConnected Then
             Dim daemonRes = Await client.RequestReadAsync(verb, daemonArgs)
             If IsDisposed Then Return ConvertActionResultToCliResult(daemonRes)
-            If Not IsDaemonDisconnectedResult(daemonRes) Then
+            If Not IsDaemonTransientReadFailure(daemonRes) Then
                 Return ConvertActionResultToCliResult(daemonRes)
             End If
         End If

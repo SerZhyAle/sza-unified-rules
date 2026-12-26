@@ -308,6 +308,10 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
         $name = if ($null -eq $vName -or $vName -is [array] -or $vName -is [Collections.IList] -or $vName -is [Collections.IDictionary] -or $vName -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vName }
         $pTitle = $props['title']; $vTitle = if ($null -ne $pTitle) { $pTitle.Value } else { $null }
         $title = if ($null -eq $vTitle -or $vTitle -is [array] -or $vTitle -is [Collections.IList] -or $vTitle -is [Collections.IDictionary] -or $vTitle -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vTitle }
+        $pSource = $props['source']; $vSource = if ($null -ne $pSource) { $pSource.Value } else { $null }
+        $source = if ($null -eq $vSource -or $vSource -is [array] -or $vSource -is [Collections.IList] -or $vSource -is [Collections.IDictionary] -or $vSource -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vSource }
+        $pKind = $props['kind']; $vKind = if ($null -ne $pKind) { $pKind.Value } else { $null }
+        $kind = if ($null -eq $vKind -or $vKind -is [array] -or $vKind -is [Collections.IList] -or $vKind -is [Collections.IDictionary] -or $vKind -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vKind }
         $Snap.tickets[$id] = [pscustomobject][ordered]@{
             id       = $id
             name     = $name
@@ -319,6 +323,8 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
             file     = $file
             type     = $type
             tags     = $tagsList
+            source   = $source
+            kind     = $kind
         }
         if (-not $IsArchive -and $hasStatusNotes) {
             $pNote = $props['statusNote']

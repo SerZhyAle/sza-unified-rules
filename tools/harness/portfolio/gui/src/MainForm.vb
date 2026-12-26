@@ -1281,7 +1281,7 @@ Partial Class MainForm
                     For idx = 0 To repos.Count - 1
                     Dim r = repos(idx)
                     Dim baseStatusText = If(r.IsHeld, If(r.RegistryHold, "Held (reg)", "Held"), If(r.Enabled, "Enabled", "Disabled"))
-                    Dim statusText = If(r.ReleasePrepOpen, $"{baseStatusText} (prep: {r.ReleasePrepPhase})", If(r.ReleasePrepWarning <> "", $"{baseStatusText} (prep!)", baseStatusText))
+                    Dim statusText = If(r.ReleasePrepOpen, $"{baseStatusText} (finishing, prep: {r.ReleasePrepPhase}{If(r.FinishingChainCount > 0, $", {r.FinishingChainCount} left", "")})", If(r.ReleasePrepWarning <> "", $"{baseStatusText} (prep!)", baseStatusText))
                     Dim queuedText = ""
                     If r.RunnableRows > 0 AndAlso r.IdleRows > 0 Then
                         queuedText = $"{r.RunnableRows} (+{r.IdleRows} idle)"
@@ -1349,7 +1349,8 @@ Partial Class MainForm
                         If repoStatusTip = "" Then
                             If r.ReleasePrepOpen Then
                                 Dim frozenNote = If(r.ReleasePrepPhase = "window-freeze" OrElse r.ReleasePrepPhase = "docs" OrElse r.ReleasePrepPhase = "gate", "; window freeze active", "")
-                                repoStatusTip = $"Release preparation open (phase: {r.ReleasePrepPhase}{frozenNote})"
+                                Dim chainNote = If(r.FinishingChainCount > 0, $"; chain ({r.FinishingChainCount}): {r.FinishingChainSummary}", "")
+                                repoStatusTip = $"Release preparation open - finishing release (phase: {r.ReleasePrepPhase}{frozenNote}{chainNote})"
                             ElseIf r.ReleasePrepWarning <> "" Then
                                 repoStatusTip = r.ReleasePrepWarning
                             End If
@@ -2774,6 +2775,7 @@ Partial Class MainForm
                   .Append(If(r.IsHeld, "1", "0")).Append(":"c).Append(If(r.RegistryHold, "1", "0")).Append(":"c) _
                   .Append(If(r.Enabled, "1", "0")).Append(":"c).Append(r.PermissionMode).Append(":"c) _
                   .Append(If(r.ReleasePrepOpen, "1", "0")).Append(":"c).Append(r.ReleasePrepPhase).Append(":"c) _
+                  .Append(r.FinishingChainCount).Append(":"c).Append(r.FinishingChainSummary).Append(":"c) _
                   .Append(r.ReleasePrepWarning).Append(":"c).Append(r.RunnableRows).Append(":"c) _
                   .Append(r.IdleRows).Append(":"c).Append(r.QueuedRows).Append(":"c) _
                   .Append(If(h IsNot Nothing AndAlso h.IsDegraded, "D:" & h.State & ":" & h.Reason, "H")).Append(";"c)

@@ -568,7 +568,8 @@ Public NotInheritable Class DaemonPipeServer
                 .ErrorMessage = If(result.Ok, "", If(String.IsNullOrWhiteSpace(result.ErrorOutput), result.Message, result.ErrorOutput)),
                 .Payload = DaemonProtocol.ToJsonElement(result)
             }
-            Await SendEnvelopeAsync(session, response, ct).ConfigureAwait(False)
+            Dim frame = DaemonProtocol.SerializeFrame(response)
+            Await SendSerializedFrameAsync(session, frame, ct).ConfigureAwait(False)
         Catch ex As Exception
             errEnv = DaemonProtocol.CreateErrorEnvelope(requestId, ex.Message)
         End Try
@@ -695,9 +696,26 @@ Public NotInheritable Class DaemonPipeServer
 
         If session Is Nothing OrElse session.IsDisposed Then Return False
 
+        Dim frame As String
+        Try
+            frame = DaemonProtocol.SerializeFrame(envelope)
+        Catch ex As Exception
+            RaiseServerError(ex)
+            Return False
+        End Try
+
+        Return Await SendSerializedFrameAsync(session, frame, ct).ConfigureAwait(False)
+    End Function
+
+    Private Async Function SendSerializedFrameAsync(
+        session As PipeClientSession,
+        frame As String,
+        ct As CancellationToken) As Task(Of Boolean)
+
+        If session Is Nothing OrElse session.IsDisposed Then Return False
+
         Dim frameBytes As Byte()
         Try
-            Dim frame = DaemonProtocol.SerializeFrame(envelope)
             frameBytes = Utf8NoBom.GetBytes(frame)
         Catch ex As Exception
             RaiseServerError(ex)

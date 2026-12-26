@@ -501,7 +501,7 @@ function Get-PqAutoSkipReason($Payload, [string]$Id) {
 }
 
 function Test-PqStageSkipReason([string]$Reason) {
-    return ($Reason -ceq 'stage-release-prep' -or $Reason -ceq 'stage-release-prep-docs' -or $Reason -ceq 'stage-after-release')
+    return ($Reason -ceq 'stage-release-prep' -or $Reason -ceq 'stage-release-prep-docs' -or $Reason -ceq 'stage-after-release' -or $Reason -ceq 'finishing-new-epic')
 }
 
 function Get-PqPayloadList($Payload, [string]$Name) {

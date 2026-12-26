@@ -308,7 +308,7 @@ try {
             'Public Const MaxSupportedProtocolVersion As Integer = 1',
             'Public Const PipeNamePrefix As String = "sza-pqshell"',
             'Public Const PipeHashHexLength As Integer = 12',
-            'Public Const MaxFrameBytes As Integer = 4 * 1024 * 1024',
+            'Public Const MaxFrameBytes As Integer = 16 * 1024 * 1024',
             'Public Const DefaultEventBufferCapacity As Integer = 512',
             'Public Const PipeBufferSize As Integer = 65536'
         )) {
@@ -332,6 +332,7 @@ try {
 
         Assert-That ($protoVb.Contains('.WriteIndented = False') -and
                      $protoVb.Contains('JsonIgnoreCondition.WhenWritingNull') -and
+                     $protoVb.Contains('JavaScriptEncoder.UnsafeRelaxedJsonEscaping') -and
                      $protoVb.Contains('Public Shared Function SerializeFrame(') -and
                      $protoVb.Contains('Public Shared Function TryDeserializeFrame(') -and
                      $protoVb.Contains('IsSupportedVersion(parsed.Version)') -and
@@ -2434,6 +2435,59 @@ public static class PqLauncherRaceOracle
                      $mWorkerSig.Value.Contains('w.SeenMinutes') -and
                      $mWorkerSig.Value -notmatch 'w\.Seen\b') `
             'DaemonStateCache.BuildWorkersSignature must use minute-precision w.SeenMinutes instead of raw second-precision w.Seen'
+    }
+
+    Run-Case '29. relaxed JSON frame encoding, 16 MB frame cap, explicit oversized error, disconnect fallback, and metadata lock' {
+        $pipeServerVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\DaemonPipeServer.vb') -Raw
+        $protoVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\DaemonProtocol.vb') -Raw
+        $clientVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\DaemonClient.vb') -Raw
+        $hostVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\DaemonHost.vb') -Raw
+        $mainDaemonVb = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.Daemon.vb') -Raw
+
+        # 1. DaemonProtocol: relaxed encoder keeps > 4 MB embedded JSON compact and enforces 16 MB cap
+        Assert-That ($protoVb.Contains('Imports System.Text.Encodings.Web') -and
+                     $protoVb.Contains('JavaScriptEncoder.UnsafeRelaxedJsonEscaping') -and
+                     $protoVb.Contains('Public Const MaxFrameBytes As Integer = 16 * 1024 * 1024')) `
+            'DaemonProtocol.vb must use UnsafeRelaxedJsonEscaping and a 16 MB MaxFrameBytes limit'
+
+        # Verify behavioral JSON encoding avoids \u0022 and Cyrillic \u04XX expansion while preserving single-line NDJSON
+        $optsRelaxed = [System.Text.Json.JsonSerializerOptions]::new()
+        $optsRelaxed.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+        $innerJson = '{"note":"Привет мир - тест","items":["a","b"]}'
+        $payloadObj = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $payloadObj['output'] = $innerJson
+        $serialized = [System.Text.Json.JsonSerializer]::Serialize($payloadObj, $optsRelaxed)
+        Assert-That ($serialized -notmatch '\\u0022' -and $serialized -notmatch '\\u04[0-9a-fA-F]{2}' -and $serialized.Contains('Привет мир')) `
+            'UnsafeRelaxedJsonEscaping must avoid \u0022 and Cyrillic \u04XX bloat'
+        Assert-That ($serialized.IndexOf("`n") -lt 0 -and $serialized.IndexOf("`r") -lt 0) `
+            'Serialized frame with UnsafeRelaxedJsonEscaping must remain single-line NDJSON'
+
+        # 2. DaemonClient: CommandTimeoutMs raised to 120000 ms for heavy inbox/walk probes under load
+        Assert-That ($clientVb.Contains('Public Property CommandTimeoutMs As Integer = 120000')) `
+            'DaemonClientOptions.CommandTimeoutMs must default to 120000 ms'
+
+        # 3. DaemonPipeServer: serialize command.response inside Try so oversized frames emit an explicit error envelope
+        $mExecCmd = [regex]::Match($pipeServerVb, 'Private Async Function ExecuteCommandForClientAsync[\s\S]*?End Function')
+        Assert-That ($mExecCmd.Success -and
+                     $mExecCmd.Value.Contains('DaemonProtocol.SerializeFrame(response)') -and
+                     $mExecCmd.Value.Contains('SendSerializedFrameAsync(session, frame, ct)') -and
+                     $mExecCmd.Value.Contains('DaemonProtocol.CreateErrorEnvelope(requestId, ex.Message)')) `
+            'DaemonPipeServer.ExecuteCommandForClientAsync must serialize response inside Try so oversized frames send an error envelope instead of dropping silently'
+
+        # 4. MainForm.Daemon: transient read disconnect/drain fallback and per-PID reconnect probe recovery
+        Assert-That ($mainDaemonVb.Contains('Private _lastProbedDaemonPid As Integer = 0') -and
+                     $mainDaemonVb.Contains('Private Shared Function IsDaemonTransientReadFailure(') -and
+                     $mainDaemonVb.Contains('Daemon connection closed.') -and
+                     $mainDaemonVb.Contains('Daemon client stopped.') -and
+                     $mainDaemonVb.Contains('Serialized frame exceeds maximum allowed size') -and
+                     $mainDaemonVb.Contains('If Not IsDaemonTransientReadFailure(daemonRes) Then')) `
+            'MainForm.Daemon.vb must fall back to CLI on transient read failures and retry unhealthy startup probes on daemon PID change'
+
+        # 5. DaemonHost: serialize PersistCurrentMetadata and use unique temp filenames in WriteMetadataAtomic
+        Assert-That ($hostVb.Contains('Private ReadOnly _metadataWriteLock As New Object()') -and
+                     $hostVb.Contains('SyncLock _metadataWriteLock') -and
+                     $hostVb.Contains('Guid.NewGuid().ToString("N").Substring(0, 8) & ".tmp"')) `
+            'DaemonHost.vb must serialize PersistCurrentMetadata with _metadataWriteLock and use unique temp files in WriteMetadataAtomic'
     }
 }
 finally {

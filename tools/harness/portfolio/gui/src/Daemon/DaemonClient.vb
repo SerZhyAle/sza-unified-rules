@@ -86,7 +86,7 @@ Public NotInheritable Class DaemonClientOptions
     Public Property InitialStayAlive As Boolean = False
     Public Property ConnectTimeoutMs As Integer = 2000
     Public Property HandshakeTimeoutMs As Integer = 5000
-    Public Property CommandTimeoutMs As Integer = 60000
+    Public Property CommandTimeoutMs As Integer = 120000
     Public Property UrgentTimeoutMs As Integer = 15000
     Public Property InitialBackoffMs As Integer = DaemonClient.DefaultInitialBackoffMs
     Public Property MaxBackoffMs As Integer = DaemonClient.DefaultMaxBackoffMs

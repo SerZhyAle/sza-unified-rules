@@ -31,6 +31,10 @@
 $script:PqReleaseWords = [Collections.Generic.HashSet[string]]::new([string[]]@('release', 'releases', 'publish', 'publication'), [StringComparer]::OrdinalIgnoreCase)
 $script:PqNotReleaseWords = [Collections.Generic.HashSet[string]]::new([string[]]@('gate', 'gates', 'walk', 'walks', 'check', 'checks', 'verify', 'verification', 'test', 'tests', 'audit', 'audits'), [StringComparer]::OrdinalIgnoreCase)
 $script:PqPinComment = [regex]::new('(?:^|\s)#\s*pin\b', [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+if (-not (Test-Path -LiteralPath 'Function:\Read-ReleasePrepState')) {
+    $rpLibPath = Join-Path $PSScriptRoot '..\..\spec_catalog\_release-prep.ps1'
+    if (Test-Path -LiteralPath $rpLibPath) { . $rpLibPath }
+}
 
 function Test-PqReleaseSlug([string]$Slug) {
     if (-not $Slug) { return $false }
@@ -59,6 +63,93 @@ function Get-PqQueueRowSlug([string]$Line) {
     $u = $rest.IndexOf('_')
     if ($u -lt 0) { return '' }
     return $rest.Substring($u + 1)
+}
+
+function Get-PqFinishingContext {
+    param(
+        [Parameter(Mandatory)]$Registry,
+        [AllowNull()][hashtable]$Edges = @{},
+        [AllowNull()][hashtable]$Snapshots = $null
+    )
+    $repos = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $buckets = @{}
+    $chainByRepo = @{}
+    $newEpicsByRepo = @{}
+    if (-not (Test-Path -LiteralPath 'Function:\Read-ReleasePrepState') -or -not (Test-Path -LiteralPath 'Function:\Get-ReleasePrepFinishingMap')) {
+        return @{ repos = $repos; buckets = $buckets; chainByRepo = $chainByRepo; newEpicsByRepo = $newEpicsByRepo }
+    }
+    $snaps = if ($null -ne $Snapshots) { $Snapshots } else { @{} }
+    $releaseTest = $null
+    if ($null -ne (Get-Variable -Name PqStatusSets -Scope Script -ErrorAction Ignore)) {
+        $ssMod = $script:PqStatusSets
+        $releaseTest = {
+            param($s, $i, $f, $w, $p)
+            & $ssMod { param($ms, $mi, $mf, $mw, $mp) Test-BlockerReleased -Status $ms -Id $mi -File $mf -WaitFor $mw -Published $mp } $s $i $f $w $p
+        }
+    }
+    foreach ($r in @($Registry.repos)) {
+        $rk = [string](Get-PqValue $r 'key' '')
+        $rp = [string](Get-PqValue $r 'path' '')
+        if (-not $rk -or -not $rp) { continue }
+        $paths = $null
+        try { $paths = Get-PqRepoPaths -RepoPath $rp } catch { continue }
+        $state = Read-ReleasePrepState -SpecsDir $paths.SpecsDir
+        if (-not $state.open) { continue }
+        $null = $repos.Add($rk)
+        if (-not $snaps.ContainsKey($rk)) {
+            try {
+                $snaps[$rk] = Get-PqLedgerSnapshot -Paths $paths -SkipArchive
+                $snaps["archive|$rk"] = $paths.Archive
+            }
+            catch { continue }
+        }
+        $snap = $snaps[$rk]
+        if ($null -eq $snap -or -not $snap.complete) { continue }
+        $notesMap = $null
+        $snProp = $snap.PSObject.Properties['statusNotes']
+        if ($null -ne $snProp -and $snProp.Value -is [Collections.IDictionary]) { $notesMap = [Collections.IDictionary]$snProp.Value }
+        $records = [Collections.Generic.List[object]]::new()
+        foreach ($id in @($snap.tickets.Keys)) {
+            $t = $snap.tickets[$id]
+            $note = if ($null -ne $notesMap -and $notesMap.ContainsKey($id)) { [string]$notesMap[$id] } else { '' }
+            $records.Add([pscustomobject]@{
+                id         = [string]$t.id
+                name       = [string](Get-PqValue $t 'name' '')
+                status     = [string]$t.status
+                file       = [string](Get-PqValue $t 'file' '')
+                type       = [string](Get-PqValue $t 'type' '')
+                tags       = @(Get-PqValue $t 'tags' @())
+                source     = [string](Get-PqValue $t 'source' '')
+                kind       = [string](Get-PqValue $t 'kind' '')
+                statusNote = $note
+            })
+        }
+        $extIds = [Collections.Generic.List[string]]::new()
+        $extraEdges = @{}
+        if ($null -ne $Edges) {
+            foreach ($wk in @($Edges.Keys)) {
+                $wRepo, $wId = ([string]$wk) -split ':', 2
+                foreach ($bk in @($Edges[$wk])) {
+                    $bRepo, $bId = ([string]$bk) -split ':', 2
+                    if ($bRepo -cne $rk -or -not $bId) { continue }
+                    if ($wRepo -cne $rk) {
+                        if (-not $extIds.Contains($bId)) { $extIds.Add($bId) }
+                    }
+                    elseif ($wId) {
+                        if (-not $extraEdges.ContainsKey($wId)) { $extraEdges[$wId] = [Collections.Generic.List[string]]::new() }
+                        if (-not $extraEdges[$wId].Contains($bId)) { $extraEdges[$wId].Add($bId) }
+                    }
+                }
+            }
+        }
+        $fm = Get-ReleasePrepFinishingMap -Records $records.ToArray() -ProjectRoot $rp -State $state -ExternalBlockerIds $extIds.ToArray() -ExtraEdges $extraEdges -ReleaseTest $releaseTest
+        foreach ($id in @($fm.buckets.Keys)) {
+            $buckets["$rk`:$id"] = [int]$fm.buckets[$id]
+        }
+        $chainByRepo[$rk] = [string[]]@($fm.chainIds | Sort-Object)
+        $newEpicsByRepo[$rk] = [string[]]@($fm.newEpicIds | Sort-Object)
+    }
+    return @{ repos = $repos; buckets = $buckets; chainByRepo = $chainByRepo; newEpicsByRepo = $newEpicsByRepo }
 }
 
 function Get-PqQueueDependencies {
@@ -127,7 +218,8 @@ function Get-PqQueueDependencies {
         }
         if ($blockers.Count -gt 0) { $edges[$k] = [string[]]$blockers.ToArray() }
     }
-    return @{ edges = $edges; unreadable = [string[]]$unreadable.ToArray(); blocked = [string[]]$blocked.ToArray() }
+    $finishing = Get-PqFinishingContext -Registry $Registry -Edges $edges -Snapshots $snaps
+    return @{ edges = $edges; unreadable = [string[]]$unreadable.ToArray(); blocked = [string[]]$blocked.ToArray(); finishing = $finishing }
 }
 
 # Tarjan's strongly connected components over node indexes 0..n-1; -> int[] component id per node.
@@ -243,28 +335,68 @@ function Get-PqDependencyOrder {
         foreach ($b in $blockersOf[$todo.Dequeue()]) { if (-not $isPinned[$b]) { $isPinned[$b] = $true; $todo.Enqueue($b) } }
     }
 
+    # Which rows hold back a row of a DIFFERENT repository (keeps cross-repo blockers unstarved in finishing mode).
+    $holdsOtherRepo = [bool[]]::new($n)
+    for ($b = 0; $b -lt $n; $b++) {
+        $bRepo = [string]$Rows[$b].repo
+        foreach ($h in $holdsOf[$b]) {
+            if ([string]$Rows[$h].repo -cne $bRepo) { $holdsOtherRepo[$b] = $true; break }
+        }
+    }
+
     # Item D: the band of each row - 0 pinned, 1 a blocker that waits on nothing, 2 a row ready to work, 3 a waiting row
     # (an unreleased blocker among the rows, or one the caller names in `blocked`: a blocker that is no row,
     # BlockQuestions, BlockExternal) - and its key inside the band: blockers the heavier first, then by project; ready
     # and waiting rows by project, inside one project the release rows last and the head rows after them; ties in the
-    # current order.
+    # current order. TASK-FLOW 0.87 section 62: a finishing repository orders release chain (bucket 0) in band 1,
+    # cross-repo blockers in band 1, defects/owner/rest (buckets 1-3) in band 2, and new epics (bucket 4) in band 3.
     $band = [int[]]::new($n)
     $keyOf = [object[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
         $row = $Rows[$i]
         $isTicket = ([string]$row.kind -ceq 'ticket')
         $repoOrd = [long](Get-PqOrderRowField $row 'repoOrder' 0)
+        $isFin = [bool](Get-PqOrderRowField $row 'finishing' $false)
+        $finBucket = [int](Get-PqOrderRowField $row 'finishBucket' 3)
         $sub = if (-not $isTicket) { 2 } elseif ([bool](Get-PqOrderRowField $row 'release' $false)) { 1 } else { 0 }
         $waits = ($isTicket -and ($blockersOf[$i].Count -gt 0 -or [bool](Get-PqOrderRowField $row 'blocked' $false)))
-        $band[$i] = if ($isPinned[$i]) { 0 } elseif ($waits) { 3 } elseif ($isTicket -and $weight[$i] -gt 0) { 1 } else { 2 }
-        $keyOf[$i] = switch ($band[$i]) {
-            0 { [long[]]@(0, 0, 0, 0, $i) }
-            1 { [long[]]@(1, (-1 * $weight[$i]), $repoOrd, $sub, $i) }
-            default { [long[]]@($band[$i], $repoOrd, $sub, 0, $i) }
+        if ($isPinned[$i]) {
+            $band[$i] = 0
+            $keyOf[$i] = [long[]]@(0, 0, 0, 0, $i)
+        }
+        elseif ($waits) {
+            $band[$i] = 3
+            $keyOf[$i] = [long[]]@(3, $repoOrd, $(if ($isFin) { $finBucket } else { $sub }), 0, $i)
+        }
+        elseif ($isFin -and $isTicket) {
+            if ($finBucket -eq 0) {
+                $band[$i] = 1
+                $keyOf[$i] = [long[]]@(1, (-1 * $weight[$i]), $repoOrd, 0, $i)
+            }
+            elseif ($finBucket -eq 4) {
+                $band[$i] = 3
+                $keyOf[$i] = [long[]]@(3, $repoOrd, 4, 0, $i)
+            }
+            elseif ($holdsOtherRepo[$i]) {
+                $band[$i] = 1
+                $keyOf[$i] = [long[]]@(1, (-1 * $weight[$i]), $repoOrd, $finBucket, $i)
+            }
+            else {
+                $band[$i] = 2
+                $keyOf[$i] = [long[]]@(2, $repoOrd, $finBucket, (-1 * $weight[$i]), $i)
+            }
+        }
+        else {
+            $band[$i] = if ($isTicket -and $weight[$i] -gt 0) { 1 } else { 2 }
+            $keyOf[$i] = switch ($band[$i]) {
+                1 { [long[]]@(1, (-1 * $weight[$i]), $repoOrd, $sub, $i) }
+                default { [long[]]@($band[$i], $repoOrd, $sub, 0, $i) }
+            }
         }
     }
     # The order graph: the real waits plus "a release row comes after the ready rows of its repository" (the owner's order
-    # of 2026-12-16), for rows that are not pinned. Such a ready row waits on nothing, so no cycle can pass through it.
+    # of 2026-12-16), for rows that are not pinned. Finishing repositories (TASK-FLOW 0.87) skip this synthetic edge so
+    # their release rows stand first. Such a ready row waits on nothing, so no cycle can pass through it.
     $ordBlockers = [object[]]::new($n)
     $ordHolds = [object[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
@@ -273,7 +405,7 @@ function Get-PqDependencyOrder {
     }
     $byRepo = @{}
     for ($i = 0; $i -lt $n; $i++) {
-        if ([string]$Rows[$i].kind -cne 'ticket' -or $isPinned[$i]) { continue }
+        if ([string]$Rows[$i].kind -cne 'ticket' -or $isPinned[$i] -or [bool](Get-PqOrderRowField $Rows[$i] 'finishing' $false)) { continue }
         $repo = [string]$Rows[$i].repo
         if (-not $byRepo.ContainsKey($repo)) { $byRepo[$repo] = [Collections.Generic.List[int]]::new() }
         $byRepo[$repo].Add($i)
@@ -350,10 +482,12 @@ function Test-PqOrderKeyLess([long[]]$A, [long[]]$B) {
 
 function Sort-PqQueueByDependency {
     param([Parameter(Mandatory)][string]$Path, [hashtable]$Edges = @{}, [hashtable]$RepoOrder = @{}, [AllowEmptyCollection()][string[]]$Blocked = @(),
-        [switch]$Log, [scriptblock]$BeforeRename)
+        [hashtable]$Finishing = $null, [switch]$Log, [scriptblock]$BeforeRename)
     $script:PqDependencyArrange = @{ moved = 0; movedTickets = 0; movedProjects = 0; projectRows = 0; cycles = @(); violations = 0 }
     $blockedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($b in @($Blocked)) { if ($b) { $null = $blockedSet.Add($b) } }
+    $finRepos = if ($null -ne $Finishing -and $Finishing.ContainsKey('repos')) { $Finishing.repos } else { $null }
+    $finBuckets = if ($null -ne $Finishing -and $Finishing.ContainsKey('buckets')) { $Finishing.buckets } else { $null }
     $arrangeEdit = {
         param($lines)
         # The active part: from the first heading or row to the hold heading (or the end), as Sort-PqQueueByRank reads it.
@@ -375,9 +509,11 @@ function Sort-PqQueueByDependency {
                 $key = if ($null -eq $p.id) { $p.repo } else { "$($p.repo):$($p.id)" }
                 $ro = if ($RepoOrder.ContainsKey([string]$p.repo)) { [long]$RepoOrder[[string]$p.repo] } else { [long]$RepoOrder.Count }
                 if ($p.kind -ceq 'head') { $projectRows++ }
+                $isFinRow = ($null -ne $finRepos -and $finRepos.Contains([string]$p.repo))
+                $finBucketVal = if ($isFinRow -and $null -ne $finBuckets -and $finBuckets.ContainsKey($key)) { [int]$finBuckets[$key] } else { 3 }
                 $rows.Add([pscustomobject]@{ text = $lines[$i]; repo = $p.repo; kind = $p.kind; key = $key; package = $package; pos = $rows.Count
                         pinned = (Test-PqPinnedRowText $lines[$i]); release = (Test-PqReleaseSlug (Get-PqQueueRowSlug $lines[$i]))
-                        repoOrder = $ro; blocked = $blockedSet.Contains($key) })
+                        repoOrder = $ro; blocked = $blockedSet.Contains($key); finishing = $isFinRow; finishBucket = $finBucketVal })
                 continue
             }
             if ($lines[$i].Trim().Length -gt 0) { $others.Add($lines[$i]) }
@@ -437,7 +573,7 @@ function Invoke-PqDependencyArrange {
     $ranked = @(foreach ($rr in @($Registry.repos)) { [pscustomobject]@{ key = [string](Get-PqValue $rr 'key' ''); rank = [long](Get-PqValue $rr 'rank' 100); index = $i }; $i++ })
     $k = 0
     foreach ($x in @($ranked | Sort-Object -Stable -Property rank, index)) { if ($x.key -and -not $repoOrder.ContainsKey($x.key)) { $repoOrder[$x.key] = $k; $k++ } }
-    $r = Sort-PqQueueByDependency -Path $Path -Edges $deps.edges -RepoOrder $repoOrder -Blocked $deps.blocked -Log:$Log
+    $r = Sort-PqQueueByDependency -Path $Path -Edges $deps.edges -RepoOrder $repoOrder -Blocked $deps.blocked -Finishing $deps.finishing -Log:$Log
     $r.unreadable = @($deps.unreadable).Count
     $r.edges = @($deps.edges.Keys).Count
     return $r

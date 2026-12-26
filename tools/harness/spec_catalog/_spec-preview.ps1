@@ -66,7 +66,9 @@ function Get-SpecPreview {
         [Parameter(Mandatory)][string] $Root,
         [Parameter(Mandatory)][string] $SpecPath,
         $Catalog,
-        $ReleasePrepState = $null
+        $ReleasePrepState = $null,
+        [Nullable[bool]] $InReleaseChain = $null,
+        [Nullable[bool]] $IsBlocker = $null
     )
 
     # 2. Spec body.
@@ -101,7 +103,21 @@ function Get-SpecPreview {
         $rpSpecsRel = Get-SzaPath 'specsDir' -Relative
         $ReleasePrepState = Read-ReleasePrepState -SpecsDir (Join-Path $Root $rpSpecsRel)
     }
-    $verdict = Get-SpecAutoSkip -Record $Record -SpecText $specText -SelfId $Id -Catalog $Catalog -Frontmatter $frontmatter -ReleasePrepState $ReleasePrepState
+    $effInChain = if ($null -ne $InReleaseChain) { [bool]$InReleaseChain } else { $false }
+    $effIsBlocker = if ($null -ne $IsBlocker) { [bool]$IsBlocker } else { $false }
+    if ($null -eq $InReleaseChain -and $null -eq $IsBlocker -and $null -ne $ReleasePrepState -and
+        [bool](Get-ReleasePrepProp $ReleasePrepState 'open' $false) -and $null -ne $Catalog) {
+        try {
+            $activeRecs = if ($null -ne $Catalog.PendingActive) { @($Catalog.PendingActive) } elseif ($null -ne $Catalog.Index) { @($Catalog.Index.Values) } else { @() }
+            if ($activeRecs.Count -gt 0) {
+                $fm = Get-ReleasePrepFinishingMap -Records $activeRecs -ProjectRoot $Root -State $ReleasePrepState -Catalog $Catalog
+                $effInChain = $fm.chainIds.Contains($Id)
+                $effIsBlocker = $fm.blockerIds.Contains($Id)
+            }
+        }
+        catch { }
+    }
+    $verdict = Get-SpecAutoSkip -Record $Record -SpecText $specText -SelfId $Id -Catalog $Catalog -Frontmatter $frontmatter -ReleasePrepState $ReleasePrepState -InReleaseChain $effInChain -IsBlocker $effIsBlocker
 
     # 9. Research item counts, by the closing gate's definition (S1621). An item counts as open iff its status line
     # says so - heading found by text, never by the number 6. The subset naming no carrier ticket is exactly what

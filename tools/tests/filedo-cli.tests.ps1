@@ -136,6 +136,31 @@ try {
     Check 'Get-SzaFileDoZipEntryText reads an entry' ((Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'alpha.txt') -ceq "alpha-v2`n")
     Check 'Get-SzaFileDoZipEntryText -IgnoreCase matches' ((Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT' -IgnoreCase) -ceq "alpha-v2`n")
     Check 'Get-SzaFileDoZipEntryText wrong case is absent' ($null -eq (Get-SzaFileDoZipEntryText -Path $plainZip -Entry 'ALPHA.TXT'))
+    # 6b1. --base64 in-memory zip reads (CANONR-0903 / FILEDO-1474): BOM+CRLF+Cyrillic, empty, >1 MiB, no temp files
+    $b64Zip = Join-Path $scratch 'b64.zip'
+    $b64Src = Join-Path $scratch 'b64src'
+    [void][IO.Directory]::CreateDirectory($b64Src)
+    $b64Text = "hello`r`n" + (-join [char[]](0x043C, 0x0438, 0x0440)) + "`r`n"
+    [IO.File]::WriteAllBytes((Join-Path $b64Src 'bom.txt'), [byte[]](0xEF, 0xBB, 0xBF) + [Text.UTF8Encoding]::new($false).GetBytes($b64Text))
+    [IO.File]::WriteAllBytes((Join-Path $b64Src 'empty.txt'), [byte[]]@())
+    [IO.File]::WriteAllBytes((Join-Path $b64Src 'big.txt'), [Text.Encoding]::ASCII.GetBytes('B' * 1200000))
+    [IO.Compression.ZipFile]::CreateFromDirectory($b64Src, $b64Zip)
+    if (Test-SzaFileDoCliOption -Operation 'archive extract' -Option '--base64') {
+        $beforeTmp = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'sza-zip-entry-*' -ErrorAction SilentlyContinue).Count
+        Check 'Get-SzaFileDoZipEntryText --base64 reads BOM+CRLF+Cyrillic' ((Get-SzaFileDoZipEntryText -Path $b64Zip -Entry 'bom.txt') -ceq $b64Text)
+        Check 'Get-SzaFileDoZipEntryText --base64 reads empty entry' ((Get-SzaFileDoZipEntryText -Path $b64Zip -Entry 'empty.txt') -ceq '')
+        Check 'Get-SzaFileDoZipEntryText --base64 reads >1 MiB entry' ((Get-SzaFileDoZipEntryText -Path $b64Zip -Entry 'big.txt').Length -eq 1200000)
+        $afterTmp = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'sza-zip-entry-*' -ErrorAction SilentlyContinue).Count
+        Check 'Get-SzaFileDoZipEntryText --base64 leaves no sza-zip-entry temp file' ($afterTmp -eq $beforeTmp)
+        $cliRef = Resolve-SzaFileDoCli
+        $savedExtOpts = $cliRef.Options['archive extract']
+        try {
+            $cliRef.Options['archive extract'] = @($savedExtOpts | Where-Object { $_ -ne '--base64' })
+            Check 'Get-SzaFileDoZipEntryText older build without --base64 uses --out' ((Get-SzaFileDoZipEntryText -Path $b64Zip -Entry 'bom.txt') -ceq $b64Text)
+        } finally {
+            $cliRef.Options['archive extract'] = $savedExtOpts
+        }
+    }
     $notZip = Join-Path $scratch 'not-a-zip.bin'
     [IO.File]::WriteAllText($notZip, 'plain text')
     $threw = $false
@@ -1169,6 +1194,117 @@ try {
     }
     Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
     Reset-SzaFileDoCliCache
+
+    # 13. Move-SzaFileDoExact, single-call Set-SzaFileDoTextAtomic, and Invoke-SzaFileDoVmAction (CANONR-0903)
+    foreach ($mode in 'filedo', 'older', 'fallback') {
+        $savedMoveOpts = $null
+        $cliRef = $null
+        if ($mode -eq 'fallback') {
+            $env:FILEDO_CLI_DISABLE = '1'
+            Reset-SzaFileDoCliCache
+        } else {
+            Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+            Reset-SzaFileDoCliCache
+            $cliRef = Resolve-SzaFileDoCli
+            if ($mode -eq 'older' -and $null -ne $cliRef) {
+                $null = Test-SzaFileDoCliOption -Operation 'move' -Option '--exact'
+                $savedMoveOpts = $cliRef.Options['move']
+                $cliRef.Options['move'] = @($savedMoveOpts | Where-Object { $_ -ne '--exact' })
+            }
+        }
+        try {
+            $exBox = Join-Path $scratch "exact-$mode"
+            [void][IO.Directory]::CreateDirectory($exBox)
+            $dSrc = Join-Path $exBox 'd-src'
+            $dDst = Join-Path $exBox 'd-dst'
+            $dExist = Join-Path $exBox 'd-exist'
+            [void][IO.Directory]::CreateDirectory($dSrc)
+            [IO.File]::WriteAllText((Join-Path $dSrc 'a.txt'), 'ok')
+            [void][IO.Directory]::CreateDirectory($dExist)
+            $got = try { Move-SzaFileDoExact -Source $dSrc -Destination $dExist; 'none' } catch [IO.IOException] { 'io' }
+            Check "$mode Move-SzaFileDoExact dir->existing dir refuses without nesting" ($got -eq 'io' -and [IO.Directory]::Exists($dSrc) -and -not [IO.Directory]::Exists((Join-Path $dExist 'd-src'))) $got
+            Move-SzaFileDoExact -Source $dSrc -Destination $dDst
+            Check "$mode Move-SzaFileDoExact dir->new dir moves" ((-not [IO.Directory]::Exists($dSrc)) -and [IO.File]::Exists((Join-Path $dDst 'a.txt')))
+
+            $fSrc = Join-Path $exBox 'f1.txt'
+            $fExist = Join-Path $exBox 'f2.txt'
+            $fNew = Join-Path $exBox 'f3.txt'
+            [IO.File]::WriteAllText($fSrc, 'one')
+            [IO.File]::WriteAllText($fExist, 'two')
+            $got = try { Move-SzaFileDoExact -Source $fSrc -Destination $fExist; 'none' } catch [IO.IOException] { 'io' }
+            Check "$mode Move-SzaFileDoExact file->existing file refuses" ($got -eq 'io' -and [IO.File]::Exists($fSrc) -and [IO.File]::ReadAllText($fExist) -ceq 'two') $got
+            $got = try { Move-SzaFileDoExact -Source $fSrc -Destination $dExist; 'none' } catch [IO.IOException] { 'io' }
+            Check "$mode Move-SzaFileDoExact file->existing dir refuses without nesting" ($got -eq 'io' -and [IO.File]::Exists($fSrc) -and -not [IO.File]::Exists((Join-Path $dExist 'f1.txt'))) $got
+            $got = try { Move-SzaFileDoExact -Source $fSrc -Destination (Join-Path $exBox 'no-parent\f4.txt'); 'none' } catch [IO.DirectoryNotFoundException] { 'no-parent' }
+            Check "$mode Move-SzaFileDoExact missing parent throws DirectoryNotFoundException" ($got -eq 'no-parent' -and [IO.File]::Exists($fSrc)) $got
+            Move-SzaFileDoExact -Source $fSrc -Destination $fNew
+            Check "$mode Move-SzaFileDoExact file->new file moves" ((-not [IO.File]::Exists($fSrc)) -and [IO.File]::ReadAllText($fNew) -ceq 'one')
+
+            if ($mode -eq 'filedo' -and (Test-SzaFileDoCliOption -Operation 'move' -Option '--exact')) {
+                $atomStat = Join-Path $exBox 'atom-stats.jsonl'
+                $prevStat = $env:FILEDO_CLI_STATS_LOG
+                $env:FILEDO_CLI_STATS_LOG = $atomStat
+                try {
+                    Set-SzaFileDoTextAtomic -Path $fNew -Content 'atomic-one-call'
+                    $rows = @([IO.File]::ReadAllLines($atomStat) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.step -in @('write-text', 'create-new', 'move-replace') })
+                    Check 'filedo Set-SzaFileDoTextAtomic uses single write-text call' ($rows.Count -eq 1 -and $rows[0].step -eq 'write-text' -and [IO.File]::ReadAllText($fNew) -ceq 'atomic-one-call') (($rows | ForEach-Object step) -join ',')
+                } finally {
+                    $env:FILEDO_CLI_STATS_LOG = $prevStat
+                }
+            } elseif ($mode -eq 'older') {
+                Set-SzaFileDoTextAtomic -Path $fNew -Content 'atomic-older'
+                Check 'older Set-SzaFileDoTextAtomic still replaces via staging' ([IO.File]::ReadAllText($fNew) -ceq 'atomic-older')
+            }
+        } finally {
+            if ($null -ne $savedMoveOpts -and $null -ne $cliRef) { $cliRef.Options['move'] = $savedMoveOpts }
+        }
+    }
+    Remove-Item Env:FILEDO_CLI_DISABLE -ErrorAction SilentlyContinue
+
+    # 13b. Invoke-SzaFileDoVmAction with fake filedo.cmd shim (exit 0, exit 12 switch-off, exit 11, missing op)
+    $vmShimDir = Join-Path $scratch 'vm-shim'
+    [void][IO.Directory]::CreateDirectory($vmShimDir)
+    $vmShim = Join-Path $vmShimDir 'filedo.cmd'
+    $vmShimBody = @'
+@echo off
+if "%1"=="commands" (
+  echo {"schemaVersion":1,"families":[{"name":"vm","operations":[{"name":"vm start","options":["--wait","--json","nohist"]},{"name":"vm restart","options":["--force","--wait","--json","nohist"]},{"name":"vm resume","options":["--wait","--json","nohist"]}]}]}
+  exit /b 0
+)
+if "%1"=="vm" if "%2"=="start" (
+  echo {"schemaVersion":1,"command":"vm start","status":"done","exitCode":0}
+  exit /b 0
+)
+if "%1"=="vm" if "%2"=="restart" (
+  echo {"schemaVersion":1,"command":"vm restart","status":"refused","exitCode":12,"reason":"switch-off","message":"external switch is off"}
+  exit /b 12
+)
+if "%1"=="vm" if "%2"=="resume" (
+  echo {"schemaVersion":1,"command":"vm resume","status":"not-proven","exitCode":11,"reason":"target-missing","message":"guest not found"}
+  exit /b 11
+)
+exit /b 10
+'@
+    [IO.File]::WriteAllText($vmShim, $vmShimBody, [Text.Encoding]::ASCII)
+    $savedExe = $env:FILEDO_CLI_EXE
+    $savedProbe = $env:FILEDO_CLI_PROBE_CACHE
+    try {
+        $env:FILEDO_CLI_EXE = $vmShim
+        $env:FILEDO_CLI_PROBE_CACHE = '0'
+        Reset-SzaFileDoCliCache
+        $r0 = Invoke-SzaFileDoVmAction -Name 'STUB' -Action 'start'
+        Check 'Invoke-SzaFileDoVmAction exit 0 returns Handled+Ok' ($r0.Handled -and $r0.Ok) ($r0 | ConvertTo-Json -Compress)
+        $r12 = Invoke-SzaFileDoVmAction -Name 'STUB' -Action 'restart' -Force
+        Check 'Invoke-SzaFileDoVmAction exit 12 switch-off returns Handled=$false' ((-not $r12.Handled) -and (-not $r12.Ok) -and $r12.Reason -eq 'switch-off') ($r12 | ConvertTo-Json -Compress)
+        $rMiss = Invoke-SzaFileDoVmAction -Name 'STUB' -Action 'save'
+        Check 'Invoke-SzaFileDoVmAction missing vm save returns Handled=$false' ((-not $rMiss.Handled) -and (-not $rMiss.Ok)) ($rMiss | ConvertTo-Json -Compress)
+        $r11 = Invoke-SzaFileDoVmAction -Name 'STUB' -Action 'resume'
+        Check 'Invoke-SzaFileDoVmAction exit 11 returns Handled+!Ok' ($r11.Handled -and (-not $r11.Ok) -and $r11.Reason -eq 'target-missing') ($r11 | ConvertTo-Json -Compress)
+    } finally {
+        if ($null -ne $savedExe) { $env:FILEDO_CLI_EXE = $savedExe } else { Remove-Item Env:FILEDO_CLI_EXE -ErrorAction SilentlyContinue }
+        if ($null -ne $savedProbe) { $env:FILEDO_CLI_PROBE_CACHE = $savedProbe } else { Remove-Item Env:FILEDO_CLI_PROBE_CACHE -ErrorAction SilentlyContinue }
+        Reset-SzaFileDoCliCache
+    }
 
     # File-step census on a small tree (CANONR-0885); lib/filedo-fast-build.ps1 is wrapper-internal (CANONR-0922)
     $stepTree = Join-Path $scratch 'census-0885'

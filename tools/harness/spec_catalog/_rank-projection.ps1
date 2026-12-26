@@ -60,8 +60,16 @@ function Invoke-SpecNextRankProjection {
     $portfolioRank = @{}
     $ranked = @()
 
+    $releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -EmitWarning
+    $finishingMap = $null
+    $finishingBuckets = $null
+
     if ($eligible.Count -gt 0) {
         $autoSkipCatalog = New-AutoSkipCatalog -Active $all -ArchiveLoader { $archived = Read-JsonlFile -Path (Get-ArchivePath); $archived } -LazyActive
+        if ($releasePrepState.open) {
+            $finishingMap = Get-ReleasePrepFinishingMap -Records $eligible -ProjectRoot $projectRoot -State $releasePrepState -Catalog $autoSkipCatalog
+            $finishingBuckets = $finishingMap.buckets
+        }
         $releaseLines = Read-ReleaseQueue
         foreach ($line in $releaseLines) {
             if ($line.Kind -ne 'ticket') { continue }
@@ -96,6 +104,7 @@ function Invoke-SpecNextRankProjection {
         }
         else {
             $ranked = @($eligible | Sort-Object `
+                @{ Expression = { if ($null -ne $finishingBuckets -and $finishingBuckets.ContainsKey([string]$_.id)) { [int]$finishingBuckets[[string]$_.id] } else { 0 } }; Descending = $false }, `
                 @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { 0 } else { 1 } }; Descending = $false }, `
                 @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { $portfolioRank[[string]$_.id] } else { 0 } }; Descending = $false }, `
                 @{ Expression = {
@@ -178,7 +187,7 @@ function Invoke-SpecNextRankProjection {
         $rid = [string]$r.id
         if ($skipCache.Contains($rid)) {
             $cachedReason = [string]$skipCache[$rid].reason
-            if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'not-before*' -or $cachedReason -like 'stage-*') {
+            if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'not-before*' -or $cachedReason -like 'stage-*' -or $cachedReason -like 'finishing-*') {
                 $skipCacheOverriddenIds.Add($rid)
             } else {
                 $skipCachedIds.Add($rid)
@@ -202,7 +211,6 @@ function Invoke-SpecNextRankProjection {
     }
 
     # 5. Walk down the live ranked list.
-    $releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -EmitWarning
     $autoSkipped = New-Object System.Collections.Generic.List[object]
     $malformed = New-Object System.Collections.Generic.List[string]
     $selected = $null
@@ -251,7 +259,9 @@ function Invoke-SpecNextRankProjection {
                     $specText = Read-AutoSkipSpecText -Path $specPath
                     if ($null -eq $specText) { $verdictMalformed = $true }
                     else {
-                        $v = Get-SpecAutoSkip -Record $cand -SpecText $specText -SelfId $cid -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState
+                        $inChain = ($null -ne $finishingMap -and $finishingMap.chainIds.Contains($cid))
+                        $isBlocker = ($null -ne $finishingMap -and $finishingMap.blockerIds.Contains($cid))
+                        $v = Get-SpecAutoSkip -Record $cand -SpecText $specText -SelfId $cid -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState -InReleaseChain $inChain -IsBlocker $isBlocker
                         $verdictReason = $v.AutoSkip
                         $verdictDetail = $v.AutoSkipReason
                     }

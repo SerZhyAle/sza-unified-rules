@@ -514,6 +514,132 @@ try {
         $jr = $outRob | ConvertFrom-Json
         Assert ($jr.sessionKindFilter -eq 'robot' -and $jr.totalShellCalls -eq 2 -and $jr.totals.own -eq 0 -and $jr.totals.bypass -eq 2) "filtered robot wrong"
     }
+    Test-Case '15. CANONR-1110 Claude Code mcp__filedo__* mapping, dedup, error/timing resolution, and non-filedo exclusion' {
+        $mcpHome = Join-Path $scratch 'claude-mcp-home'
+        $mcpTools = @(
+            'copy', 'checksum', 'compare', 'list', 'sizes',
+            'delete', 'move', 'undo', 'find_text', 'read_text',
+            'replace_text', 'wait', 'processes', 'past', 'file_info', 'exists'
+        )
+        $lines = [Collections.Generic.List[string]]::new()
+        $idx = 0
+        foreach ($t in $mcpTools) {
+            $idx++
+            $id = "mc$idx"
+            $ts = ('2026-12-25T10:00:{0:D2}.000Z' -f $idx)
+            $lines.Add((@{ type = 'assistant'; timestamp = $ts; message = @{ content = @(@{ type = 'tool_use'; id = $id; name = "mcp__filedo__$t"; input = @{} }) } } | ConvertTo-Json -Compress -Depth 6))
+            if ($t -eq 'copy') {
+                $lines.Add((@{ type = 'user'; timestamp = '2026-12-25T10:00:01.250Z'; message = @{ content = @(@{ type = 'tool_result'; tool_use_id = $id; is_error = $true; content = 'Exit code 10' }) } } | ConvertTo-Json -Compress -Depth 6))
+            }
+            if ($t -eq 'list') {
+                $lines.Add((@{ type = 'user'; timestamp = '2026-12-25T10:00:04.150Z'; message = @{ content = @(@{ type = 'tool_result'; tool_use_id = $id; is_error = $false; content = 'ok' }) } } | ConvertTo-Json -Compress -Depth 6))
+                # Duplicate tool_use id must be dropped
+                $lines.Add((@{ type = 'assistant'; timestamp = '2026-12-25T10:00:04.200Z'; message = @{ content = @(@{ type = 'tool_use'; id = $id; name = "mcp__filedo__$t"; input = @{} }) } } | ConvertTo-Json -Compress -Depth 6))
+            }
+        }
+        # Non-filedo MCP tool must be ignored
+        $lines.Add((@{ type = 'assistant'; timestamp = '2026-12-25T10:00:30.000Z'; message = @{ content = @(@{ type = 'tool_use'; id = 'gh1'; name = 'mcp__github__list_issues'; input = @{} }) } } | ConvertTo-Json -Compress -Depth 6))
+        Write-Utf8 (Join-Path $mcpHome '.claude/projects/P--WEB-demo/mcp.jsonl') (($lines -join "`n") + "`n")
+
+        $out = (& python $counter --home $mcpHome --agents claude --since 2026-12-25 --until 2026-12-25 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "claude mcp exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.totalShellCalls -eq 0 -and $j.totalMcpCalls -eq 16 -and $j.duplicateCallsDropped -eq 1) "totals/dedup wrong: shell=$($j.totalShellCalls) mcp=$($j.totalMcpCalls) dup=$($j.duplicateCallsDropped)"
+        Assert ($j.totals.own -eq 16 -and $j.totals.cliOwn -eq 0 -and $j.totals.mcpCalls -eq 16 -and $j.totals.mcpSharePct -eq 100.0 -and $j.totals.bypass -eq 0) "totals mcp breakdown wrong: $($j.totals | ConvertTo-Json -Compress)"
+        Assert ($j.byAgent.claude.shellCalls -eq 0 -and $j.byAgent.claude.mcpCalls -eq 16 -and $j.byAgent.claude.mcpSharePct -eq 100.0) "claude agent mcp breakdown wrong: $($j.byAgent.claude | ConvertTo-Json -Compress)"
+        $expected = @{ copy = 1; compare_hash = 2; list_size = 2; delete_move = 3; text_ops = 3; wait_poll = 1; sys_query = 2; file_ops = 2 }
+        foreach ($k in $expected.Keys) {
+            $row = $j.byKind.$k
+            Assert ($row.own -eq $expected[$k] -and $row.mcpCalls -eq $expected[$k] -and $row.mcpSharePct -eq 100.0) "byKind.$k mismatch: $($row | ConvertTo-Json -Compress)"
+        }
+        Assert ($j.totals.ways.own.calls -eq 16 -and $j.totals.ways.own.fail -eq 1 -and $j.totals.ways.own.failWithoutVerdict -eq 1 -and $j.totals.ways.own.timed -eq 2 -and $j.totals.ways.own.medianMs -eq 150.0 -and $j.totals.ways.own.p90Ms -eq 250.0) "mcp result/timing mismatch: $($j.totals.ways.own | ConvertTo-Json -Compress)"
+    }
+    Test-Case '16. CANONR-1110 Antigravity CLI and GUI call_mcp_tool parsing (quoted, escaped, truncated) and non-filedo exclusion' {
+        $agHome = Join-Path $scratch 'agy-mcp-home'
+        $cliLines = @(
+            # 1) Dict args with JSON-quoted ServerName and ToolName (live transcript shape)
+            '{"created_at":"2026-12-25T11:00:00Z","type":"PLANNER_RESPONSE","tool_calls":[{"id":"a1","name":"call_mcp_tool","args":{"ServerName":"\"filedo\"","ToolName":"\"list\"","Arguments":"{\"path\":\"P:\\\\demo\"}"}}]}'
+            # 2) Escaped JSON string args with escaped quotes inside Arguments
+            (@{ created_at = '2026-12-25T11:00:01Z'; type = 'PLANNER_RESPONSE'; tool_calls = @(@{ id = 'a2'; name = 'call_mcp_tool'; args = '{"ServerName":"filedo","ToolName":"find_text","Arguments":"{\"pattern\":\"hello \\\"world\\\"\"}"}' }) } | ConvertTo-Json -Compress -Depth 6)
+            # 3) Dict args where inner Arguments JSON is truncated/invalid (must still count)
+            '{"created_at":"2026-12-25T11:00:02Z","type":"PLANNER_RESPONSE","tool_calls":[{"id":"a3","name":"call_mcp_tool","args":{"ServerName":"\"filedo\"","ToolName":"\"list\"","Arguments":"{\"path\":\"P:\\\\truncated"}}]}'
+            # 4) Raw string args truncated mid-Arguments (fallback regex extracts ServerName/ToolName)
+            (@{ created_at = '2026-12-25T11:00:03Z'; type = 'PLANNER_RESPONSE'; tool_calls = @(@{ id = 'a4'; name = 'call_mcp_tool'; args = '{"ServerName":"filedo","ToolName":"replace_text","Arguments":"{\"old\":\"abc' }) } | ConvertTo-Json -Compress -Depth 6)
+            # 5) Non-filedo MCP server (must be ignored)
+            '{"created_at":"2026-12-25T11:00:04Z","type":"PLANNER_RESPONSE","tool_calls":[{"id":"a5","name":"call_mcp_tool","args":{"ServerName":"\"github\"","ToolName":"\"get_issue\"","Arguments":"{}"}}]}'
+        ) -join "`n"
+        $guiLines = @(
+            '{"created_at":"2026-12-25T12:00:00Z","type":"PLANNER_RESPONSE","tool_calls":[{"id":"g1","name":"call_mcp_tool","args":{"ServerName":"\"filedo\"","ToolName":"\"processes\"","Arguments":"{}"}}]}'
+            '{"created_at":"2026-12-25T12:00:01Z","type":"PLANNER_RESPONSE","tool_calls":[{"id":"g2","name":"call_mcp_tool","args":{"ServerName":"\"filedo\"","ToolName":"\"past\"","Arguments":"{}"}}]}'
+        ) -join "`n"
+        Write-Utf8 (Join-Path $agHome '.gemini/antigravity-cli/brain/conv-cli/.system_generated/logs/transcript.jsonl') ($cliLines + "`n")
+        Write-Utf8 (Join-Path $agHome '.gemini/antigravity/brain/conv-gui/.system_generated/logs/transcript.jsonl') ($guiLines + "`n")
+
+        $out = (& python $counter --home $agHome --agents gemini --since 2026-12-25 --until 2026-12-25 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "agy mcp exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.totalShellCalls -eq 0 -and $j.totalMcpCalls -eq 6) "agy totals wrong: shell=$($j.totalShellCalls) mcp=$($j.totalMcpCalls)"
+        Assert ($j.byAgent.gemini.shellCalls -eq 0 -and $j.byAgent.gemini.mcpCalls -eq 6 -and $j.byAgent.gemini.own -eq 6 -and $j.byAgent.gemini.mcpSharePct -eq 100.0) "gemini agent mcp wrong: $($j.byAgent.gemini | ConvertTo-Json -Compress)"
+        Assert ($j.byKind.list_size.mcpCalls -eq 2 -and $j.byKind.text_ops.mcpCalls -eq 2 -and $j.byKind.sys_query.mcpCalls -eq 2) "agy byKind mismatch: list=$($j.byKind.list_size.mcpCalls) text=$($j.byKind.text_ops.mcpCalls) sys=$($j.byKind.sys_query.mcpCalls)"
+    }
+    Test-Case '17. CANONR-1110 non-double-counting and backward-compatible baseline / portfolio output' {
+        $mixHome = Join-Path $scratch 'mix-mcp-home'
+        $cLines = @(
+            '{"type":"assistant","timestamp":"2026-12-25T10:00:00Z","message":{"content":[{"type":"tool_use","id":"m1","name":"Bash","input":{"command":"filedo copy a b"}}]}}'
+            '{"type":"assistant","timestamp":"2026-12-25T10:00:01Z","message":{"content":[{"type":"tool_use","id":"m2","name":"Bash","input":{"command":"cp a b"}}]}}'
+            '{"type":"assistant","timestamp":"2026-12-25T10:00:02Z","message":{"content":[{"type":"tool_use","id":"m3","name":"Bash","input":{"command":"rg \"mcp__filedo__list\" tools/"}}]}}'
+            '{"type":"assistant","timestamp":"2026-12-25T10:00:03Z","message":{"content":[{"type":"tool_use","id":"m4","name":"Bash","input":{"command":"rg \"call_mcp_tool\" tools/"}}]}}'
+            '{"type":"assistant","timestamp":"2026-12-25T10:00:04Z","message":{"content":[{"type":"tool_use","id":"m5","name":"mcp__filedo__copy","input":{}}]}}'
+        ) -join "`n"
+        $gLines = @(
+            '{"created_at":"2026-12-25T10:01:00Z","type":"PLANNER_RESPONSE","tool_calls":[{"id":"gm1","name":"run_command","args":{"CommandLine":"\"filedo sizes .\""}}]}'
+            '{"created_at":"2026-12-25T10:01:01Z","type":"PLANNER_RESPONSE","tool_calls":[{"id":"gm2","name":"call_mcp_tool","args":{"ServerName":"\"filedo\"","ToolName":"\"sizes\"","Arguments":"{}"}}]}'
+        ) -join "`n"
+        Write-Utf8 (Join-Path $mixHome '.claude/projects/P--WEB-demo/mix.jsonl') ($cLines + "`n")
+        Write-Utf8 (Join-Path $mixHome '.gemini/antigravity-cli/brain/mix-cli/.system_generated/logs/transcript.jsonl') ($gLines + "`n")
+
+        # Older baseline JSON without MCP fields must remain compatible
+        $oldBase = Join-Path $scratch 'old-schema2-baseline.json'
+        Write-Utf8 $oldBase '{"schema":2,"period":{"since":"2026-12-10","until":"2026-12-16","days":7},"totals":{"own":1,"bypass":1,"sharePct":50.0},"placebo":{"driftPoints":5.0}}'
+
+        $pqRoot2 = Join-Path $scratch 'pq-root-mcp'
+        $repoDemo = Join-Path $scratch 'repos-mcp/demo'
+        $null = New-Item -ItemType Directory -Path $pqRoot2, $repoDemo -Force
+        Write-Utf8 (Join-Path $repoDemo '.sza-profile.json') '{}'
+        Write-Utf8 (Join-Path $pqRoot2 'repos.json') (@{
+            schema = 1
+            maxWorkers = 1
+            repos = @(@{ key = 'demo'; path = $repoDemo; enabled = $true; rank = 10; hold = $false; maxWorkers = 1; permissionMode = 'dontAsk' })
+            agents = @()
+        } | ConvertTo-Json -Depth 6)
+
+        $savedPqRoot = $env:SZA_PORTFOLIO_ROOT
+        try {
+            $env:SZA_PORTFOLIO_ROOT = $pqRoot2
+            $outJson = (& python $counter --home $mixHome --agents claude,gemini --since 2026-12-25 --until 2026-12-25 --baseline $oldBase --write-portfolio --json 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "mix json exit $LASTEXITCODE : $outJson"
+            $j = $outJson | ConvertFrom-Json
+            Assert ($j.totalShellCalls -eq 5 -and $j.totalMcpCalls -eq 2) "shell/mcp separation wrong: shell=$($j.totalShellCalls) mcp=$($j.totalMcpCalls)"
+            Assert ($j.totals.own -eq 4 -and $j.totals.cliOwn -eq 2 -and $j.totals.mcpCalls -eq 2 -and $j.totals.mcpSharePct -eq 50.0 -and $j.totals.bypass -eq 1 -and $j.totals.sharePct -eq 80.0) "mix totals wrong: $($j.totals | ConvertTo-Json -Compress)"
+            Assert ($j.byProject.demo.shellCalls -eq 4 -and $j.byProject.demo.mcpCalls -eq 1 -and $j.byProject.demo.own -eq 2 -and $j.byProject.demo.bypass -eq 1) "demo project wrong: $($j.byProject.demo | ConvertTo-Json -Compress)"
+            Assert ($j.baselineComparison.deltaSharePoints -eq 30.0) "baseline comparison wrong: $($j.baselineComparison | ConvertTo-Json -Compress)"
+
+            $outText = (& python $counter --home $mixHome --agents claude,gemini --since 2026-12-25 --until 2026-12-25 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "mix text exit $LASTEXITCODE : $outText"
+            Assert ($outText -match 'count-own-programs: own=4 bypass=1 share=80\.0% across 5 shell call\(s\), 2 MCP call\(s\) \(MCP share 50\.0%\)') "unexpected mix summary: $outText"
+
+            $pqScript = Join-Path $repoRoot 'tools/harness/portfolio/pq.ps1'
+            $stOut = (& pwsh -NoProfile -File $pqScript status -Json 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "pq status exit $LASTEXITCODE : $stOut"
+            Assert (($stOut | ConvertFrom-Json).ownPrograms.present -eq $true) "pq status failed to read snapshot with MCP fields"
+            $brOut = (& pwsh -NoProfile -File $pqScript brief 2>&1) -join "`n"
+            Assert ($LASTEXITCODE -eq 0) "pq brief exit $LASTEXITCODE : $brOut"
+        }
+        finally {
+            if ($null -eq $savedPqRoot) { Remove-Item Env:SZA_PORTFOLIO_ROOT -ErrorAction SilentlyContinue }
+            else { $env:SZA_PORTFOLIO_ROOT = $savedPqRoot }
+        }
+    }
 }
 finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

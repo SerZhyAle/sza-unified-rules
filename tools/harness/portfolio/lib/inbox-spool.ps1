@@ -424,7 +424,7 @@ function Claim-InboxPacket {
         return @{ ok = $false; path = $null; claim = $null; error = 'ManifestIncomplete'; message = "packet '$PacketId' manifest or declared payload files are not ready" }
     }
     $dest = Join-Path $processingDir $PacketId
-    try { [IO.Directory]::Move($source, $dest) } # native-guard: directory claim must fail on an existing folder (filedo:FILEDO-1476)
+    try { Move-SzaFileDoExact -Source $source -Destination $dest }
     catch { return @{ ok = $false; path = $null; claim = $null; error = 'ClaimMoveFailed'; message = $_.Exception.Message } }
     $epoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $claim = [pscustomobject]@{
@@ -440,7 +440,7 @@ function Claim-InboxPacket {
         Write-InboxClaimFile -Path $claimPath -Claim $claim
     }
     catch {
-        try { [IO.Directory]::Move($dest, $source) } catch { } # native-guard: claim revert, same nesting trap (filedo:FILEDO-1476)
+        try { Move-SzaFileDoExact -Source $dest -Destination $source } catch { }
         return @{ ok = $false; path = $null; claim = $null; error = 'ClaimWriteFailed'; message = $_.Exception.Message }
     }
     $attemptsPath = Get-InboxAttemptsPath -StageDir $newDir -PacketId $PacketId
@@ -685,7 +685,7 @@ function Invoke-InboxRecovery {
                     }
                 }
                 else {
-                    [IO.Directory]::Move($dir, $donePath) # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
+                    Move-SzaFileDoExact -Source $dir -Destination $donePath
                     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $packetId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId))) {
                         if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
                     }
@@ -725,7 +725,7 @@ function Invoke-InboxRecovery {
             continue
         }
         try {
-            [IO.Directory]::Move($dir, $newPath) # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
+            Move-SzaFileDoExact -Source $dir -Destination $newPath
             if ([IO.File]::Exists($claimPath)) { try { Remove-SzaFileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
             $attemptsPath = Get-InboxAttemptsPath -StageDir $processingDir -PacketId $packetId
             if ([IO.File]::Exists($attemptsPath)) { # native-guard: loop or per-item read, FileDO costs about 21 ms a call
@@ -783,7 +783,7 @@ function Move-InboxPacketToStage {
     $dest = Join-Path (Join-Path $Root $Stage) $PacketId
     if (-not (Test-SzaFileDoPath -Path $source -PathType Container -DotNet)) { return @{ ok = $false; error = 'NotClaimed'; message = "no packet '$PacketId' in processing/" } }
     if (Test-SzaFileDoPath -Path $dest -PathType Container -DotNet) { return @{ ok = $false; error = 'MoveFailed'; message = "$Stage\$PacketId already exists" } }
-    try { [IO.Directory]::Move($source, $dest) } # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
+    try { Move-SzaFileDoExact -Source $source -Destination $dest }
     catch { return @{ ok = $false; error = 'MoveFailed'; message = $_.Exception.Message } }
     foreach ($side in @((Get-InboxClaimPath -StageDir $processingDir -PacketId $PacketId), (Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId))) {
         if ([IO.File]::Exists($side)) { try { Remove-SzaFileDoItem -Path $side -Permanent -NoUndo -IgnoreErrors } catch { } } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
@@ -881,7 +881,7 @@ function Requeue-InboxPacket {
     }
     try {
         Write-InboxAttempts -Path (Get-InboxAttemptsPath -StageDir $newDir -PacketId $PacketId) -Attempts $record
-        [IO.Directory]::Move($packetPath, $newPath) # native-guard: a folder move must fail on an existing target (filedo:FILEDO-1476)
+        Move-SzaFileDoExact -Source $packetPath -Destination $newPath
         if (Test-SzaFileDoPath -Path $claimPath -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path $claimPath -Permanent -NoUndo -IgnoreErrors } catch { } }
         $staleAttempts = Get-InboxAttemptsPath -StageDir $processingDir -PacketId $PacketId
         if (Test-SzaFileDoPath -Path $staleAttempts -PathType Leaf -DotNet) { try { Remove-SzaFileDoItem -Path $staleAttempts -Permanent -NoUndo -IgnoreErrors } catch { } }

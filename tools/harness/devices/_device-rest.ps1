@@ -25,9 +25,14 @@ function Invoke-StageVm {
     if ($Vm -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { return "'$Vm' is not a plain Hyper-V machine name" }
     # Unelevated looks first: no elevation when the machine is already where it should be. An elevated viewer can
     # hide its command line here, so the elevated script below checks again.
+    $guests = @()
     if ($Action -eq 'save') {
         $pattern = '(^|[\s"])' + [regex]::Escape($Vm) + '([\s"]|$)'
-        if (@(Get-SzaFileDoProcesses -Name 'vmconnect.exe' -Details | Where-Object { $_.CommandLine -match $pattern }).Count -gt 0) { return 'viewer' }
+        $viewers = @(Get-SzaFileDoProcesses -Name 'vmconnect.exe' -Details)
+        if (@($viewers | Where-Object { $_.CommandLine -match $pattern }).Count -gt 0) { return 'viewer' }
+        $hasHiddenViewer = (@($viewers | Where-Object { [string]::IsNullOrWhiteSpace($_.CommandLine) }).Count -gt 0)
+    } else {
+        $hasHiddenViewer = $false
     }
     if ($Action -ne 'restart') {
         $guests = @(Get-SzaFileDoVms -Name $Vm)
@@ -36,7 +41,19 @@ function Invoke-StageVm {
             if ($Action -eq 'save' -and $guests[0].State -in 'Off', 'Saved') { return 'ok' }
         }
     }
-    # Save-VM, Restart-VM, Resume-VM and Start-VM stay native and elevated (filedo:FILEDO-1440).
+    # Try FileDO vm verbs first unless a hidden-cmdline vmconnect.exe needs elevated inspection on save.
+    # Falls back to elevated Hyper-V when FileDO is absent, older, or returns exit 12 (e.g. switch-off).
+    if (-not ($Action -eq 'save' -and $hasHiddenViewer)) {
+        $fdAction = if ($Action -eq 'save') { 'save' }
+            elseif ($Action -eq 'restart') { 'restart' }
+            elseif ($Action -eq 'start' -and $guests.Count -eq 1 -and $guests[0].State -eq 'Paused') { 'resume' }
+            else { 'start' }
+        $vmRes = Invoke-SzaFileDoVmAction -Name $Vm -Action $fdAction -Force:($Action -eq 'restart')
+        if ($vmRes.Handled) {
+            if ($vmRes.Ok) { return 'ok' }
+            return $(if ($vmRes.Message) { $vmRes.Message } else { "filedo vm $fdAction failed" })
+        }
+    }
     $base = Join-Path ([IO.Path]::GetTempPath()) "sza-vm-$([guid]::NewGuid().ToString('N'))"
     $quoted = "$base.txt".Replace("'", "''")
     $body = @"

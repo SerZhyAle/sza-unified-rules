@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.83, draft |
+| Version | 0.87, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -157,6 +157,12 @@
   `portfolio/gui/src/PortfolioState.vb` treat `idle-stall` as neutral (no idle hold, no thrash/quarantine, no escalation,
   no `ceiling-hit` split prompt). Covered by `agy-idle-stall` (fast, run); `batch-runner`, `portfolio-queue`,
   `smoke-portfolio-runner`, and the `PQShell` build are release checks.
+- 0.87 (2026-12-26, CANONR-0684, section 62): finishing a release before new epics reuses `<specsDir>/release-prep.json`
+  (`open: true`, section 57 item C). While open, that repository is ordered: release chain (release tickets,
+  `release-prep` stage tickets, and transitive unreleased blockers), defects, owner tickets, the rest; unstarted new
+  epics that are neither in the release chain, defects, nor active blockers are skipped as `finishing-new-epic`
+  (bypassed by `# pin` or explicit id / `-Ticket`). `pq finish [<repo>] [-Lift]` opens, inspects and lifts the state.
+  Covered by fast suite `tools/tests/finish-release-order.tests.ps1`.
 - 0.82 (2026-12-23, CANONR-0708, part B of CANONR-0707, owner approval 2026-12-23): section 57 adds `**Stage:** release-prep`,
   `**Stage:** after-release`, the single shared per-repository "release preparation" state (phases `runs`, `fixes`,
   `window-freeze`, `docs`, `gate`, shared with CANONR-0684), the `## Release note` section and opt-in closing gate,

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `REMOTE-CONTROL` |
-| Version | 0.28, draft |
+| Version | 0.29, draft |
 | Home | the shared contracts catalog, domain `remote-control/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **target (direct-tls opt-in)**: PQShell (`PQShellModern.exe`). The owner is `shared` |
 
@@ -27,6 +27,23 @@
   carries `remote.title` captions up to 40 characters on remote verbs and keeps `setup listen`, `setup grant`,
   `setup revoke`, and `setup status` strictly local-only (no `remote` member).
 - Offline task packets (`DEVICE-EXCHANGE` 1.32/1.33 `TICKET` inbox) stay untouched.
+
+## Read on 2026-12-26 (0.29, CANONR-1119)
+
+0.29 (section 2.18, rules 32 to 36, and `WINDOW.md` 0.29 sections 3, 4a and 4b) folds the remote-control half of
+`personal` access mode (`circle-v1`, beside `DEVICE-EXCHANGE` 1.43 section 67): `personal` and `strict` target modes
+(rules 8 to 10 bind `strict` unchanged; verified circle membership grants `always` across all six classes including
+`confirm: device` without target prompt), the owner's Q1 decision of 2026-12-26 (a linked agent may run `device exec`
+at once with no switch and no question; P11 and P16 still hold), P10/P10a storage offering and the manager of offered
+folders ("What is open to my devices"), the direct home-network path (Share Manager installer prepares the firewall
+rule; port opens only after linking to circle members, canon invariant 11; relay fallback works without it), upgrade-safe
+grant preservation and mixed-account handling, local-only P24 CLI linking/mode verbs aligned with `canon:CANONR-1113`
+(`exchange link --out|--from`, `exchange devices`, `exchange device-remove`, `exchange mode personal|strict --yes`),
+and "My devices" (hiding T2 and T3 in `personal` while keeping T5 readable).
+
+PQShell's `direct-tls` target transport (rule 31, `/v1/*` endpoints, 6-byte framing, 120 s pairing token, three-tier
+shorthand, `docs/cli-commands.pqshell.json`, and the `DEVICE-EXCHANGE` 1.32/1.33 offline `TICKET` path) is unaffected
+and requires no code changes.
 
 ## Evidence
 

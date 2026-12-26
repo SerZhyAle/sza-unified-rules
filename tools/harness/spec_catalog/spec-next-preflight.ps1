@@ -233,11 +233,20 @@ function Get-QueueLineOrder {
 }
 <# The portfolio queue file first (see the dot-source above). The dispatcher's own picker run (SZA_PQ_PICKER=1) walks
    that file's rows itself and asks about one named id, so an order computed here would never be read there. #>
+$releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -EmitWarning
+$finishingMap = $null
+$finishingBuckets = $null
+if ($eligible.Count -gt 0 -and $releasePrepState.open) {
+    $finishingMap = Get-ReleasePrepFinishingMap -Records $eligible -ProjectRoot $projectRoot -State $releasePrepState -Catalog $autoSkipCatalog
+    $finishingBuckets = $finishingMap.buckets
+}
+
 $portfolioOrder = @{ key = $null; file = $null; ids = [string[]]@() }
 if ($env:SZA_PQ_PICKER -cne '1') { $portfolioOrder = Get-PortfolioQueueOrder -ProjectRoot $projectRoot }
 $portfolioRank = @{}
 foreach ($orderedId in $portfolioOrder.ids) { $portfolioRank[[string]$orderedId] = $portfolioRank.Count }
 $ranked = @($eligible | Sort-Object `
+    @{ Expression = { if ($null -ne $finishingBuckets -and $finishingBuckets.ContainsKey([string]$_.id)) { [int]$finishingBuckets[[string]$_.id] } else { 0 } }; Descending = $false }, `
     @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { 0 } else { 1 } }; Descending = $false }, `
     @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { $portfolioRank[[string]$_.id] } else { 0 } }; Descending = $false }, `
     @{ Expression = { Get-QueueRelBucket -Id $_.id }; Descending = $false }, `
@@ -352,7 +361,7 @@ $rankedLive = New-Object System.Collections.Generic.List[object]
 foreach ($r in $ranked) {
     if ($skipCache.Contains($r.id)) {
         $cachedReason = [string]$skipCache[$r.id].reason
-        if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'not-before*' -or $cachedReason -like 'stage-*') {
+        if ($cachedReason -like 'blocker-not-verified*' -or $cachedReason -like 'blocker-cross-repo*' -or $cachedReason -like 'not-before*' -or $cachedReason -like 'stage-*' -or $cachedReason -like 'finishing-*') {
             $skipCacheOverriddenIds += $r.id
         }
         else {
@@ -406,8 +415,6 @@ function Invoke-CandidateClaim {
     }
 }
 
-$releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -EmitWarning
-
 function Get-CandidateVerdict {
     <#
         preview.ps1's verdict for one ranked candidate, in-process: @{ malformed; reason; detail; specPath }.
@@ -422,7 +429,9 @@ function Get-CandidateVerdict {
         if (-not (Test-SzaFileDoPath -Path $specPath)) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
         $specText = Read-AutoSkipSpecText -Path $specPath
         if ($null -eq $specText) { return @{ malformed = $true; reason = $null; detail = $null; specPath = $null } }
-        $v = Get-SpecAutoSkip -Record $Candidate -SpecText $specText -SelfId $id -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState
+        $inChain = ($null -ne $finishingMap -and $finishingMap.chainIds.Contains($id))
+        $isBlocker = ($null -ne $finishingMap -and $finishingMap.blockerIds.Contains($id))
+        $v = Get-SpecAutoSkip -Record $Candidate -SpecText $specText -SelfId $id -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState -InReleaseChain $inChain -IsBlocker $isBlocker
         return @{ malformed = $false; reason = $v.AutoSkip; detail = $v.AutoSkipReason; specPath = $specPath }
     }
     catch {
@@ -491,7 +500,9 @@ foreach ($cand in $rankedLive) {
     # The selected ticket's payload, through the JSON round trip it always made out of the preview.ps1 child, so
     # its shape (frontmatter as an object, depends_on as an array) is the one every consumer parses.
     try {
-        $pv = Get-SpecPreview -Record $cand -Id ([string]$cand.id) -Root $projectRoot -SpecPath $verdict.specPath -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState |
+        $pvInChain = ($null -ne $finishingMap -and $finishingMap.chainIds.Contains([string]$cand.id))
+        $pvIsBlocker = ($null -ne $finishingMap -and $finishingMap.blockerIds.Contains([string]$cand.id))
+        $pv = Get-SpecPreview -Record $cand -Id ([string]$cand.id) -Root $projectRoot -SpecPath $verdict.specPath -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState -InReleaseChain $pvInChain -IsBlocker $pvIsBlocker |
             ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json
     } catch {
         $malformed += $cand.id; continue

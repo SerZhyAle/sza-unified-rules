@@ -37,6 +37,11 @@
                                                    PORTFOLIO_QUEUE.md across projects, top to bottom, the first row
                                                    with a free project slot first; list also arranges the file by
                                                    dependency at once and after every sync that adds a row; bare, print it
+    pq finish [<repo>] [-Phase <p>] [-Note <t>] [-Lift] [-Json]
+                                                   manage finishing mode on the shared release-prep.json state
+                                                   (TASK-FLOW 0.87 section 62): bare, list finishing repositories,
+                                                   their release chain and held new epics; with <repo>, open
+                                                   finishing mode (phase runs by default); with -Lift, lift it
     pq pin <repo:id>                                put a ticket at the top of the first numbered package, marked # pin
     pq sync [-Path <repository>]                    refresh the portfolio projection, optionally for one repository
     pq hold <repo[:id]>                             move a row under the hold heading
@@ -198,6 +203,9 @@ param(
     [switch]$DryRun,
     [switch]$Rebuild,
     [switch]$NoProbe,
+    [switch]$Lift,
+    [string]$Phase,
+    [string]$Note,
     [switch]$Help
 )
 
@@ -735,6 +743,135 @@ function Invoke-PqOrder {
             }
         }
     }
+    return 0
+}
+
+function Invoke-PqFinish {
+    $read = Get-PqRegistryOrFail
+    if ($null -eq $read) { return 2 }
+    $reg = $read.registry
+    if (-not $Target) {
+        if ($Lift) { Write-PqError 'ArgumentMissing' 'finish -Lift needs <repo>'; return 2 }
+        if ($Phase) { Write-PqError 'ArgumentConflict' 'finish -Phase needs <repo>'; return 2 }
+        $items = [Collections.Generic.List[object]]::new()
+        foreach ($r in @($reg.repos)) {
+            try {
+                $rpPaths = Get-PqRepoPaths -RepoPath ([string]$r.path)
+                $rpState = Read-ReleasePrepState -SpecsDir $rpPaths.SpecsDir
+                if (-not $rpState.open) { continue }
+                $rpSnap = Get-PqLedgerSnapshot -Paths $rpPaths -SkipArchive
+                $rpRecords = if ($rpSnap.complete -and $rpSnap.ledgerRead) { @($rpSnap.tickets.Values) } else { @() }
+                if ($rpSnap.complete -and $rpSnap.PSObject.Properties['statusNotes']) {
+                    $notes = $rpSnap.statusNotes
+                    $rpRecords = @(foreach ($rec in $rpRecords) {
+                        $rid = [string]$rec.id
+                        $rn = if ($notes.ContainsKey($rid)) { [string]$notes[$rid] } else { '' }
+                        [pscustomobject]@{
+                            id = $rid; name = [string](Get-PqValue $rec 'name' ''); status = [string]$rec.status
+                            file = [string](Get-PqValue $rec 'file' ''); type = [string](Get-PqValue $rec 'type' '')
+                            tags = @(Get-PqValue $rec 'tags' @()); source = [string](Get-PqValue $rec 'source' '')
+                            kind = [string](Get-PqValue $rec 'kind' ''); statusNote = $rn
+                        }
+                    })
+                }
+                $rpHeld = Get-ReleasePrepHeldCounts -SpecsDir $rpPaths.SpecsDir -ProjectRoot ([string]$r.path) -Records $rpRecords -State $rpState
+                $items.Add([ordered]@{
+                    repo             = [string]$r.key
+                    open             = $true
+                    phase            = [string]$rpState.phase
+                    freezeActive     = [bool]$rpState.freezeActive
+                    note             = $rpState.note
+                    openedAt         = $rpState.openedAt
+                    releaseChain     = @($rpHeld.releaseChainIds)
+                    remainingPasses  = [int]$rpHeld.releaseChainCount
+                    heldNewEpics     = @($rpHeld.finishingNewEpicIds)
+                    heldReleasePrep  = [int]$rpHeld.releasePrep
+                    heldAfterRelease = [int]$rpHeld.afterRelease
+                })
+            }
+            catch { }
+        }
+        if ($Json) { ConvertTo-Json -InputObject @($items) -Depth 6; return 0 }
+        if ($items.Count -eq 0) { 'no repositories in finishing state'; return 0 }
+        foreach ($it in $items) {
+            $chainText = if (@($it.releaseChain).Count -gt 0) { (@($it.releaseChain) -join ', ') } else { 'none' }
+            "finishing $($it.repo) (phase=$($it.phase))  remaining: $($it.remainingPasses) [$chainText]  held new epics: $(@($it.heldNewEpics).Count)"
+        }
+        return 0
+    }
+    $repoRec = @($reg.repos | Where-Object { [string]$_.key -ceq $Target }) | Select-Object -First 1
+    if ($null -eq $repoRec) { Write-PqError 'UnknownRepoKey' "no repository '$Target' in the registry"; return 2 }
+    if ($Lift -and $Phase) { Write-PqError 'ArgumentConflict' 'finish takes either -Lift or -Phase, not both'; return 2 }
+    $rpPaths = Get-PqRepoPaths -RepoPath ([string]$repoRec.path)
+    $null = Open-PqLog -Writer cli
+    if ($Lift) {
+        $closeArgs = @{ SpecsDir = $rpPaths.SpecsDir; ClosedBy = 'lift'; ProjectRoot = [string]$repoRec.path }
+        if ($script:PqBound -contains 'Note') { $closeArgs.Note = $Note }
+        $res = Close-ReleasePrepState @closeArgs
+        if ((Get-PqQueueOrder $reg) -ceq 'list') {
+            $qp = Get-PqQueuePath $reg
+            if (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet) { $null = Invoke-PqDependencyArrange -Path $qp -Registry $reg -Log }
+        }
+        Write-PqOwnerAction 'finish'
+        if ($Json) {
+            ConvertTo-Json -InputObject ([ordered]@{
+                repo        = [string]$repoRec.key
+                action      = 'lift'
+                wasOpen     = [bool]$res.wasOpen
+                open        = [bool]$res.state.open
+                removedFrom = @($res.removedFrom)
+                path        = [string]$res.state.path
+            }) -Depth 6
+            return 0
+        }
+        "finish $Target - lifted (removed after-release header from $($res.removedFrom.Count) ticket(s))"
+        return 0
+    }
+    $targetPhase = if (-not [string]::IsNullOrWhiteSpace($Phase)) { $Phase.Trim().ToLowerInvariant() } else { 'runs' }
+    if ($script:ReleasePrepPhases -cnotcontains $targetPhase) {
+        Write-PqError 'ArgumentInvalid' "invalid -Phase '$Phase' (expected: $($script:ReleasePrepPhases -join ', '))"
+        return 2
+    }
+    $openArgs = @{ SpecsDir = $rpPaths.SpecsDir; Phase = $targetPhase }
+    if ($script:PqBound -contains 'Note') { $openArgs.Note = $Note }
+    $res = Open-ReleasePrepState @openArgs
+    if ((Get-PqQueueOrder $reg) -ceq 'list') {
+        $qp = Get-PqQueuePath $reg
+        if (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet) { $null = Invoke-PqDependencyArrange -Path $qp -Registry $reg -Log }
+    }
+    Write-PqOwnerAction 'finish'
+    $rpSnap = Get-PqLedgerSnapshot -Paths $rpPaths -SkipArchive
+    $rpRecords = if ($rpSnap.complete -and $rpSnap.ledgerRead) { @($rpSnap.tickets.Values) } else { @() }
+    if ($rpSnap.complete -and $rpSnap.PSObject.Properties['statusNotes']) {
+        $notes = $rpSnap.statusNotes
+        $rpRecords = @(foreach ($rec in $rpRecords) {
+            $rid = [string]$rec.id
+            $rn = if ($notes.ContainsKey($rid)) { [string]$notes[$rid] } else { '' }
+            [pscustomobject]@{
+                id = $rid; name = [string](Get-PqValue $rec 'name' ''); status = [string]$rec.status
+                file = [string](Get-PqValue $rec 'file' ''); type = [string](Get-PqValue $rec 'type' '')
+                tags = @(Get-PqValue $rec 'tags' @()); source = [string](Get-PqValue $rec 'source' '')
+                kind = [string](Get-PqValue $rec 'kind' ''); statusNote = $rn
+            }
+        })
+    }
+    $rpHeld = Get-ReleasePrepHeldCounts -SpecsDir $rpPaths.SpecsDir -ProjectRoot ([string]$repoRec.path) -Records $rpRecords -State $res.state
+    if ($Json) {
+        ConvertTo-Json -InputObject ([ordered]@{
+            repo            = [string]$repoRec.key
+            action          = 'open'
+            wasOpen         = [bool]$res.wasOpen
+            open            = [bool]$res.state.open
+            phase           = [string]$res.state.phase
+            note            = $res.state.note
+            path            = [string]$res.state.path
+            releaseChain    = @($rpHeld.releaseChainIds)
+            remainingPasses = [int]$rpHeld.releaseChainCount
+            heldNewEpics    = @($rpHeld.finishingNewEpicIds)
+        }) -Depth 6
+        return 0
+    }
+    "finish $Target - open (phase=$($res.state.phase)); release chain: $($rpHeld.releaseChainCount); held new epics: $($rpHeld.finishingNewEpic)"
     return 0
 }
 
@@ -1316,22 +1453,36 @@ function Invoke-PqStatus {
             try {
                 $rpPaths = Get-PqRepoPaths -RepoPath ([string]$r.path)
                 $rpState = Read-ReleasePrepState -SpecsDir $rpPaths.SpecsDir
-                $rpRecords = @()
-                if (-not $rpState.open -or $rpState.freezeActive) {
-                    $rpSnap = Get-PqLedgerSnapshot -Paths $rpPaths -SkipArchive
-                    if ($rpSnap.complete -and $rpSnap.ledgerRead) { $rpRecords = @($rpSnap.tickets.Values) }
+                $rpSnap = Get-PqLedgerSnapshot -Paths $rpPaths -SkipArchive
+                $rpRecords = if ($rpSnap.complete -and $rpSnap.ledgerRead) { @($rpSnap.tickets.Values) } else { @() }
+                if ($rpState.open -and $rpSnap.complete -and $rpSnap.PSObject.Properties['statusNotes']) {
+                    $notes = $rpSnap.statusNotes
+                    $rpRecords = @(foreach ($rec in $rpRecords) {
+                        $rid = [string]$rec.id
+                        $rn = if ($notes.ContainsKey($rid)) { [string]$notes[$rid] } else { '' }
+                        [pscustomobject]@{
+                            id = $rid; name = [string](Get-PqValue $rec 'name' ''); status = [string]$rec.status
+                            file = [string](Get-PqValue $rec 'file' ''); type = [string](Get-PqValue $rec 'type' '')
+                            tags = @(Get-PqValue $rec 'tags' @()); source = [string](Get-PqValue $rec 'source' '')
+                            kind = [string](Get-PqValue $rec 'kind' ''); statusNote = $rn
+                        }
+                    })
                 }
                 $rpHeld = Get-ReleasePrepHeldCounts -SpecsDir $rpPaths.SpecsDir -ProjectRoot ([string]$r.path) -Records $rpRecords -State $rpState
                 if ($rpState.open -or $rpState.warning -or $rpHeld.total -gt 0) {
                     $releasePrepList.Add([ordered]@{
-                        repo             = [string]$r.key
-                        open             = [bool]$rpState.open
-                        phase            = $rpState.phase
-                        freezeActive     = [bool]$rpState.freezeActive
-                        heldReleasePrep  = [int]$rpHeld.releasePrep
-                        heldAfterRelease = [int]$rpHeld.afterRelease
-                        heldTotal        = [int]$rpHeld.total
-                        warning          = $rpState.warning
+                        repo              = [string]$r.key
+                        open              = [bool]$rpState.open
+                        finishing         = [bool]$rpState.open
+                        phase             = $rpState.phase
+                        freezeActive      = [bool]$rpState.freezeActive
+                        heldReleasePrep   = [int]$rpHeld.releasePrep
+                        heldAfterRelease  = [int]$rpHeld.afterRelease
+                        heldNewEpics      = [int]$rpHeld.finishingNewEpic
+                        releaseChainCount = [int]$rpHeld.releaseChainCount
+                        releaseChainIds   = @($rpHeld.releaseChainIds)
+                        heldTotal         = [int]$rpHeld.total
+                        warning           = $rpState.warning
                     })
                 }
             }
@@ -1387,9 +1538,13 @@ function Invoke-PqStatus {
     if ($releasePrepList.Count -gt 0) {
         'Release preparation:'
         foreach ($rp in $releasePrepList) {
-            $stateText = if ($rp.open) { "open (phase=$($rp.phase))" } else { 'closed' }
             $warnText = if ($rp.warning) { " - warning: $($rp.warning)" } else { '' }
-            "  $($rp.repo)  $stateText  held: release-prep $($rp.heldReleasePrep), after-release $($rp.heldAfterRelease)$warnText"
+            if ($rp.open) {
+                "  $($rp.repo)  finishing (phase=$($rp.phase))  chain: $($rp.releaseChainCount)  held: release-prep $($rp.heldReleasePrep), after-release $($rp.heldAfterRelease), new-epics $($rp.heldNewEpics)$warnText"
+            }
+            else {
+                "  $($rp.repo)  closed  held: release-prep $($rp.heldReleasePrep), after-release $($rp.heldAfterRelease)$warnText"
+            }
         }
     }
     $liveWorkers = @($workers | Where-Object { $_.alive })
@@ -1920,7 +2075,7 @@ $verbs = [ordered]@{
     start = { Invoke-PqStart }; stop = { Invoke-PqStop }; status = { Invoke-PqStatus }; inbox = { Invoke-PqInbox }; log = { Invoke-PqLog }
     watch = $null; tail = { Invoke-PqTail }; page = $null; pause = { Invoke-PqPause }; resume = { Invoke-PqResume }
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }
-    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
+    rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; finish = { Invoke-PqFinish }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }
     report = { Invoke-PqReport }; charts = { Invoke-PqCharts }; 'project-stats' = { Invoke-PqProjectStats }; trace = { Invoke-PqTrace }; problems = { Invoke-PqProblems }; export = { Invoke-PqExport }; compare = { Invoke-PqCompare }; breaker = { Invoke-PqBreaker }; analyze = $null; improve = $null
     doctor = { . (Join-Path $lib 'doctor.ps1'); $ec = 0; Invoke-PqDoctor -All:$All -ExitCode ([ref]$ec); $script:PqDoctorExitCode = $ec }; releases = { Invoke-PqReleases }

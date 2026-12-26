@@ -126,8 +126,35 @@ function Get-PqNextRank {
         if ($thrashHeld.Count -gt 0) { $Exclude = [string[]]@(@($Exclude) + @($thrashHeld | ForEach-Object { $_.key })) }
     }
 
+    $finishingBuckets = $null
+    if (-not $NamedTicket -and (Test-SzaFunction Read-ReleasePrepState) -and (Test-SzaFunction Get-PqQueueDependencies)) {
+        $anyFinishing = $false
+        foreach ($r in @($Registry.repos)) {
+            if ((Get-PqValue $r 'enabled' $false) -ne $true) { continue }
+            try {
+                $rpPaths = Get-PqRepoPaths -RepoPath ([string]$r.path)
+                if ([IO.File]::Exists((Join-Path $rpPaths.SpecsDir 'release-prep.json'))) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                    $rpState = Read-ReleasePrepState -SpecsDir $rpPaths.SpecsDir
+                    if ($rpState.open) { $anyFinishing = $true; break }
+                }
+            }
+            catch { }
+        }
+        if ($anyFinishing) {
+            try {
+                $qKeys = [string[]]@(@($queue.rows) | Where-Object { $_.kind -ceq 'ticket' } | ForEach-Object { "$($_.repo):$($_.id)" })
+                $finDeps = Get-PqQueueDependencies -Registry $Registry -Keys $qKeys -Snapshots $RankSnapshots
+                if ($null -ne $finDeps.finishing -and $finDeps.finishing.repos.Count -gt 0) {
+                    $finishingBuckets = $finDeps.finishing.buckets
+                }
+            }
+            catch { $finishingBuckets = $null }
+        }
+    }
+
     $n = if ($Slots -ge 0) { $Slots } else { [int](Get-PqValue $Registry 'maxWorkers' 1) }
     $rankArgs = @{ Registry = $Registry; Queue = $queue; HeadProvider = $provider; Slots = $n; Exclude = $Exclude; Occupied = $Occupied; Stopped = (Get-PqStoppedRepos $Registry); StopAfter = $StopAfter; TicketSnapshots = $RankSnapshots }
+    if ($null -ne $finishingBuckets) { $rankArgs.FinishingBuckets = $finishingBuckets }
     if ($NamedTicket) { $rankArgs.NamedTicket = $NamedTicket }
     if ($OnlyRepo) { $rankArgs.OnlyRepo = $OnlyRepo }
     if ($FirstHead) { $rankArgs.FirstHead = $true }

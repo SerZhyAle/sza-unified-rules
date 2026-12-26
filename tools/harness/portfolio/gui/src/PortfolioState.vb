@@ -27,6 +27,9 @@ Public Class RepoInfo
     Public Property ReleasePrepOpen As Boolean = False
     Public Property ReleasePrepPhase As String = ""
     Public Property ReleasePrepWarning As String = ""
+    ' Finishing release-chain summary when ReleasePrepOpen is True (TASK-FLOW 0.87 section 62, CANONR-0684).
+    Public Property FinishingChainCount As Integer = 0
+    Public Property FinishingChainSummary As String = ""
     ' Active rows of this repository in PORTFOLIO_QUEUE.md, '--' included.
     Public Property QueuedRows As Integer = 0
     ' Of those, the ticket rows the runner would take (PortfolioState.IsRunnable); 0 for a repository it does not
@@ -671,6 +674,11 @@ Public Class PortfolioState
     Private Shared ReadOnly ReleasePrepPhases As New HashSet(Of String)(StringComparer.Ordinal) From {"runs", "fixes", "window-freeze", "docs", "gate"}
     ' state file path -> (file stamp, (open, phase, warning))
     Private Shared ReadOnly ReleasePrepCache As New Dictionary(Of String, KeyValuePair(Of String, (Open As Boolean, Phase As String, Warning As String)))(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly FinishingChainCache As New Dictionary(Of String, KeyValuePair(Of String, (Count As Integer, Summary As String)))(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly FinishingReleaseWords As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {"release", "releases", "publish", "publication"}
+    Private Shared ReadOnly FinishingNotReleaseWords As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {"gate", "gates", "walk", "walks", "check", "checks", "verify", "verification", "test", "tests", "audit", "audits"}
+    Private Shared ReadOnly FinishingClosedStatuses As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {"Implemented", "Verified", "BlockNeedUserTest", "Archived"}
+    Private Shared ReadOnly FinishingBlockerRegex As New Regex("(?i)\bblocker:\s*([A-Za-z0-9-]+)", RegexOptions.CultureInvariant)
 
     Public Shared ReadOnly Property PortfolioRoot As String
         Get
@@ -1005,6 +1013,94 @@ Public Class PortfolioState
             Return res
         Catch ex As Exception
             Return (False, "", $"release-prep state unreadable: {ex.Message}")
+        End Try
+    End Function
+
+    Private Shared Function IsFinishingReleaseSlug(slug As String) As Boolean
+        If String.IsNullOrWhiteSpace(slug) Then Return False
+        Dim hasWord = False
+        For Each part In slug.Split({"-"c, "_"c, " "c}, StringSplitOptions.RemoveEmptyEntries)
+            If FinishingNotReleaseWords.Contains(part) Then Return False
+            If FinishingReleaseWords.Contains(part) Then hasWord = True
+        Next
+        Return hasWord
+    End Function
+
+    ''' <summary>
+    ''' Lightweight stamp-cached summary of open release tickets and their direct open blockers (TASK-FLOW 0.87).
+    ''' </summary>
+    Public Shared Function GetFinishingChainSummary(repoPath As String) As (Count As Integer, Summary As String)
+        If String.IsNullOrWhiteSpace(repoPath) Then Return (0, "")
+        Try
+            Dim prof = GetCachedProfile(repoPath)
+            Dim ledgerPath = ResolveRepoFile(repoPath, prof.Journal)
+            If String.IsNullOrWhiteSpace(ledgerPath) OrElse Not File.Exists(ledgerPath) Then Return (0, "")
+            Dim stamp = GetFileStamp(ledgerPath)
+            SyncLock FinishingChainCache
+                Dim hit As KeyValuePair(Of String, (Count As Integer, Summary As String)) = Nothing
+                If FinishingChainCache.TryGetValue(ledgerPath, hit) AndAlso hit.Key = stamp Then Return hit.Value
+            End SyncLock
+
+            Dim openIds As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim notesById As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            Dim chain As New List(Of String)()
+            Dim chainSet As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+            For Each raw In ReadAllTextShared(ledgerPath).Split({vbCrLf, vbLf}, StringSplitOptions.RemoveEmptyEntries)
+                Dim line = raw.Trim()
+                If line.Length = 0 Then Continue For
+                Try
+                    Using doc = JsonDocument.Parse(line)
+                        Dim el = doc.RootElement
+                        If el.ValueKind <> JsonValueKind.Object Then Continue For
+                        Dim id = Str(el, "id")
+                        Dim st = Str(el, "status")
+                        If String.IsNullOrWhiteSpace(id) OrElse String.IsNullOrWhiteSpace(st) OrElse FinishingClosedStatuses.Contains(st) Then Continue For
+                        openIds.Add(id)
+                        Dim note = Str(el, "statusNote")
+                        If note <> "" Then notesById(id) = note
+                        Dim isRel = String.Equals(Str(el, "type"), "release", StringComparison.OrdinalIgnoreCase) OrElse IsFinishingReleaseSlug(Str(el, "name"))
+                        If Not isRel Then
+                            Dim tagsEl As JsonElement
+                            If el.TryGetProperty("tags", tagsEl) AndAlso tagsEl.ValueKind = JsonValueKind.Array Then
+                                For Each t In tagsEl.EnumerateArray()
+                                    If t.ValueKind = JsonValueKind.String AndAlso String.Equals(t.GetString(), "release", StringComparison.OrdinalIgnoreCase) Then
+                                        isRel = True
+                                        Exit For
+                                    End If
+                                Next
+                            End If
+                        End If
+                        If isRel AndAlso chainSet.Add(id) Then chain.Add(id)
+                    End Using
+                Catch
+                End Try
+            Next
+
+            Dim queue As New Queue(Of String)(chain)
+            While queue.Count > 0
+                Dim cur = queue.Dequeue()
+                Dim note As String = ""
+                If notesById.TryGetValue(cur, note) Then
+                    For Each m As Match In FinishingBlockerRegex.Matches(note)
+                        Dim bid = m.Groups(1).Value
+                        If openIds.Contains(bid) AndAlso chainSet.Add(bid) Then
+                            chain.Add(bid)
+                            queue.Enqueue(bid)
+                        End If
+                    Next
+                End If
+            End While
+
+            Dim shown = String.Join(", ", chain.Take(4))
+            If chain.Count > 4 Then shown = $"{shown} +{chain.Count - 4} more"
+            Dim res As (Count As Integer, Summary As String) = (chain.Count, shown)
+            SyncLock FinishingChainCache
+                FinishingChainCache(ledgerPath) = New KeyValuePair(Of String, (Count As Integer, Summary As String))(stamp, res)
+            End SyncLock
+            Return res
+        Catch
+            Return (0, "")
         End Try
     End Function
 
@@ -2099,6 +2195,14 @@ Public Class PortfolioState
             r.ReleasePrepOpen = rp.Open
             r.ReleasePrepPhase = rp.Phase
             r.ReleasePrepWarning = rp.Warning
+            If rp.Open Then
+                Dim fc = GetFinishingChainSummary(r.Path)
+                r.FinishingChainCount = fc.Count
+                r.FinishingChainSummary = fc.Summary
+            Else
+                r.FinishingChainCount = 0
+                r.FinishingChainSummary = ""
+            End If
             Dim n As Integer
             If counts.TryGetValue(r.Key, n) Then r.QueuedRows = n
             If r.Enabled AndAlso Not r.IsHeld Then

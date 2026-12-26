@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `DEVICE-EXCHANGE` |
-| Version | 1.36, active |
+| Version | 1.43, active |
 | Home | the shared contracts catalog, domain `device-exchange/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **receiver of one packet kind, partial**: the phone-ticket transport reads the `TICKET` kind of the Drive packet queue (section 24, items CN, FC and FD) and writes what the phone reads back (`projects.json`, `result.json`, `reason.json`). The owner is FastMediaSorter Android; this repository holds no record, server wire, sealed content or any other part of the contract |
 
@@ -30,6 +30,10 @@
 ## Permanent TICKET-only scope (2026-12-14, CANONR-0461)
 
 On 2026-12-14 the owner approved a `permanent` supported-variant exception in `REGISTRY.md` section 3 for `canon (the harness)` covering every section of `DEVICE-EXCHANGE` except section 24 (`TICKET` spool packet reading), extending the design note in "Exchange lab F11 readiness (2026-12-11, CANONR-0396; triaged CANONR-0397)" below. The unrun release-tier spool suites (`inbox-listener`, `inbox-drain`, `inbox-crash`) and live F11 phone-to-PC lab (`fms-lite:FMSWIN-0731`) remain in a separate temporary `9999-12-31` row. Review condition for the permanent row: re-open only if `canon` ever takes on a direct network exchange-client or server role.
+
+## Read on 2026-12-26 (1.43, CANONR-1118)
+
+1.43 (section 67, items IS to IZ, incorporating `PERSONAL-ACCESS-CIRCLE-2026-12-26.md`: `circle-v1` personal access mode, capability/feature negotiation, device-record `circle` member, `circle-join:<linkId>` and `circle-secret:<epoch>` HPKE Auth boxes, control-stream `circle-*` frames with 7.9/AS storage limits, optional `password-change` `keepDevices`, optional Drive `CIRCLE_*` packet kinds, and cross-reading clauses for items Q, AT, CG, DE, DF to DI, and ID) and intermediate versions 1.37 to 1.42 (FileDO Commander device, broadcast `listenersFull`, CyrFlip remote schedule and `save` ceiling, `session-replaced` control stream, `stream-marks` carrier) do not touch section 24 (`TICKET` spool packet kind), items CN, FC, FD, GT-GU, HL, HM, or `vectors/ticket-packet-v1/`. `inbox-packet.ps1` (`schemaVersion` 2, `payloadKind` `TICKET`, 200 MiB / 50 files) and the local vector copy remain conformant without code changes.
 
 ## Read on 2026-12-14 (1.36, CANONR-0459)
 

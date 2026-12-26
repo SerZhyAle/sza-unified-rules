@@ -159,6 +159,26 @@ pq order rank                              # back to the project order; the file
 
 Switching is your call: no tool switches it by itself.
 
+### Finishing a release before new epics - `pq finish`
+
+`pq finish` shares each repository's `<specsDir>/release-prep.json` state (`TASK-FLOW` 0.87 section 62). Nothing turns it
+on automatically: only your explicit command starts it, and a published release closes it (`ship-package.ps1`).
+
+```powershell
+pq finish                                  # list finishing repositories, remaining release chain and held new epics
+pq finish <repo> [-Phase <p>] [-Note <t>]  # open finishing mode (default phase: runs)
+pq finish <repo> -Lift [-Note <t>]         # lift finishing mode at any moment
+```
+
+While a repository is in finishing mode:
+
+- Eligible tickets are ordered: release chain (release tickets, `**Stage:** release-prep` and allowed
+  `release-prep-docs` tickets, and their transitive unreleased blockers), defects, owner tickets, then the rest.
+- Unstarted (`Draft`, `Approved`, `Tactical`) new epics that are neither in the release chain, defects, nor active
+  blockers are held as `finishing-new-epic`; explicit `# pin` or `pq start -Ticket <repo>:<id>` overrides the hold.
+- Defects, blockers and ordinary owner tickets continue to run (preserving the standing 2026-11-25 order), and other
+  repositories are unaffected.
+
 ## The shortcuts
 
 `install-shortcuts.ps1` in this folder writes one shortcut per command, into the Desktop **and** into the root of the canon

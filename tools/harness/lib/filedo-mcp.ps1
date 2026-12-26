@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Resident `filedo mcp` stdio client for single-file read-text calls, listings and existence checks
-    (CANONR-0822, CANONR-0833, CANONR-0894).
+    Resident `filedo mcp` stdio client for single-file read-text calls, listings, existence checks and process queries
+    (CANONR-0822, CANONR-0833, CANONR-0894, CANONR-1111).
 
 .DESCRIPTION
     Dot-sourced by tools/harness/lib/filedo-cli.ps1. Keeps at most one resident `filedo mcp`
@@ -335,6 +335,45 @@ function Invoke-SzaFileDoMcpExists {
         Available = $true
         Ok        = $true
         ExitCode  = [int]$parsed.exitCode
+        Json      = $parsed
+        Raw       = $answer.Line
+        Via       = 'mcp'
+    }
+}
+
+# One `processes` call of the resident client, or $null when the call goes to the one-shot CLI: below the
+# threshold, opted out, a FileDO that does not list `processes`, or an answer without `data.processes`.
+function Invoke-SzaFileDoMcpProcesses {
+    param(
+        [int]$ProcessId = 0,
+        [string]$Name = '',
+        [switch]$Details,
+        [int]$TimeoutMs = 15000
+    )
+    $client = Get-SzaFileDoMcpClient
+    if ($null -eq $client -or -not (Test-SzaFileDoMcpToolListed -Client $client -Name 'processes')) { return $null }
+
+    $parts = [Collections.Generic.List[string]]::new()
+    if ($ProcessId -gt 0) {
+        [void]$parts.Add('"pid":[' + $ProcessId.ToString([Globalization.CultureInfo]::InvariantCulture) + ']')
+    }
+    if (-not [string]::IsNullOrEmpty($Name)) {
+        [void]$parts.Add('"name":[' + (ConvertTo-SzaFileDoJsonString $Name) + ']')
+    }
+    if ($Details) {
+        [void]$parts.Add('"details":true')
+    }
+    $json = '{' + [string]::Join(',', $parts) + '}'
+
+    $answer = Invoke-SzaFileDoMcpTool -Client $client -Name 'processes' -ArgumentsJson $json -TimeoutMs $TimeoutMs
+    if ($null -eq $answer) { return $null }
+    $parsed = $answer.Parsed
+    if ([int]$parsed.exitCode -ne 0) { return $null }
+    if (-not $parsed.PSObject.Properties['data'] -or $null -eq $parsed.data -or -not $parsed.data.PSObject.Properties['processes']) { return $null }
+    return [pscustomobject]@{
+        Available = $true
+        Ok        = $true
+        ExitCode  = 0
         Json      = $parsed
         Raw       = $answer.Line
         Via       = 'mcp'

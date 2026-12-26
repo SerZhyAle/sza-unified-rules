@@ -210,7 +210,9 @@ function Get-PqRank {
         [ValidateSet('', 'rank', 'list')][string]$Order = '',
         # Optional repoKey -> ledger snapshot map already loaded by the caller; enriches non-offered, skipped and held
         # ticket rows in `walk` with title/status/priority without adding disk I/O to Get-PqRank.
-        [hashtable]$TicketSnapshots = $null
+        [hashtable]$TicketSnapshots = $null,
+        # Optional "repo:id" -> finishing bucket (0 release chain, 1 defect, 2 owner, 3 rest, 4 new epic; TASK-FLOW 0.87).
+        [hashtable]$FinishingBuckets = $null
     )
     if (Test-Path -LiteralPath 'Function:\Add-PqRepoStateCache') { Add-PqRepoStateCache $Registry }
     $headRefused = [Collections.Generic.List[object]]::new()
@@ -362,7 +364,7 @@ function Get-PqRank {
         if (-not $active.Contains($row.repo)) { continue }
         if (-not $rowsOf.ContainsKey($row.repo)) { $rowsOf[$row.repo] = [Collections.Generic.List[object]]::new() }
         $x = @{ repo = $row.repo; kind = $row.kind; id = $row.id; source = 'queueFile'; rule = 'queueFile'; score = $ordinal
-            package = $row.package; row = $row.line }
+            package = $row.package; row = $row.line; pinned = [bool](Get-PqRankValue $row 'pinned' $false) }
         $rowsOf[$row.repo].Add($x)
         $listRows.Add($x)
     }
@@ -413,7 +415,17 @@ function Get-PqRank {
             $own = $rowsOf[$k]
             $hasTicketRows = @($own | Where-Object { $_.kind -ceq 'ticket' }).Count -gt 0
             if ($hasTicketRows) {
-                foreach ($x in $own) { if ($x.kind -ceq 'ticket') { $entries.Add($x) } }
+                $tRows = @($own | Where-Object { $_.kind -ceq 'ticket' })
+                if ($null -ne $FinishingBuckets -and $FinishingBuckets.Count -gt 0) {
+                    $hasFinKey = $false
+                    foreach ($tr in $tRows) { if ($FinishingBuckets.ContainsKey("$k`:$($tr.id)")) { $hasFinKey = $true; break } }
+                    if ($hasFinKey) {
+                        $tRows = @($tRows | Sort-Object -Stable -Property `
+                            @{ Expression = { if ($_.pinned) { 0 } else { 1 } }; Descending = $false }, `
+                            @{ Expression = { $tk = "$k`:$($_.id)"; if ($FinishingBuckets.ContainsKey($tk)) { [int]$FinishingBuckets[$tk] } else { 3 } }; Descending = $false })
+                    }
+                }
+                foreach ($x in $tRows) { $entries.Add($x) }
                 foreach ($x in $own) { if ($x.kind -cne 'ticket') { $entries.Add($x) } }
             }
             else { foreach ($x in $own) { $entries.Add($x) } }

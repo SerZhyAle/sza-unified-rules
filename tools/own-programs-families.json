@@ -41,6 +41,7 @@
       "id": "copy",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["copy"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:copy|cp|fastcopy|synccopy|balanced|maxcopy|smartcopy|safecopy|offload|mirror)\\b",
       "bypassHeads": ["cp", "xcopy", "robocopy", "copy-item"],
       "guardRules": [
@@ -96,6 +97,7 @@
       "id": "compare_hash",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["checksum", "compare"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:compare|cmp|hash|checksum|rehash|check)\\b",
       "bypassHeads": ["sha256sum", "sha1sum", "sha512sum", "md5sum", "cksum", "get-filehash"],
       "bypassConditional": [
@@ -232,6 +234,7 @@
       "id": "list_size",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["list", "sizes"],
       "guardExcludeRegex": "(?:(?-i:\\b(?:SAM|SYSTEM|SOFTWARE)\\b)|(?i)\\bCreationTime(?:Utc)?\\b|(?i)\\|\\s*(?:Select-String|sls|rg|grep|egrep|fgrep|awk|gawk|mawk|tr|wc|tail|ForEach-Object|foreach|Where-Object|where|xargs\\s+(?:-\\S+\\s+)*(?:rg|grep|egrep|fgrep))\\b|\\|\\s*(?:%|\\?)(?=\\s|\\{))",
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:list|ls|sizes|size|du)\\b",
       "bypassHeads": ["du", "get-childitem", "gci", "tree"],
@@ -739,6 +742,7 @@
       "id": "delete_move",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["delete", "move", "undo"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:delete|del|rm|move|mv|undo)\\b",
       "bypassHeads": ["del", "rmdir", "erase", "remove-item", "mv", "move", "move-item", "ren", "rename-item"],
       "bypassHeadsRequireArg": ["rm"],
@@ -796,6 +800,7 @@
       "id": "text_ops",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["find_text", "read_text", "replace_text"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:replace-text|text-replace|treplace|text-info|textinfo|tinfo)\\b",
       "bypassConditional": [
         {
@@ -882,6 +887,7 @@
       "id": "wait_poll",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["wait"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:wait|wait-for|waitfor)\\b",
       "bypassHeads": ["sleep", "start-sleep"],
       "bypassConditional": [
@@ -913,6 +919,7 @@
       "id": "sys_query",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["processes", "past"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+query\\s+(?!ports\\b|adapters\\b|dns\\b)",
       "bypassHeads": [
         "get-process",
@@ -1318,6 +1325,7 @@
       "id": "file_ops",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["file_info", "exists"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:info|exists|can|copies|clean|wipe|vd|hist|speed|test|fill|cd|recover|from)\\b|\\bfiledo(?:\\.exe)?\\s+\\S+\\s+(?:info|short|health|wipe|clean|speed|test|fill|cd|probe|recover)\\b",
       "guardRules": [
         {

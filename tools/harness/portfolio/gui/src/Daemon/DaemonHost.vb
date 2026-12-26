@@ -112,6 +112,7 @@ Public NotInheritable Class DaemonHost
     Private ReadOnly _daemonVersion As String
 
     Private ReadOnly _stateLock As New Object()
+    Private ReadOnly _metadataWriteLock As New Object()
     Private ReadOnly _selfUpdateWatchers As New List(Of FileSystemWatcher)()
     Private ReadOnly _pendingUpdatePaths As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
@@ -305,7 +306,7 @@ Public NotInheritable Class DaemonHost
         End If
 
         Dim json = JsonSerializer.Serialize(metadata, MetadataJsonOptions)
-        Dim tmpPath = metadataPath & "." & Environment.ProcessId.ToString(CultureInfo.InvariantCulture) & ".tmp"
+        Dim tmpPath = metadataPath & "." & Environment.ProcessId.ToString(CultureInfo.InvariantCulture) & "." & Guid.NewGuid().ToString("N").Substring(0, 8) & ".tmp"
         File.WriteAllText(tmpPath, json, Utf8NoBom)
 
         Dim lastEx As Exception = Nothing
@@ -676,26 +677,28 @@ Public NotInheritable Class DaemonHost
     End Sub
 
     Private Sub PersistCurrentMetadata()
-        Dim meta As New DaemonMetadata With {
-            .SchemaVersion = MetadataSchemaVersion,
-            .ProtocolVersion = DaemonProtocol.ProtocolVersion,
-            .Pid = _currentPid,
-            .ProcessStartUtc = _processStartUtc,
-            .PipeName = _pipeName,
-            .MutexName = _mutexName,
-            .PortfolioRoot = _portfolioRoot,
-            .ExecutablePath = _canonicalExePath,
-            .DaemonVersion = _daemonVersion,
-            .StartedUtc = _startedUtc,
-            .StayAlive = StayAlive,
-            .State = CurrentHealth.ToString(),
-            .InboxWatcherState = CurrentInboxWatcherState.ToString(),
-            .InboxRoot = If(_inboxWatcher IsNot Nothing, _inboxWatcher.InboxRoot, "")
-        }
-        Try
-            WriteMetadataAtomic(_metadataPath, meta)
-        Catch
-        End Try
+        SyncLock _metadataWriteLock
+            Dim meta As New DaemonMetadata With {
+                .SchemaVersion = MetadataSchemaVersion,
+                .ProtocolVersion = DaemonProtocol.ProtocolVersion,
+                .Pid = _currentPid,
+                .ProcessStartUtc = _processStartUtc,
+                .PipeName = _pipeName,
+                .MutexName = _mutexName,
+                .PortfolioRoot = _portfolioRoot,
+                .ExecutablePath = _canonicalExePath,
+                .DaemonVersion = _daemonVersion,
+                .StartedUtc = _startedUtc,
+                .StayAlive = StayAlive,
+                .State = CurrentHealth.ToString(),
+                .InboxWatcherState = CurrentInboxWatcherState.ToString(),
+                .InboxRoot = If(_inboxWatcher IsNot Nothing, _inboxWatcher.InboxRoot, "")
+            }
+            Try
+                WriteMetadataAtomic(_metadataPath, meta)
+            Catch
+            End Try
+        End SyncLock
     End Sub
 
     ' ---- client ref counting & idle shutdown grace ----

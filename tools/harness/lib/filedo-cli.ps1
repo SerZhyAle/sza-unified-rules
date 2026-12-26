@@ -650,6 +650,7 @@ function Invoke-SzaFileDoJson {
         [int[]]$AllowExitCodes = @(0),
         [string]$Step = '',
         [switch]$NoStat,
+        [switch]$SkipNoHist,
         # A run of these arguments that already happened (ExitCode, Raw): it is judged, not repeated.
         $Prior = $null
     )
@@ -677,7 +678,7 @@ function Invoke-SzaFileDoJson {
     foreach ($a in $Arguments) {
         if ($null -ne $a -and $a -ne '') { [void]$argv.Add([string]$a) }
     }
-    if ($cli.NoHistOps.Contains($Operation) -and ($argv -notcontains 'nohist') -and ($argv -notcontains 'no_history')) {
+    if (-not $SkipNoHist -and $cli.NoHistOps.Contains($Operation) -and ($argv -notcontains 'nohist') -and ($argv -notcontains 'no_history')) {
         [void]$argv.Add('nohist')
     }
     if ($argv -notcontains '--json') {
@@ -1047,7 +1048,14 @@ function Test-SzaFileDoProcessRunning {
         if (Test-SzaFileDoCliOperation 'query processes') {
             $acceptsBare = Test-SzaFileDoCliOption -Operation 'process stop' -Option '--wait'
             $queryName = if ($acceptsBare -or ($Name -match '\.exe$')) { $Name } else { "$Name.exe" }
-            $res = Invoke-SzaFileDoJson -Operation 'query processes' -Arguments @('query', 'processes', '--name', $queryName) -AllowExitCodes @(0) -NoStat
+            $res = $null
+            if (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpProcesses') {
+                $res = Invoke-SzaFileDoMcpProcesses -Name $queryName
+                if ($null -ne $res) { $reason = 'mcp' }
+            }
+            if ($null -eq $res) {
+                $res = Invoke-SzaFileDoJson -Operation 'query processes' -Arguments @('query', 'processes', '--name', $queryName) -AllowExitCodes @(0) -NoStat
+            }
             if ($res.Available -and $res.Ok -and $null -ne $res.Json -and $res.Json.PSObject.Properties['data'] -and $null -ne $res.Json.data -and $res.Json.data.PSObject.Properties['processes']) {
                 $way = 'filedo'
                 $exitCode = $res.ExitCode
@@ -1324,8 +1332,34 @@ function Get-SzaFileDoZipEntryText {
             $way = 'filedo'
             # Listed first: `archive extract` answers a missing entry and a wrong command line with the same exit 10.
             if (-not $PSBoundParameters.ContainsKey('Listed')) { $Listed = @(Get-SzaFileDoZipEntry -Path $full) }
-            $stored = @($Listed | Where-Object { & $matching $_.Name } | ForEach-Object { $_.Name }) | Select-Object -First 1
-            if (-not $stored) { return $null }
+            $matched = @($Listed | Where-Object { & $matching $_.Name }) | Select-Object -First 1
+            if ($null -eq $matched) { return $null }
+            $stored = [string]$matched.Name
+            if (Test-SzaFileDoCliOption -Operation 'archive extract' -Option '--base64') {
+                $argsList = @('archive', 'extract', $full, '--entry', $stored, '--base64')
+                if ($matched.PSObject.Properties['Length'] -and [long]$matched.Length -gt 1048576 -and
+                    (Test-SzaFileDoCliOption -Operation 'archive extract' -Option '--max-bytes')) {
+                    $argsList += @('--max-bytes', ([long]$matched.Length + 4096).ToString([Globalization.CultureInfo]::InvariantCulture))
+                }
+                $res = Invoke-SzaFileDoJson -Operation 'archive extract' -Arguments $argsList -NoStat
+                $exitCode = $res.ExitCode
+                $fileRow = $null
+                if ($res.Ok -and $null -ne $res.Json -and $res.Json.PSObject.Properties['data'] -and
+                    $null -ne $res.Json.data -and $res.Json.data.PSObject.Properties['files']) {
+                    $fileRow = @($res.Json.data.files) | Select-Object -First 1
+                }
+                if (-not $res.Ok -or $null -eq $fileRow -or -not $fileRow.PSObject.Properties['base64'] -or $null -eq $fileRow.base64) {
+                    throw "filedo archive extract --base64 failed for '$Entry' in '$Path' (exit $($res.ExitCode)): $($res.Friction)"
+                }
+                $bytes = [Convert]::FromBase64String([string]$fileRow.base64)
+                $ms = [IO.MemoryStream]::new($bytes)
+                try {
+                    $reader = [IO.StreamReader]::new($ms, [Text.Encoding]::UTF8, $true)
+                    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+                } finally {
+                    $ms.Dispose()
+                }
+            }
             $tmp = Join-Path ([IO.Path]::GetTempPath()) ('sza-zip-entry-' + [guid]::NewGuid().ToString('N'))
             try {
                 $argsList = @('archive', 'extract', $full, '--entry', $stored, '--out', $tmp)
@@ -1983,7 +2017,15 @@ function Get-SzaFileDoProcesses {
                 }
             }
             if ($Details) { [void]$argsList.Add('--details') }
-            $res = Invoke-SzaFileDoJson -Operation 'query processes' -Arguments $argsList.ToArray() -AllowExitCodes @(0) -NoStat
+            $res = $null
+            if (Test-Path -LiteralPath 'Function:\Invoke-SzaFileDoMcpProcesses') {
+                $mcpName = if ($Name -and -not $filterHere) { $queryName } else { '' }
+                $res = Invoke-SzaFileDoMcpProcesses -ProcessId $ProcessId -Name $mcpName -Details:$Details
+                if ($null -ne $res) { $reason = 'mcp' }
+            }
+            if ($null -eq $res) {
+                $res = Invoke-SzaFileDoJson -Operation 'query processes' -Arguments $argsList.ToArray() -AllowExitCodes @(0) -NoStat
+            }
             if ($res.Available -and $res.Ok -and $null -ne $res.Json -and $res.Json.PSObject.Properties['data'] -and $null -ne $res.Json.data -and $res.Json.data.PSObject.Properties['processes']) {
                 $way = 'filedo'
                 $exitCode = $res.ExitCode
@@ -3206,7 +3248,8 @@ function Set-SzaFileDoText {
         # Adds to the end of the file; only for a caller that checked write-text declares --append.
         [switch]$Append,
         [string]$Encoding = 'utf-8',
-        [switch]$Bom
+        [switch]$Bom,
+        [switch]$TypedError
     )
     $prior = $null
     if (-not $Bom -and -not $PSBoundParameters.ContainsKey('Encoding') -and $null -ne ($cli = Resolve-SzaFileDoCli) -and
@@ -3227,6 +3270,7 @@ function Write-SzaFileDoTextFull {
         [switch]$Append,
         [string]$Encoding = 'utf-8',
         [switch]$Bom,
+        [switch]$TypedError,
         $Prior = $null
     )
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -3287,6 +3331,10 @@ function Write-SzaFileDoTextFull {
                 Write-SzaFileDoFrictionRecord -Operation 'write-text' -Arguments $argv.ToArray() -ExitCode $exitCode -Friction $friction -FixHint $hint -RawTail $rawText
             }
             if ($exitCode -ne 0 -or $null -eq $parsed) {
+                if ($TypedError) {
+                    $answer = if ($null -ne $parsed -and $parsed.PSObject.Properties['reason']) { [string]$parsed.reason } else { '' }
+                    throw (New-SzaFileDoIoError -Message "filedo write-text failed for '$Path' (exit $exitCode): $friction" -ExitCode $exitCode -Reason $answer)
+                }
                 throw "filedo write-text failed for '$Path' (exit $exitCode): $friction"
             }
             return
@@ -3541,10 +3589,65 @@ function Move-SzaFileDoReplaceFull {
     }
 }
 
+function Move-SzaFileDoExact {
+    <#
+    .SYNOPSIS
+        Renames one file or folder -Source to exactly -Destination without nesting or overwriting.
+        Uses `filedo move --exact` when advertised, falling back to [IO.Directory]::Move / [IO.File]::Move.
+        Requires the destination parent folder to exist (matching .NET Move semantics).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Destination
+    )
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $way = 'fallback'
+    $exitCode = 0
+    $reason = ''
+    try {
+        $src = ConvertTo-SzaFileDoFullPath $Source
+        $dst = ConvertTo-SzaFileDoFullPath $Destination
+        $parent = [IO.Path]::GetDirectoryName($dst)
+        if ($parent -and -not [IO.Directory]::Exists($parent)) {
+            throw [IO.DirectoryNotFoundException]::new("Could not find a part of the path '$dst'.")
+        }
+
+        if ((Test-SzaFileDoCliOperation 'move') -and (Test-SzaFileDoCliOption -Operation 'move' -Option '--exact')) {
+            $way = 'filedo'
+            $argv = @('move', $src, $dst, '--exact', '--yes')
+            if (Test-SzaFileDoCliOption -Operation 'move' -Option '--permanent') { $argv += '--permanent' }
+            if (Test-SzaFileDoCliOption -Operation 'move' -Option '--no-undo') { $argv += '--no-undo' }
+            $res = Invoke-SzaFileDoJson -Operation 'move' -Arguments $argv -AllowExitCodes @(0, 10, 11) -NoStat
+            $exitCode = $res.ExitCode
+            if ($res.Available -and $res.Ok -and $exitCode -eq 0) {
+                return
+            }
+            $answer = if ($null -ne $res.Json -and $res.Json.PSObject.Properties['reason']) { [string]$res.Json.reason } else { '' }
+            throw (New-SzaFileDoIoError -Message "filedo move --exact failed '$src' -> '$dst' (exit $exitCode): $($res.Raw)" -ExitCode $exitCode -Reason $answer)
+        }
+
+        $reason = if (Test-SzaFileDoCliOperation 'move') { 'option-missing' } else { Get-SzaFileDoFallbackReason 'op-missing' }
+        if ([IO.Directory]::Exists($src)) {
+            [IO.Directory]::Move($src, $dst)
+        } else {
+            [IO.File]::Move($src, $dst)
+        }
+    } catch {
+        if ($exitCode -eq 0) { $exitCode = 1 }
+        throw
+    } finally {
+        $sw.Stop()
+        Write-SzaFileDoStatRecord -Step 'move-exact' -Way $way -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $exitCode -Reason $reason -Operation 'move'
+    }
+}
+
 function Set-SzaFileDoTextAtomic {
     <#
     .SYNOPSIS
-        Replaces -Path with -Content through a unique staging file and an atomic rename, safe for several writers.
+        Replaces -Path with -Content atomically, safe for several writers. On FileDO builds with
+        concurrent write-text --replace (probed via `move --exact`, landed in 2612260100), uses one
+        `write-text --stdin --replace` call; older builds and no-FileDO use a unique staging file + rename.
     #>
     [CmdletBinding()]
     param(
@@ -3554,6 +3657,25 @@ function Set-SzaFileDoTextAtomic {
         [switch]$Bom
     )
     $full = ConvertTo-SzaFileDoFullPath $Path
+    $encNorm = if ([string]::IsNullOrWhiteSpace($Encoding)) { 'utf-8' } else { $Encoding.Trim().ToLowerInvariant() }
+    $isUtf8 = ($encNorm -eq 'utf-8' -or $encNorm -eq 'utf8')
+    $cli = Resolve-SzaFileDoCli
+    $canDirectReplace = ($null -ne $cli -and $cli.Ops.Contains('write-text') -and
+        (Test-SzaFileDoCliOption -Operation 'move' -Option '--exact') -and
+        ($isUtf8 -or (Test-SzaFileDoCliOption -Operation 'write-text' -Option '--encoding')) -and
+        (-not $Bom -or (Test-SzaFileDoCliOption -Operation 'write-text' -Option '--bom')))
+    if ($canDirectReplace) {
+        if ([IO.Directory]::Exists($full)) { throw [UnauthorizedAccessException]::new("Access to the path '$full' is denied.") }
+        $parent = [IO.Path]::GetDirectoryName($full)
+        if ($parent -and -not [IO.Directory]::Exists($parent)) {
+            throw [IO.DirectoryNotFoundException]::new("Could not find a part of the path '$full'.")
+        }
+        $writeArgs = @{ Path = $full; Content = $Content; Replace = $true; TypedError = $true }
+        if ($PSBoundParameters.ContainsKey('Encoding')) { $writeArgs['Encoding'] = $Encoding }
+        if ($Bom) { $writeArgs['Bom'] = $true }
+        Set-SzaFileDoText @writeArgs
+        return
+    }
     $staging = "$full.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
     try {
         $null = New-SzaFileDoTextFile -Path $staging -Content $Content -Encoding $Encoding -Bom:$Bom
@@ -4555,6 +4677,69 @@ function Get-SzaFileDoVms {
     } finally {
         $sw.Stop()
         Write-SzaFileDoStatRecord -Step 'query-vm' -Way $way -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $exitCode -Reason $reason -Operation 'query vm'
+    }
+}
+
+function Invoke-SzaFileDoVmAction {
+    <#
+    .SYNOPSIS
+        Runs `filedo vm <start|stop|save|restart|resume> <guest>` when available.
+        Returns Handled=$false when FileDO is absent, lacks the verb, or refuses with exit 12 (switch-off/permission)
+        so the caller can fall back to elevated Hyper-V.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][ValidateSet('start', 'stop', 'save', 'restart', 'resume')][string]$Action,
+        [switch]$Force,
+        [string]$Wait = ''
+    )
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $op = "vm $Action"
+    $step = "vm-$Action"
+    $way = 'fallback'
+    $exitCode = 0
+    $reason = ''
+    try {
+        $canRun = (Test-SzaFileDoCliOperation $op) -and (-not $Force -or (Test-SzaFileDoCliOption -Operation $op -Option '--force'))
+        if (-not $canRun) {
+            $reason = if (Test-SzaFileDoCliOperation $op) { 'option-missing' } else { Get-SzaFileDoFallbackReason 'op-missing' }
+            return [pscustomobject]@{ Handled = $false; Ok = $false; Reason = $reason; Message = '' }
+        }
+        $argv = @('vm', $Action, $Name)
+        if ($Force) { $argv += '--force' }
+        if (-not [string]::IsNullOrWhiteSpace($Wait) -and (Test-SzaFileDoCliOption -Operation $op -Option '--wait')) {
+            $argv += @('--wait', $Wait)
+        }
+        # FileDO 2612260100 declares `nohist` on `vm *` in `commands --json`, yet rejects it with exit 10.
+        $res = Invoke-SzaFileDoJson -Operation $op -Arguments $argv -AllowExitCodes @(0, 12) -NoStat -SkipNoHist
+        $exitCode = $res.ExitCode
+        $jsonReason = ''
+        $jsonMsg = ''
+        if ($null -ne $res.Json) {
+            if ($res.Json.PSObject.Properties['reason'] -and $res.Json.reason) { $jsonReason = [string]$res.Json.reason }
+            if ($res.Json.PSObject.Properties['message'] -and $res.Json.message) { $jsonMsg = [string]$res.Json.message }
+        }
+        if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0) {
+            $way = 'filedo'
+            return [pscustomobject]@{ Handled = $true; Ok = $true; Reason = ''; Message = '' }
+        }
+        if ($res.Available -and $res.ExitCode -eq 12) {
+            $way = 'fallback'
+            $reason = if ($jsonReason) { $jsonReason } else { 'permission-denied' }
+            return [pscustomobject]@{ Handled = $false; Ok = $false; Reason = $jsonReason; Message = $jsonMsg }
+        }
+        if ($res.Available -and $null -ne $res.Json) {
+            $way = 'filedo'
+            $reason = $jsonReason
+            return [pscustomobject]@{ Handled = $true; Ok = $false; Reason = $jsonReason; Message = $jsonMsg }
+        }
+        $way = 'fallback'
+        $reason = 'filedo-failed'
+        return [pscustomobject]@{ Handled = $false; Ok = $false; Reason = $reason; Message = $jsonMsg }
+    } finally {
+        $sw.Stop()
+        Write-SzaFileDoStatRecord -Step $step -Way $way -Ms $sw.Elapsed.TotalMilliseconds -ExitCode $exitCode -Reason $reason -Operation $op
     }
 }
 

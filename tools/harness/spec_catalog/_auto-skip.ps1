@@ -209,7 +209,9 @@ function Get-SpecAutoSkip {
         [string] $SelfId,
         $Catalog,
         $Frontmatter,
-        $ReleasePrepState = $null
+        $ReleasePrepState = $null,
+        [bool] $InReleaseChain = $false,
+        [bool] $IsBlocker = $false
     )
     if ($null -eq $Frontmatter) { $Frontmatter = Get-SpecFrontmatter -SpecText $SpecText }
     if (-not $SelfId) { $SelfId = [string](Get-AutoSkipField $Record 'id') }
@@ -290,6 +292,11 @@ function Get-SpecAutoSkip {
         if ($null -ne $stageHold) {
             $autoSkip = $stageHold.reason
             $autoSkipReason = $stageHold.detail
+        }
+        elseif ([bool](Get-ReleasePrepProp $ReleasePrepState 'open' $false) -and
+            (Test-ReleasePrepTicketIsNewEpic -Record $Record -SpecText $SpecText -InReleaseChain $InReleaseChain -IsBlocker $IsBlocker)) {
+            $autoSkip = 'finishing-new-epic'
+            $autoSkipReason = 'Held while repository is finishing a release (new epic; lift release-prep or run by explicit id)'
         }
     }
     # NB: no 'research-heavy' auto-skip. /spec-next drives every Draft/Approved forward until it reaches readiness or
