@@ -291,7 +291,7 @@ exit 0
                 [string]$Follow = '', [string]$LogPath = '', [switch]$Compact, [string]$StatusBefore = '', [int]$Slot = 0, [int]$PassNum = 0,
                 [string]$Agent = '', [int]$RouteMax = -1, [int]$AgentCeiling = -1, [int]$TicketGrade = -1,
                 [switch]$CrossAudit, [string]$ImplAgent = '', [string]$ImplModel = '', [string]$CrossAuditTrigger = '',
-                [int]$CrossAuditBounce = -1, [int]$Concurrent = -1, [string[]]$AllowedDomains = @()
+                [int]$CrossAuditBounce = -1, [int]$Concurrent = -1, [string[]]$AllowedDomains = @(), [string]$PermitRepo = '', [string]$PermitPass = ''
             )
             $script:capturedByTicket[$TicketId] = [ordered]@{
                 bound   = $PSBoundParameters.ContainsKey('AllowedDomains')

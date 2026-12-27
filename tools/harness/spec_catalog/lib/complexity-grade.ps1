@@ -91,7 +91,10 @@ function ConvertFrom-SzaComplexityValue([string]$Value) {
 function Find-SzaComplexityLine([string[]]$Lines) {
     $n = [Math]::Min(@($Lines).Count, $script:SzaComplexityHeaderWindow)
     for ($i = 0; $i -lt $n; $i++) {
-        $m = [regex]::Match([string]$Lines[$i], '^\*\*Complexity:\*\*\s*(.+?)\s*$')
+        # The literal prefix first: a ranking asks this of every header line of every ticket (CANONR-1296).
+        $line = [string]$Lines[$i]
+        if (-not $line.StartsWith('**Complexity:**', [StringComparison]::Ordinal)) { continue }
+        $m = [regex]::Match($line, '^\*\*Complexity:\*\*\s*(.+?)\s*$')
         if ($m.Success) { return @{ index = $i; value = $m.Groups[1].Value } }
     }
     return @{ index = -1; value = '' }

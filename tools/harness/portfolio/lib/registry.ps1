@@ -111,7 +111,12 @@ function Test-PqHasKey($Object, [string]$Name) {
 }
 
 function Get-PqValue($Object, [string]$Name, $Default = $null) {
-    if (Test-PqHasKey $Object $Name) { return $Object.$Name }
+    # Test-PqHasKey written out: a rank asks this tens of thousands of times (CANONR-1187).
+    if ($null -eq $Object) { return $Default }
+    if ($Object -is [Collections.IDictionary]) {
+        if ($Object.Contains($Name)) { return $Object.$Name }
+    }
+    elseif ($null -ne $Object.PSObject.Properties[$Name]) { return $Object.$Name }
     return $Default
 }
 
@@ -168,9 +173,10 @@ function Test-PqConcurrentCapable {
     return ([int]$count -gt 0)
 }
 
-# TASK-FLOW 0.89 section 64 item A: how a repository runs several workers - the one place that reads `concurrent` and
-# `concurrencyMode` together. serial: one worker; log-only: several, a domain conflict is only noted; domain: several,
-# a domain conflict refuses the launch. `concurrent: true` without a mode stays log-only until CANONR-1155 lands.
+# TASK-FLOW 0.89 section 64 item A / 0.92 section 67: how a repository runs several workers - the one place that reads
+# `concurrent` and `concurrencyMode` together. serial: one worker; log-only: several, a domain conflict is only noted;
+# domain: several, a domain conflict refuses the launch. `concurrent: true` without a mode stays log-only (CANONR-1155
+# owner decision); repositories opt into `domain` explicitly via `concurrencyMode: 'domain'`.
 function Get-PqRepoConcurrencyMode($Repo) {
     $mode = [string](Get-PqValue $Repo 'concurrencyMode' '')
     if ($mode -cin @('domain', 'serial')) { return $mode }
@@ -476,6 +482,11 @@ function Test-PqRegistry {
                 }
             }
         }
+    }
+    # CANONR-1261: how many of the next ungraded tickets are rated in the background; 0 turns it off.
+    if (Test-PqHasKey $Registry 'rateAhead') {
+        $v = $Registry.rateAhead
+        if (-not (Test-PqIntValue $v) -or $v -lt 0 -or $v -gt 20) { & $add 'RateAheadInvalid' 'rateAhead' "rateAhead '$v' is not an integer 0-20" }
     }
     if (Test-PqHasKey $Registry 'escalateBy') {
         $v = $Registry.escalateBy

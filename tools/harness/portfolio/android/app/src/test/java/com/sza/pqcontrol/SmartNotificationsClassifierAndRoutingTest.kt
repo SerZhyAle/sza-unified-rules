@@ -67,7 +67,9 @@ class SmartNotificationsClassifierAndRoutingTest {
             inboxSummary = InboxApprovalCounts(pendingApprovals = 2, pendingQuestions = 1, pendingOwnerActions = 1),
         )
 
-        val snapshotAlerts = AlertClassifier.classifySnapshotTransition(prev, curr, nowMs)
+        val ruText = XmlAppText("values-ru")
+        val enText = XmlAppText()
+        val snapshotAlerts = AlertClassifier.classifySnapshotTransition(prev, curr, nowMs, ruText)
         assertTrue(snapshotAlerts.any { it.channel == AlertChannel.RED_NIGHTLY })
         assertTrue(snapshotAlerts.any { it.channel == AlertChannel.STALLED_WORKERS })
         assertTrue(snapshotAlerts.any { it.channel == AlertChannel.PROVIDER_LIMITS })
@@ -94,7 +96,7 @@ class SmartNotificationsClassifierAndRoutingTest {
               ]
             }
         """.trimIndent()
-        val storeAlerts = AlertClassifier.classifyStoreCrashAlerts(dailyWatchJson, nowMs)
+        val storeAlerts = AlertClassifier.classifyStoreCrashAlerts(dailyWatchJson, nowMs, ruText)
         assertEquals(1, storeAlerts.size)
         assertEquals(AlertChannel.STORE_CRASH_ALERTS, storeAlerts[0].channel)
 
@@ -110,14 +112,17 @@ class SmartNotificationsClassifierAndRoutingTest {
                 sizeBytes = 10_000L,
                 readyAtEpochMs = nowMs,
             ),
+            ruText,
         )
         assertEquals(AlertChannel.BUILD_READY, buildReady.channel)
         assertTrue(buildReady.title.contains("Сборка готова"))
         assertTrue(buildReady.deepLink is AlertDeepLink.InstallBuildSheet)
         for (channel in AlertChannel.entries) {
             assertTrue("channelId must remain pq_alerts_*", channel.channelId.startsWith("pq_alerts_"))
-            assertTrue("displayName must be Cyrillic for ${channel.name}", channel.displayName.any { it in '\u0400'..'\u04FF' })
-            assertTrue("description must be Cyrillic for ${channel.name}", channel.description.any { it in '\u0400'..'\u04FF' })
+            assertTrue("displayName must be Cyrillic for ${channel.name}", ruText.get(channel.displayNameRes).any { it in '\u0400'..'\u04FF' })
+            assertTrue("description must be Cyrillic for ${channel.name}", ruText.get(channel.descriptionRes).any { it in '\u0400'..'\u04FF' })
+            assertFalse("displayName must be English in default set for ${channel.name}", enText.get(channel.displayNameRes).any { it in '\u0400'..'\u04FF' })
+            assertFalse("description must be English in default set for ${channel.name}", enText.get(channel.descriptionRes).any { it in '\u0400'..'\u04FF' })
         }
 
         val waitingEvent = WireStreamEvent(
@@ -128,7 +133,7 @@ class SmartNotificationsClassifierAndRoutingTest {
             entityId = "sess-9",
             dataJson = """{"sessionId":"sess-9","state":"waiting","reason":"Agent waiting for owner reply"}""",
         )
-        val sessionAlerts = AlertClassifier.classifySessionWaitingReply(waitingEvent, nowMs)
+        val sessionAlerts = AlertClassifier.classifySessionWaitingReply(waitingEvent, nowMs, ruText)
         assertEquals(1, sessionAlerts.size)
         assertEquals(AlertChannel.SESSION_WAITING_REPLY, sessionAlerts[0].channel)
     }
@@ -198,6 +203,7 @@ class SmartNotificationsClassifierAndRoutingTest {
             )
             val alert = AlertClassifier.classifyBuildReady(
                 BuildReadyEvent("alpha", "Alpha", "b1", "1.0", "a.apk", "/tmp/a.apk", "deadbeef1234", 10L, quietEpoch),
+                XmlAppText("values-ru"),
             )
             val settings = NotificationSettings(
                 alertsEnabled = true,

@@ -249,6 +249,7 @@ $script:PqClaudeModeProbeEnabled = $true
 . (Join-Path $lib 'stop.ps1')
 . (Join-Path $lib 'occupancy.ps1')
 . (Join-Path $lib 'resources.ps1')
+. (Join-Path $lib 'safety-net.ps1')
 . (Join-Path $lib 'waiting.ps1')
 . (Join-Path $lib 'console.ps1')
 . (Join-Path $lib 'analysis.ps1')
@@ -1046,7 +1047,7 @@ function Get-PqDryRunDependencies($Registry, $Walk) {
             if (-not $seen.Add($k)) { continue }
             $rows.Add([pscustomobject]@{ key = $k; repo = [string]$w.repo; kind = 'ticket'; pinned = $false; release = $false })
         }
-        $g = Get-PqQueueDependencies -Registry $Registry -Keys ([string[]]@($rows | ForEach-Object { $_.key }))
+        $g = Get-PqQueueDependencies -Registry $Registry -Keys ([string[]]@($rows | ForEach-Object { $_.key })) -NoFinishing
         $o = Get-PqDependencyOrder -Rows $rows.ToArray() -Edges $g.edges
         $weights = [ordered]@{}
         foreach ($k in @($o.weights.Keys | Sort-Object)) { if ([int]$o.weights[$k] -gt 0) { $weights[$k] = [int]$o.weights[$k] } }

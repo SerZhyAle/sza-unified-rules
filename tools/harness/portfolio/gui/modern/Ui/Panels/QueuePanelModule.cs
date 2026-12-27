@@ -170,8 +170,8 @@ namespace PQShell.Modern.Ui.Panels
                 new KitCommand("queue.pin-top", "Pin Top", async ctx =>
                 {
                     string raw = ResolveCommandTarget(ctx);
-                    await _coordinator.SteerPinTopAsync(raw, _lastRepos, _lastQueueOrder).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.SteerPinTopAsync(raw, _lastRepos, _lastQueueOrder).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.pin",
@@ -185,8 +185,8 @@ namespace PQShell.Modern.Ui.Panels
                     if (row != null && !string.IsNullOrEmpty(row.TicketId))
                     {
                         _coordinator.Steering.SelectFromQueueRow(row.Row);
-                        await _coordinator.SteerUnpinAsync(row.Repo, row.TicketId).ConfigureAwait(false);
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await _coordinator.SteerUnpinAsync(row.Repo, row.TicketId).ConfigureAwait(true);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     }
                 })
                 {
@@ -199,8 +199,8 @@ namespace PQShell.Modern.Ui.Panels
                 new KitCommand("queue.hold", "Hold", async ctx =>
                 {
                     string raw = ResolveCommandTarget(ctx);
-                    await _coordinator.SteerHoldAsync(raw, _lastRepos).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.SteerHoldAsync(raw, _lastRepos).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.hold",
@@ -210,8 +210,8 @@ namespace PQShell.Modern.Ui.Panels
                 new KitCommand("queue.release", "Release", async ctx =>
                 {
                     string raw = ResolveCommandTarget(ctx);
-                    await _coordinator.SteerReleaseAsync(raw, _lastRepos).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.SteerReleaseAsync(raw, _lastRepos).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.release",
@@ -220,11 +220,11 @@ namespace PQShell.Modern.Ui.Panels
                 },
                 new KitCommand("queue.dry-run", "Preview Plan", async ctx =>
                 {
-                    PortfolioDryRunSnapshot snap = await _coordinator.RunDryRunPreviewAsync().ConfigureAwait(false);
+                    PortfolioDryRunSnapshot snap = await _coordinator.RunDryRunPreviewAsync().ConfigureAwait(true);
                     ctx.Session.Notify(
                         snap.Ok ? $"Dry-run ready: {snap.Rows.Count} row(s), order={snap.Order}." : snap.ErrorText,
                         snap.Ok ? Tone.Ok : Tone.Danger);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.preview",
@@ -233,8 +233,8 @@ namespace PQShell.Modern.Ui.Panels
                 },
                 new KitCommand("queue.arrange", "Sort Queue", async ctx =>
                 {
-                    await _coordinator.ArrangeQueueAsync().ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.ArrangeQueueAsync().ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.density",
@@ -244,8 +244,8 @@ namespace PQShell.Modern.Ui.Panels
                 new KitCommand("queue.run-now", "Run now", async ctx =>
                 {
                     string raw = ResolveCommandTarget(ctx);
-                    await _coordinator.RunTicketNowAsync(raw, _lastRepos).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.RunTicketNowAsync(raw, _lastRepos).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.play",
@@ -427,21 +427,21 @@ namespace PQShell.Modern.Ui.Panels
 
             commands.Add(new KitCommand("queue.detail.pin", "Pin Top", async ctx =>
             {
-                await _coordinator.SteerPinTopAsync(item.Target, _lastRepos, _lastQueueOrder).ConfigureAwait(false);
-                await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                await _coordinator.SteerPinTopAsync(item.Target, _lastRepos, _lastQueueOrder).ConfigureAwait(true);
+                await ctx.Session.RefreshAsync().ConfigureAwait(true);
             }) { Glyph = "action.pin", CanRun = _ => !string.IsNullOrEmpty(item.TicketId) });
 
             commands.Add(new KitCommand("queue.detail.hold", item.Row.IsHeld ? "Release" : "Hold", async ctx =>
             {
                 if (item.Row.IsHeld)
                 {
-                    await _coordinator.SteerReleaseAsync(item.Target, _lastRepos).ConfigureAwait(false);
+                    await _coordinator.SteerReleaseAsync(item.Target, _lastRepos).ConfigureAwait(true);
                 }
                 else
                 {
-                    await _coordinator.SteerHoldAsync(item.Target, _lastRepos).ConfigureAwait(false);
+                    await _coordinator.SteerHoldAsync(item.Target, _lastRepos).ConfigureAwait(true);
                 }
-                await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                await ctx.Session.RefreshAsync().ConfigureAwait(true);
             }) { Glyph = item.Row.IsHeld ? "action.release" : "action.hold" });
 
             return commands.ToArray();

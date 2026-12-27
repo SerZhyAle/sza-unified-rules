@@ -1,5 +1,8 @@
 package com.sza.pqcontrol.domain.notifications
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
+
 const val POST_NOTIFICATIONS_MIN_SDK = 33
 const val PERMISSION_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
 
@@ -34,11 +37,12 @@ object NotificationPermissionPolicy {
         }
     }
 
-    fun deniedGuidance(permanentlyDenied: Boolean): String = if (permanentlyDenied) {
-        "Уведомления заблокированы в настройках Android. Откройте Настройки уведомлений, чтобы разрешить оповещения. " +
-            "Главная панель, очереди и добавление задач продолжают работать как обычно."
-    } else {
-        "Разрешение на уведомления отклонено. Включить оповещения можно в любой момент в Настройках. " +
-            "Главная панель, очереди и добавление задач продолжают работать как обычно."
-    }
+    fun deniedGuidance(permanentlyDenied: Boolean, appText: AppText): String =
+        appText.get(
+            if (permanentlyDenied) {
+                R.string.notif_permission_blocked_guidance
+            } else {
+                R.string.notif_permission_declined_guidance
+            },
+        )
 }

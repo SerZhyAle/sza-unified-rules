@@ -166,6 +166,12 @@ guideline (move overflow logs to `<id>_<slug>/evidence/log.md`):
   `### Cross-model audit (<agent>/<model>, <yy-MM-dd>)` followed by compact defect bullets naming `file:line`
   and the broken contract or missing proof.
 
+**Never cite a file under `temp/` as evidence** (outside section 0): a closing status refuses it. Put the artifact (at most
+64 KB) in `<id>_<slug>/` beside the spec and cite that, or give a reproducing command with its expected result.
+
+**Before the closing move, run all gates once:** `update.ps1 -Id <id> -Status <s> -Check` lists every failure and writes
+nothing. Fix them all, then run it without `-Check`.
+
 **Every executed check is one line under `### Checks run`**: the command between backticks, then `exit <code>`. The
 status tool refuses `Implemented`, `BlockNeedUserTest`, and `Verified` unless the block holds at least one qualifying
 such line with `exit 0` and its `**Counts:**` line does not report `PASS 0` (`TASK-FLOW` 0.48 / 0.72; the patterns are

@@ -415,6 +415,65 @@ Test-Case 'arrange reads the file again when the owner saves it meanwhile, and g
     Assert-That (-not $r.ok -and $r.error -ceq 'QueueChangedOnDisk' -and $script:tries -eq 3) "ok=$($r.ok) error=$($r.error) tries=$($script:tries)"
 }
 
+Test-Case 'CANONR-1302: finishing context reads each repository''s local blockers with its own ticket-id prefix' {
+    $ra = Join-Path $scratch 'fin-a'; $rb = Join-Path $scratch 'fin-b'; $rc = Join-Path $scratch 'fin-c'
+    foreach ($d in $ra, $rb, $rc) {
+        $null = [IO.Directory]::CreateDirectory((Join-Path $d 'PLAN'))
+        [IO.File]::WriteAllText((Join-Path $d 'PLAN/release-prep.json'), '{"schema":1,"open":true,"phase":"runs"}')
+    }
+    [IO.File]::WriteAllText((Join-Path $ra '.sza-profile.json'), '{"grammar":{"ticketIdPattern":"^ALP-\\d{4}$"}}')
+    [IO.File]::WriteAllText((Join-Path $rb '.sza-profile.json'), '{"grammar":{"ticketIdPattern":"^BET-\\d{4}$"}}')
+    [IO.File]::WriteAllText((Join-Path $rc '.sza-profile.json'), '{"grammar":{"ticketIdPattern":"[unclosed"}}')
+
+    [IO.File]::WriteAllText((Join-Path $ra 'PLAN/ALP-0001_release-one.md'), "# ALP-0001`n`n## 10. Links`n`nBlocker: ALP-0002`n")
+    [IO.File]::WriteAllText((Join-Path $ra 'PLAN/ALP-0002_helper.md'), "# ALP-0002`n")
+    [IO.File]::WriteAllText((Join-Path $ra 'PLAN/ALP-0003_unrelated.md'), "# ALP-0003`n")
+    [IO.File]::WriteAllText((Join-Path $rb 'PLAN/BET-0001_release-one.md'), "# BET-0001`n`n**Depends on:** BET-0002`n")
+    [IO.File]::WriteAllText((Join-Path $rb 'PLAN/BET-0002_helper.md'), "# BET-0002`n")
+    [IO.File]::WriteAllText((Join-Path $rb 'PLAN/BET-0003_unrelated.md'), "# BET-0003`n")
+    [IO.File]::WriteAllText((Join-Path $rc 'PLAN/CANONR-0001_release-one.md'), "# CANONR-0001`n`n## 10. Links`n`nBlocker: CANONR-0002`n")
+    [IO.File]::WriteAllText((Join-Path $rc 'PLAN/CANONR-0002_caller-prefix.md'), "# CANONR-0002`n")
+
+    $mkSnap = {
+        param($root, [hashtable]$rows)
+        $t = @{}
+        foreach ($id in $rows.Keys) {
+            $t[$id] = [pscustomobject]@{ id = $id; name = $rows[$id]; status = 'Draft'; file = "PLAN/${id}_$($rows[$id]).md"; type = ''; tags = @(); source = ''; kind = '' }
+        }
+        [pscustomobject]@{ complete = $true; root = $root; tickets = $t; statusNotes = @{} }
+    }
+    $snaps = @{
+        a = & $mkSnap $ra @{ 'ALP-0001' = 'release-one'; 'ALP-0002' = 'helper'; 'ALP-0003' = 'unrelated' }
+        b = & $mkSnap $rb @{ 'BET-0001' = 'release-one'; 'BET-0002' = 'helper'; 'BET-0003' = 'unrelated' }
+        c = & $mkSnap $rc @{ 'CANONR-0001' = 'release-one'; 'CANONR-0002' = 'caller-prefix' }
+    }
+    $registry = [pscustomobject]@{
+        repos = @(
+            [pscustomobject]@{ key = 'a'; path = $ra },
+            [pscustomobject]@{ key = 'b'; path = $rb },
+            [pscustomobject]@{ key = 'c'; path = $rc }
+        )
+    }
+    $prevReuse = [Environment]::GetEnvironmentVariable('SZA_PQ_RANK_REUSE')
+    $prevFragDef = if (Test-Path -LiteralPath 'Function:\Get-SzaTicketIdFragment') { (Get-Item -LiteralPath 'Function:\Get-SzaTicketIdFragment').ScriptBlock } else { $null }
+    $env:SZA_PQ_RANK_REUSE = '0'
+    function Get-SzaTicketIdFragment { 'CANONR-\d{4}' }
+    try {
+        # No precomputed $Edges: local blockers can join each chain only via that repo's own fragment.
+        $ctx = Get-PqFinishingContext -Registry $registry -Edges @{} -Snapshots $snaps
+        Assert-That ($ctx.buckets['a:ALP-0002'] -eq 0 -and ($ctx.chainByRepo['a'] -ccontains 'ALP-0002')) "a:ALP-0002 did not join release chain (bucket=$($ctx.buckets['a:ALP-0002']), chain=$($ctx.chainByRepo['a'] -join ','))"
+        Assert-That ($ctx.buckets['a:ALP-0003'] -eq 3) "a:ALP-0003 bucket=$($ctx.buckets['a:ALP-0003'])"
+        Assert-That ($ctx.buckets['b:BET-0002'] -eq 0 -and ($ctx.chainByRepo['b'] -ccontains 'BET-0002')) "b:BET-0002 did not join release chain (bucket=$($ctx.buckets['b:BET-0002']), chain=$($ctx.chainByRepo['b'] -join ','))"
+        Assert-That ($ctx.buckets['b:BET-0003'] -eq 3) "b:BET-0003 bucket=$($ctx.buckets['b:BET-0003'])"
+        Assert-That ($ctx.buckets['c:CANONR-0002'] -eq 3 -and ($ctx.chainByRepo['c'] -cnotcontains 'CANONR-0002')) "c:CANONR-0002 wrongly fell back to caller prefix (bucket=$($ctx.buckets['c:CANONR-0002']), chain=$($ctx.chainByRepo['c'] -join ','))"
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable('SZA_PQ_RANK_REUSE', $prevReuse)
+        if ($null -ne $prevFragDef) { Set-Item -LiteralPath 'Function:\Get-SzaTicketIdFragment' -Value $prevFragDef }
+        else { Remove-Item -LiteralPath 'Function:\Get-SzaTicketIdFragment' -ErrorAction SilentlyContinue }
+    }
+}
+
 if (-not $KeepScratch) { try { [IO.Directory]::Delete($scratch, $true) } catch { } } else { Write-Host "scratch kept: $scratch" }
 Write-Host ''
 Write-Host "queue-order: $passed of $run passed, $failed failed"

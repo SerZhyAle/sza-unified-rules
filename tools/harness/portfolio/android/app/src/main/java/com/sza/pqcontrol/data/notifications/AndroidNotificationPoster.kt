@@ -71,8 +71,8 @@ class AndroidNotificationPoster(
                     AlertImportance.HIGH -> NotificationManager.IMPORTANCE_HIGH
                     AlertImportance.DEFAULT -> NotificationManager.IMPORTANCE_DEFAULT
                 }
-                NotificationChannel(spec.channelId, spec.displayName, importance).apply {
-                    description = spec.description
+                NotificationChannel(spec.channelId, context.getString(spec.displayNameRes), importance).apply {
+                    description = context.getString(spec.descriptionRes)
                 }
             }
             manager.createNotificationChannels(channels)

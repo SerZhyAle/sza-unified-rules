@@ -1,18 +1,21 @@
 <#
 .SYNOPSIS
-    Resident `filedo mcp` stdio client for single-file read-text calls, listings, existence checks and process queries
-    (CANONR-0822, CANONR-0833, CANONR-0894, CANONR-1111).
+    Resident `filedo engine serve` (NDJSON) and `filedo mcp` (JSON-RPC) stdio client for single-file
+    read-text calls, listings, existence checks and process queries (CANONR-0822, CANONR-0833, CANONR-0894,
+    CANONR-1111, CANONR-1208, CANONR-1209, CANONR-1210).
 
 .DESCRIPTION
-    Dot-sourced by tools/harness/lib/filedo-cli.ps1. Keeps at most one resident `filedo mcp`
-    child process per PowerShell process (stored in $global:SzaFileDoMcpClient so repeated
-    dot-sources share it). Starts lazily once the process reaches the read-and-list threshold
-    (default 12, overridable via FILEDO_CLI_MCP_AFTER; opt-out via FILEDO_CLI_MCP=0 or
-    FILEDO_CLI_DISABLE=1). Works under both PowerShell 7 (pwsh) and Windows PowerShell 5.1,
-    safe under Set-StrictMode -Version Latest, and falls back to one-shot CLI on any error.
+    Dot-sourced lazily by tools/harness/lib/filedo-cli.ps1. Keeps at most one resident FileDO child
+    process per PowerShell process (stored in $global:SzaFileDoMcpClient so repeated dot-sources share it).
+    Prefers `filedo engine serve` (WINDOWS-FILE-ENGINE v0.1 rule 9, schemaVersion 1 NDJSON) when the
+    installed FileDO declares `engine serve` in `commands --json`, falling back to `filedo mcp` for older
+    builds (or when FILEDO_CLI_ENGINE_SERVE=0 or engine serve trips its circuit breaker), and then to the
+    one-shot CLI. Starts lazily once the process reaches the shared threshold (default 12, overridable via
+    FILEDO_CLI_MCP_AFTER; opt-out via FILEDO_CLI_MCP=0 or FILEDO_CLI_DISABLE=1). Works under both PowerShell 7
+    (pwsh) and Windows PowerShell 5.1, safe under Set-StrictMode -Version Latest.
 #>
 
-# A server start costs about 45 ms and each later call saves about 5 ms: short scripts stay one-shot.
+# A server start costs about 45 ms and each later call saves about 5-15 ms: short scripts stay one-shot.
 # Global: a child script that inherits these functions has a script scope of its own.
 $global:SzaFileDoMcpAfter = 12
 
@@ -89,7 +92,7 @@ function Register-SzaFileDoMcpExitHandler {
             } catch { }
         }
     } catch {
-        # Parent death still closes the anonymous stdin pipe and lets `filedo mcp` exit on EOF.
+        # Parent death still closes the anonymous stdin pipe and lets the resident child exit on EOF.
     }
 }
 
@@ -126,6 +129,57 @@ function Read-SzaFileDoMcpResponse {
     }
 }
 
+function Start-SzaFileDoEngineClient {
+    param(
+        [Parameter(Mandatory)][string]$Exe
+    )
+    $proc = $null
+    $stdin = $null
+    try {
+        $utf8 = [Text.UTF8Encoding]::new($false)
+        $psi = [Diagnostics.ProcessStartInfo]::new($Exe, 'engine serve')
+        $psi.UseShellExecute = $false
+        $hasConsole = $false
+        $fast = Get-SzaFileDoFast
+        if ($null -ne $fast) { try { $hasConsole = [bool]$fast::HasConsole() } catch { } }
+        $psi.CreateNoWindow = -not $hasConsole
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = $utf8
+        $psi.StandardErrorEncoding = $utf8
+
+        $proc = [Diagnostics.Process]::Start($psi)
+        if ($null -eq $proc -or $proc.HasExited) { throw 'engine serve exited immediately' }
+        # StreamWriter over BaseStream guarantees UTF-8 without BOM on both PS 5.1 (.NET Framework) and PS 7.
+        $stdin = [IO.StreamWriter]::new($proc.StandardInput.BaseStream, $utf8)
+        $stdin.AutoFlush = $true
+        # Drain stderr on the .NET threadpool so the pipe buffer never fills and deadlocks the child.
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        Register-SzaFileDoMcpExitHandler
+        return @{
+            Protocol = 'engine'
+            Exe      = $Exe
+            Process  = $proc
+            Stdin    = $stdin
+            ErrTask  = $errTask
+            NextId   = 1
+        }
+    } catch {
+        try { if ($null -ne $stdin) { $stdin.Close(); $stdin.Dispose() } } catch { }
+        try {
+            if ($null -ne $proc) {
+                if (-not $proc.HasExited) {
+                    try { $proc.Kill() } catch { }
+                    try { $null = $proc.WaitForExit(200) } catch { }
+                }
+                $proc.Dispose()
+            }
+        } catch { }
+        return $null
+    }
+}
+
 function Start-SzaFileDoMcpClient {
     param(
         [Parameter(Mandatory)][string]$Exe,
@@ -137,7 +191,10 @@ function Start-SzaFileDoMcpClient {
         $utf8 = [Text.UTF8Encoding]::new($false)
         $psi = [Diagnostics.ProcessStartInfo]::new($Exe, 'mcp')
         $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
+        $hasConsole = $false
+        $fast = Get-SzaFileDoFast
+        if ($null -ne $fast) { try { $hasConsole = [bool]$fast::HasConsole() } catch { } }
+        $psi.CreateNoWindow = -not $hasConsole
         $psi.RedirectStandardInput = $true
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
@@ -161,11 +218,12 @@ function Start-SzaFileDoMcpClient {
         $stdin.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
         Register-SzaFileDoMcpExitHandler
         return @{
-            Exe     = $Exe
-            Process = $proc
-            Stdin   = $stdin
-            ErrTask = $errTask
-            NextId  = 2
+            Protocol = 'mcp'
+            Exe      = $Exe
+            Process  = $proc
+            Stdin    = $stdin
+            ErrTask  = $errTask
+            NextId   = 2
         }
     } catch {
         try { if ($null -ne $stdin) { $stdin.Close(); $stdin.Dispose() } } catch { }
@@ -182,9 +240,10 @@ function Start-SzaFileDoMcpClient {
     }
 }
 
-# The resident client for one more call, or $null when the call goes to the one-shot CLI. Single reads and
-# listings share one count towards the threshold.
+# The resident client for one more call, or $null when the call goes to the one-shot CLI. Single reads,
+# listings, exists and process queries share one count towards the threshold. Prefers `engine serve` over `mcp`.
 function Get-SzaFileDoMcpClient {
+    param([switch]$NoCount)
     $threshold = Resolve-SzaFileDoMcpThreshold
     if ($threshold -le 0) {
         Close-SzaFileDoMcpClient
@@ -192,23 +251,41 @@ function Get-SzaFileDoMcpClient {
     }
 
     $cli = Resolve-SzaFileDoCli
-    if ($null -eq $cli -or -not $cli.Ops.Contains('mcp')) { return $null }
+    if ($null -eq $cli) { return $null }
 
     $cmp = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-    $brokenExe = [string]($ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpBrokenExe'))
-    if (-not [string]::IsNullOrEmpty($brokenExe) -and [string]::Equals($brokenExe, $cli.Exe, $cmp)) {
+    $eMode = $env:FILEDO_CLI_ENGINE_SERVE
+    $eOff = (-not [string]::IsNullOrWhiteSpace($eMode) -and ($eMode.Trim() -iin @('0', 'off', 'none', 'false')))
+    $eBroken = [string]($ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoEngineBrokenExe'))
+    $engineAllowed = (-not $eOff) -and $cli.Ops.Contains('engine serve') -and
+        ([string]::IsNullOrEmpty($eBroken) -or -not [string]::Equals($eBroken, $cli.Exe, $cmp))
+
+    $mBroken = [string]($ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpBrokenExe'))
+    $mcpAllowed = $cli.Ops.Contains('mcp') -and
+        ([string]::IsNullOrEmpty($mBroken) -or -not [string]::Equals($mBroken, $cli.Exe, $cmp))
+
+    if (-not $engineAllowed -and -not $mcpAllowed) {
+        Close-SzaFileDoMcpClient
         return $null
     }
 
+    $wantProto = if ($engineAllowed) { 'engine' } else { 'mcp' }
+
     $prevCount = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoSingleReadCount')
-    $count = if ($null -eq $prevCount) { 1 } else { ([int]$prevCount) + 1 }
-    $global:SzaFileDoSingleReadCount = $count
+    if ($NoCount) {
+        $count = if ($null -eq $prevCount) { 0 } else { [int]$prevCount }
+    } else {
+        $count = if ($null -eq $prevCount) { 1 } else { ([int]$prevCount) + 1 }
+        $global:SzaFileDoSingleReadCount = $count
+    }
 
     $client = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
     if ($null -ne $client) {
+        $cProto = if ($client.ContainsKey('Protocol')) { [string]$client['Protocol'] } else { 'mcp' }
         $alive = $false
         try {
-            $alive = ($null -ne $client.Process -and -not $client.Process.HasExited -and [string]::Equals([string]$client.Exe, $cli.Exe, $cmp))
+            $alive = ($null -ne $client.Process -and -not $client.Process.HasExited -and
+                [string]::Equals([string]$client.Exe, $cli.Exe, $cmp) -and $cProto -ceq $wantProto)
         } catch {
             $alive = $false
         }
@@ -220,20 +297,84 @@ function Get-SzaFileDoMcpClient {
 
     if ($null -eq $client) {
         if ($count -lt $threshold) { return $null }
-        $client = Start-SzaFileDoMcpClient -Exe $cli.Exe
-        if ($null -eq $client) {
-            $global:SzaFileDoMcpBrokenExe = $cli.Exe
-            Write-Warning "[filedo-cli] resident 'filedo mcp' failed to start; falling back to the one-shot CLI"
-            return $null
+        if ($engineAllowed) {
+            $client = Start-SzaFileDoEngineClient -Exe $cli.Exe
+            if ($null -eq $client) {
+                $global:SzaFileDoEngineBrokenExe = $cli.Exe
+                Write-Warning "[filedo-cli] resident 'filedo engine serve' failed to start; falling back"
+            }
         }
+        if ($null -eq $client -and $mcpAllowed) {
+            $client = Start-SzaFileDoMcpClient -Exe $cli.Exe
+            if ($null -eq $client) {
+                $global:SzaFileDoMcpBrokenExe = $cli.Exe
+                Write-Warning "[filedo-cli] resident 'filedo mcp' failed to start; falling back to the one-shot CLI"
+                return $null
+            }
+        }
+        if ($null -eq $client) { return $null }
         $global:SzaFileDoMcpClient = $client
     }
 
     return $client
 }
 
-# One tools/call of the resident client: the raw answer line and its parsed CLI envelope, or $null (the client is
-# then closed and not started again for this executable).
+# One schemaVersion 1 NDJSON call of the resident `filedo engine serve` client: the raw result line and its
+# parsed APP-COMMANDS envelope, or $null (the engine client is then closed and tripped for this executable).
+function Invoke-SzaFileDoEngineCall {
+    param(
+        [Parameter(Mandatory)][hashtable]$Client,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [int]$TimeoutMs = 15000
+    )
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $seq = [int]$Client.NextId
+    $Client.NextId = $seq + 1
+    $reqId = 'r' + $seq.ToString($inv)
+    $argvJson = [string]::Join(',', [string[]]@($Arguments | ForEach-Object { ConvertTo-SzaFileDoJsonString $_ }))
+    $request = '{"schemaVersion":1,"kind":"call","requestId":"' + $reqId + '","argv":[' + $argvJson + '],"streamEvents":false,"timeoutMs":' + $TimeoutMs.ToString($inv) + '}'
+
+    $result = $null
+    try {
+        $Client.Stdin.WriteLine($request)
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $remaining = $TimeoutMs - [int]$deadline.ElapsedMilliseconds
+            if ($remaining -le 0) { break }
+            $readTask = $Client.Process.StandardOutput.ReadLineAsync()
+            if (-not $readTask.Wait($remaining)) { break }
+            $line = $readTask.Result
+            if ($null -eq $line) { break }
+            $trimmed = $line.Trim()
+            if (-not $trimmed) { continue }
+            $parsed = $trimmed | ConvertFrom-Json
+            if ($null -eq $parsed) { break }
+            if (-not $parsed.PSObject.Properties['schemaVersion'] -or
+                -not ($parsed.schemaVersion -is [int] -or $parsed.schemaVersion -is [long]) -or
+                [int]$parsed.schemaVersion -ne 1) { break }
+            if (-not $parsed.PSObject.Properties['kind'] -or $null -eq $parsed.kind) { break }
+            if ([string]$parsed.kind -ceq 'result') {
+                if (-not $parsed.PSObject.Properties['requestId'] -or [string]$parsed.requestId -cne $reqId) { break }
+                if (-not $parsed.PSObject.Properties['exitCode'] -or $null -eq $parsed.exitCode) { break }
+                $result = [pscustomobject]@{ Line = $trimmed; Parsed = $parsed }
+                break
+            }
+            # Ignore event frames and unknown non-result frame kinds per WINDOWS-FILE-ENGINE section 3.
+        }
+    } catch {
+        $result = $null
+    }
+
+    if ($null -eq $result) {
+        Close-SzaFileDoMcpClient
+        $global:SzaFileDoEngineBrokenExe = [string]$Client.Exe
+        return $null
+    }
+    return $result
+}
+
+# One tools/call of the resident MCP client: the raw answer line and its parsed CLI envelope, or $null (the
+# client is then closed and not started again for this executable).
 function Invoke-SzaFileDoMcpTool {
     param(
         [Parameter(Mandatory)][hashtable]$Client,
@@ -248,15 +389,15 @@ function Invoke-SzaFileDoMcpTool {
 
     $resp = $null
     try {
-        $client.Stdin.WriteLine($request)
-        $resp = Read-SzaFileDoMcpResponse -Process $client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs
+        $Client.Stdin.WriteLine($request)
+        $resp = Read-SzaFileDoMcpResponse -Process $Client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs
     } catch {
         $resp = $null
     }
 
     if ($null -eq $resp -or $resp.Json.PSObject.Properties['error'] -or -not $resp.Json.PSObject.Properties['result'] -or $null -eq $resp.Json.result) {
         Close-SzaFileDoMcpClient
-        $global:SzaFileDoMcpBrokenExe = [string]$client.Exe
+        $global:SzaFileDoMcpBrokenExe = [string]$Client.Exe
         return $null
     }
 
@@ -273,33 +414,56 @@ function Invoke-SzaFileDoMcpTool {
 
     if ($null -eq $parsed -or -not $parsed.PSObject.Properties['exitCode']) {
         Close-SzaFileDoMcpClient
-        $global:SzaFileDoMcpBrokenExe = [string]$client.Exe
+        $global:SzaFileDoMcpBrokenExe = [string]$Client.Exe
         return $null
     }
 
     return [pscustomobject]@{ Line = $resp.Line; Parsed = $parsed }
 }
 
-# Whether the resident server advertises a tool, from one `tools/list` kept on the client. A failed listing
-# closes the client, as a failed tool call does.
+# Whether the resident server advertises a tool (and its inputSchema property names), from one `tools/list` kept on
+# the MCP client (or mapped against `commands --json` when the resident client is `engine serve`).
 function Test-SzaFileDoMcpToolListed {
     param(
         [Parameter(Mandatory)][hashtable]$Client,
         [Parameter(Mandatory)][string]$Name,
         [int]$TimeoutMs = 5000
     )
+    if ($Client.ContainsKey('Protocol') -and $Client['Protocol'] -ceq 'engine') {
+        $cli = Resolve-SzaFileDoCli
+        if ($null -eq $cli) { return $false }
+        $opName = switch ($Name) {
+            'read_text' { 'read-text' }
+            'processes' { 'query processes' }
+            default     { $Name }
+        }
+        return $cli.Ops.Contains($opName)
+    }
     if (-not $Client.ContainsKey('Tools')) {
         $reqId = [int]$Client.NextId
         $Client.NextId = $reqId + 1
         $names = $null
+        $opts = $null
         try {
             $Client.Stdin.WriteLine('{"jsonrpc":"2.0","id":' + $reqId.ToString([Globalization.CultureInfo]::InvariantCulture) + ',"method":"tools/list","params":{}}')
             $resp = Read-SzaFileDoMcpResponse -Process $Client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs
             if ($null -ne $resp -and -not $resp.Json.PSObject.Properties['error']) {
-                $names = @($resp.Json.result.tools | ForEach-Object { [string]$_.name })
+                $toolList = @($resp.Json.result.tools)
+                $names = @($toolList | ForEach-Object { [string]$_.name })
+                $opts = @{}
+                foreach ($t in $toolList) {
+                    $tName = [string]$t.name
+                    $propNames = @()
+                    if ($null -ne $t.PSObject.Properties['inputSchema'] -and $null -ne $t.inputSchema -and
+                        $null -ne $t.inputSchema.PSObject.Properties['properties'] -and $null -ne $t.inputSchema.properties) {
+                        $propNames = @($t.inputSchema.properties.PSObject.Properties | ForEach-Object { [string]$_.Name })
+                    }
+                    $opts[$tName] = $propNames
+                }
             }
         } catch {
             $names = $null
+            $opts = $null
         }
         if ($null -eq $names) {
             Close-SzaFileDoMcpClient
@@ -307,12 +471,13 @@ function Test-SzaFileDoMcpToolListed {
             return $false
         }
         $Client['Tools'] = $names
+        $Client['ToolOptions'] = $opts
     }
     return ($Client['Tools'] -ccontains $Name)
 }
 
 # One `exists` call of the resident client for one or more full paths, or $null when the call goes to the one-shot
-# CLI: below the threshold, opted out, a FileDO that does not list `exists`, or an answer without `data.paths`.
+# CLI: below the threshold, opted out, missing operation, or an answer without `data.paths`.
 function Invoke-SzaFileDoMcpExists {
     param(
         [Parameter(Mandatory)][string[]]$Paths,
@@ -320,7 +485,37 @@ function Invoke-SzaFileDoMcpExists {
         [int]$TimeoutMs = 15000
     )
     $client = Get-SzaFileDoMcpClient
-    if ($null -eq $client -or -not (Test-SzaFileDoMcpToolListed -Client $client -Name 'exists')) { return $null }
+    if ($null -eq $client) { return $null }
+
+    if ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine') {
+        $cli = Resolve-SzaFileDoCli
+        if ($null -eq $cli -or -not $cli.Ops.Contains('exists') -or
+            ($Resolve -and -not (Test-SzaFileDoCliOption -Operation 'exists' -Option '--resolve'))) { return $null }
+        $argv = [Collections.Generic.List[string]]::new($Paths.Count + 4)
+        $argv.Add('exists')
+        foreach ($p in $Paths) { $argv.Add($p) }
+        if ($Resolve) { $argv.Add('--resolve') }
+        if ($cli.NoHistOps.Contains('exists')) { $argv.Add('nohist') }
+        $argv.Add('--json')
+        $answer = Invoke-SzaFileDoEngineCall -Client $client -Arguments $argv.ToArray() -TimeoutMs $TimeoutMs
+        if ($null -ne $answer) {
+            $parsed = $answer.Parsed
+            if (@(0, 2, 11, 12, 14, 15, 16) -notcontains [int]$parsed.exitCode) { return $null }
+            if (-not $parsed.PSObject.Properties['data'] -or $null -eq $parsed.data -or -not $parsed.data.PSObject.Properties['paths']) { return $null }
+            return [pscustomobject]@{
+                Available = $true
+                Ok        = $true
+                ExitCode  = [int]$parsed.exitCode
+                Json      = $parsed
+                Raw       = $answer.Line
+                Via       = 'engine'
+            }
+        }
+        $client = Get-SzaFileDoMcpClient -NoCount
+        if ($null -eq $client -or ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine')) { return $null }
+    }
+
+    if (-not (Test-SzaFileDoMcpToolListed -Client $client -Name 'exists')) { return $null }
 
     $json = '{"paths":[' + [string]::Join(',', [string[]]@($Paths | ForEach-Object { ConvertTo-SzaFileDoJsonString $_ })) + ']'
     if ($Resolve) { $json += ',"resolve":true' }
@@ -341,8 +536,7 @@ function Invoke-SzaFileDoMcpExists {
     }
 }
 
-# One `processes` call of the resident client, or $null when the call goes to the one-shot CLI: below the
-# threshold, opted out, a FileDO that does not list `processes`, or an answer without `data.processes`.
+# One `query processes` call of the resident client, or $null when the call goes to the one-shot CLI.
 function Invoke-SzaFileDoMcpProcesses {
     param(
         [int]$ProcessId = 0,
@@ -351,7 +545,39 @@ function Invoke-SzaFileDoMcpProcesses {
         [int]$TimeoutMs = 15000
     )
     $client = Get-SzaFileDoMcpClient
-    if ($null -eq $client -or -not (Test-SzaFileDoMcpToolListed -Client $client -Name 'processes')) { return $null }
+    if ($null -eq $client) { return $null }
+
+    if ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine') {
+        $cli = Resolve-SzaFileDoCli
+        if ($null -eq $cli -or -not $cli.Ops.Contains('query processes')) { return $null }
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $argv = [Collections.Generic.List[string]]::new()
+        $argv.Add('query')
+        $argv.Add('processes')
+        if ($ProcessId -gt 0) { $argv.Add('--pid'); $argv.Add($ProcessId.ToString($inv)) }
+        if (-not [string]::IsNullOrEmpty($Name)) { $argv.Add('--name'); $argv.Add($Name) }
+        if ($Details) { $argv.Add('--details') }
+        if ($cli.NoHistOps.Contains('query processes')) { $argv.Add('nohist') }
+        $argv.Add('--json')
+        $answer = Invoke-SzaFileDoEngineCall -Client $client -Arguments $argv.ToArray() -TimeoutMs $TimeoutMs
+        if ($null -ne $answer) {
+            $parsed = $answer.Parsed
+            if ([int]$parsed.exitCode -ne 0) { return $null }
+            if (-not $parsed.PSObject.Properties['data'] -or $null -eq $parsed.data -or -not $parsed.data.PSObject.Properties['processes']) { return $null }
+            return [pscustomobject]@{
+                Available = $true
+                Ok        = $true
+                ExitCode  = 0
+                Json      = $parsed
+                Raw       = $answer.Line
+                Via       = 'engine'
+            }
+        }
+        $client = Get-SzaFileDoMcpClient -NoCount
+        if ($null -eq $client -or ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine')) { return $null }
+    }
+
+    if (-not (Test-SzaFileDoMcpToolListed -Client $client -Name 'processes')) { return $null }
 
     $parts = [Collections.Generic.List[string]]::new()
     if ($ProcessId -gt 0) {
@@ -386,26 +612,79 @@ function Invoke-SzaFileDoMcpList {
         [int]$Depth = 0,
         [string]$Filter = '',
         [Parameter(Mandatory)][ValidateSet('file', 'dir', 'all')][string]$Type,
-        [int]$TimeoutMs = 60000
+        [int]$TimeoutMs = 60000,
+        [switch]$ExcludeHidden,
+        [switch]$IncludeLinks
     )
     $client = Get-SzaFileDoMcpClient
     if ($null -eq $client) { return $null }
 
+    if ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine') {
+        $cli = Resolve-SzaFileDoCli
+        if ($null -eq $cli -or -not $cli.Ops.Contains('list')) { return $null }
+        $sentExcludeHidden = [bool]($ExcludeHidden -and (Test-SzaFileDoCliOption -Operation 'list' -Option '--exclude-hidden'))
+        $sentLinks = [bool]($IncludeLinks -and (Test-SzaFileDoCliOption -Operation 'list' -Option '--links'))
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $argv = [Collections.Generic.List[string]]::new()
+        $argv.Add('list')
+        $argv.Add($FullPath)
+        if ($Depth -gt 0) { $argv.Add('--depth'); $argv.Add($Depth.ToString($inv)) }
+        if ($Filter -and $Filter -ne '*') { $argv.Add('--name'); $argv.Add($Filter) }
+        $argv.Add('--type'); $argv.Add($Type)
+        if ($sentExcludeHidden) { $argv.Add('--exclude-hidden') }
+        if ($sentLinks) { $argv.Add('--links') }
+        if ($cli.NoHistOps.Contains('list')) { $argv.Add('nohist') }
+        $argv.Add('--json')
+        $answer = Invoke-SzaFileDoEngineCall -Client $client -Arguments $argv.ToArray() -TimeoutMs $TimeoutMs
+        if ($null -ne $answer) {
+            if (@(0, 11) -notcontains [int]$answer.Parsed.exitCode) { return $null }
+            return [pscustomobject]@{
+                Available     = $true
+                Ok            = $true
+                ExitCode      = [int]$answer.Parsed.exitCode
+                Json          = $answer.Parsed
+                Raw           = $answer.Line
+                Via           = 'engine'
+                ExcludeHidden = $sentExcludeHidden
+                Links         = $sentLinks
+            }
+        }
+        $client = Get-SzaFileDoMcpClient -NoCount
+        if ($null -eq $client -or ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine')) { return $null }
+    }
+
+    $sentExcludeHidden = $false
+    $sentLinks = $false
+    if ($ExcludeHidden -or $IncludeLinks) {
+        if (-not (Test-SzaFileDoMcpToolListed -Client $client -Name 'list')) { return $null }
+        $optsMap = if ($client.ContainsKey('ToolOptions')) { $client['ToolOptions'] } else { $null }
+        $props = if ($null -ne $optsMap -and $optsMap.ContainsKey('list')) { @($optsMap['list']) } else { @() }
+        if (($props -ccontains 'links') -and ($props -ccontains 'exclude-hidden')) {
+            $sentExcludeHidden = [bool]$ExcludeHidden
+            $sentLinks = [bool]$IncludeLinks
+        }
+    }
+
     $json = '{"path":' + (ConvertTo-SzaFileDoJsonString $FullPath)
     if ($Depth -gt 0) { $json += ',"depth":' + $Depth.ToString([Globalization.CultureInfo]::InvariantCulture) }
     if ($Filter -and $Filter -ne '*') { $json += ',"name":[' + (ConvertTo-SzaFileDoJsonString $Filter) + ']' }
-    $json += ',"type":"' + $Type + '"}'
+    $json += ',"type":"' + $Type + '"'
+    if ($sentExcludeHidden) { $json += ',"exclude-hidden":true' }
+    if ($sentLinks) { $json += ',"links":true' }
+    $json += '}'
 
     $answer = Invoke-SzaFileDoMcpTool -Client $client -Name 'list' -ArgumentsJson $json -TimeoutMs $TimeoutMs
     # Any other exit code is left to the one-shot CLI, which reports the friction.
     if ($null -eq $answer -or @(0, 11) -notcontains [int]$answer.Parsed.exitCode) { return $null }
     return [pscustomobject]@{
-        Available = $true
-        Ok        = $true
-        ExitCode  = [int]$answer.Parsed.exitCode
-        Json      = $answer.Parsed
-        Raw       = $answer.Line
-        Via       = 'mcp'
+        Available     = $true
+        Ok            = $true
+        ExitCode      = [int]$answer.Parsed.exitCode
+        Json          = $answer.Parsed
+        Raw           = $answer.Line
+        Via           = 'mcp'
+        ExcludeHidden = $sentExcludeHidden
+        Links         = $sentLinks
     }
 }
 
@@ -417,33 +696,93 @@ function Invoke-SzaFileDoMcpReadText {
         [long]$Offset = -1,
         [long]$MaxBytes = 0,
         [int[]]$AllowExitCodes = @(0),
-        [int]$TimeoutMs = 15000
+        [int]$TimeoutMs = 15000,
+        [switch]$KeepEol,
+        [string]$Only = '',
+        [string]$Encoding = ''
     )
     $client = Get-SzaFileDoMcpClient
     if ($null -eq $client) { return $null }
 
-    $inv = [Globalization.CultureInfo]::InvariantCulture
-    $sb = [Text.StringBuilder]::new($FullPath.Length + 100)
-    [void]$sb.Append('{"files":[{"path":')
-    [void]$sb.Append((ConvertTo-SzaFileDoJsonString $FullPath))
-    [void]$sb.Append('}]')
-    if ($Head -gt 0) {
-        [void]$sb.Append(',"head":').Append($Head.ToString($inv))
-    } elseif ($Tail -gt 0) {
-        [void]$sb.Append(',"tail":').Append($Tail.ToString($inv))
-    }
-    if ($Offset -ge 0) {
-        [void]$sb.Append(',"offset":"').Append($Offset.ToString($inv)).Append('"')
-    }
-    if ($MaxBytes -gt 0) {
-        [void]$sb.Append(',"max-bytes":"').Append($MaxBytes.ToString($inv)).Append('"')
-    }
-    [void]$sb.Append('}')
+    $answer = $null
+    $via = 'mcp'
+    if ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine') {
+        $cli = Resolve-SzaFileDoCli
+        if ($null -eq $cli -or -not $cli.Ops.Contains('read-text')) { return $null }
+        if ($KeepEol -and -not (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--keep-eol')) { return $null }
+        if (-not [string]::IsNullOrEmpty($Only) -and -not (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--only')) { return $null }
+        if (-not [string]::IsNullOrEmpty($Encoding) -and -not (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--encoding')) { return $null }
+        if ($Offset -ge 0 -and -not (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--offset')) { return $null }
 
-    $answer = Invoke-SzaFileDoMcpTool -Client $client -Name 'read_text' -ArgumentsJson $sb.ToString() -TimeoutMs $TimeoutMs
-    if ($null -eq $answer) { return $null }
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $argv = [Collections.Generic.List[string]]::new()
+        $argv.Add('read-text')
+        $argv.Add($FullPath)
+        if ($Head -gt 0) {
+            $argv.Add('--head'); $argv.Add($Head.ToString($inv))
+        } elseif ($Tail -gt 0) {
+            $argv.Add('--tail'); $argv.Add($Tail.ToString($inv))
+        }
+        if ($Offset -ge 0) { $argv.Add('--offset'); $argv.Add($Offset.ToString($inv)) }
+        if ($MaxBytes -gt 0) { $argv.Add('--max-bytes'); $argv.Add($MaxBytes.ToString($inv)) }
+        if ($KeepEol) { $argv.Add('--keep-eol') }
+        if (-not [string]::IsNullOrEmpty($Only)) { $argv.Add('--only'); $argv.Add($Only) }
+        if (-not [string]::IsNullOrEmpty($Encoding)) { $argv.Add('--encoding'); $argv.Add($Encoding) }
+        if ($cli.NoHistOps.Contains('read-text')) { $argv.Add('nohist') }
+        $argv.Add('--json')
+
+        $answer = Invoke-SzaFileDoEngineCall -Client $client -Arguments $argv.ToArray() -TimeoutMs $TimeoutMs
+        if ($null -ne $answer) {
+            $via = 'engine'
+        } else {
+            $client = Get-SzaFileDoMcpClient -NoCount
+            if ($null -eq $client -or ($client.ContainsKey('Protocol') -and $client['Protocol'] -ceq 'engine')) { return $null }
+        }
+    }
+
+    if ($null -eq $answer) {
+        if ($KeepEol -or -not [string]::IsNullOrEmpty($Only) -or -not [string]::IsNullOrEmpty($Encoding)) {
+            if (-not (Test-SzaFileDoMcpToolListed -Client $client -Name 'read_text')) { return $null }
+            $optsMap = if ($client.ContainsKey('ToolOptions')) { $client['ToolOptions'] } else { $null }
+            $props = if ($null -ne $optsMap -and $optsMap.ContainsKey('read_text')) { @($optsMap['read_text']) } else { @() }
+            if ($KeepEol -and ($props -cnotcontains 'keep-eol')) { return $null }
+            if (-not [string]::IsNullOrEmpty($Only) -and ($props -cnotcontains 'only')) { return $null }
+            if (-not [string]::IsNullOrEmpty($Encoding) -and ($props -cnotcontains 'encoding')) { return $null }
+        }
+
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $sb = [Text.StringBuilder]::new($FullPath.Length + 128)
+        [void]$sb.Append('{"files":[{"path":')
+        [void]$sb.Append((ConvertTo-SzaFileDoJsonString $FullPath))
+        [void]$sb.Append('}]')
+        if ($Head -gt 0) {
+            [void]$sb.Append(',"head":').Append($Head.ToString($inv))
+        } elseif ($Tail -gt 0) {
+            [void]$sb.Append(',"tail":').Append($Tail.ToString($inv))
+        }
+        if ($Offset -ge 0) {
+            [void]$sb.Append(',"offset":"').Append($Offset.ToString($inv)).Append('"')
+        }
+        if ($MaxBytes -gt 0) {
+            [void]$sb.Append(',"max-bytes":"').Append($MaxBytes.ToString($inv)).Append('"')
+        }
+        if ($KeepEol) {
+            [void]$sb.Append(',"keep-eol":true')
+        }
+        if (-not [string]::IsNullOrEmpty($Only)) {
+            [void]$sb.Append(',"only":').Append((ConvertTo-SzaFileDoJsonString $Only))
+        }
+        if (-not [string]::IsNullOrEmpty($Encoding)) {
+            [void]$sb.Append(',"encoding":').Append((ConvertTo-SzaFileDoJsonString $Encoding))
+        }
+        [void]$sb.Append('}')
+
+        $answer = Invoke-SzaFileDoMcpTool -Client $client -Name 'read_text' -ArgumentsJson $sb.ToString() -TimeoutMs $TimeoutMs
+        if ($null -eq $answer) { return $null }
+        $via = 'mcp'
+    }
+
     $parsed = $answer.Parsed
-
     $exitCode = [int]$parsed.exitCode
     $friction = $null
     $fixHint = $null
@@ -464,6 +803,23 @@ function Invoke-SzaFileDoMcpReadText {
         Raw       = $answer.Line
         Friction  = $friction
         FixHint   = $fixHint
-        Via       = 'mcp'
+        Via       = $via
     }
 }
+
+$szaFileDoExports = @(
+    'Resolve-SzaFileDoMcpThreshold',
+    'Close-SzaFileDoMcpClient',
+    'Register-SzaFileDoMcpExitHandler',
+    'Read-SzaFileDoMcpResponse',
+    'Start-SzaFileDoEngineClient',
+    'Start-SzaFileDoMcpClient',
+    'Get-SzaFileDoMcpClient',
+    'Invoke-SzaFileDoEngineCall',
+    'Invoke-SzaFileDoMcpTool',
+    'Test-SzaFileDoMcpToolListed',
+    'Invoke-SzaFileDoMcpExists',
+    'Invoke-SzaFileDoMcpProcesses',
+    'Invoke-SzaFileDoMcpList',
+    'Invoke-SzaFileDoMcpReadText'
+)

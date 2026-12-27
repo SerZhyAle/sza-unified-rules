@@ -402,6 +402,52 @@ namespace PQShell.Modern.Dialogs
                 OfferErrorDetails = ShouldOfferErrorDetails(full)
             };
         }
+
+        public static string FormatSuccessNotice(string? rawOutput)
+        {
+            string firstLine = ExtractFirstNonEmptyLine(rawOutput);
+            if (firstLine.Length == 0)
+            {
+                return "Specification drafted.";
+            }
+            if (firstLine.StartsWith("Specification drafted", StringComparison.OrdinalIgnoreCase))
+            {
+                return firstLine;
+            }
+            return $"Specification drafted: {firstLine}";
+        }
+
+        public static (string StatusLine, string FullDetails) FormatUnexpectedError(Exception ex, string? logRelativePath = null)
+        {
+            string typeName = ex.GetType().FullName ?? ex.GetType().Name;
+            string logHint = string.IsNullOrWhiteSpace(logRelativePath)
+                ? "the portfolio log folder"
+                : logRelativePath.Trim();
+            string statusLine = $"Could not create specification: {ex.Message} Use 'View error details..' or see {logHint}.";
+            string details = $"Exception: {typeName}{Environment.NewLine}Message: {ex.Message}{Environment.NewLine}Log: {logHint}";
+            if (!string.IsNullOrWhiteSpace(ex.StackTrace))
+            {
+                details += $"{Environment.NewLine}{Environment.NewLine}{ex.StackTrace.TrimEnd()}";
+            }
+            return (statusLine, details);
+        }
+
+        internal static string ExtractFirstNonEmptyLine(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return string.Empty;
+            }
+            foreach (string raw in text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = raw.Trim();
+                if (trimmed.Length > 0)
+                {
+                    return trimmed;
+                }
+            }
+            return string.Empty;
+        }
     }
 
     public sealed class PermissionModeOption
@@ -547,6 +593,35 @@ namespace PQShell.Modern.Dialogs
             args = list.ToArray();
             error = null;
             return true;
+        }
+
+        public static string FormatSuccessNotice(string? rawOutput)
+        {
+            string firstLine = NewSpecController.ExtractFirstNonEmptyLine(rawOutput);
+            if (firstLine.Length == 0)
+            {
+                return "Project registered.";
+            }
+            if (firstLine.StartsWith("Project registered", StringComparison.OrdinalIgnoreCase))
+            {
+                return firstLine;
+            }
+            return $"Project registered: {firstLine}";
+        }
+
+        public static (string StatusLine, string FullDetails) FormatUnexpectedError(Exception ex, string? logRelativePath = null)
+        {
+            string typeName = ex.GetType().FullName ?? ex.GetType().Name;
+            string logHint = string.IsNullOrWhiteSpace(logRelativePath)
+                ? "the portfolio log folder"
+                : logRelativePath.Trim();
+            string statusLine = $"Could not register project: {ex.Message} Use 'View error details..' or see {logHint}.";
+            string details = $"Exception: {typeName}{Environment.NewLine}Message: {ex.Message}{Environment.NewLine}Log: {logHint}";
+            if (!string.IsNullOrWhiteSpace(ex.StackTrace))
+            {
+                details += $"{Environment.NewLine}{Environment.NewLine}{ex.StackTrace.TrimEnd()}";
+            }
+            return (statusLine, details);
         }
     }
 }

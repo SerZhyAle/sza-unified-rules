@@ -52,6 +52,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.IOException
 
 class DeltaStreamAndRevocationTest {
+    private val ruText = XmlAppText("values-ru")
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -135,14 +137,14 @@ class DeltaStreamAndRevocationTest {
 
     @Test
     fun authClassifierForbidsSilentRetriesAndWideningOn401And403() {
-        val revoked = BridgeAuthClassifier.classify("not-permitted", "device-revoked", httpStatusCode = 401)
+        val revoked = BridgeAuthClassifier.classify("not-permitted", "device-revoked", ruText, httpStatusCode = 401)
         assertEquals(AuthHandlingAction.REVOKED_OR_UNTRUSTED, revoked.action)
         assertTrue(revoked.userMessage.any { it in '\u0400'..'\u04FF' })
         assertFalse(revoked.shouldRetry)
         assertTrue(revoked.mustMarkRevoked)
         assertFalse(revoked.canWidenPermissions)
 
-        val missingGrant = BridgeAuthClassifier.classify("not-permitted", "no-grant", httpStatusCode = 403)
+        val missingGrant = BridgeAuthClassifier.classify("not-permitted", "no-grant", ruText, httpStatusCode = 403)
         assertEquals(AuthHandlingAction.MISSING_GRANT, missingGrant.action)
         assertFalse(missingGrant.shouldRetry)
         assertFalse(missingGrant.mustMarkRevoked)
@@ -203,10 +205,11 @@ class DeltaStreamAndRevocationTest {
             profileStore = profileStore,
             keyProvider = keys,
             transport = transport,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = StaticNetwork(NetworkEnvironment.CELLULAR),
             snapshotCache = cache,
             captureQueue = queue,
+            appText = ruText,
         )
 
         val grantOutcome = manager.sendCommand("worker kill", mapOf("worker" to "1"))
@@ -265,10 +268,11 @@ class DeltaStreamAndRevocationTest {
             profileStore = profileStore,
             keyProvider = keys,
             transport = transport,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
             snapshotCache = cache,
             captureQueue = queue,
+            appText = ruText,
         )
 
         profileStore.save(baseProfile)
@@ -340,10 +344,11 @@ class DeltaStreamAndRevocationTest {
             profileStore = profileStore,
             keyProvider = keys,
             transport = transport,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
             snapshotCache = cache,
             captureQueue = queue,
+            appText = ruText,
         )
 
         val shouldContinue = manager.runSingleSyncCycle()
@@ -402,10 +407,11 @@ class DeltaStreamAndRevocationTest {
             profileStore = profileStore,
             keyProvider = keys,
             transport = transport,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
             snapshotCache = cache,
             captureQueue = queue,
+            appText = ruText,
         )
 
         val syncJob = launch { manager.runSingleSyncCycle() }
@@ -526,10 +532,11 @@ class DeltaStreamAndRevocationTest {
             profileStore = profileStore,
             keyProvider = keys,
             transport = transport,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
             snapshotCache = cache,
             captureQueue = queue,
+            appText = ruText,
             backoffPolicy = ReconnectBackoffPolicy(baseDelayMs = 20L, maxDelayMs = 5_000L, factor = 20.0),
         )
 

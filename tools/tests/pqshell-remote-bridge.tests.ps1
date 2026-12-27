@@ -3102,6 +3102,10 @@ try {
         $srNoDc = & $send29 'skill run' @{ skill = 'consolidate'; project = 'alpha' }
         $srOkCons = & $send29 'skill run' @{ skill = 'consolidate'; project = 'alpha'; 'confirm-first' = 'c1'; 'confirm-second' = 'c2' } $dcOk29
         $srOkQuiz = & $send29 'skill run' @{ skill = 'spec-quiz'; project = 'alpha'; params = '{"ticket":"ALPHA-001"}' }
+        $srConsData = if ($srOkCons.Data) { $srOkCons.Data | ConvertFrom-Json } else { $null }
+        $srQuizData = if ($srOkQuiz.Data) { $srOkQuiz.Data | ConvertFrom-Json } else { $null }
+        $srQuizSess = if ($null -ne $srQuizData) { $mgr29.GetSession([string]$srQuizData.sessionId) } else { $null }
+        $srQuizTracked = if ($null -ne $srQuizData) { @($term29.GetTrackedSessions() | Where-Object { $_.SessionId -ceq [string]$srQuizData.sessionId })[0] } else { $null }
         $srQuizHost = $hosts29[$hosts29.Count - 1]
         $srQuizHost.TriggerExit(0)
         $scRunArgs29 = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -3112,13 +3116,36 @@ try {
 
         $evTypes29 = [System.Collections.Generic.List[string]]::new()
         $termReasons29 = [System.Collections.Generic.List[string]]::new()
+        $skillStartedData29 = [System.Collections.Generic.List[string]]::new()
+        $skillCompletedData29 = [System.Collections.Generic.List[string]]::new()
         $f29 = $null
         while ($sub29.Reader.TryRead([ref]$f29)) {
             if ($f29.Type -ceq 'event' -and $null -ne $f29.Event) {
                 $evTypes29.Add($f29.Event.EventType)
                 if ($f29.Event.EventType -ceq 'terminal.state') { $termReasons29.Add($f29.Event.DataJson) }
+                elseif ($f29.Event.EventType -ceq 'skill.started') { $skillStartedData29.Add($f29.Event.DataJson) }
+                elseif ($f29.Event.EventType -ceq 'skill.completed') { $skillCompletedData29.Add($f29.Event.DataJson) }
             }
         }
+        $srQuizStartedOk29 = (@($skillStartedData29 | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+            $_.skill -ceq 'spec-quiz' -and $_.status -ceq 'console-opened' -and $_.agentStarted -eq $false -and
+            $_.executionMode -ceq 'console-only' -and $_.suggestedCommand -ceq '/sza:spec-quiz ALPHA-001' -and
+            $_.message -like 'Opened console for skill spec-quiz*' -and $_.message -notlike 'Started skill*'
+        }).Count -eq 1)
+        $srQuizCompletedOk29 = (@($skillCompletedData29 | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+            $_.message -ceq 'Console for skill spec-quiz closed cleanly.'
+        }).Count -eq 1)
+        $srConsoleCmdOk29 = ($null -ne $srQuizSess -and
+            $srQuizSess.Metadata.SessionType -eq [PQShell.Modern.Terminal.TerminalSessionType]::Shell -and
+            $srQuizSess.Metadata.Title -ceq 'Skill console - spec-quiz' -and
+            $srQuizSess.Metadata.Command -like '*no agent started; no provider quota used*' -and
+            $srQuizSess.Metadata.Command -like '*$env:SZA_REMOTE_SKILL_COMMAND*' -and
+            $srQuizSess.Metadata.Command -notlike '*ALPHA-001*' -and
+            $null -ne $srQuizTracked -and $srQuizTracked.Runtime -ceq 'console')
+        $srPayloadOk29 = ($null -ne $srConsData -and $srConsData.status -ceq 'console-opened' -and $srConsData.agentStarted -eq $false -and
+            $null -ne $srQuizData -and $srQuizData.status -ceq 'console-opened' -and $srQuizData.agentStarted -eq $false -and
+            $srQuizData.executionMode -ceq 'console-only' -and $srQuizData.suggestedCommand -ceq '/sza:spec-quiz ALPHA-001' -and
+            $srQuizData.message -like 'Opened console for skill spec-quiz*' -and $srQuizData.message -notlike 'Started skill*')
         $guardsOk29 = ($adapter29.RequiresDoubleConfirmation('consolidate', [System.Collections.Generic.Dictionary[string, string]]::new()) -and
             $srRaw1.Reason -ceq 'raw-shell-forbidden' -and $srRaw2.Reason -ceq 'raw-shell-forbidden' -and
             $srRaw3.Reason -ceq 'raw-shell-forbidden' -and $srUndisc.Reason -ceq 'target-not-in-discovered-catalog' -and
@@ -3126,6 +3153,7 @@ try {
             $relScript29.Outcome -eq $Outcome::Refused -and $relScript29.Reason -ceq 'one-way-release-forbidden' -and
             $srNoDc.Outcome -eq $Outcome::Refused -and $srNoDc.Reason -ceq 'double-confirmation-required' -and
             $srOkCons.Outcome -eq $Outcome::Done -and $srOkQuiz.Outcome -eq $Outcome::Done -and $scOkRun.Outcome -eq $Outcome::Done -and
+            $srPayloadOk29 -and $srConsoleCmdOk29 -and $srQuizStartedOk29 -and $srQuizCompletedOk29 -and
             ($evTypes29 -contains 'skill.started') -and ($evTypes29 -contains 'skill.completed') -and
             ($evTypes29 -contains 'script.started') -and ($evTypes29 -contains 'script.completed') -and
             @($termReasons29 | Where-Object { $_ -like '*waiting*' }).Count -ge 1 -and
@@ -3700,6 +3728,33 @@ try {
         $vm31e.Dispose()
     }
 
+    # 31f: CANONR-1263 - a program-filled LAN address follows this PC at the next link; a typed one stays
+    $r31f = New-Root 'case31f'
+    $store31f = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r31f)
+    $certMgr31f = [PQShell.Modern.RemoteBridge.RemoteTlsCertificateManager]::new($r31f)
+    $pair31f = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store31f)
+    $rt31f = [PQShell.Modern.RemoteBridge.Tests.FakeExternalControlRuntime]::new()
+    $script:lan31f = '192.168.1.55'
+    $vm31f = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store31f, $certMgr31f, $pair31f, $null, $null, $null, $rt31f, $null, [Func[string]] { $script:lan31f })
+    try {
+        $first31f = $vm31f.StartOneActLink()
+        $vm31f.CancelPairing()
+        $script:lan31f = '192.168.1.77'
+        $second31f = $vm31f.StartOneActLink()
+        $parsed31f = $null
+        $parsedOk31f = [PQShell.Modern.RemoteBridge.RemotePairingService]::TryParsePairingUri($vm31f.ActivePairing.PairingUri, [ref]$parsed31f)
+        $cert31f = $certMgr31f.TryLoadCertificate()
+        $newSan31f = ($null -ne $cert31f) -and ($cert31f.IpAddresses -contains '192.168.1.77')
+        if ($null -ne $cert31f) { $cert31f.Dispose() }
+        $vm31f.CancelPairing()
+        $null = $vm31f.SetNetworkAddresses('0.0.0.0', '', '10.0.0.9')
+        $typed31f = $vm31f.StartOneActLink()
+        $refreshesDetectedLan31 = ($first31f.Succeeded -and $second31f.Succeeded -and $parsedOk31f -and
+            $parsed31f.LanAddress -ceq '192.168.1.77' -and $newSan31f -and $typed31f.Succeeded -and $vm31f.LanAddress -ceq '10.0.0.9')
+    } finally {
+        $vm31f.Dispose()
+    }
+
     $helpText31 = [IO.File]::ReadAllText((Join-Path $modernRoot 'Help\PqContextHelpTopics.cs'))
     $helpCopy31 = ($helpText31.Contains('My devices') -and $helpText31.Contains('Add device') -and
         $helpText31.Contains('Personal') -and $helpText31.Contains('Strict') -and
@@ -3717,6 +3772,7 @@ try {
         unmarkedAndModeSwitch = $unmarkedAndModeSwitch31
         removeDevice = $removeDevice31
         helpCopy = $helpCopy31
+        refreshesDetectedLan = $refreshesDetectedLan31
     }
     $bad31 = @($c31.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
     if ($bad31.Count -gt 0) { "  case31 failed: $($bad31 -join ', ')" }
@@ -3810,6 +3866,55 @@ try {
         Assert-Case 'CANONR-1164: queue list held/catalog merge, dashboard currentRelease, provider-limit clear, worker after-pass pause, resume clearing STOP & mutation callback' ($bad32.Count -eq 0)
     } finally {
         $cq32.Dispose(); $key32.Dispose()
+    }
+
+    # ---- 33 CANONR-1237: RemoteBridgeRuntime default BuildTracker & dashboard summary Android eligibility ----
+    $r33 = New-Root 'case33'
+    $repoAnd33 = Join-Path $r33 'repo-and'; $null = New-Item -ItemType Directory -Path $repoAnd33 -Force
+    [IO.File]::WriteAllText((Join-Path $repoAnd33 '.sza-canon.json'), '{"role":"product","overlay":["A"]}')
+    $repoWin33 = Join-Path $r33 'repo-win'; $null = New-Item -ItemType Directory -Path $repoWin33 -Force
+    [IO.File]::WriteAllText((Join-Path $repoWin33 '.sza-canon.json'), '{"role":"product","overlay":["W"]}')
+    $repoHome33 = Join-Path $r33 'repo-home'; $null = New-Item -ItemType Directory -Path $repoHome33 -Force
+    [IO.File]::WriteAllText((Join-Path $repoHome33 '.sza-canon.json'), '{"role":"canon-home"}')
+    $fakeData33 = [PQShell.Modern.RemoteBridge.Tests.FakePortfolioDataService]::new()
+    $fakeData33.PortfolioRoot = $r33
+    $riA = [PQShell.Modern.Data.PortfolioRepoItem]::new(); $riA.Key = 'mob'; $riA.Path = $repoAnd33; $riA.Enabled = $true
+    $riW = [PQShell.Modern.Data.PortfolioRepoItem]::new(); $riW.Key = 'win'; $riW.Path = $repoWin33; $riW.Enabled = $true
+    $riH = [PQShell.Modern.Data.PortfolioRepoItem]::new(); $riH.Key = 'home'; $riH.Path = $repoHome33; $riH.Enabled = $true
+    $fakeData33.Snapshot.Repositories = [PQShell.Modern.Data.PortfolioRepoItem[]]@($riA, $riW, $riH)
+    $rtOpts33 = [PQShell.Modern.RemoteBridge.RemoteBridgeRuntimeOptions]::new()
+    $rtOpts33.PortfolioRoot = $r33
+    $hooks33 = [PQShell.Modern.RemoteBridge.Tests.FakeHighRiskHooks]::new()
+    $rt33 = [PQShell.Modern.RemoteBridge.RemoteBridgeRuntime]::new($fakeData33, $null, $hooks33, $rtOpts33)
+    $sub33 = $rt33.StreamHub.Subscribe('dev-33', [string[]]@('builds'))
+    try {
+        $d33 = [Collections.Generic.Dictionary[string,string]]::new()
+        $d33['project'] = 'mob'
+        $br33 = $rt33.Dispatcher.DispatchLocalAsync('build run', $d33, 1234).GetAwaiter().GetResult()
+        $brJson33 = $br33.Data | ConvertFrom-Json
+        $bid33 = [string]$brJson33.buildId
+        $f33 = $null; $sawQueued33 = $false
+        while ($sub33.Reader.TryRead([ref]$f33)) {
+            if ($f33.Type -ceq 'event' -and $null -ne $f33.Event -and $f33.Event.Topic -ceq 'builds' -and $f33.Event.EventType -ceq 'build.queued' -and $f33.Event.DataJson.Contains($bid33)) {
+                $sawQueued33 = $true
+            }
+        }
+
+        $dash33 = $rt33.Dispatcher.DispatchLocalAsync('dashboard summary', ([Collections.Generic.Dictionary[string,string]]::new()), 1234).GetAwaiter().GetResult()
+        $dashObj33 = $dash33.Data | ConvertFrom-Json
+        $pMob = @($dashObj33.projects | Where-Object { $_.key -ceq 'mob' }) | Select-Object -First 1
+        $pWin = @($dashObj33.projects | Where-Object { $_.key -ceq 'win' }) | Select-Object -First 1
+        $pHome = @($dashObj33.projects | Where-Object { $_.key -ceq 'home' }) | Select-Object -First 1
+
+        Assert-Case 'CANONR-1237: RemoteBridgeRuntime wires BuildTracker by default & dashboard summary emits Android eligibility' (
+            $br33.Outcome.ToString() -ceq 'Done' -and $bid33.Length -eq 16 -and $brJson33.buildStage -ceq 'queued' -and $sawQueued33 -and
+            $null -ne $pMob -and [string]$pMob.platformOverlay -ceq 'android' -and [bool]$pMob.supportsAndroidBuild -and
+            $null -ne $pWin -and [string]$pWin.platformOverlay -ceq 'windows-desktop' -and (-not [bool]$pWin.supportsAndroidBuild) -and
+            $null -ne $pHome -and [string]$pHome.platformOverlay -ceq 'canon-home' -and (-not [bool]$pHome.supportsAndroidBuild)
+        )
+    } finally {
+        $sub33.Dispose()
+        $rt33.Dispose()
     }
 }
 finally {

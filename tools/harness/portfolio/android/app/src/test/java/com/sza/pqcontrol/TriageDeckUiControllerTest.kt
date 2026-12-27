@@ -98,9 +98,9 @@ class TriageDeckUiControllerTest {
     ): TriageDeckController {
         val dir = tempFolder.newFolder("deck")
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "cache.json"))
-        val queue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "dt_queue.json"))
-        val repo = TriageBridgeRepository(transport, cache, queue, clockMs = { 5_000L })
-        return TriageDeckController(
+        val queue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "dt_queue.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, queue, clockMs = { 5_000L })
+        return TriageDeckController(XmlAppText("values-ru"),
             repository = repo,
             voiceDictationSeam = voiceSeam,
             initialOnline = transport.isOnline,
@@ -422,7 +422,7 @@ class TriageDeckUiControllerTest {
 
         transport.setOnline(false)
         controller.setOnlineState(false)
-        assertEquals(TriageDeckUiState.OFFLINE_REQUIRED_LABEL, controller.state.value.offlineDisabledNotice)
+        assertEquals(TriageDeckUiState.OFFLINE_REQUIRED_LABEL_RES, controller.state.value.offlineDisabledNoticeRes)
 
         val callsBefore = transport.recordedCalls.size
         val approval = controller.state.value.filteredSnapshot.approvals.first()
@@ -431,7 +431,7 @@ class TriageDeckUiControllerTest {
 
         controller.requestApprove(approval)
         assertEquals(TriageSheetState.Hidden, controller.state.value.activeSheet)
-        assertTrue(controller.state.value.feedback?.message?.contains(TriageDeckUiState.OFFLINE_REQUIRED_LABEL) == true)
+        assertTrue(controller.state.value.feedback?.message?.contains(XmlAppText("values-ru").get(TriageDeckUiState.OFFLINE_REQUIRED_LABEL_RES)) == true)
 
         controller.openRequestChangesSheet(approval)
         assertEquals(TriageSheetState.Hidden, controller.state.value.activeSheet)
@@ -450,6 +450,6 @@ class TriageDeckUiControllerTest {
         assertEquals(1, controller.state.value.filteredSnapshot.approvals.size)
         assertEquals("alpha", controller.state.value.selectedProject)
         controller.setOnlineState(true)
-        assertNull(controller.state.value.offlineDisabledNotice)
+        assertNull(controller.state.value.offlineDisabledNoticeRes)
     }
 }

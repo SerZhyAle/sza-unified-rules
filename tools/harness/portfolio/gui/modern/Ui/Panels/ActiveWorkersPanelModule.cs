@@ -128,8 +128,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? slot = SelectedWorkerSlot(ctx);
                     if (slot == null) return;
-                    await _coordinator.StopTargetAsync("drain", "worker", slot).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.StopTargetAsync("drain", "worker", slot).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.pause",
@@ -142,8 +142,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? slot = SelectedWorkerSlot(ctx);
                     if (slot == null) return;
-                    await _coordinator.CancelTargetStopAsync("worker", slot).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.CancelTargetStopAsync("worker", slot).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.play",
@@ -156,8 +156,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? slot = SelectedWorkerSlot(ctx);
                     if (slot == null) return;
-                    await _coordinator.StopTargetAsync("pass", "worker", slot).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.StopTargetAsync("pass", "worker", slot).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.stop",
@@ -170,8 +170,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? slot = SelectedWorkerSlot(ctx);
                     if (slot == null) return;
-                    await _coordinator.StopTargetAsync("halt", "worker", slot).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.StopTargetAsync("halt", "worker", slot).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.stop",
@@ -189,8 +189,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? slot = SelectedWorkerSlot(ctx);
                     if (slot == null) return;
-                    await _coordinator.StopTargetAsync("kill", "worker", slot).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.StopTargetAsync("kill", "worker", slot).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.stop",
@@ -251,8 +251,8 @@ namespace PQShell.Modern.Ui.Panels
                         {
                             new KitCommand("workers.ctrl.pause", "Pause", async ctx =>
                             {
-                                await _coordinator.PauseAsync().ConfigureAwait(false);
-                                await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                                await _coordinator.PauseAsync().ConfigureAwait(true);
+                                await ctx.Session.RefreshAsync().ConfigureAwait(true);
                             })
                             {
                                 Glyph = "action.pause",
@@ -260,8 +260,8 @@ namespace PQShell.Modern.Ui.Panels
                             },
                             new KitCommand("workers.ctrl.resume", "Resume", async ctx =>
                             {
-                                await _coordinator.ResumeAsync().ConfigureAwait(false);
-                                await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                                await _coordinator.ResumeAsync().ConfigureAwait(true);
+                                await ctx.Session.RefreshAsync().ConfigureAwait(true);
                             })
                             {
                                 Glyph = "action.play",

@@ -99,6 +99,15 @@ function Get-BlockerLinks {
 
     $text = if ($null -ne $SpecText) { [string]$SpecText } else { '' }
     $note = if ($null -ne $StatusNote) { [string]$StatusNote } else { '' }
+    # CANONR-1296: most specs name no blocker at all, and both sources need one of these words - the ranking asks
+    # this of every open spec, so say "none" before the regexes run.
+    $named = $false
+    foreach ($source in $text, $note) {
+        if ($source.IndexOf('**Depends on:**', [StringComparison]::Ordinal) -ge 0 -or
+            $source.IndexOf('blocker', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            $source.IndexOf('блокер', [StringComparison]::OrdinalIgnoreCase) -ge 0) { $named = $true; break }
+    }
+    if (-not $named) { return }
     $fragment = if ($TicketIdFragment) { $TicketIdFragment } else { Get-SzaTicketIdFragment }
 
     # The two sources are a UNION (TASK-FLOW rule 9: "a line `**Depends on:**` or a token `Blocker: <id>`"). Until

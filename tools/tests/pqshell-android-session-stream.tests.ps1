@@ -278,6 +278,15 @@ Run-Case '7. InteractiveSessionStreamAndReplyTest.kt covers all 5 required JVM u
     }
 }
 
+Run-Case '8. Sandbox bridge tracks sessions and a phone shows an open session full height (CANONR-1235)' {
+    $bridge = Get-Content -LiteralPath (Join-Path $androidRoot 'sandbox-bridge.ps1') -Raw
+    Assert-That ($bridge.Contains('$terminalManager.SubscribeAllMirrors($runtime.StreamAdapters.Terminal)')) `
+        'sandbox-bridge.ps1 must subscribe the terminal mirror, else list is empty and attach is target-missing'
+    $screen = Get-Content -LiteralPath (Join-Path $mainRoot 'java\com\sza\pqcontrol\ui\sessions\LiveDesktopSessionsScreen.kt') -Raw
+    Assert-That ([regex]::IsMatch($screen, 'if \(!sessionFocused\) \{\s+FlowRow\(')) `
+        'the list controls must be hidden while a stacked session is open'
+}
+
 $clock.Stop()
 Write-Host ("pqshell-android-session-stream: {0} case(s), {1} passed, {2} failed, {3:N2} s" -f $run, $passed, $failed, $clock.Elapsed.TotalSeconds)
 exit $(if ($failed -gt 0) { 1 } else { 0 })

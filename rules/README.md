@@ -38,6 +38,7 @@ that sequences every doc below into one runbook.
 | [RELEASE_AND_DISTRIBUTION.md](RELEASE_AND_DISTRIBUTION.md) | the shipping runbook: build/release boundary, coverage-regression gate, per-channel distribute, post-release checks, the release package plan |
 | [CHANNEL_MATRIX.md](CHANNEL_MATRIX.md) | the per-channel publishing reference: trigger/cost/auth/signer/listing/anchor/verify for GitHub, winget, MS Store, Chrome, Edge, Play |
 | [WINDOWS_PACKAGING.md](WINDOWS_PACKAGING.md) | the Windows delivery-shape decision guide: portable zip vs Inno vs WiX (+ MSIX), anchor set per shape, map of the packaging traps |
+| [SHARED_LIBRARIES.md](SHARED_LIBRARIES.md) | libraries more than one program takes: source home, who accepts, vectors, date versions, compatibility proof, deprecation, updates, withdrawal |
 
 **Engineering & verification** (how the code gets built and proven):
 

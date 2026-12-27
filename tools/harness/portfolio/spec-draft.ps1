@@ -809,8 +809,8 @@ if ($isBatch) {
 
     if (-not $NoQueueReport -and $registeredTargets.Count -gt 0 -and ($multiGroup -or $env:SZA_PQ_SCRIPT)) {
         if ($env:SZA_PQ_SCRIPT) {
-            $sync = Invoke-Pq @('sync') -TimeoutSeconds 60
-            if ($sync.timedOut -or $sync.code -ne 0) { Write-Host "pq: sync after batch reported a problem: $($sync.text.Trim())" }
+            $syncRun = Invoke-Pq @('sync') -TimeoutSeconds 60
+            if ($syncRun.timedOut -or $syncRun.code -ne 0) { Write-Host "pq: sync after batch reported a problem: $($syncRun.text.Trim())" }
         } else {
             if (-not (Test-SzaFunction Sync-PqRegisteredQueues) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/queue-file.ps1') }
             $qp = Get-PqQueuePath $registry
@@ -995,8 +995,8 @@ else {
         exit $campaignWhatIfExit
     }
     if ($trackingRef -or @($rows | Where-Object { $_.pq -ceq 'deferred' }).Count) {
-        $sync = Invoke-Pq @('sync') -TimeoutSeconds 60
-        if ($sync.timedOut -or $sync.code -ne 0) { Write-Host "pq: the sync after the campaign reported a problem: $($sync.text.Trim()); repair with pq sync" }
+        $syncRun = Invoke-Pq @('sync') -TimeoutSeconds 60
+        if ($syncRun.timedOut -or $syncRun.code -ne 0) { Write-Host "pq: the sync after the campaign reported a problem: $($syncRun.text.Trim()); repair with pq sync" }
         $heldKeys = [string[]]@(Get-DraftQueueHeldKeys $registry)
         foreach ($r in $rows) {
             if ($r.pq -cne 'deferred') { continue }
@@ -1359,12 +1359,12 @@ if ($NoQueueReport) {
 $projectionWatch = [Diagnostics.Stopwatch]::StartNew()
 if ($rec -and ($ownScript -or $env:SZA_PQ_SCRIPT) -and -not (Add-DraftDeferredSync $root)) {
     if ($env:SZA_PQ_SCRIPT) {
-        $sync = Invoke-Pq @('sync', '-Path', $root) -TimeoutSeconds 60
-        if ($sync.timedOut) {
+        $syncRun = Invoke-Pq @('sync', '-Path', $root) -TimeoutSeconds 60
+        if ($syncRun.timedOut) {
             Write-Host "pq: sync timed out after capture; repair with pq sync -Path `"$root`""
         }
-        elseif ($sync.code -ne 0) {
-            Write-Host "pq: sync failed after capture: $($sync.text.Trim()); repair with pq sync -Path `"$root`""
+        elseif ($syncRun.code -ne 0) {
+            Write-Host "pq: sync failed after capture: $($syncRun.text.Trim()); repair with pq sync -Path `"$root`""
         }
     }
     else {

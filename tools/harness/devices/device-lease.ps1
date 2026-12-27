@@ -9,13 +9,14 @@
     a sibling is told to take a different target instead of replacing the APK, switching HOME, restarting a server or
     taking over the UI under a running scenario.
 
-    The key is a plain name and nothing here talks to adb or SSH: an adb serial for a physical target (every serial it
-    answers under - USB and wireless are two), avd:<name> for an emulator (claimed before the process starts),
-    node:<id> for a PC or server host, browser:<name> for a browser profile. Named nodes can also be resolved from a
-    local node map with -NodeMap and -Node. The store is outside every repository (<portfolio root>\devices, see
-    _device-lease.ps1), so a session in one project sees the lease of a session in another. There is NO queue: a
-    sibling's scenario has no bound, so a lost claim means a different target or a deferred stage, never a wait. The
-    lease is advisory; it coordinates consenting callers and does not stop a raw `adb` or remote command.
+    The key is a plain name: an adb serial for a physical target (every serial it answers under - USB and wireless
+    are two), avd:<name> for an emulator (claimed before the process starts; a running emulator-<port> serial passed
+    here resolves to avd:<name> via adb, matching android-device.ps1), node:<id> for a PC or server host,
+    browser:<name> for a browser profile. Named nodes can also be resolved from a local node map with -NodeMap and
+    -Node. The store is outside every repository (<portfolio root>\devices, see _device-lease.ps1), so a session in
+    one project sees the lease of a session in another. There is NO queue: a sibling's scenario has no bound, so a
+    lost claim means a different target or a deferred stage, never a wait. The lease is advisory; it coordinates
+    consenting callers and does not stop a raw `adb` or remote command.
 
 .PARAMETER Verb
     Claim   - take the target. Atomic; idempotent for a lease this session already owns. Several keys are taken all or
@@ -107,14 +108,63 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
 . (Join-Path $PSScriptRoot '_device-rest.ps1')
 
+# Resolves a running emulator adb serial (emulator-<port>) to its canonical avd:<name> lease key, or $null.
+function Resolve-EmulatorAvdKey([string]$Key) {
+    if ($Key -notmatch '^emulator-\d+$') { return $null }
+    # Avoid starting the adb server when no emulator process runs and no test stub is configured.
+    if (-not $env:SZA_ANDROID_ADB -and (@(Get-SzaFileDoProcesses -Name 'qemu-system-*').Count -eq 0)) { return $null }
+    $adb = Find-AndroidAdb
+    if (-not $adb) { return $null }
+    $ans = Invoke-AndroidAdbBounded -AdbPath $adb -Id $Key -AdbArgs @('emu', 'avd', 'name') -TimeoutMs 5000
+    if (-not $ans.Ok) { return $null }
+    $first = (($ans.Output -split '\r?\n') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'OK' } | Select-Object -First 1)
+    if ($first -cmatch '^[A-Za-z0-9._-]{1,92}$') { return "avd:$first" }
+    return $null
+}
+
+# Rewrites running emulator-<port> keys to avd:<name> so CLI claims, releases, status/list filters and rests share
+# the same identity as android-device.ps1. Falls back to the literal serial when adb cannot resolve it.
+function Resolve-EmulatorLeaseIds {
+    param(
+        [string[]]$Keys,
+        [ValidateSet('Claim', 'Release', 'List', 'Status', 'Sweep', 'Rest')][string]$ForVerb,
+        [string]$HolderLabel = ''
+    )
+    $raw = @(Split-DeviceLeaseIds $Keys)
+    if ($raw.Count -eq 0 -or $ForVerb -eq 'Sweep') { return $raw }
+    if (@($raw | Where-Object { $_ -match '^emulator-\d+$' }).Count -eq 0) { return $raw }
+    if (-not (Test-DeviceLeaseHolder (Resolve-DeviceLeaseHolder $HolderLabel))) { return $raw }
+    $allLeases = if ($ForVerb -in 'Claim', 'Release', 'Rest') { @(Get-DeviceLeases -Holder $HolderLabel) } else { @() }
+    $out = [Collections.Generic.List[string]]::new()
+    foreach ($key in $raw) {
+        $avdKey = Resolve-EmulatorAvdKey $key
+        if (-not $avdKey) { $out.Add($key); continue }
+        if ($ForVerb -in 'List', 'Status') {
+            $out.Add($avdKey)
+            $out.Add($key)
+        }
+        elseif ($ForVerb -eq 'Release') {
+            $matching = @($allLeases | Where-Object { $_.id -ieq $avdKey -or $_.id -ieq $key } | ForEach-Object { [string]$_.id })
+            if ($matching.Count -gt 0) { foreach ($m in $matching) { $out.Add($m) } }
+            else { $out.Add($avdKey) }
+        }
+        else {
+            # Honour a live foreign legacy serial lease before replacing the serial with avd:<name>.
+            $legacyHeld = @($allLeases | Where-Object { $_.id -ieq $key -and -not $_.mine -and $_.liveness -ne 'foreign-stale' }).Count -gt 0
+            if ($legacyHeld) { $out.Add($key) }
+            else { $out.Add($avdKey) }
+        }
+    }
+    return @(Split-DeviceLeaseIds $out.ToArray())
+}
+
 # The leases this Release is about to give back; what it would refuse is not listed, so it is never put to rest.
-function Get-ReleasingKeys {
+function Get-ReleasingKeys([string[]]$AskedKeys = @()) {
     $leases = @(Get-DeviceLeases -Holder $Holder)
     if ($OwnerSessionId) { return @($leases | Where-Object { $All -and $_.sessionId -ceq $OwnerSessionId } | ForEach-Object id) }
     $mine = @($leases | Where-Object { $_.mine } | ForEach-Object id)
     if ($All) { return $mine }
-    $asked = @(Split-DeviceLeaseIds (@($Id) + @((Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node).ids)))
-    return @($mine | Where-Object { $asked -contains $_ })
+    return @($mine | Where-Object { $AskedKeys -contains $_ })
 }
 
 $rested = @()
@@ -124,6 +174,7 @@ try {
         if (-not $nodes.ok) { throw $nodes.message }
         $keys = @(Split-DeviceLeaseIds (@($Id) + @($nodes.ids)))
         if ($keys.Count -eq 0) { $keys = @(Get-DeviceRestStages | ForEach-Object Key) }
+        $keys = @(Resolve-EmulatorLeaseIds -Keys $keys -ForVerb 'Rest' -HolderLabel $Holder)
         $code = 0
         $lines = foreach ($key in $keys) {
             $claim = Invoke-DeviceLease -Verb Claim -Id $key -Reason 'device-rest' -Holder $Holder
@@ -136,8 +187,21 @@ try {
         else { $lines }
         exit $code
     }
-    if ($Verb -eq 'Release' -and -not $KeepRunning) { $rested = @(Invoke-DeviceRest (Get-ReleasingKeys)) }
-    $result = Invoke-DeviceLease -Verb $Verb -Id $Id -NodeMap $NodeMap -Node $Node -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId -Holder $Holder
+    $resolvedIds = $Id
+    $callNodeMap = $NodeMap
+    $callNode = $Node
+    $askedKeys = @()
+    if (-not $OwnerSessionId -and $Verb -ne 'Sweep') {
+        $nodes = Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node
+        if ($nodes.ok) {
+            $resolvedIds = @(Resolve-EmulatorLeaseIds -Keys (@($Id) + @($nodes.ids)) -ForVerb $Verb -HolderLabel $Holder)
+            $callNodeMap = ''
+            $callNode = @()
+            $askedKeys = $resolvedIds
+        }
+    }
+    if ($Verb -eq 'Release' -and -not $KeepRunning) { $rested = @(Invoke-DeviceRest (Get-ReleasingKeys $askedKeys)) }
+    $result = Invoke-DeviceLease -Verb $Verb -Id $resolvedIds -NodeMap $callNodeMap -Node $callNode -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId -Holder $Holder
 }
 catch {
     [Console]::Error.WriteLine("device-lease: $($_.Exception.Message)")

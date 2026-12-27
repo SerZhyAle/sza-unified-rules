@@ -145,6 +145,7 @@ class DeviceTestSignOffAndShareSheetTest {
     fun parsesSingleTextAndSingleImageShareIntentsAndCopiesPrivatelyWithSha256() {
         val dir = tempFolder.newFolder("share_single")
         val textRes = ShareIntentParser.parseAndCopy(
+            appText = XmlAppText("values-ru"),
             raw = RawShareIntentData(
                 action = ShareIntentConstants.ACTION_SEND,
                 mimeType = ShareIntentConstants.MIME_TEXT_PLAIN,
@@ -162,6 +163,7 @@ class DeviceTestSignOffAndShareSheetTest {
 
         val png = samplePng(32)
         val imgRes = ShareIntentParser.parseAndCopy(
+            appText = XmlAppText("values-ru"),
             raw = RawShareIntentData(
                 action = ShareIntentConstants.ACTION_SEND,
                 mimeType = ShareIntentConstants.MIME_IMAGE_ANY,
@@ -219,6 +221,7 @@ class DeviceTestSignOffAndShareSheetTest {
             ),
         )
         val res = ShareIntentParser.parseAndCopy(
+            appText = XmlAppText("values-ru"),
             raw = RawShareIntentData(
                 action = ShareIntentConstants.ACTION_SEND_MULTIPLE,
                 mimeType = ShareIntentConstants.MIME_IMAGE_ANY,
@@ -238,6 +241,7 @@ class DeviceTestSignOffAndShareSheetTest {
         assertTrue(payload.copiedImages.all { it.sizeBytes <= ShareIntentConstants.MAX_SHARED_IMAGE_BYTES })
 
         val rejectedAll = ShareIntentParser.parseAndCopy(
+            appText = XmlAppText("values-ru"),
             raw = RawShareIntentData(
                 action = ShareIntentConstants.ACTION_SEND,
                 mimeType = ShareIntentConstants.MIME_IMAGE_ANY,
@@ -262,6 +266,7 @@ class DeviceTestSignOffAndShareSheetTest {
         var enqueuedId: String? = null
         var enqueuedImageCount = -1
         val controller = ShareIntentFlowController(
+            appText = XmlAppText("values-ru"),
             captureQueue = captureQueue,
             shareStorageDir = File(dir, "shared_inbox"),
             deviceDisplayName = "Pixel Test",
@@ -315,10 +320,11 @@ class DeviceTestSignOffAndShareSheetTest {
         val dir = tempFolder.newFolder("share_attach")
         val captureQueue = AtomicFileOfflineCaptureQueueStore(File(dir, "capture_queue.json"))
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "triage_cache.json"))
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "dt_queue.json"))
-        val repo = TriageBridgeRepository(FakeDeviceTestTransport(online = true), cache, dtQueue)
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "dt_queue.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), FakeDeviceTestTransport(online = true), cache, dtQueue)
         val smallCompressed = sampleJpeg(48)
         val signOffController = DeviceTestSignOffController(
+            appText = XmlAppText("values-ru"),
             repository = repo,
             deviceTestQueue = dtQueue,
             screenshotCompressor = { _, maxBytes ->
@@ -327,6 +333,7 @@ class DeviceTestSignOffAndShareSheetTest {
             initialOnline = true,
         )
         val shareController = ShareIntentFlowController(
+            appText = XmlAppText("values-ru"),
             captureQueue = captureQueue,
             shareStorageDir = File(dir, "shared_inbox"),
             deviceDisplayName = "Pixel Test",
@@ -372,7 +379,7 @@ class DeviceTestSignOffAndShareSheetTest {
         assertNull(sheet.attachmentError)
 
         // Without a compressor, oversized images are rejected with a clear message.
-        val strictController = DeviceTestSignOffController(repo, dtQueue, screenshotCompressor = null, initialOnline = true)
+        val strictController = DeviceTestSignOffController(repo, dtQueue, appText = XmlAppText("values-ru"), screenshotCompressor = null, initialOnline = true)
         strictController.openSignOffSheet(card, DeviceTestDecisionKind.FAIL)
         assertFalse(strictController.attachScreenshotBytes(oversizedPng, "huge.png"))
         assertNotNull(strictController.state.value.activeSheet?.attachmentError)
@@ -382,9 +389,9 @@ class DeviceTestSignOffAndShareSheetTest {
     fun deviceTestsTabPrioritizesAndroidFirstFiltersByPlatformAndShowsQueuedBadges() = runTest {
         val dir = tempFolder.newFolder("dt_order")
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "triage_cache.json"))
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "dt_queue.json"))
-        val repo = TriageBridgeRepository(FakeDeviceTestTransport(online = false), cache, dtQueue)
-        val controller = DeviceTestSignOffController(repo, dtQueue, initialOnline = false)
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "dt_queue.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), FakeDeviceTestTransport(online = false), cache, dtQueue)
+        val controller = DeviceTestSignOffController(repo, dtQueue, appText = XmlAppText("values-ru"), initialOnline = false)
 
         val winHigh = sampleCard("winapp", "WIN-0009", "windows", freesCount = 10, ageDays = 5.0)
         val androidLow = sampleCard("mob", "MOB-0001", "android", freesCount = 1, ageDays = 0.4)
@@ -417,10 +424,10 @@ class DeviceTestSignOffAndShareSheetTest {
     fun deviceTestPassFailSubmitsOnlineWithScreenshotAndQueuesDurablyOffline() = runTest {
         val dir = tempFolder.newFolder("dt_submit")
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "triage_cache.json"))
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "dt_queue.json"))
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "dt_queue.json"))
         val transport = FakeDeviceTestTransport(online = true)
-        val repo = TriageBridgeRepository(transport, cache, dtQueue, clockMs = { 9_000L })
-        val controller = DeviceTestSignOffController(repo, dtQueue, initialOnline = true)
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, dtQueue, clockMs = { 9_000L })
+        val controller = DeviceTestSignOffController(repo, dtQueue, appText = XmlAppText("values-ru"), initialOnline = true)
 
         val card1 = sampleCard("alpha", "ALP-0001", "android")
         val card2 = sampleCard("beta", "BET-0002", "android")
@@ -463,10 +470,10 @@ class DeviceTestSignOffAndShareSheetTest {
         val dir = tempFolder.newFolder("dt_voice")
         val captureQueue = AtomicFileOfflineCaptureQueueStore(File(dir, "capture_queue.json"))
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "triage_cache.json"))
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "dt_queue.json"))
-        val repo = TriageBridgeRepository(FakeDeviceTestTransport(online = true), cache, dtQueue)
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "dt_queue.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), FakeDeviceTestTransport(online = true), cache, dtQueue)
         val voiceSeam = FakeDeviceTestVoiceSeam(InlineDictationResult.Transcript("Text stays crisp in dark mode."))
-        val controller = DeviceTestSignOffController(repo, dtQueue, voiceDictationSeam = voiceSeam, initialOnline = true)
+        val controller = DeviceTestSignOffController(repo, dtQueue, appText = XmlAppText("values-ru"), voiceDictationSeam = voiceSeam, initialOnline = true)
 
         val card = sampleCard("alpha", "ALP-0007", "android")
         controller.openSignOffSheet(card, DeviceTestDecisionKind.PASS, prefilledNote = "Tested on Pixel.")

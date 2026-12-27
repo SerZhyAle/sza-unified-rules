@@ -176,8 +176,8 @@ namespace PQShell.Modern.Ui
                     "Refresh",
                     async ctx =>
                     {
-                        await RefreshFromCliAsync().ConfigureAwait(false);
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await RefreshFromCliAsync().ConfigureAwait(true);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     })
                 {
                     Glyph = "action.refresh",
@@ -192,13 +192,13 @@ namespace PQShell.Modern.Ui
                     {
                         ProviderPoolSnapshotItem? pool = ctx.SelectedRows?.OfType<ProviderPoolSnapshotItem>().FirstOrDefault();
                         if (pool == null || !pool.Held) return;
-                        PortfolioCliResult res = await _dataService.RunPqCommandAsync(ProvidersController.BuildReleaseHoldArgs(pool.ProviderId)).ConfigureAwait(false);
+                        PortfolioCliResult res = await _dataService.RunPqCommandAsync(ProvidersController.BuildReleaseHoldArgs(pool.ProviderId)).ConfigureAwait(true);
                         if (res.Success)
                         {
                             _actionNote = $"Cleared limit hold for {pool.ProviderLabel}.";
                             ctx.Session.Notify(_actionNote, Tone.Ok);
-                            await RefreshFromCliAsync().ConfigureAwait(false);
-                            await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                            await RefreshFromCliAsync().ConfigureAwait(true);
+                            await ctx.Session.RefreshAsync().ConfigureAwait(true);
                         }
                         else
                         {
@@ -219,7 +219,7 @@ namespace PQShell.Modern.Ui
                     "Check Claude week",
                     async ctx =>
                     {
-                        PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "reserve", "-Json" }).ConfigureAwait(false);
+                        PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "reserve", "-Json" }).ConfigureAwait(true);
                         if (!res.Success)
                         {
                             ctx.Session.Notify(string.IsNullOrWhiteSpace(res.Message) ? "Could not check Claude weekly quota." : res.Message, Tone.Warning);
@@ -229,8 +229,8 @@ namespace PQShell.Modern.Ui
                         ctx.Session.Notify(
                             string.IsNullOrEmpty(reading.SummaryText) ? "Claude weekly check finished." : reading.SummaryText,
                             ParseTone(reading.ToneName));
-                        await RefreshFromCliAsync().ConfigureAwait(false);
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await RefreshFromCliAsync().ConfigureAwait(true);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     })
                 {
                     Glyph = "action.limits",

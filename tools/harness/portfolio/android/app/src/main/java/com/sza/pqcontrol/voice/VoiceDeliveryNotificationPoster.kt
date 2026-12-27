@@ -60,18 +60,16 @@ class VoiceDeliveryNotificationPoster(
 
     companion object {
         const val CHANNEL_ID = "pq_voice_delivery"
-        const val CHANNEL_NAME = "Доставка голосовых задач"
-        const val CHANNEL_DESCRIPTION = "Подтверждает, когда надиктованная задача оформлена как тикет или поставлена в офлайн-очередь."
 
         fun ensureChannelCreated(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                CHANNEL_NAME,
+                context.getString(R.string.voice_channel_name),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = CHANNEL_DESCRIPTION
+                description = context.getString(R.string.voice_channel_description)
             }
             manager.createNotificationChannel(channel)
         }

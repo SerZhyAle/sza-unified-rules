@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.notifications
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -11,50 +13,50 @@ enum class AlertImportance {
 @Serializable
 enum class AlertChannel(
     val channelId: String,
-    val displayName: String,
-    val description: String,
+    @StringRes val displayNameRes: Int,
+    @StringRes val descriptionRes: Int,
     val importance: AlertImportance,
 ) {
     RED_NIGHTLY(
         channelId = "pq_alerts_red_nightly",
-        displayName = "Красные ночные прогоны",
-        description = "Оповещает, когда ночной прогон репозитория стал красным.",
+        displayNameRes = R.string.notif_channel_red_nightly,
+        descriptionRes = R.string.notif_channel_red_nightly_desc,
         importance = AlertImportance.HIGH,
     ),
     STALLED_WORKERS(
         channelId = "pq_alerts_stalled_workers",
-        displayName = "Застрявшие воркеры",
-        description = "Оповещает, когда воркер затихает, предупреждает, в опасности или буксует.",
+        displayNameRes = R.string.notif_channel_stalled_workers,
+        descriptionRes = R.string.notif_channel_stalled_workers_desc,
         importance = AlertImportance.HIGH,
     ),
     PROVIDER_LIMITS(
         channelId = "pq_alerts_provider_limits",
-        displayName = "Достигнуты лимиты провайдеров",
-        description = "Оповещает, когда пул провайдера переходит в ожидание лимита.",
+        displayNameRes = R.string.notif_channel_provider_limits,
+        descriptionRes = R.string.notif_channel_provider_limits_desc,
         importance = AlertImportance.DEFAULT,
     ),
     STORE_CRASH_ALERTS(
         channelId = "pq_alerts_store_crash",
-        displayName = "Сбои в магазинах (Ежедневный обзор)",
-        description = "Оповещает о критических и важных сбоях из Ежедневного обзора.",
+        displayNameRes = R.string.notif_channel_store_crash,
+        descriptionRes = R.string.notif_channel_store_crash_desc,
         importance = AlertImportance.HIGH,
     ),
     BUILD_READY(
         channelId = "pq_alerts_build_ready",
-        displayName = "Сборки готовы к установке",
-        description = "Оповещает, когда проверенный отладочный APK готов к установке на этот телефон.",
+        displayNameRes = R.string.notif_channel_build_ready,
+        descriptionRes = R.string.notif_channel_build_ready_desc,
         importance = AlertImportance.HIGH,
     ),
     SESSION_WAITING_REPLY(
         channelId = "pq_alerts_session_waiting",
-        displayName = "Сессии ждут ответа",
-        description = "Оповещает, когда сессия на ПК ждёт вашего ответа.",
+        displayNameRes = R.string.notif_channel_session_waiting,
+        descriptionRes = R.string.notif_channel_session_waiting_desc,
         importance = AlertImportance.HIGH,
     ),
     OWNER_QUESTIONS_APPROVALS(
         channelId = "pq_alerts_owner_questions",
-        displayName = "Вопросы и одобрения владельца",
-        description = "Оповещает о новых запросах одобрения, вопросах и действиях владельца.",
+        displayNameRes = R.string.notif_channel_owner_questions,
+        descriptionRes = R.string.notif_channel_owner_questions_desc,
         importance = AlertImportance.DEFAULT,
     ),
 }

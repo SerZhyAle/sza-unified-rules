@@ -6,6 +6,7 @@ import com.sza.pqcontrol.ui.shell.AdaptiveShellLayoutResolver
 import com.sza.pqcontrol.ui.shell.VoiceCaptureSeam
 import com.sza.pqcontrol.ui.shell.WindowWidthBucket
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.Locale
 
 enum class SessionWorkflowPreset(
@@ -117,7 +118,8 @@ object LiveDesktopSessionsProjector {
     fun parseUtcEpochMs(utcIso: String): Long? {
         val trimmed = utcIso.trim()
         if (trimmed.isEmpty()) return null
-        return runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()
+        return runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }
+            .getOrElse { runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull() }
     }
 
     fun formatElapsed(sinceEpochMs: Long?, nowEpochMs: Long): String {

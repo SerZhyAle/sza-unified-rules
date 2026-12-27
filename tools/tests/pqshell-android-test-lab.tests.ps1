@@ -23,6 +23,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -115,7 +116,7 @@ Run-Case '1. file layout, no *token*/*secret* names, API 24 guard, house style, 
 }
 
 Run-Case '2. domain models, states, plain-language offline/sleeping copy, leases, resources, safety' {
-    $models = Get-Content -LiteralPath (Join-Path $domainDir 'TestLabModels.kt') -Raw
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $domainDir 'TestLabModels.kt') -Raw)
     foreach ($tok in @(
         'enum class LabTargetKind', 'WINDOWS_STAGE', 'ANDROID_DEVICE', 'EMULATOR', 'BROWSER_PROFILE',
         'enum class LabPowerState', 'ONLINE', 'RUNNING', 'SLEEPING', 'OFFLINE', 'UNREACHABLE', 'OWNER_HELD',
@@ -130,7 +131,7 @@ Run-Case '2. domain models, states, plain-language offline/sleeping copy, leases
 }
 
 Run-Case '3. repository & wire DTOs: CANONR-1065 verb parity, Base64Codec, non-waking refresh, zero wipes' {
-    $dtos = Get-Content -LiteralPath (Join-Path $dataDir 'TestLabWireDtos.kt') -Raw
+    $dtos = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $dataDir 'TestLabWireDtos.kt') -Raw)
     $repo = Get-Content -LiteralPath (Join-Path $dataDir 'TestLabRepository.kt') -Raw
     $transport = Get-Content -LiteralPath (Join-Path $dataDir 'TestLabTransport.kt') -Raw
 
@@ -154,7 +155,7 @@ Run-Case '3. repository & wire DTOs: CANONR-1065 verb parity, Base64Codec, non-w
 }
 
 Run-Case '4. Owner Hold & High-Risk Wake/Sleep grant gating with negative fixture' {
-    $models = Get-Content -LiteralPath (Join-Path $domainDir 'TestLabModels.kt') -Raw
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $domainDir 'TestLabModels.kt') -Raw)
     $repo = Get-Content -LiteralPath (Join-Path $dataDir 'TestLabRepository.kt') -Raw
     $screenUi = Get-Content -LiteralPath (Join-Path $uiDir 'TestLabAndStageViewerScreen.kt') -Raw
     $viewerUi = Get-Content -LiteralPath (Join-Path $uiDir 'StageScreenshotViewerSheet.kt') -Raw

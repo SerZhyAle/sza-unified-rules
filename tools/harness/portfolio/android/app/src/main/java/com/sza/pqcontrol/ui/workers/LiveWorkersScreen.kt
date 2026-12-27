@@ -456,17 +456,17 @@ private fun WorkerEmptyStateCard(snapshot: PortfolioSnapshot?) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            WorkerPill(
-                text = presentation.badge,
-                color = toneColor,
-                borderColor = toneColor,
-                icon = icon,
-            )
-            Text(
-                text = presentation.headline,
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.textPrimary,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(imageVector = icon, contentDescription = null, tint = toneColor)
+                Text(
+                    text = presentation.headline,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                )
+            }
             Text(
                 text = presentation.detail,
                 style = MaterialTheme.typography.bodyMedium,

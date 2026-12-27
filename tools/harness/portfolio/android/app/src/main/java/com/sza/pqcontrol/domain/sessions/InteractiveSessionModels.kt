@@ -65,6 +65,7 @@ enum class ReconnectBannerKind {
     OFFLINE_DESKTOP_ALIVE,
     AUTH_REJECTED,
     MISSING_GRANT,
+    ATTACH_FAILED,
 }
 
 data class SessionReconnectBanner(
@@ -135,6 +136,14 @@ object SessionReconnectBannerResolver {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.RESYNC_GAP_NOTICE,
                 message = "Переподключено - старый вывод на ПК ротирован; показан свежий буфер.",
+                isProgressIndeterminate = false,
+                isBlocking = false,
+            )
+        }
+        if (syncStatus == SessionSyncStatus.IDLE && detail != null) {
+            return SessionReconnectBanner(
+                kind = ReconnectBannerKind.ATTACH_FAILED,
+                message = "Не удалось подключиться к сессии на ПК: $detail",
                 isProgressIndeterminate = false,
                 isBlocking = false,
             )

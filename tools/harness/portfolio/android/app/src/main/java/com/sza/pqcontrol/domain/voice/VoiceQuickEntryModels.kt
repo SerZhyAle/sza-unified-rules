@@ -1,16 +1,19 @@
 package com.sza.pqcontrol.domain.voice
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.CaptureDeliveryState
+import com.sza.pqcontrol.domain.text.AppText
 import kotlin.math.ceil
 
 enum class VoiceEntrySource(
     val wireValue: String,
-    val label: String,
+    @StringRes val labelRes: Int,
 ) {
-    IN_APP("in_app", "В приложении"),
-    WIDGET("widget", "Виджет"),
-    SHORTCUT("shortcut", "Ярлык"),
-    QUICK_SETTINGS_TILE("tile", "Плитка");
+    IN_APP("in_app", R.string.voice_source_in_app),
+    WIDGET("widget", R.string.voice_source_widget),
+    SHORTCUT("shortcut", R.string.voice_source_shortcut),
+    QUICK_SETTINGS_TILE("tile", R.string.voice_source_tile);
 
     companion object {
         fun fromWireValue(raw: String?): VoiceEntrySource {
@@ -274,8 +277,6 @@ data class VoiceDeliveryConfirmation(
 )
 
 object VoiceDeliveryConfirmationPresenter {
-    const val OFFLINE_HEADLINE = "В офлайн-очереди - доставится автоматически"
-
     fun formatQualifiedTicketRef(
         projectKey: String?,
         rawTicketId: String,
@@ -304,6 +305,7 @@ object VoiceDeliveryConfirmationPresenter {
         outcome: VoiceSubmissionOutcome,
         projectKey: String?,
         createdAtEpochMs: Long,
+        appText: AppText,
     ): VoiceDeliveryConfirmation {
         val firstRawTicket = outcome.assignedTicketIds.firstOrNull { it.isNotBlank() }
         if ((outcome.state == CaptureDeliveryState.FILED || outcome.state == CaptureDeliveryState.RUNNING) &&
@@ -312,16 +314,16 @@ object VoiceDeliveryConfirmationPresenter {
             val qualified = formatQualifiedTicketRef(projectKey, firstRawTicket)
             val (resolvedProject, resolvedTicket) = extractProjectAndTicket(projectKey, firstRawTicket)
             val headline = if (outcome.state == CaptureDeliveryState.RUNNING) {
-                "Создан тикет $qualified (в работе)"
+                appText.get(R.string.voice_confirm_created_running, qualified)
             } else {
-                "Создан тикет $qualified"
+                appText.get(R.string.voice_ticket_created, qualified)
             }
             return VoiceDeliveryConfirmation(
                 packetId = outcome.packetId,
                 state = outcome.state,
                 headline = headline,
-                detail = "Нажмите, чтобы открыть $qualified в PQ Control.",
-                actionLabel = "Открыть тикет",
+                detail = appText.get(R.string.voice_confirm_open_detail, qualified),
+                actionLabel = appText.get(R.string.voice_confirm_open_action),
                 isOnlineSuccess = true,
                 tapTarget = VoiceDeliveryTapTarget.OpenTicket(
                     projectKey = resolvedProject,
@@ -336,9 +338,9 @@ object VoiceDeliveryConfirmationPresenter {
             return VoiceDeliveryConfirmation(
                 packetId = outcome.packetId,
                 state = outcome.state,
-                headline = "Отправлено в PQShell - ожидание ID тикета..",
-                detail = "Нажмите, чтобы отследить статус доставки.",
-                actionLabel = "Статус",
+                headline = appText.get(R.string.voice_sent_waiting_id),
+                detail = appText.get(R.string.voice_confirm_track_detail),
+                actionLabel = appText.get(R.string.voice_confirm_status_action),
                 isOnlineSuccess = true,
                 tapTarget = VoiceDeliveryTapTarget.OpenDeliveryStatusList(packetId = outcome.packetId),
                 createdAtEpochMs = createdAtEpochMs,
@@ -346,16 +348,16 @@ object VoiceDeliveryConfirmationPresenter {
         }
 
         val detail = if (outcome.exportedToDriveSpool) {
-            "Сохранено в буфер Drive inbox. Нажмите, чтобы открыть статус доставки."
+            appText.get(R.string.voice_confirm_spooled_detail)
         } else {
-            "Надёжно сохранено на устройстве. Нажмите, чтобы открыть статус доставки."
+            appText.get(R.string.voice_confirm_saved_detail)
         }
         return VoiceDeliveryConfirmation(
             packetId = outcome.packetId,
             state = outcome.state,
-            headline = OFFLINE_HEADLINE,
+            headline = appText.get(R.string.voice_confirm_offline_headline),
             detail = detail,
-            actionLabel = "Статус доставки",
+            actionLabel = appText.get(R.string.voice_confirm_delivery_action),
             isOnlineSuccess = false,
             tapTarget = VoiceDeliveryTapTarget.OpenDeliveryStatusList(packetId = outcome.packetId),
             createdAtEpochMs = createdAtEpochMs,

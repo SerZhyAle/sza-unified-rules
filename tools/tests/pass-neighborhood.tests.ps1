@@ -1,6 +1,6 @@
 <#
     The prefetched ticket neighborhood (CANONR-1203) over a small fixture tree: terms, ranking, the byte cap,
-    secrets, the arms and a failing or slow search.
+    secrets, the arms, a failing or slow search and the repository facts lines (CANONR-1204).
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -73,13 +73,38 @@ try {
     Assert-That (@($ids | Where-Object { -not (Test-SzaPassNeighborhoodArm -Id $_) }).Count -eq 0) 'Expected 1 to switch every id on.'
     Write-Host 'PASS arms'
 
+    function Set-FixtureProfile([string]$Commands) {
+        Write-Fixture '.sza-profile.json' "{`"schema`":1,`"commands`":{$Commands}}"
+        Reset-SzaProfileCache
+    }
+    Set-FixtureProfile '"compileCheck":"pwsh -File check.ps1"'
+    $text = Get-SzaPassNeighborhoodText -Id 'S0001' -Root $fixture -SpecPath 'PLAN/S0001_fixture.md' -NonClaude
+    Assert-That ($text.StartsWith('compile gate: pwsh -File check.ps1') -and $text.Contains('neighborhood (')) "Expected the gate above the block: $text"
+    Assert-That (-not $text.Contains('rule files')) 'Expected no rules line without .claude/rules.'
+    Write-Host 'PASS compile gate declared, no rules folder'
+
+    Set-FixtureProfile '"compileCheck":"","compileCheckSkipReason":"scripts only"'
+    $facts = @(Get-SzaPassFacts -Root $fixture -Files @())
+    Assert-That (($facts -join '|') -ceq 'compile gate: none declared - scripts only') "Unexpected facts: $($facts -join '|')"
+    Write-Host 'PASS compile gate absent with a skip reason'
+
+    Write-Fixture '.claude/rules/source.md' "---`npaths:`n  - `"src/**/*.{ps1,py}`"`n---`n# Source`n"
+    Write-Fixture '.claude/rules/docs.md' "---`npaths:`n  - `"docs/**`"`n---`n# Docs`n"
+    $text = Get-SzaPassNeighborhoodText -Id 'S0001' -Root $fixture -SpecPath 'PLAN/S0001_fixture.md' -NonClaude
+    Assert-That ($text -match '(?m)^rule files covering these files: \.claude/rules/source\.md\r?$') "Expected the matching rule only: $text"
+    Write-Host 'PASS rule file matched by a paths: glob'
+
+    $text = Get-SzaPassNeighborhoodText -Id 'S0001' -Root $fixture -SpecPath 'PLAN/S0001_fixture.md'
+    Assert-That ($text.StartsWith('compile gate:') -and -not $text.Contains('rule files')) "Expected no rules line for a Claude child: $text"
+    Write-Host 'PASS no rules line for a Claude child'
+
     Write-Fixture 'fake/fail.cmd' "@exit /b 1`r`n"
     Write-Fixture 'fake/slow.cmd' "@ping -n 8 127.0.0.1 >nul`r`n"
     foreach ($fake in 'fail.cmd', 'slow.cmd') {
         $script:fakeExe = Join-Path $fixture "fake/$fake"
         function Resolve-SzaFileDoCli { @{ Exe = $script:fakeExe } }
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        Assert-That ((Get-SzaPassNeighborhoodText -Id 'S0001' -Root $fixture -SpecPath 'PLAN/S0001_fixture.md') -ceq '') "Expected nothing from $fake."
+        Assert-That ((Get-SzaPassNeighborhoodText -Id 'S0001' -Root $fixture -SpecPath 'PLAN/S0001_fixture.md').Contains('neighborhood (') -eq $false) "Expected no block from $fake."
         Assert-That ($clock.Elapsed.TotalSeconds -lt 3.5) "Expected $fake to be cut off."
     }
     Write-Host 'PASS failing and slow search'

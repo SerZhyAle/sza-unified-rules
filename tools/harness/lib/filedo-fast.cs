@@ -10,6 +10,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -28,6 +30,17 @@ namespace SzaFileDo
     public static class Fast
     {
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+
+        [DllImport("kernel32.dll")]
+        static extern uint GetConsoleProcessList(uint[] processList, uint processCount);
+
+        // True when attached to a console (visible or CREATE_NO_WINDOW). GetConsoleWindow()
+        // returns 0 under CREATE_NO_WINDOW even though a child inherits it without a new conhost.exe.
+        public static bool HasConsole()
+        {
+            try { return GetConsoleProcessList(new uint[1], 1) > 0; }
+            catch (Exception) { return false; }
+        }
 
         static string Env(string name)
         {
@@ -52,6 +65,41 @@ namespace SzaFileDo
             int n;
             if (int.TryParse(after, out n)) return n <= 0 ? 0 : n;
             return byDefault;
+        }
+
+        // ---- input stamp ----
+
+        static void AddStamp(List<string> lines, FileInfo file, ref long newest)
+        {
+            long ticks = file.LastWriteTimeUtc.Ticks;
+            if (ticks > newest) newest = ticks;
+            lines.Add(file.FullName + "|" + file.Length.ToString(CultureInfo.InvariantCulture) + "|" + ticks.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // The state of the files a rank projection reads (CANONR-1299): every file under each folder, then each named
+        // file, as "<sha256>:<newest write time, ticks>". A folder that cannot be listed throws.
+        public static string InputStamp(string[] trees, string[] files)
+        {
+            List<string> lines = new List<string>();
+            long newest = 0;
+            foreach (string tree in trees)
+            {
+                DirectoryInfo dir = new DirectoryInfo(tree);
+                if (!dir.Exists) { lines.Add(tree + "|-"); continue; }
+                foreach (FileInfo file in dir.EnumerateFiles("*", SearchOption.AllDirectories)) AddStamp(lines, file, ref newest);
+            }
+            foreach (string name in files)
+            {
+                FileInfo file = new FileInfo(name);
+                if (!file.Exists) lines.Add(name + "|-");
+                else AddStamp(lines, file, ref newest);
+            }
+            lines.Sort(StringComparer.Ordinal);
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Utf8.GetBytes(string.Join("\n", lines.ToArray())));
+                return BitConverter.ToString(hash).Replace("-", "") + ":" + newest.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         // ---- listed entries ----
@@ -306,7 +354,12 @@ namespace SzaFileDo
         // The answer object of a run that exited 0 and says so itself, or null.
         static Dictionary<string, object> CleanAnswer(FastRun run)
         {
-            if (run.ExitCode != 0) return null;
+            return run.ExitCode == 0 ? Answer(run) : null;
+        }
+
+        // The answer object of a run whose own exit code it repeats, or null.
+        static Dictionary<string, object> Answer(FastRun run)
+        {
             string text = run.Raw.TrimEnd();
             string last = text.Substring(text.LastIndexOf('\n') + 1).Trim();
             if (!last.StartsWith("{", StringComparison.Ordinal)) return null;
@@ -315,7 +368,7 @@ namespace SzaFileDo
             catch (FormatException) { return null; }
             if (answer == null) return null;
             object code;
-            if (answer.TryGetValue("exitCode", out code) && !(code is double && (double)code == 0)) return null;
+            if (answer.TryGetValue("exitCode", out code) && !(code is double && (double)code == run.ExitCode)) return null;
             return answer;
         }
 
@@ -328,6 +381,51 @@ namespace SzaFileDo
         {
             if (((HashSet<string>)cli["NoHistOps"]).Contains(op)) args.Add("nohist");
             args.Add("--json");
+        }
+
+        static bool IsControlCharsOnly(Dictionary<string, object> data, string encName)
+        {
+            if (string.IsNullOrEmpty(encName)) return false;
+            if (!string.Equals(encName, "utf-8", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(encName, "ascii", StringComparison.OrdinalIgnoreCase)) return false;
+            Dictionary<string, object> broken = Get(data, "broken") as Dictionary<string, object>;
+            if (broken == null || broken.Count == 0) return false;
+            bool hasCtrl = false;
+            double ctrlCount = 0;
+            foreach (KeyValuePair<string, object> kv in broken)
+            {
+                string key = kv.Key;
+                object val = kv.Value;
+                if (key == "controlCharCount")
+                {
+                    if (!(val is double)) return false;
+                    ctrlCount = (double)val;
+                    hasCtrl = true;
+                }
+                else if (key == "controlCharLines")
+                {
+                    if (val != null && !(val is IList)) return false;
+                }
+                else if (key == "invalidUtf8Count" || key == "replacementCount" || key == "strayBomCount" ||
+                    key == "loneSurrogateCount" || key == "c1Count" || key == "nulCount")
+                {
+                    if (val != null && (!(val is double) || (double)val != 0)) return false;
+                }
+                else if (key == "invalidUtf8Lines" || key == "replacementLines" || key == "strayBomLines" ||
+                    key == "loneSurrogateLines" || key == "c1Lines" || key == "nulLines")
+                {
+                    if (val != null && (!(val is IList) || ((IList)val).Count != 0)) return false;
+                }
+                else if (key == "oddUtf16Bytes")
+                {
+                    if (val != null && (!(val is bool) || (bool)val)) return false;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return hasCtrl && ctrlCount > 0;
         }
 
         // Each call below returns null when it did not call FileDO, and Ok = false when the answer needs the script.
@@ -364,7 +462,7 @@ namespace SzaFileDo
             {
                 Dictionary<string, object> enc = Get(data, "encoding") as Dictionary<string, object>;
                 string name = enc == null ? null : Get(enc, "name") as string;
-                if (Equals(Get(data, "hasBroken"), true)) return run;
+                if (Equals(Get(data, "hasBroken"), true) && !IsControlCharsOnly(data, name)) return run;
                 if (!string.IsNullOrEmpty(name) && !string.Equals(name, "utf-8", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(name, "ascii", StringComparison.OrdinalIgnoreCase)) return run;
             }
@@ -376,6 +474,55 @@ namespace SzaFileDo
             run.Text = text;
             run.Ok = true;
             WriteStat(preserveEol ? "read-text-exact" : "read-text-raw", op, "filedo", sw.Elapsed.TotalMilliseconds, 0, "", null);
+            return run;
+        }
+
+        // Several small files in one call (CANONR-1293): Answers holds the text of each, or false for a file that is
+        // not there. Any other failed part - a folder, a locked or a binary file - leaves Ok false.
+        public static FastRun ReadTexts(Hashtable cli, string[] paths)
+        {
+            const string op = "read-text";
+            const int notFound = 11;
+            Stopwatch sw = Stopwatch.StartNew();
+            if (paths.Length < 2 || !CanRun(cli, op) || !Has(cli, op, "--only")) return null;
+            try
+            {
+                long total = 0;
+                foreach (string path in paths)
+                {
+                    if (!Exact(path)) return null;
+                    FileInfo fi = new FileInfo(path);
+                    if (fi.Exists) total += fi.Length;
+                }
+                if (total > 1048576) return null;
+            }
+            catch (Exception) { return null; }
+            List<string> args = new List<string>(paths.Length + 5);
+            args.Add(op);
+            args.AddRange(paths);
+            args.Add("--only");
+            args.Add("text");
+            Finish(args, cli, op);
+            FastRun run = Run((string)cli["Exe"], args.ToArray(), null);
+
+            Dictionary<string, object> answer = run.ExitCode == 0 || run.ExitCode == notFound ? Answer(run) : null;
+            Dictionary<string, object> data = answer == null ? null : Get(answer, "data") as Dictionary<string, object>;
+            List<object> parts = data == null ? null : Get(data, "parts") as List<object>;
+            if (parts == null || parts.Count != paths.Length) return run;
+            object[] answers = new object[paths.Length];
+            for (int i = 0; i < answers.Length; i++)
+            {
+                Dictionary<string, object> part = parts[i] as Dictionary<string, object>;
+                if (part == null) return run;
+                string text = Get(part, "text") as string;
+                if (text != null && Get(part, "error") == null) { answers[i] = text; continue; }
+                object code = Get(part, "exitCode");
+                if (!(code is double) || (double)code != notFound || File.Exists(paths[i]) || Directory.Exists(paths[i])) return run;
+                answers[i] = false;
+            }
+            run.Answers = answers;
+            run.Ok = true;
+            WriteStat("read-text-set", op, "filedo", sw.Elapsed.TotalMilliseconds, 0, "", null);
             return run;
         }
 
@@ -508,6 +655,66 @@ namespace SzaFileDo
             if (CleanAnswer(run) == null || File.Exists(src)) return run;
             run.Ok = true;
             WriteStat("move-replace", op, "filedo", sw.Elapsed.TotalMilliseconds, 0, "", null);
+            return run;
+        }
+
+        // Read-SzaFileDoTailText's clean answer (CANONR-1304): the text from start bytes to the end of the file.
+        public static FastRun ReadTail(Hashtable cli, string full, long start, long length)
+        {
+            const string op = "read-text";
+            Stopwatch sw = Stopwatch.StartNew();
+            if (!CanRun(cli, op) || !Has(cli, op, "--offset") || !Exact(full)) return null;
+            long cap = Math.Max(0L, length - start) + (4L << 20);
+            List<string> args = new List<string>(new string[] { op, full, "--offset", start.ToString(CultureInfo.InvariantCulture),
+                "--max-bytes", cap.ToString(CultureInfo.InvariantCulture) });
+            Finish(args, cli, op);
+            FastRun run = Run((string)cli["Exe"], args.ToArray(), null);
+
+            Dictionary<string, object> answer = CleanAnswer(run);
+            Dictionary<string, object> data = answer == null ? null : Get(answer, "data") as Dictionary<string, object>;
+            string text = data == null ? null : Get(data, "text") as string;
+            if (text == null || Equals(Get(data, "truncated"), true)) return run;
+            Dictionary<string, object> enc = Get(data, "encoding") as Dictionary<string, object>;
+            string name = enc == null ? null : Get(enc, "name") as string;
+            if (Equals(Get(data, "hasBroken"), true) && !IsControlCharsOnly(data, name)) return run;
+            if (!string.IsNullOrEmpty(name) && !string.Equals(name, "utf-8", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(name, "ascii", StringComparison.OrdinalIgnoreCase)) return run;
+            run.Text = text;
+            run.Ok = true;
+            WriteStat("read-text-offset", op, "filedo", sw.Elapsed.TotalMilliseconds, 0, "", null);
+            return run;
+        }
+
+        // Get-SzaFileDoChildDirectories' clean answer (CANONR-1304): Answers holds the full paths. Only a build that
+        // walks without the service (--exclude-hidden and --links) is asked here.
+        public static FastRun ChildDirectories(Hashtable cli, string full, bool includeHidden)
+        {
+            const string op = "list";
+            Stopwatch sw = Stopwatch.StartNew();
+            if (Env("FILEDO_CLI_NO_SERVICE") == "1" || !CanRun(cli, op) || !Has(cli, op, "--exclude-hidden") ||
+                !Has(cli, op, "--links") || !Exact(full) || !Directory.Exists(full)) return null;
+            List<string> args = new List<string>(new string[] { op, full, "--depth", "1", "--type", "dir", "--links" });
+            if (!includeHidden) args.Add("--exclude-hidden");
+            Finish(args, cli, op);
+            FastRun run = Run((string)cli["Exe"], args.ToArray(), null);
+
+            Dictionary<string, object> answer = CleanAnswer(run);
+            Dictionary<string, object> data = answer == null ? null : Get(answer, "data") as Dictionary<string, object>;
+            Dictionary<string, object> numbers = answer == null ? null : Get(answer, "numbers") as Dictionary<string, object>;
+            List<object> entries = data == null ? null : Get(data, "entries") as List<object>;
+            if (entries == null || numbers == null || Equals(Get(data, "truncated"), true) || Equals(Get(data, "incomplete"), true)) return run;
+            object unreadable = Get(numbers, "unreadableEntries");
+            if (unreadable is double && (double)unreadable != 0) return run;
+            List<object> found = new List<object>(entries.Count);
+            foreach (object item in entries)
+            {
+                Dictionary<string, object> entry = item as Dictionary<string, object>;
+                string path = entry == null ? null : Get(entry, "path") as string;
+                if (!string.IsNullOrEmpty(path)) found.Add(Path.GetFullPath(Path.Combine(full, path)));
+            }
+            run.Answers = found.ToArray();
+            run.Ok = true;
+            WriteStat("list-dirs", op, "filedo", sw.Elapsed.TotalMilliseconds, 0, "", null);
             return run;
         }
 

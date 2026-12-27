@@ -28,9 +28,11 @@ import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.bridge.PairingParseResult
 import com.sza.pqcontrol.data.bridge.PairingPayloadParser
 import com.sza.pqcontrol.domain.model.PairingPayload
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.ui.components.ButtonBehavior
 import com.sza.pqcontrol.ui.components.ButtonRank
 import com.sza.pqcontrol.ui.components.PqActionButton
+import com.sza.pqcontrol.ui.text.rememberAppText
 import com.sza.pqcontrol.ui.theme.LocalPqMetrics
 import com.sza.pqcontrol.ui.theme.LocalPqPalette
 
@@ -56,20 +58,22 @@ sealed interface ScanPairingOutcome {
 }
 
 object PairingScanFlow {
-    const val EXPIRED_MESSAGE: String =
-        "Срок действия кода привязки истёк. Создайте новый QR-код в PQShell."
+    fun expiredMessage(appText: AppText): String =
+        appText.get(R.string.pairing_error_qr_expired)
 
     fun handleScannedText(
         scannedRaw: String,
+        appText: AppText,
         nowEpochSec: Long = System.currentTimeMillis() / 1000L,
-    ): ScanPairingOutcome = when (val parsed = PairingPayloadParser.parseUri(scannedRaw, nowEpochSec)) {
+    ): ScanPairingOutcome = when (val parsed = PairingPayloadParser.parseUri(scannedRaw, appText, nowEpochSec)) {
         is PairingParseResult.Valid -> ScanPairingOutcome.ReadyToPair(parsed.payload)
-        is PairingParseResult.Expired -> ScanPairingOutcome.Expired(EXPIRED_MESSAGE)
+        is PairingParseResult.Expired -> ScanPairingOutcome.Expired(expiredMessage(appText))
         is PairingParseResult.Invalid -> ScanPairingOutcome.Invalid(parsed.reason)
     }
 
     fun launchAndPair(
         scanner: QrScannerSeam?,
+        appText: AppText,
         nowEpochSec: Long = System.currentTimeMillis() / 1000L,
         onScannedRaw: (String) -> Unit = {},
         onPairNow: (PairingPayload) -> Unit,
@@ -79,7 +83,7 @@ object PairingScanFlow {
         scanner.launchScanner(
             onScanned = { scanned ->
                 onScannedRaw(scanned)
-                when (val outcome = handleScannedText(scanned, nowEpochSec)) {
+                when (val outcome = handleScannedText(scanned, appText, nowEpochSec)) {
                     is ScanPairingOutcome.ReadyToPair -> onPairNow(outcome.payload)
                     is ScanPairingOutcome.Expired -> onError(outcome.message)
                     is ScanPairingOutcome.Invalid -> onError(outcome.message)
@@ -107,6 +111,7 @@ fun GuidedPairingDialog(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
 
     val canScanQr = qrScanner?.isAvailable == true
     val hasDefaultEndpoint = BuildConfig.DEFAULT_PORT.isNotBlank() &&
@@ -125,8 +130,8 @@ fun GuidedPairingDialog(
     var pairingCode by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val liveQrPreview = remember(qrUriText) {
-        if (qrUriText.isBlank()) null else PairingPayloadParser.parseUri(qrUriText)
+    val liveQrPreview = remember(qrUriText, appText) {
+        if (qrUriText.isBlank()) null else PairingPayloadParser.parseUri(qrUriText, appText)
     }
 
     AlertDialog(
@@ -176,6 +181,7 @@ fun GuidedPairingDialog(
                             localError = null
                             PairingScanFlow.launchAndPair(
                                 scanner = qrScanner,
+                                appText = appText,
                                 onScannedRaw = { qrUriText = it },
                                 onPairNow = { payload ->
                                     localError = null
@@ -245,7 +251,12 @@ fun GuidedPairingDialog(
                                     p.publicHost.takeIf { it.isNotBlank() }?.let { "WAN $it" },
                                 ).joinToString(" | ")
                                 Text(
-                                    text = "Готово: $endpoints :${p.port} | Отпечаток ${p.certSha256Fingerprint.take(12)}..",
+                                    text = stringResource(
+                                        R.string.pairing_qr_preview_ready,
+                                        endpoints,
+                                        p.port,
+                                        p.certSha256Fingerprint.take(12),
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.success,
                                 )
@@ -337,7 +348,10 @@ fun GuidedPairingDialog(
                     )
                 }
                 val visibleError = localError ?: pairingError
-                if (!visibleError.isNullOrBlank()) {
+                // The live link preview already prints its own parse error; never show the same text twice.
+                val previewError = (liveQrPreview as? PairingParseResult.Invalid)?.reason
+                    ?.takeIf { showAdvanced && entryMode == PairingEntryMode.QR_URI }
+                if (!visibleError.isNullOrBlank() && visibleError != previewError) {
                     Text(
                         text = visibleError,
                         style = MaterialTheme.typography.bodySmall,
@@ -361,7 +375,7 @@ fun GuidedPairingDialog(
                     enabled = !pairingInProgress,
                     onClick = {
                         val result = if (entryMode == PairingEntryMode.QR_URI) {
-                            PairingPayloadParser.parseUri(qrUriText)
+                            PairingPayloadParser.parseUri(qrUriText, appText)
                         } else {
                             val spkiPin = if (certFingerprint.trim().equals(BuildConfig.DEFAULT_CERT_FINGERPRINT, ignoreCase = true)) {
                                 BuildConfig.DEFAULT_SPKI_FINGERPRINT
@@ -375,6 +389,7 @@ fun GuidedPairingDialog(
                                 certFingerprint = certFingerprint,
                                 spkiFingerprint = spkiPin,
                                 pairingCode = pairingCode,
+                                appText = appText,
                             )
                         }
                         when (result) {
@@ -384,7 +399,7 @@ fun GuidedPairingDialog(
                             }
 
                             is PairingParseResult.Expired -> {
-                                localError = PairingScanFlow.EXPIRED_MESSAGE
+                                localError = PairingScanFlow.expiredMessage(appText)
                             }
 
                             is PairingParseResult.Invalid -> {

@@ -1,27 +1,29 @@
 package com.sza.pqcontrol.domain.voice
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
 import java.io.File
 import java.util.Locale
 import kotlin.math.sqrt
 
 enum class VoiceLanguage(
-    val label: String,
+    @StringRes val labelRes: Int,
     val bcp47Tag: String?,
 ) {
-    AUTO("Авто", null),
-    RUSSIAN("Русский", "ru-RU"),
-    UKRAINIAN("Украинский", "uk-UA"),
-    ENGLISH("Английский", "en-US"),
+    AUTO(R.string.voice_language_auto, null),
+    RUSSIAN(R.string.voice_language_russian, "ru-RU"),
+    UKRAINIAN(R.string.voice_language_ukrainian, "uk-UA"),
+    ENGLISH(R.string.voice_language_english, "en-US"),
 }
 
 enum class VoiceTaskType(
     val wireName: String,
     val slugPrefix: String,
-    val label: String,
+    @StringRes val labelRes: Int,
 ) {
-    FEATURE("feature", "", "Задача"),
-    BUG("bug", "bugfix-", "Баг"),
-    HOTFIX("hotfix", "hotfix-", "Хотфикс"),
+    FEATURE("feature", "", R.string.voice_task_type_feature),
+    BUG("bug", "bugfix-", R.string.voice_task_type_bug),
+    HOTFIX("hotfix", "hotfix-", R.string.voice_task_type_hotfix),
 }
 
 enum class VoiceRecorderPhase {

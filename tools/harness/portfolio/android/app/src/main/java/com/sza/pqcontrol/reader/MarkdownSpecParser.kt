@@ -1,5 +1,8 @@
 package com.sza.pqcontrol.reader
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
+
 enum class SpecChipKind {
     STATUS,
     COMPLEXITY,
@@ -102,6 +105,7 @@ object MarkdownSpecParser {
     private val separatorCellRegex = Regex("""^:?-{1,}:?$""")
 
     fun parse(
+        appText: AppText,
         markdown: String,
         fallbackTitle: String = "",
         fallbackStatus: String = "",
@@ -125,7 +129,7 @@ object MarkdownSpecParser {
             if (seenChipKeys.add(key)) {
                 chips.add(
                     SpecMetadataChip(
-                        label = localizeHeaderChipLabel(cleanLabel),
+                        label = localizeHeaderChipLabel(appText, cleanLabel),
                         value = cleanValue,
                         kind = kind,
                     ),
@@ -334,7 +338,7 @@ object MarkdownSpecParser {
             addChip("Status", fallbackStatus, SpecChipKind.STATUS)
         }
         if (isTruncated || wasLineCapped) {
-            addChip("View", "Обрезано", SpecChipKind.TRUNCATED)
+            addChip("View", appText.get(R.string.rd_truncated), SpecChipKind.TRUNCATED)
         }
 
         val finalTitle = extractedTitle.ifBlank { fallbackTitle.trim() }
@@ -530,18 +534,18 @@ object MarkdownSpecParser {
         else -> false
     }
 
-    private fun localizeHeaderChipLabel(label: String): String = when (label.lowercase()) {
-        "status" -> "Статус"
-        "complexity" -> "Сложность"
-        "created" -> "Создано"
-        "stage" -> "Этап"
-        "status note" -> "Примечание"
-        "priority" -> "Приоритет"
-        "tier" -> "Уровень"
-        "type" -> "Тип"
-        "owner" -> "Владелец"
-        "package" -> "Пакет"
-        "view" -> "Просмотр"
+    private fun localizeHeaderChipLabel(appText: AppText, label: String): String = when (label.lowercase()) {
+        "status" -> appText.get(R.string.rd_chip_status)
+        "complexity" -> appText.get(R.string.rd_chip_complexity)
+        "created" -> appText.get(R.string.rd_chip_created)
+        "stage" -> appText.get(R.string.rd_chip_stage)
+        "status note" -> appText.get(R.string.rd_chip_status_note)
+        "priority" -> appText.get(R.string.rd_chip_priority)
+        "tier" -> appText.get(R.string.rd_chip_tier)
+        "type" -> appText.get(R.string.rd_chip_type)
+        "owner" -> appText.get(R.string.rd_chip_owner)
+        "package" -> appText.get(R.string.rd_chip_package)
+        "view" -> appText.get(R.string.rd_chip_view)
         else -> label
     }
 }

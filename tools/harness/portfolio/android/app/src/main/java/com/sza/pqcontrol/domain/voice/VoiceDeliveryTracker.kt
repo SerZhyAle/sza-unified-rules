@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.domain.voice
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.bridge.Base64Codec
 import com.sza.pqcontrol.data.queue.CaptureDeliveryResult
 import com.sza.pqcontrol.data.queue.CaptureTransport
@@ -10,6 +11,7 @@ import com.sza.pqcontrol.domain.model.CaptureDeliveryState
 import com.sza.pqcontrol.domain.model.CaptureDeliveryStatusLabels
 import com.sza.pqcontrol.domain.model.InboxFileRole
 import com.sza.pqcontrol.domain.model.OfflineCaptureQueueItem
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -286,6 +288,7 @@ class VoiceDeliveryReconciler(
 
 class VoiceTaskDeliveryCoordinator(
     private val queueStore: OfflineCaptureQueueStore,
+    private val appText: AppText,
     private val directTransport: CaptureTransport? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val packetIdFactory: () -> String = { "voice-${System.currentTimeMillis()}" },
@@ -351,8 +354,8 @@ class VoiceTaskDeliveryCoordinator(
                             packetId = packetId,
                             state = CaptureDeliveryState.FILED,
                             assignedTicketIds = delivery.ticketIds,
-                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.FILED),
-                            summaryMessage = "Создан тикет $ticketDisplay",
+                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.FILED, appText),
+                            summaryMessage = appText.get(R.string.voice_ticket_created, ticketDisplay),
                             exportedToDriveSpool = false,
                         )
                     }
@@ -364,8 +367,8 @@ class VoiceTaskDeliveryCoordinator(
                             packetId = packetId,
                             state = CaptureDeliveryState.RUNNING,
                             assignedTicketIds = delivery.ticketIds,
-                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.RUNNING),
-                            summaryMessage = "В работе: $ticketDisplay",
+                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.RUNNING, appText),
+                            summaryMessage = appText.get(R.string.voice_ticket_running, ticketDisplay),
                             exportedToDriveSpool = false,
                         )
                     }
@@ -376,8 +379,8 @@ class VoiceTaskDeliveryCoordinator(
                             packetId = packetId,
                             state = CaptureDeliveryState.SENT,
                             assignedTicketIds = emptyList(),
-                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.SENT),
-                            summaryMessage = "Отправлено в PQShell - ожидание ID тикета..",
+                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.SENT, appText),
+                            summaryMessage = appText.get(R.string.voice_sent_waiting_id),
                             exportedToDriveSpool = false,
                         )
                     }
@@ -400,15 +403,15 @@ class VoiceTaskDeliveryCoordinator(
         onEnqueueBackgroundFlush()
 
         val label = if (cleanText == null) {
-            "Голосовая заметка в офлайн-очереди - доставится автоматически."
+            appText.get(R.string.voice_queued_note)
         } else {
-            "В офлайн-очереди - доставится автоматически."
+            appText.get(R.string.voice_queued_task)
         }
         return VoiceSubmissionOutcome(
             packetId = packetId,
             state = CaptureDeliveryState.QUEUED,
             assignedTicketIds = emptyList(),
-            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.QUEUED),
+            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.QUEUED, appText),
             summaryMessage = label,
             exportedToDriveSpool = exportedToDrive,
         )

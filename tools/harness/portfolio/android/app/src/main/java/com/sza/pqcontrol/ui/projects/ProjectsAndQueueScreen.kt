@@ -111,119 +111,125 @@ fun ProjectsDirectoryPane(
         )
     }
 
-    Column(
+    // One scrolling list: on a small phone with the Large size a fixed header would push every project off screen.
+    LazyColumn(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
-            value = query.searchText,
-            onValueChange = onSearchChange,
-            placeholder = { Text(stringResource(R.string.projects_search_hint)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = stringResource(R.string.projects_search_hint),
-                )
-            },
-            trailingIcon = {
-                if (query.searchText.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Clear,
-                            contentDescription = stringResource(R.string.projects_clear_filters),
+        item {
+            OutlinedTextField(
+                value = query.searchText,
+                onValueChange = onSearchChange,
+                placeholder = { Text(stringResource(R.string.projects_search_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.projects_search_hint),
+                    )
+                },
+                trailingIcon = {
+                    if (query.searchText.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Clear,
+                                contentDescription = stringResource(R.string.projects_clear_filters),
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        item {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ProjectListFilter.entries.forEach { filter ->
+                    val count = filterCounts[filter] ?: 0
+                    val filterLabel = when (filter) {
+                        ProjectListFilter.ALL -> stringResource(R.string.projects_filter_all)
+                        ProjectListFilter.RUNNABLE -> stringResource(R.string.projects_filter_runnable)
+                        ProjectListFilter.STALLED -> stringResource(R.string.projects_filter_stalled)
+                        ProjectListFilter.UNBUILT -> stringResource(R.string.projects_filter_unbuilt)
+                        ProjectListFilter.NIGHTLY_RED -> stringResource(R.string.projects_filter_nightly_red)
+                    }
+                    PqActionButton(
+                        label = "$filterLabel ($count)",
+                        behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                        isSelected = query.filter == filter,
+                        onClick = { onSelectFilter(filter) },
+                    )
+                }
+            }
+        }
+
+        item {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                sortOptions.forEach { sort ->
+                    val sortLabel = when (sort) {
+                        ProjectListSort.DEFAULT -> stringResource(R.string.projects_sort_default)
+                        ProjectListSort.NAME -> stringResource(R.string.projects_sort_name)
+                        ProjectListSort.RUNNABLE_DESC -> stringResource(R.string.projects_sort_runnable)
+                        ProjectListSort.UNBUILT_DESC -> stringResource(R.string.projects_sort_unbuilt)
+                        ProjectListSort.STALLED_DESC -> stringResource(R.string.projects_filter_stalled)
+                    }
+                    PqActionButton(
+                        label = sortLabel,
+                        behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                        isSelected = query.sort == sort,
+                        onClick = { onSelectSort(sort) },
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = stringResource(R.string.projects_count_summary, filteredProjects.size, allProjects.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textMuted,
+            )
+        }
+
+        if (filteredProjects.isEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.surfaceRaised,
+                    border = BorderStroke(metrics.borderWidth, palette.border),
+                    shape = RoundedCornerShape(metrics.cornerRadius),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.projects_empty_filtered),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textMuted,
+                        )
+                        PqActionButton(
+                            label = stringResource(R.string.projects_clear_filters),
+                            onClick = onClearFilters,
                         )
                     }
                 }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            ProjectListFilter.entries.forEach { filter ->
-                val count = filterCounts[filter] ?: 0
-                val filterLabel = when (filter) {
-                    ProjectListFilter.ALL -> stringResource(R.string.projects_filter_all)
-                    ProjectListFilter.RUNNABLE -> stringResource(R.string.projects_filter_runnable)
-                    ProjectListFilter.STALLED -> stringResource(R.string.projects_filter_stalled)
-                    ProjectListFilter.UNBUILT -> stringResource(R.string.projects_filter_unbuilt)
-                    ProjectListFilter.NIGHTLY_RED -> stringResource(R.string.projects_filter_nightly_red)
-                }
-                PqActionButton(
-                    label = "$filterLabel ($count)",
-                    behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
-                    isSelected = query.filter == filter,
-                    onClick = { onSelectFilter(filter) },
-                )
-            }
-        }
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            sortOptions.forEach { sort ->
-                val sortLabel = when (sort) {
-                    ProjectListSort.DEFAULT -> stringResource(R.string.projects_sort_default)
-                    ProjectListSort.NAME -> stringResource(R.string.projects_sort_name)
-                    ProjectListSort.RUNNABLE_DESC -> stringResource(R.string.projects_sort_runnable)
-                    ProjectListSort.UNBUILT_DESC -> stringResource(R.string.projects_sort_unbuilt)
-                    ProjectListSort.STALLED_DESC -> stringResource(R.string.projects_filter_stalled)
-                }
-                PqActionButton(
-                    label = sortLabel,
-                    behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
-                    isSelected = query.sort == sort,
-                    onClick = { onSelectSort(sort) },
-                )
-            }
-        }
-
-        Text(
-            text = stringResource(R.string.projects_count_summary, filteredProjects.size, allProjects.size),
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textMuted,
-        )
-
-        if (filteredProjects.isEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = palette.surfaceRaised,
-                border = BorderStroke(metrics.borderWidth, palette.border),
-                shape = RoundedCornerShape(metrics.cornerRadius),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.projects_empty_filtered),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textMuted,
-                    )
-                    PqActionButton(
-                        label = stringResource(R.string.projects_clear_filters),
-                        onClick = onClearFilters,
-                    )
-                }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(filteredProjects, key = { it.key }) { project ->
-                    val effectiveNightly = ProjectsDirectoryEngine.effectiveNightlyStatus(project, nightlyByKey)
-                    ProjectDirectoryRowCard(
-                        project = project,
-                        effectiveNightly = effectiveNightly,
-                        isSelected = selectedProjectKey?.equals(project.key, ignoreCase = true) == true,
-                        onClick = { onSelectProject(project.key) },
-                    )
-                }
+            items(filteredProjects, key = { it.key }) { project ->
+                val effectiveNightly = ProjectsDirectoryEngine.effectiveNightlyStatus(project, nightlyByKey)
+                ProjectDirectoryRowCard(
+                    project = project,
+                    effectiveNightly = effectiveNightly,
+                    isSelected = selectedProjectKey?.equals(project.key, ignoreCase = true) == true,
+                    onClick = { onSelectProject(project.key) },
+                )
             }
         }
     }
@@ -362,186 +368,187 @@ fun ProjectPrivateQueuePane(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            QueueCardSurface {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (showBackButton) {
-                        PqActionButton(
-                            label = stringResource(R.string.queue_back_to_projects),
-                            behavior = ButtonBehavior.CHILD_NAVIGATION,
-                            icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                            onClick = onBack,
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        val displayName = projectSummary?.name ?: projectKey
-                        val relLabel = (normalizedQueue?.currentRelease ?: projectSummary?.currentRelease)
-                            ?.let { "v$it" } ?: stringResource(R.string.projects_no_version)
-                        Text(
-                            text = "$displayName ($projectKey) - $relLabel",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.textPrimary,
-                        )
-                        val pkgCount = normalizedQueue?.packages?.sumOf { it.tickets.size } ?: 0
-                        val readyCount = normalizedQueue?.releaseReady?.size ?: 0
-                        val waitCount = normalizedQueue?.waiting?.size ?: 0
-                        Text(
-                            text = stringResource(R.string.projects_queue_summary, pkgCount, readyCount, waitCount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-                    verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-                ) {
-                    val isAndroidEligible = remember(projectSummary) {
-                        AndroidProjectEligibilityPolicy.evaluate(projectSummary).isEligible
-                    }
-                    if (seams.remoteBuild?.isAvailable == true && isAndroidEligible) {
-                        PqActionButton(
-                            label = stringResource(R.string.action_build_deliver),
-                            rank = ButtonRank.PRIMARY,
-                            enabled = isOnline,
-                            icon = Icons.Outlined.Build,
-                            onClick = { seams.remoteBuild.startBuildAndDeliver(projectKey) },
-                        )
-                    }
-                    if (seams.remoteSessions?.isAvailable == true) {
-                        PqActionButton(
-                            label = stringResource(R.string.action_start_session),
-                            behavior = ButtonBehavior.PARAMETERIZED,
-                            icon = Icons.Outlined.Terminal,
-                            onClick = { seams.remoteSessions.openSessionLauncher(projectKey, null) },
-                        )
-                        PqActionButton(
-                            label = stringResource(R.string.action_live_sessions),
-                            behavior = ButtonBehavior.CHILD_NAVIGATION,
-                            icon = Icons.Outlined.PlayArrow,
-                            onClick = { seams.remoteSessions.openProjectSessions(projectKey) },
-                        )
-                    }
-                    if (seams.guidedRunner?.isAvailable == true) {
-                        PqActionButton(
-                            label = stringResource(R.string.action_skills_scripts),
-                            behavior = ButtonBehavior.CHILD_NAVIGATION,
-                            icon = Icons.Outlined.AutoFixHigh,
-                            onClick = { seams.guidedRunner.openSkillScriptRunner(projectKey, null) },
-                        )
-                    }
-                    PqActionButton(
-                        label = stringResource(R.string.queue_action_refresh),
-                        enabled = isOnline,
-                        icon = Icons.Outlined.Refresh,
-                        onClick = onRefreshQueue,
-                    )
-                }
-            }
-        }
-
-        if (!isOnline) {
-            item {
-                NoticeBannerCard(
-                    text = stringResource(R.string.queue_offline_readonly_notice),
-                    accentColor = palette.warning,
-                    icon = Icons.Outlined.CloudOff,
-                )
-            }
-        }
-
-        if (activeBuildState != null && activeBuildState.stage != BuildStage.IDLE) {
-            item {
-                val buildAccent = when (activeBuildState.stage) {
-                    BuildStage.READY -> palette.success
-                    BuildStage.FAILED -> palette.danger
-                    else -> palette.accent
-                }
-                val buildIcon = when (activeBuildState.stage) {
-                    BuildStage.READY -> Icons.Outlined.CheckCircle
-                    BuildStage.FAILED -> Icons.Outlined.ErrorOutline
-                    else -> Icons.Outlined.Build
-                }
-                val versionSuffix = activeBuildState.version?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 QueueCardSurface {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = buildIcon,
-                            contentDescription = activeBuildState.stage.label,
-                            tint = buildAccent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${stringResource(R.string.build_sheet_title)}: ${activeBuildState.stage.label}$versionSuffix",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = buildAccent,
+                        if (showBackButton) {
+                            PqActionButton(
+                                label = stringResource(R.string.queue_back_to_projects),
+                                behavior = ButtonBehavior.CHILD_NAVIGATION,
+                                icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                                onClick = onBack,
                             )
-                            val detailText = activeBuildState.failureReason?.takeIf { it.isNotBlank() }
-                                ?: activeBuildState.statusMessage
-                            if (detailText.isNotBlank()) {
-                                Text(
-                                    text = detailText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textMuted,
-                                )
-                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            val displayName = projectSummary?.name ?: projectKey
+                            val relLabel = (normalizedQueue?.currentRelease ?: projectSummary?.currentRelease)
+                                ?.let { "v$it" } ?: stringResource(R.string.projects_no_version)
+                            Text(
+                                text = "$displayName ($projectKey) - $relLabel",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                            )
+                            val pkgCount = normalizedQueue?.packages?.sumOf { it.tickets.size } ?: 0
+                            val readyCount = normalizedQueue?.releaseReady?.size ?: 0
+                            val waitCount = normalizedQueue?.waiting?.size ?: 0
+                            Text(
+                                text = stringResource(R.string.projects_queue_summary, pkgCount, readyCount, waitCount),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textMuted,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                        verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                    ) {
+                        val appText = rememberAppText()
+                        val isAndroidEligible = remember(projectSummary, appText) {
+                            AndroidProjectEligibilityPolicy.evaluate(projectSummary, appText).isEligible
+                        }
+                        if (seams.remoteBuild?.isAvailable == true && isAndroidEligible) {
+                            PqActionButton(
+                                label = stringResource(R.string.action_build_deliver),
+                                rank = ButtonRank.PRIMARY,
+                                enabled = isOnline,
+                                icon = Icons.Outlined.Build,
+                                onClick = { seams.remoteBuild.startBuildAndDeliver(projectKey) },
+                            )
+                        }
+                        if (seams.remoteSessions?.isAvailable == true) {
+                            PqActionButton(
+                                label = stringResource(R.string.action_start_session),
+                                behavior = ButtonBehavior.PARAMETERIZED,
+                                icon = Icons.Outlined.Terminal,
+                                onClick = { seams.remoteSessions.openSessionLauncher(projectKey, null) },
+                            )
+                            PqActionButton(
+                                label = stringResource(R.string.action_live_sessions),
+                                behavior = ButtonBehavior.CHILD_NAVIGATION,
+                                icon = Icons.Outlined.PlayArrow,
+                                onClick = { seams.remoteSessions.openProjectSessions(projectKey) },
+                            )
+                        }
+                        if (seams.guidedRunner?.isAvailable == true) {
+                            PqActionButton(
+                                label = stringResource(R.string.action_skills_scripts),
+                                behavior = ButtonBehavior.CHILD_NAVIGATION,
+                                icon = Icons.Outlined.AutoFixHigh,
+                                onClick = { seams.guidedRunner.openSkillScriptRunner(projectKey, null) },
+                            )
                         }
                         PqActionButton(
-                            label = if (activeBuildState.canInstall) {
-                                stringResource(R.string.build_action_install)
-                            } else {
-                                stringResource(R.string.build_action_open)
-                            },
-                            rank = if (activeBuildState.canInstall) ButtonRank.PRIMARY else ButtonRank.ORDINARY,
-                            onClick = onOpenBuildSheet,
+                            label = stringResource(R.string.queue_action_refresh),
+                            enabled = isOnline,
+                            icon = Icons.Outlined.Refresh,
+                            onClick = onRefreshQueue,
                         )
                     }
                 }
-            }
         }
 
-        if (relevantFeedback != null) {
+        if (!isOnline) {
             item {
-                val toneColor = when (relevantFeedback.tone) {
-                    SteeringFeedbackTone.SUCCESS -> palette.success
-                    SteeringFeedbackTone.WARNING -> palette.warning
-                    SteeringFeedbackTone.ERROR -> palette.danger
-                    SteeringFeedbackTone.INFO -> palette.info
-                }
-                val toneIcon = when (relevantFeedback.tone) {
-                    SteeringFeedbackTone.SUCCESS -> Icons.Outlined.CheckCircle
-                    SteeringFeedbackTone.WARNING -> Icons.Outlined.WarningAmber
-                    SteeringFeedbackTone.ERROR -> Icons.Outlined.ErrorOutline
-                    SteeringFeedbackTone.INFO -> Icons.Outlined.Schedule
-                }
-                NoticeBannerCard(
-                    text = relevantFeedback.message,
-                    accentColor = toneColor,
-                    icon = toneIcon,
-                    onDismiss = onDismissFeedback,
-                )
-            }
-        }
-
-        if (normalizedQueue == null) {
-            item {
-                QueueCardSurface {
-                    Text(
-                        text = stringResource(R.string.empty_queue),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textMuted,
+                    NoticeBannerCard(
+                        text = stringResource(R.string.queue_offline_readonly_notice),
+                        accentColor = palette.warning,
+                        icon = Icons.Outlined.CloudOff,
                     )
                 }
+            }
+
+            if (activeBuildState != null && activeBuildState.stage != BuildStage.IDLE) {
+            item {
+                    val buildAccent = when (activeBuildState.stage) {
+                        BuildStage.READY -> palette.success
+                        BuildStage.FAILED -> palette.danger
+                        else -> palette.accent
+                    }
+                    val buildIcon = when (activeBuildState.stage) {
+                        BuildStage.READY -> Icons.Outlined.CheckCircle
+                        BuildStage.FAILED -> Icons.Outlined.ErrorOutline
+                        else -> Icons.Outlined.Build
+                    }
+                    val versionSuffix = activeBuildState.version?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    QueueCardSurface {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = buildIcon,
+                                contentDescription = stringResource(activeBuildState.stage.labelRes),
+                                tint = buildAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${stringResource(R.string.build_sheet_title)}: ${stringResource(activeBuildState.stage.labelRes)}$versionSuffix",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = buildAccent,
+                                )
+                                val detailText = activeBuildState.failureReason?.takeIf { it.isNotBlank() }
+                                    ?: activeBuildState.statusMessage
+                                if (detailText.isNotBlank()) {
+                                    Text(
+                                        text = detailText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textMuted,
+                                    )
+                                }
+                            }
+                            PqActionButton(
+                                label = if (activeBuildState.canInstall) {
+                                    stringResource(R.string.build_action_install)
+                                } else {
+                                    stringResource(R.string.build_action_open)
+                                },
+                                rank = if (activeBuildState.canInstall) ButtonRank.PRIMARY else ButtonRank.ORDINARY,
+                                onClick = onOpenBuildSheet,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (relevantFeedback != null) {
+            item {
+                    val toneColor = when (relevantFeedback.tone) {
+                        SteeringFeedbackTone.SUCCESS -> palette.success
+                        SteeringFeedbackTone.WARNING -> palette.warning
+                        SteeringFeedbackTone.ERROR -> palette.danger
+                        SteeringFeedbackTone.INFO -> palette.info
+                    }
+                    val toneIcon = when (relevantFeedback.tone) {
+                        SteeringFeedbackTone.SUCCESS -> Icons.Outlined.CheckCircle
+                        SteeringFeedbackTone.WARNING -> Icons.Outlined.WarningAmber
+                        SteeringFeedbackTone.ERROR -> Icons.Outlined.ErrorOutline
+                        SteeringFeedbackTone.INFO -> Icons.Outlined.Schedule
+                    }
+                    NoticeBannerCard(
+                        text = relevantFeedback.message,
+                        accentColor = toneColor,
+                        icon = toneIcon,
+                        onDismiss = onDismissFeedback,
+                    )
+                }
+            }
+
+            if (normalizedQueue == null) {
+            item {
+                    QueueCardSurface {
+                        Text(
+                            text = stringResource(R.string.empty_queue),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textMuted,
+                        )
+                    }
             }
         } else {
             val hasAnyTickets = normalizedQueue.packages.any { it.tickets.isNotEmpty() } ||

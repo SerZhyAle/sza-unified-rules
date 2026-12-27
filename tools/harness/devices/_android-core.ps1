@@ -10,7 +10,8 @@
 #>
 
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
-. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+# A caller that already has it keeps its own copy and that copy's state.
+if (-not (Test-SzaFunction Stop-SzaFileDoProcess)) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 function Find-AndroidAdb {
     <#
     .SYNOPSIS

@@ -114,7 +114,7 @@ fun InlineVoiceDictationSheet(
             ) {
                 VoiceLanguage.entries.forEach { lang ->
                     PqActionButton(
-                        label = lang.label,
+                        label = stringResource(lang.labelRes),
                         behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
                         isSelected = state.selectedLanguage == lang,
                         enabled = state.phase == VoiceRecorderPhase.IDLE || state.phase == VoiceRecorderPhase.REVIEW,

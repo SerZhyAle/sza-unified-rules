@@ -27,7 +27,7 @@ namespace PQShell.Modern.Host
         public string NothingFound => "Nothing found";
         public string OpensWindow => "Opens a window";
         public string Pending => "Not applied";
-        public string CommandFailed => "Action failed.";
+        public string CommandFailed => PqTraceLogListener.FormatCommandFailedMessage();
         public string PageHelpTip => "Page help (F1)";
         public string SearchPrompt => "Search (Ctrl+F)";
         public string ClearSearch => "Clear search";

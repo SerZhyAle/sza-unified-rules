@@ -140,8 +140,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? key = SelectedRepoKey(ctx);
                     if (string.IsNullOrEmpty(key)) return;
-                    await _coordinator.HoldOrReleaseRepoAsync(key, hold: true).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.HoldOrReleaseRepoAsync(key, hold: true).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.hold",
@@ -155,8 +155,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? key = SelectedRepoKey(ctx);
                     if (string.IsNullOrEmpty(key)) return;
-                    await _coordinator.HoldOrReleaseRepoAsync(key, hold: false).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.HoldOrReleaseRepoAsync(key, hold: false).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.release",
@@ -170,8 +170,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? key = SelectedRepoKey(ctx);
                     if (string.IsNullOrEmpty(key)) return;
-                    await _coordinator.MoveProjectRankAsync(_lastRepos, key, -1).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.MoveProjectRankAsync(_lastRepos, key, -1).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.up",
@@ -184,8 +184,8 @@ namespace PQShell.Modern.Ui.Panels
                 {
                     string? key = SelectedRepoKey(ctx);
                     if (string.IsNullOrEmpty(key)) return;
-                    await _coordinator.MoveProjectRankAsync(_lastRepos, key, 1).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await _coordinator.MoveProjectRankAsync(_lastRepos, key, 1).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.down",

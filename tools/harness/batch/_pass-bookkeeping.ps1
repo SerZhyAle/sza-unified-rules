@@ -25,7 +25,7 @@ function Write-UnreservedLaunch([string]$Id, [string]$Instance, [string]$RunDir,
     }
 }
 
-function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir, [string]$SpecPath = '') {
+function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir, [string]$SpecPath = '', [switch]$NonClaude) {
     $preambleScript = Get-SzaHarnessScript 'spec_catalog/spec-preamble.ps1'
     $lines = @(& $preambleScript -Id $Id -NoLease *>&1)
     if ($LASTEXITCODE -ne 0) { throw "spec-preamble exited ${LASTEXITCODE}: $($lines -join ' ')" }
@@ -34,7 +34,7 @@ function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir
     New-SzaFileDoDirectory -Path $dir -Permanent
     $preamble = Join-Path $dir 'preamble.txt'
     $preambleText = if (@($lines).Count -gt 0) { ([string[]]$lines -join [Environment]::NewLine) + [Environment]::NewLine } else { '' }
-    $preambleText += Get-SzaPassNeighborhoodText -Id $Id -Root $Root -SpecPath $SpecPath
+    $preambleText += Get-SzaPassNeighborhoodText -Id $Id -Root $Root -SpecPath $SpecPath -NonClaude:$NonClaude
     Set-SzaFileDoText -Path $preamble -Content $preambleText -Replace
     return @{
         preamble = [IO.Path]::GetRelativePath($Root, $preamble).Replace('\', '/')
@@ -156,6 +156,24 @@ function Add-PassConsolePrompt([string]$Prompt, [string]$Line) {
     if ([string]::IsNullOrWhiteSpace($Line) -or -not (Test-CeilingSplitInPrompt $Prompt)) { return $Prompt }
     if ([string]::IsNullOrWhiteSpace($Prompt)) { return $Line }
     return "$Prompt $Line"
+}
+
+# CANONR-1266: a .cmd/.bat launcher is run by cmd, which does not read .NET's \" escape: the quote state flips and a
+# '|' or '&' inside an argument becomes syntax. For such a launcher the line is built here - every argument quoted,
+# an inner quote doubled (cmd and the program behind the launcher both read it), a newline turned into a space.
+function Set-PassChildCommand {
+    param([Diagnostics.ProcessStartInfo]$StartInfo, [string]$Path, [string[]]$ChildArgs)
+    if ($Path -notmatch '\.(cmd|bat)$') {
+        $StartInfo.FileName = $Path
+        foreach ($a in $ChildArgs) { $StartInfo.ArgumentList.Add($a) }
+        return
+    }
+    $quoted = foreach ($a in @($Path) + @($ChildArgs)) {
+        '"' + (($a -replace '\r\n|\r|\n', ' ') -replace '(\\*)"', '$1$1""' -replace '(\\+)$', '$1$1') + '"'
+    }
+    $StartInfo.FileName = if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }
+    # /s strips exactly the outer pair, so a quoted launcher path with spaces survives.
+    $StartInfo.Arguments = '/d /s /c "' + ($quoted -join ' ') + '"'
 }
 
 function Get-PassResultSnapshot {

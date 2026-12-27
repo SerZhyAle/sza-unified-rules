@@ -787,19 +787,19 @@ namespace PQShell.Modern.Ui
                 {
                     new KitCommand("bulk-none", "No Access", async ctx =>
                     {
-                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.NoAccess), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.NoAccess, true), ctx.Session).ConfigureAwait(false);
+                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.NoAccess), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.NoAccess, true), ctx.Session).ConfigureAwait(true);
                     }),
                     new KitCommand("bulk-safe", "Read-only", async ctx =>
                     {
-                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.ReadOnly), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.ReadOnly, true), ctx.Session).ConfigureAwait(false);
+                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.ReadOnly), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.ReadOnly, true), ctx.Session).ConfigureAwait(true);
                     }),
                     new KitCommand("preset-everyday", "Everyday Control", async ctx =>
                     {
-                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.EverydayControl), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.EverydayControl, true), ctx.Session).ConfigureAwait(false);
+                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.EverydayControl), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.EverydayControl, true), ctx.Session).ConfigureAwait(true);
                     }),
                     new KitCommand("bulk-always", "High-Risk Control", async ctx =>
                     {
-                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.HighRiskControl), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.HighRiskControl, true), ctx.Session).ConfigureAwait(false);
+                        await ApplyGrantChangeWithConfirmAsync(_viewModel.ApplyRiskPreset(ExternalControlRiskPreset.HighRiskControl), () => _viewModel.ApplyRiskPreset(ExternalControlRiskPreset.HighRiskControl, true), ctx.Session).ConfigureAwait(true);
                     })
                 }
             });
@@ -917,7 +917,7 @@ namespace PQShell.Modern.Ui
                 await ApplyGrantChangeWithConfirmAsync(
                     first,
                     () => _viewModel.SetClassGrant(selection.GroupId, level, elevationConfirmed: true),
-                    selection.Session).ConfigureAwait(false);
+                    selection.Session).ConfigureAwait(true);
             }
             else
             {
@@ -925,7 +925,7 @@ namespace PQShell.Modern.Ui
                 await ApplyGrantChangeWithConfirmAsync(
                     first,
                     () => _viewModel.SetVerbGrant(selection.RowId, level, elevationConfirmed: true),
-                    selection.Session).ConfigureAwait(false);
+                    selection.Session).ConfigureAwait(true);
             }
         }
 
@@ -942,7 +942,7 @@ namespace PQShell.Modern.Ui
                 await ApplyGrantChangeWithConfirmAsync(
                     first,
                     () => _viewModel.SetClassGrantForDevice(deviceId, selection.GroupId, level, elevationConfirmed: true),
-                    selection.Session).ConfigureAwait(false);
+                    selection.Session).ConfigureAwait(true);
             }
             else
             {
@@ -950,7 +950,7 @@ namespace PQShell.Modern.Ui
                 await ApplyGrantChangeWithConfirmAsync(
                     first,
                     () => _viewModel.SetVerbGrantForDevice(deviceId, selection.RowId, level, elevationConfirmed: true),
-                    selection.Session).ConfigureAwait(false);
+                    selection.Session).ConfigureAwait(true);
             }
         }
 
@@ -973,10 +973,10 @@ namespace PQShell.Modern.Ui
                     }
                 };
 
-                DialogOutcome outcome = await session.ShowAsync(dialog).ConfigureAwait(false);
+                DialogOutcome outcome = await session.ShowAsync(dialog).ConfigureAwait(true);
                 if (!outcome.IsAffirmative)
                 {
-                    await session.RefreshAsync().ConfigureAwait(false);
+                    await session.RefreshAsync().ConfigureAwait(true);
                     return;
                 }
 
@@ -989,7 +989,7 @@ namespace PQShell.Modern.Ui
                 {
                     session.Notify("This command always asks on this device and cannot be set to Always.", Tone.Info);
                 }
-                await session.RefreshAsync().ConfigureAwait(false);
+                await session.RefreshAsync().ConfigureAwait(true);
                 return;
             }
 
@@ -1001,7 +1001,7 @@ namespace PQShell.Modern.Ui
             {
                 session.Notify("This command always asks on this device and cannot be set to Always.", Tone.Info);
             }
-            await session.RefreshAsync().ConfigureAwait(false);
+            await session.RefreshAsync().ConfigureAwait(true);
         }
 
         private SettingGroup BuildT4Group()
@@ -1059,7 +1059,7 @@ namespace PQShell.Modern.Ui
                             CopiedLine = "Audit log copied to clipboard.",
                             CopyFailedLine = "Could not copy audit log."
                         };
-                        await ctx.Session.ShowAsync(dlg).ConfigureAwait(false);
+                        await ctx.Session.ShowAsync(dlg).ConfigureAwait(true);
                     })
                     {
                         Glyph = "action.report",

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -465,7 +466,15 @@ private fun RunnerCatalogListPane(
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
 
+    // The run card is inserted above the anchored first item, so a new run must be scrolled into view.
+    val listState = rememberLazyListState()
+    val inlineRunId = activeRun?.runId.takeIf { showActiveRunInline }
+    LaunchedEffect(inlineRunId) {
+        if (inlineRunId != null) listState.animateScrollToItem(0)
+    }
+
     LazyColumn(
+        state = listState,
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1174,7 +1183,9 @@ fun ActiveRunMonitorPane(
             RunnerExecutionStatus.FAILED,
             RunnerExecutionStatus.REFUSED,
             -> palette.danger
-            RunnerExecutionStatus.AWAITING_PC_CONFIRM -> palette.warning
+            RunnerExecutionStatus.AWAITING_PC_CONFIRM,
+            RunnerExecutionStatus.CONSOLE_OPENED,
+            -> palette.warning
             RunnerExecutionStatus.RUNNING,
             RunnerExecutionStatus.QUEUED,
             -> palette.accent
@@ -1243,15 +1254,22 @@ fun ActiveRunMonitorPane(
                     .verticalScroll(rememberScrollState())
                     .horizontalScroll(rememberScrollState()),
             ) {
-                val outputText = if (activeRun.outputLines.isEmpty()) {
-                    stringResource(R.string.runner_output_waiting)
+                val hasVisibleOutput = activeRun.outputLines.any { it.text.isNotBlank() }
+                val outputText = if (!hasVisibleOutput) {
+                    stringResource(
+                        if (activeRun.status.isTerminal) {
+                            R.string.runner_output_empty
+                        } else {
+                            R.string.runner_output_waiting
+                        },
+                    )
                 } else {
                     activeRun.outputLines.joinToString("\n") { it.text }
                 }
                 Text(
                     text = outputText,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = if (activeRun.outputLines.isEmpty()) palette.textMuted else palette.textPrimary,
+                    color = if (!hasVisibleOutput) palette.textMuted else palette.textPrimary,
                 )
             }
         }

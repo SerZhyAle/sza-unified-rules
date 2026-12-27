@@ -5,8 +5,9 @@
       1. non-release ticket without **Verify:** defaults to `edit` and takes no resource tokens;
       2. explicit **Verify:** edit | build | emulator | device are honoured; unknown explicit value defaults to `build`;
       3. release-type tickets without **Verify:** (ledger `type: "release"`, ledger `tags` containing `"release"`,
-         or spec header `**Type:** release`) default to `build`;
-      4. explicit **Verify:** on a release-type ticket takes precedence over the release default;
+         including lone/mixed single-tag arrays, or spec header `**Type:** release`) default to `build`, while
+         multiple tags keep their order and empty/malformed tags produce no tags;
+      4. explicit **Verify:** on a release-type ticket (including lone-tag release) takes precedence over the release default;
       5. unknown ticket id and missing spec on non-release default to `edit`, missing spec on release ticket defaults to `build`;
       6. Request-PqResources admits `edit` tickets with zero token files even when build tokens are saturated,
          while release tickets still take and contend on the `build` token.
@@ -51,6 +52,7 @@ try {
         'PLAN\S0009_rel-header.md'        = "# S0009`n`n**Type:** release`n`nrelease header`n"
         'PLAN\S0010_rel-explicit-edit.md' = "# S0010`n`n**Verify:** edit - notes only`n"
         'PLAN\S0011_rel-explicit-emu.md'  = "# S0011`n`n**Type:** release`n**Verify:** emulator - smoke`n"
+        'PLAN\S0015_rel-tag-edit.md'      = "# S0015`n`n**Verify:** edit - docs only`n"
     }
     foreach ($kv in $specs.GetEnumerator()) {
         [IO.File]::WriteAllText((Join-Path $repo $kv.Key), $kv.Value, [Text.UTF8Encoding]::new($false))
@@ -70,6 +72,15 @@ try {
         '{"id":"S0011","name":"rel-explicit-emu","status":"Draft","priority":50,"file":"PLAN/S0011_rel-explicit-emu.md","created":"2026-12-07","updated":"2026-12-07 01:00"}'
         '{"id":"S0012","name":"missing-spec","status":"Draft","priority":50,"file":"PLAN/S0012_missing.md","created":"2026-12-07","updated":"2026-12-07 01:00"}'
         '{"id":"S0013","name":"missing-rel-spec","status":"Draft","priority":50,"type":"release","file":"PLAN/S0013_missing.md","created":"2026-12-07","updated":"2026-12-07 01:00"}'
+        '{"id":"S0014","status":"Draft","tags":["release"]}'
+        '{"id":"S0015","status":"Draft","tags":["release"],"file":"PLAN/S0015_rel-tag-edit.md"}'
+        '{"id":"S0016","status":"Draft","tags":[1,"","release",null,{}]}'
+        '{"id":"S0017","status":"Draft","tags":[]}'
+        '{"id":"S0018","status":"Draft","tags":"release"}'
+        '{"id":"S0019","status":"Draft","tags":{"a":1}}'
+        '{"id":"S0020","status":"Draft","tags":123}'
+        '{"id":"S0021","status":"Draft","tags":null}'
+        '{"id":"S0022","status":"Draft","tags":[1,"",null,{}]}'
     )
     [IO.File]::WriteAllText((Join-Path $repo 'PLAN\spec-catalog.jsonl'), (($rows -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 
@@ -91,11 +102,44 @@ try {
     Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0007') -ceq 'build') 'ledger type=release -> build'
     Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0008') -ceq 'build') 'ledger tags contains release -> build'
     Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0009') -ceq 'build') 'spec header **Type:** release -> build'
+    $full = Get-PqLedgerSnapshot -RepoPath $repo
+    $single = (Get-PqLedgerSnapshot -RepoPath $repo -OnlyId 'S0014').tickets['S0014']
+    $singleFull = $full.tickets['S0014']
+    $mixed = (Get-PqLedgerSnapshot -RepoPath $repo -OnlyId 'S0016').tickets['S0016']
+    $mixedFull = $full.tickets['S0016']
+    $multi = (Get-PqLedgerSnapshot -RepoPath $repo -OnlyId 'S0008').tickets['S0008']
+    $multiFull = $full.tickets['S0008']
+    Assert-That ($single.tags -is [string] -and $single.tags -ceq 'release') 'PowerShell preserves a single release tag'
+    Assert-That ($singleFull.tags -is [string] -and $singleFull.tags -ceq 'release') 'full snapshot preserves a single release tag'
+    Assert-That ($mixed.tags -is [string] -and $mixed.tags -ceq 'release' -and $mixedFull.tags -is [string] -and $mixedFull.tags -ceq 'release') 'mixed array with one valid tag matches single-tag representation'
+    Assert-That ((@($multi.tags) -join ',') -ceq 'release,store' -and (@($multiFull.tags) -join ',') -ceq 'release,store') 'multiple tags keep their order in both readers'
+    Assert-That (@(Get-PqValue $singleFull 'tags' @()).Count -eq 1 -and @(Get-PqValue $singleFull 'tags' @())[0] -ceq 'release') 'queue projection wraps a single tag as a one-element list'
+    foreach ($badId in @('S0017', 'S0018', 'S0019', 'S0020', 'S0021', 'S0022')) {
+        $bf = $full.tickets[$badId]
+        $bo = (Get-PqLedgerSnapshot -RepoPath $repo -OnlyId $badId).tickets[$badId]
+        Assert-That ($null -eq $bf.tags -and $null -eq $bo.tags) "$badId empty/malformed tags produce no tags in both readers"
+        Assert-That (@(Get-PqValue $bf 'tags' @()).Count -eq 0 -and @(Get-PqValue $bo 'tags' @()).Count -eq 0) "$badId queue projection stays empty"
+        Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId $badId) -ceq 'edit') "$badId empty/malformed tags -> edit"
+    }
+    $reader = Get-PqLedgerRowReader
+    Assert-That ($null -ne $reader) 'compiled ledger row reader is available'
+    $tickets = @{}
+    $next = $reader::Read($rows, 13, $false, $tickets, $null, $null)
+    Assert-That ($next -eq $rows.Count -and $tickets['S0014'].tags -ceq $single.tags -and $tickets['S0016'].tags -ceq 'release') 'compiled reader preserves single and mixed single tags without fallback'
+    foreach ($badId in @('S0017', 'S0018', 'S0019', 'S0020', 'S0021', 'S0022')) {
+        Assert-That ($null -eq $tickets[$badId].tags) "compiled reader produces no tags for $badId"
+    }
+    $multiTickets = @{}
+    $multiNext = $reader::Read($rows, 7, $false, $multiTickets, $null, $null)
+    Assert-That ($multiNext -eq $rows.Count -and (@($multiTickets['S0008'].tags) -join ',') -ceq 'release,store') 'compiled reader keeps multiple-tag order without fallback'
+    Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0014') -ceq 'build') 'single release tag -> build'
+    Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0016') -ceq 'build') 'mixed single release tag -> build'
     Write-Host 'PASS release-type tickets default to build'
 
     # Case 4: explicit Verify on release-type ticket takes precedence.
     Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0010') -ceq 'edit') 'release ticket with explicit Verify: edit -> edit'
     Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0011') -ceq 'emulator') 'release ticket with explicit Verify: emulator -> emulator'
+    Assert-That ((Get-PqTicketVerify -RepoPath $repo -TicketId 'S0015') -ceq 'edit') 'single release tag with explicit Verify: edit -> edit'
     Write-Host 'PASS explicit Verify overrides release default'
 
     # Case 5: unknown ticket id and missing spec files.
@@ -110,7 +154,7 @@ try {
     Assert-That ($rRel.ok -and ($rRel.held -join ',') -ceq 'build') 'release ticket acquires build token'
     $rPlain = Request-PqResources -Registry $reg -RepoKey 'demo' -TicketId 'S0001' -Verify (Get-PqTicketVerify -RepoPath $repo -TicketId 'S0001') -PassId 'p-plain'
     Assert-That ($rPlain.ok -and @($rPlain.held).Count -eq 0) 'plain edit ticket succeeds with no token while build cap is full'
-    $rRel2 = Request-PqResources -Registry $reg -RepoKey 'demo' -TicketId 'S0008' -Verify (Get-PqTicketVerify -RepoPath $repo -TicketId 'S0008') -PassId 'p-rel2'
+    $rRel2 = Request-PqResources -Registry $reg -RepoKey 'demo' -TicketId 'S0014' -Verify (Get-PqTicketVerify -RepoPath $repo -TicketId 'S0014') -PassId 'p-rel2'
     Assert-That (-not $rRel2.ok -and $rRel2.resource -ceq 'build') 'second release ticket waits on build cap 1'
     $null = Remove-PqResources -RepoKey 'demo' -TicketId 'S0007'
     Write-Host 'PASS edit default avoids build token contention while release tickets contend'

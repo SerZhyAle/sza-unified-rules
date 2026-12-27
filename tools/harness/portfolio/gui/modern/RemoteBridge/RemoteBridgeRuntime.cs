@@ -74,6 +74,10 @@ namespace PQShell.Modern.RemoteBridge
             {
                 dispatchOpts.HealthProvider = GetHealthStatus;
             }
+            if (dispatchOpts.BuildTracker == null)
+            {
+                dispatchOpts.BuildTracker = StreamAdapters.Builds;
+            }
             if (dispatchOpts.Clock == null)
             {
                 dispatchOpts.Clock = _clock;

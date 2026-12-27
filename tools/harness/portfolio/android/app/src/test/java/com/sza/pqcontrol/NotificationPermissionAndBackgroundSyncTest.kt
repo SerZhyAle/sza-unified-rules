@@ -70,8 +70,9 @@ class NotificationPermissionAndBackgroundSyncTest {
             NotificationPermissionPolicy.decide(35, isGranted = true, NotificationPermissionTrigger.ENABLE_ALERTS_TOGGLE),
         )
 
-        val declined = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = false)
-        val blocked = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = true)
+        val ruText = XmlAppText("values-ru")
+        val declined = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = false, appText = ruText)
+        val blocked = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = true, appText = ruText)
         assertTrue(declined.contains("Главная панель"))
         assertTrue(blocked.contains("Настройки уведомлений"))
     }
@@ -128,7 +129,8 @@ class NotificationPermissionAndBackgroundSyncTest {
             override suspend fun sendCommand(verb: String, args: Map<String, String>): BridgeCommandOutcome =
                 BridgeCommandOutcome.Offline(OfflineReason.BRIDGE_OFF_OR_UNREACHABLE, "PC asleep")
         }
-        val offlineRunner = BackgroundDeltaSyncRunner(offlineGateway, cache, backoffStore, dispatcher) { 10_000L }
+        val ruText = XmlAppText("values-ru")
+        val offlineRunner = BackgroundDeltaSyncRunner(offlineGateway, cache, backoffStore, dispatcher, appText = ruText) { 10_000L }
         val offlineOutcome = offlineRunner.runOnce(NotificationSettings(alertsEnabled = true), hasPermission = true)
         assertTrue(offlineOutcome is BackgroundSyncOutcome.PcOfflineBackoff)
         assertEquals(1, backoffStore.load().consecutiveOfflineFailures)
@@ -151,7 +153,7 @@ class NotificationPermissionAndBackgroundSyncTest {
                 return BridgeCommandOutcome.Done("req-1", json, "ok")
             }
         }
-        val onlineRunner = BackgroundDeltaSyncRunner(onlineGateway, cache, backoffStore, dispatcher) { 20_000L }
+        val onlineRunner = BackgroundDeltaSyncRunner(onlineGateway, cache, backoffStore, dispatcher, appText = ruText) { 20_000L }
         val settings = NotificationSettings(
             alertsEnabled = true,
             enabledChannels = setOf(

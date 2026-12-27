@@ -117,6 +117,7 @@ class VoiceCaptureAndPermissionTest {
         val stt = FakeSpeechTranscriptionEngine()
         val clipsDir = File(tempFolder.root, "clips")
         val controller = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = recorder,
             stt = stt,
             clipsDirectory = clipsDir,
@@ -181,6 +182,7 @@ class VoiceCaptureAndPermissionTest {
         val recorder = FakeVoiceAudioRecorder()
         val stt = FakeSpeechTranscriptionEngine()
         val controller = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = recorder,
             stt = stt,
             clipsDirectory = File(tempFolder.root, "clips"),
@@ -194,7 +196,7 @@ class VoiceCaptureAndPermissionTest {
             VoiceLanguage.ENGLISH to "Английский",
         )
         for (lang in VoiceLanguage.entries) {
-            assertEquals(expectedLabels[lang], lang.label)
+            assertEquals(expectedLabels[lang], XmlAppText("values-ru").get(lang.labelRes))
             controller.openTaskCapture()
             controller.selectLanguage(lang)
             controller.startRecording(
@@ -217,10 +219,12 @@ class VoiceCaptureAndPermissionTest {
         val stt = FakeSpeechTranscriptionEngine(isAvailable = false)
         val queue = AtomicFileOfflineCaptureQueueStore(File(tempFolder.root, "queue.json"))
         val coordinator = VoiceTaskDeliveryCoordinator(
+            appText = XmlAppText("values-ru"),
             queueStore = queue,
             packetIdFactory = { "voice-only-01" },
         )
         val controller = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = recorder,
             stt = stt,
             clipsDirectory = File(tempFolder.root, "clips"),
@@ -258,6 +262,7 @@ class VoiceCaptureAndPermissionTest {
         assertEquals(
             VoicePermissionDecision.DoNotRequestAtLaunch,
             VoicePermissionPolicy.evaluate(
+                appText = XmlAppText("values-ru"),
                 trigger = VoicePermissionTrigger.APP_LAUNCH,
                 hasMicrophoneHardware = true,
                 hasRecordAudioPermission = false,
@@ -267,6 +272,7 @@ class VoiceCaptureAndPermissionTest {
 
         assertTrue(
             VoicePermissionPolicy.evaluate(
+                appText = XmlAppText("values-ru"),
                 trigger = VoicePermissionTrigger.TAP_RECORD,
                 hasMicrophoneHardware = true,
                 hasRecordAudioPermission = false,
@@ -275,6 +281,7 @@ class VoiceCaptureAndPermissionTest {
         )
 
         val denied = VoicePermissionPolicy.evaluate(
+            appText = XmlAppText("values-ru"),
             trigger = VoicePermissionTrigger.TAP_RECORD,
             hasMicrophoneHardware = true,
             hasRecordAudioPermission = false,
@@ -285,6 +292,7 @@ class VoiceCaptureAndPermissionTest {
         assertTrue(denied.reason.contains("Доступ к микрофону отключён"))
 
         val noMic = VoicePermissionPolicy.evaluate(
+            appText = XmlAppText("values-ru"),
             trigger = VoicePermissionTrigger.TAP_RECORD,
             hasMicrophoneHardware = false,
             hasRecordAudioPermission = false,
@@ -300,8 +308,9 @@ class VoiceCaptureAndPermissionTest {
         val recorder = FakeVoiceAudioRecorder()
         val stt = FakeSpeechTranscriptionEngine()
         val queue = AtomicFileOfflineCaptureQueueStore(File(tempFolder.root, "queue.json"))
-        val coordinator = VoiceTaskDeliveryCoordinator(queueStore = queue)
+        val coordinator = VoiceTaskDeliveryCoordinator(appText = XmlAppText("values-ru"), queueStore = queue)
         val controller = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = recorder,
             stt = stt,
             clipsDirectory = File(tempFolder.root, "clips"),

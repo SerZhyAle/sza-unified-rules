@@ -391,6 +391,75 @@ Public NotInheritable Class FileDoCli
 
     ' ---- Exact text reading ----
 
+    Private Shared Function TryGetBrokenNumber(val As Object, ByRef num As Double) As Boolean
+        num = 0.0
+        If val Is Nothing OrElse TypeOf val Is Boolean OrElse TypeOf val Is Char OrElse TypeOf val Is String Then Return False
+        If TypeOf val Is Double Then
+            num = DirectCast(val, Double)
+        ElseIf TypeOf val Is Single Then
+            num = CDbl(DirectCast(val, Single))
+        ElseIf TypeOf val Is Decimal Then
+            num = CDbl(DirectCast(val, Decimal))
+        ElseIf TypeOf val Is Long Then
+            num = CDbl(DirectCast(val, Long))
+        ElseIf TypeOf val Is Integer Then
+            num = CDbl(DirectCast(val, Integer))
+        ElseIf TypeOf val Is Short Then
+            num = CDbl(DirectCast(val, Short))
+        ElseIf TypeOf val Is SByte Then
+            num = CDbl(DirectCast(val, SByte))
+        ElseIf TypeOf val Is Byte Then
+            num = CDbl(DirectCast(val, Byte))
+        ElseIf TypeOf val Is UShort Then
+            num = CDbl(DirectCast(val, UShort))
+        ElseIf TypeOf val Is UInteger Then
+            num = CDbl(DirectCast(val, UInteger))
+        ElseIf TypeOf val Is ULong Then
+            num = CDbl(DirectCast(val, ULong))
+        Else
+            Return False
+        End If
+        Return Not Double.IsNaN(num)
+    End Function
+
+    Private Shared Function IsControlCharsOnly(data As IReadOnlyDictionary(Of String, Object)) As Boolean
+        If data Is Nothing Then Return False
+        Dim encDict = GetDataDict(data, "encoding")
+        If encDict Is Nothing Then Return False
+        Dim encName = GetDataString(encDict, "name").ToLowerInvariant()
+        If encName <> "utf-8" AndAlso encName <> "ascii" Then Return False
+        Dim broken = GetDataDict(data, "broken")
+        If broken Is Nothing OrElse broken.Count = 0 Then Return False
+        Dim hasCtrl = False
+        Dim ctrlCount = 0.0
+        For Each kv In broken
+            Dim key = kv.Key
+            Dim val = kv.Value
+            Select Case key
+                Case "controlCharCount"
+                    If Not TryGetBrokenNumber(val, ctrlCount) Then Return False
+                    hasCtrl = True
+                Case "controlCharLines"
+                    If val IsNot Nothing AndAlso Not (TypeOf val Is System.Collections.IList) Then Return False
+                Case "invalidUtf8Count", "replacementCount", "strayBomCount", "loneSurrogateCount", "c1Count", "nulCount"
+                    If val IsNot Nothing Then
+                        Dim zeroVal = 0.0
+                        If Not TryGetBrokenNumber(val, zeroVal) OrElse zeroVal <> 0.0 Then Return False
+                    End If
+                Case "invalidUtf8Lines", "replacementLines", "strayBomLines", "loneSurrogateLines", "c1Lines", "nulLines"
+                    If val IsNot Nothing Then
+                        Dim listVal = TryCast(val, System.Collections.IList)
+                        If listVal Is Nothing OrElse listVal.Count <> 0 Then Return False
+                    End If
+                Case "oddUtf16Bytes"
+                    If val IsNot Nothing AndAlso (Not (TypeOf val Is Boolean) OrElse DirectCast(val, Boolean)) Then Return False
+                Case Else
+                    Return False
+            End Select
+        Next
+        Return hasCtrl AndAlso ctrlCount > 0.0
+    End Function
+
     Private Shared Function TryRebuildExactText(data As IReadOnlyDictionary(Of String, Object), ByRef rebuilt As String, ByRef fallbackReason As String) As Boolean
         rebuilt = ""
         fallbackReason = ""
@@ -406,7 +475,7 @@ Public NotInheritable Class FileDoCli
         End If
 
         Dim rawBroken As Object = Nothing
-        If TryGetDataMember(data, "hasBroken", rawBroken) AndAlso TypeOf rawBroken Is Boolean AndAlso DirectCast(rawBroken, Boolean) Then
+        If TryGetDataMember(data, "hasBroken", rawBroken) AndAlso TypeOf rawBroken Is Boolean AndAlso DirectCast(rawBroken, Boolean) AndAlso Not IsControlCharsOnly(data) Then
             fallbackReason = "utf8-broken"
             Return False
         End If
@@ -493,7 +562,7 @@ Public NotInheritable Class FileDoCli
                         Dim encName = If(encDict IsNot Nothing, GetDataString(encDict, "name").ToLowerInvariant(), "")
                         Dim brokenObj As Object = Nothing
                         Dim hasBroken = TryGetDataMember(res.Data, "hasBroken", brokenObj) AndAlso TypeOf brokenObj Is Boolean AndAlso DirectCast(brokenObj, Boolean)
-                        If Not hasBroken AndAlso (encName.Length = 0 OrElse encName = "utf-8" OrElse encName = "ascii") Then
+                        If (Not hasBroken OrElse IsControlCharsOnly(res.Data)) AndAlso (encName.Length = 0 OrElse encName = "utf-8" OrElse encName = "ascii") Then
                             Return DirectCast(textObj, String)
                         End If
                         way = "fallback"

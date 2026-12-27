@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.triage
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.triage.ApprovalDecisionKind
 import com.sza.pqcontrol.triage.ApprovalDecisionResponse
 import com.sza.pqcontrol.triage.InlineDictationRequest
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
  *   creating a duplicate ticket.
  */
 class TriageDeckController(
+    private val appText: AppText,
     private val repository: TriageBridgeRepository,
     private val voiceDictationSeam: InlineVoiceDictationSeam = UnavailableInlineVoiceDictationSeam,
     initialOnline: Boolean = false,
@@ -120,7 +123,7 @@ class TriageDeckController(
                     isLoading = false,
                     isFromCache = true,
                     feedback = TriageDeckFeedback(
-                        message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - показан кэшированный разбор.",
+                        message = appText.get(R.string.tr_cached_deck, appText.get(R.string.tr_offline_required)),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -142,11 +145,11 @@ class TriageDeckController(
     }
 
     fun requestApprove(card: SpecApprovalCard) {
-        val verdict = TriageDecisionPolicy.evaluate(TriageActionKind.APPROVAL_APPROVE, _state.value.isOnline)
+        val verdict = TriageDecisionPolicy.evaluate(appText, TriageActionKind.APPROVAL_APPROVE, _state.value.isOnline)
         if (verdict is TriagePolicyVerdict.RefusedOffline) {
             updateState(
                 feedback = TriageDeckFeedback(
-                    message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}",
+                    message = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}",
                     isError = true,
                 ),
                 overrideFeedback = true,
@@ -164,14 +167,14 @@ class TriageDeckController(
     suspend fun confirmApprove(): TriageDecisionResult<ApprovalDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.ApproveConfirm
         if (sheet == null) {
-            val msg = "Сначала подтвердите одобрение в нижней панели."
+            val msg = appText.get(R.string.tr_confirm_approve_first)
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.APPROVAL_APPROVE, msg)
         }
 
-        val verdict = TriageDecisionPolicy.evaluate(TriageActionKind.APPROVAL_APPROVE, _state.value.isOnline)
+        val verdict = TriageDecisionPolicy.evaluate(appText, TriageActionKind.APPROVAL_APPROVE, _state.value.isOnline)
         if (verdict is TriagePolicyVerdict.RefusedOffline) {
-            val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}"
+            val msg = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}"
             updateState(
                 feedback = TriageDeckFeedback(msg, isError = true),
                 overrideFeedback = true,
@@ -199,7 +202,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Одобрено: ${card.ticketRef} - ${card.title}",
+                        message = appText.get(R.string.tr_approved, card.ticketRef, card.title),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -212,7 +215,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}",
+                        message = "${appText.get(R.string.tr_offline_required)} - ${result.reason}",
                         isError = true,
                     ),
                     overrideFeedback = true,
@@ -236,14 +239,14 @@ class TriageDeckController(
     }
 
     fun openRequestChangesSheet(card: SpecApprovalCard) {
-        val verdict = TriageDecisionPolicy.evaluate(
+        val verdict = TriageDecisionPolicy.evaluate(appText,
             TriageActionKind.APPROVAL_REQUEST_CHANGES,
             _state.value.isOnline,
         )
         if (verdict is TriagePolicyVerdict.RefusedOffline) {
             updateState(
                 feedback = TriageDeckFeedback(
-                    message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}",
+                    message = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}",
                     isError = true,
                 ),
                 overrideFeedback = true,
@@ -268,13 +271,13 @@ class TriageDeckController(
     suspend fun submitRequestChanges(): TriageDecisionResult<ApprovalDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.RequestChanges
         if (sheet == null) {
-            val msg = "Сначала откройте панель запроса правок."
+            val msg = appText.get(R.string.tr_open_changes_first)
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.APPROVAL_REQUEST_CHANGES, msg)
         }
 
         val card = sheet.card
-        val verdict = TriageDecisionPolicy.validateApprovalRequest(
+        val verdict = TriageDecisionPolicy.validateApprovalRequest(appText,
             approvalTarget = card.ticketRef,
             decision = ApprovalDecisionKind.REQUEST_CHANGES,
             feedback = sheet.feedbackText,
@@ -287,7 +290,7 @@ class TriageDeckController(
             }
 
             is TriagePolicyVerdict.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}"
                 updateState(
                     activeSheet = sheet.copy(validationError = msg),
                     feedback = TriageDeckFeedback(msg, isError = true),
@@ -321,7 +324,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Запрошены правки по ${card.ticketRef}",
+                        message = appText.get(R.string.tr_changes_requested, card.ticketRef),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -329,7 +332,7 @@ class TriageDeckController(
             }
 
             is TriageDecisionResult.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${result.reason}"
                 updateState(
                     isOnline = false,
                     busyTargetKey = null,
@@ -354,14 +357,14 @@ class TriageDeckController(
     }
 
     fun openRejectSheet(card: SpecApprovalCard) {
-        val verdict = TriageDecisionPolicy.evaluate(
+        val verdict = TriageDecisionPolicy.evaluate(appText,
             TriageActionKind.APPROVAL_REJECT,
             _state.value.isOnline,
         )
         if (verdict is TriagePolicyVerdict.RefusedOffline) {
             updateState(
                 feedback = TriageDeckFeedback(
-                    message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}",
+                    message = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}",
                     isError = true,
                 ),
                 overrideFeedback = true,
@@ -386,13 +389,13 @@ class TriageDeckController(
     suspend fun submitReject(): TriageDecisionResult<ApprovalDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.RejectSpec
         if (sheet == null) {
-            val msg = "Сначала откройте панель отклонения."
+            val msg = appText.get(R.string.tr_open_reject_first)
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.APPROVAL_REJECT, msg)
         }
 
         val card = sheet.card
-        val verdict = TriageDecisionPolicy.validateApprovalRequest(
+        val verdict = TriageDecisionPolicy.validateApprovalRequest(appText,
             approvalTarget = card.ticketRef,
             decision = ApprovalDecisionKind.REJECT,
             reason = sheet.reasonText,
@@ -405,7 +408,7 @@ class TriageDeckController(
             }
 
             is TriagePolicyVerdict.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}"
                 updateState(
                     activeSheet = sheet.copy(validationError = msg),
                     feedback = TriageDeckFeedback(msg, isError = true),
@@ -439,7 +442,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Отклонено: ${card.ticketRef}",
+                        message = appText.get(R.string.tr_rejected, card.ticketRef),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -447,7 +450,7 @@ class TriageDeckController(
             }
 
             is TriageDecisionResult.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${result.reason}"
                 updateState(
                     isOnline = false,
                     busyTargetKey = null,
@@ -478,14 +481,14 @@ class TriageDeckController(
     ): TriageDecisionResult<QuizAnswerResponse> {
         val target = group.shareKey.ifBlank { group.affectedTickets.firstOrNull().orEmpty() }
         val answer = option.label.ifBlank { option.rawText }
-        val verdict = TriageDecisionPolicy.validateQuizAnswer(
+        val verdict = TriageDecisionPolicy.validateQuizAnswer(appText,
             questionTarget = target,
             answer = answer,
             isOnline = _state.value.isOnline,
         )
         when (verdict) {
             is TriagePolicyVerdict.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}"
                 updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
                 return TriageDecisionResult.RefusedOffline(verdict.action, verdict.reason)
             }
@@ -532,12 +535,12 @@ class TriageDeckController(
                 }
                 val message = if (response.allSucceeded) {
                     if (settled.size > 1) {
-                        "Ответ применён к тикетам (${settled.size}): ${settled.joinToString(", ")}"
+                        appText.get(R.string.tr_answer_applied, settled.size, settled.joinToString(", "))
                     } else {
-                        "Ответ записан: ${settled.firstOrNull() ?: target}"
+                        appText.get(R.string.tr_answer_recorded, settled.firstOrNull() ?: target)
                     }
                 } else {
-                    "Закрыто ${settled.size} из ${group.affectedTickets.size} связанных тикетов. ${response.message}".trim()
+                    appText.get(R.string.tr_answer_partial, settled.size, group.affectedTickets.size, response.message).trim()
                 }
                 updateState(
                     snapshot = updated,
@@ -554,7 +557,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}",
+                        message = "${appText.get(R.string.tr_offline_required)} - ${result.reason}",
                         isError = true,
                     ),
                     overrideFeedback = true,
@@ -574,14 +577,14 @@ class TriageDeckController(
     }
 
     fun openOwnerActionDoneSheet(card: OwnerActionCard) {
-        val verdict = TriageDecisionPolicy.evaluate(
+        val verdict = TriageDecisionPolicy.evaluate(appText,
             TriageActionKind.OWNER_ACTION_DONE,
             _state.value.isOnline,
         )
         if (verdict is TriagePolicyVerdict.RefusedOffline) {
             updateState(
                 feedback = TriageDeckFeedback(
-                    message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}",
+                    message = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}",
                     isError = true,
                 ),
                 overrideFeedback = true,
@@ -606,13 +609,13 @@ class TriageDeckController(
     suspend fun submitOwnerActionDone(): TriageDecisionResult<OwnerActionDecisionResponse> {
         val sheet = _state.value.activeSheet as? TriageSheetState.OwnerActionDone
         if (sheet == null) {
-            val msg = "Сначала откройте панель выполнения действия владельца."
+            val msg = appText.get(R.string.tr_open_owner_first)
             updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
             return TriageDecisionResult.RefusedInvalidInput(TriageActionKind.OWNER_ACTION_DONE, msg)
         }
 
         val card = sheet.card
-        val verdict = TriageDecisionPolicy.validateOwnerAction(
+        val verdict = TriageDecisionPolicy.validateOwnerAction(appText,
             target = card.ticketRef,
             decision = OwnerActionDecisionKind.DONE,
             observed = sheet.observedText,
@@ -625,7 +628,7 @@ class TriageDeckController(
             }
 
             is TriagePolicyVerdict.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}"
                 updateState(
                     activeSheet = sheet.copy(validationError = msg),
                     feedback = TriageDeckFeedback(msg, isError = true),
@@ -659,7 +662,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Отмечено выполненным: ${card.ticketRef}",
+                        message = appText.get(R.string.tr_marked_done, card.ticketRef),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -667,7 +670,7 @@ class TriageDeckController(
             }
 
             is TriageDecisionResult.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${result.reason}"
                 updateState(
                     isOnline = false,
                     busyTargetKey = null,
@@ -692,14 +695,14 @@ class TriageDeckController(
     }
 
     suspend fun deferOwnerAction(card: OwnerActionCard): TriageDecisionResult<OwnerActionDecisionResponse> {
-        val verdict = TriageDecisionPolicy.validateOwnerAction(
+        val verdict = TriageDecisionPolicy.validateOwnerAction(appText,
             target = card.ticketRef,
             decision = OwnerActionDecisionKind.DEFER,
             isOnline = _state.value.isOnline,
         )
         when (verdict) {
             is TriagePolicyVerdict.RefusedOffline -> {
-                val msg = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${verdict.reason}"
+                val msg = "${appText.get(R.string.tr_offline_required)} - ${verdict.reason}"
                 updateState(feedback = TriageDeckFeedback(msg, isError = true), overrideFeedback = true)
                 return TriageDecisionResult.RefusedOffline(verdict.action, verdict.reason)
             }
@@ -735,7 +738,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "Отложено: ${card.ticketRef}",
+                        message = appText.get(R.string.tr_deferred, card.ticketRef),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -748,7 +751,7 @@ class TriageDeckController(
                     busyTargetKey = null,
                     overrideBusy = true,
                     feedback = TriageDeckFeedback(
-                        message = "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}",
+                        message = "${appText.get(R.string.tr_offline_required)} - ${result.reason}",
                         isError = true,
                     ),
                     overrideFeedback = true,
@@ -772,7 +775,7 @@ class TriageDeckController(
         val request = when (activeSheet) {
             is TriageSheetState.RequestChanges -> InlineDictationRequest(
                 target = InlineDictationTarget.APPROVAL_REQUEST_CHANGES,
-                fieldLabel = "Комментарий к правкам",
+                fieldLabel = appText.get(R.string.tr_field_changes),
                 existingText = activeSheet.feedbackText,
                 projectKey = activeSheet.card.repo,
                 ticketId = activeSheet.card.id,
@@ -780,7 +783,7 @@ class TriageDeckController(
 
             is TriageSheetState.RejectSpec -> InlineDictationRequest(
                 target = InlineDictationTarget.APPROVAL_REJECT_REASON,
-                fieldLabel = "Причина отклонения",
+                fieldLabel = appText.get(R.string.tr_field_reject),
                 existingText = activeSheet.reasonText,
                 projectKey = activeSheet.card.repo,
                 ticketId = activeSheet.card.id,
@@ -788,7 +791,7 @@ class TriageDeckController(
 
             is TriageSheetState.OwnerActionDone -> InlineDictationRequest(
                 target = InlineDictationTarget.OWNER_ACTION_OBSERVED,
-                fieldLabel = "Наблюдаемый результат",
+                fieldLabel = appText.get(R.string.tr_field_observed),
                 existingText = activeSheet.observedText,
                 projectKey = activeSheet.card.repo,
                 ticketId = activeSheet.card.id,
@@ -852,16 +855,16 @@ class TriageDeckController(
 
     private fun failureMessageFor(result: TriageDecisionResult<*>): String = when (result) {
         is TriageDecisionResult.StaleConflict ->
-            "Тикет изменился на ПК. Обновите список и проверьте снова (${result.reason})."
+            appText.get(R.string.tr_stale_reason, result.reason)
 
         is TriageDecisionResult.AuthRejected -> result.reason
         is TriageDecisionResult.MissingGrant -> result.reason
         is TriageDecisionResult.RefusedInvalidInput -> result.reason
         is TriageDecisionResult.RefusedOffline ->
-            "${TriageDeckUiState.OFFLINE_REQUIRED_LABEL} - ${result.reason}"
+            "${appText.get(R.string.tr_offline_required)} - ${result.reason}"
 
         is TriageDecisionResult.Failed -> result.reason
-        is TriageDecisionResult.QueuedOffline -> "Поставлено в офлайн-очередь на отправку."
+        is TriageDecisionResult.QueuedOffline -> appText.get(R.string.tr_queued_offline)
         is TriageDecisionResult.Applied -> ""
     }
 

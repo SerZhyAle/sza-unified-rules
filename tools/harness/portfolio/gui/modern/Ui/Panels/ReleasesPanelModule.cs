@@ -150,10 +150,10 @@ namespace PQShell.Modern.Ui.Panels
             {
                 new KitCommand("releases.probe", "Probe channels", async ctx =>
                 {
-                    PortfolioReleasesSnapshot snap = await _coordinator.RefreshReleasesAsync(probe: true).ConfigureAwait(false);
+                    PortfolioReleasesSnapshot snap = await _coordinator.RefreshReleasesAsync(probe: true).ConfigureAwait(true);
                     _latestSnapshot = snap;
                     ctx.Session.Notify(snap.BuildProbeSummary(), snap.Ok ? Tone.Ok : Tone.Warning);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.preview",

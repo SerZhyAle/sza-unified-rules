@@ -452,7 +452,7 @@ function Try-PqClaimFromRankCache {
             if ($null -ne $ResourceSnapshot -and (Test-SzaFunction Test-PqResourceAvailable)) {
                 $cVerify = [string](Get-PqValue $c 'verify' 'edit')
                 if (-not $cVerify) { $cVerify = 'edit' }
-                $resCheck = Test-PqResourceAvailable -Snapshot $ResourceSnapshot -Verify $cVerify
+                $resCheck = Test-PqResourceAvailable -Snapshot $ResourceSnapshot -Verify (Get-PqLaunchVerify $cVerify)
                 if (-not $resCheck.ok) { continue }
             }
             if ($null -ne $ResourceCheck) {

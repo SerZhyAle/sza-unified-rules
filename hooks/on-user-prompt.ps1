@@ -106,7 +106,13 @@ function Get-ContextAdvisory([string]$transcript) {
             $WarningPreference = 'SilentlyContinue'
             . $fdCli
             $length = [IO.FileInfo]::new($transcript).Length
-            $text = Read-SzaFileDoTailText -Path $transcript -Start ([math]::Max([long]0, $length - $TailBytes)) -Length $length
+            $from = [math]::Max([long]0, $length - $TailBytes)
+            # The compiled read first: it loads no lazy module (CANONR-1304).
+            $run = $null
+            if ($null -ne ($cli = Resolve-SzaFileDoCli) -and $null -ne ($fast = Get-SzaFileDoFast)) {
+                $run = $fast::ReadTail($cli, (ConvertTo-SzaFileDoFullPath $transcript), $from, $length)
+            }
+            $text = if ($null -ne $run -and $run.Ok) { $run.Text } else { Read-SzaFileDoTailText -Path $transcript -Start $from -Length $length }
         }
         if ($null -ne $text) { $tail = $text }
         else {

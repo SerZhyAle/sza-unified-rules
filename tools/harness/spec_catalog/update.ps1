@@ -7,6 +7,7 @@ Only the fields passed are written. -Title is the short display name (80 charact
 -StatusNote: non-empty sets it, '' clears it, omitted preserves it - except that a move to a non-Block*
 status clears it. -Note is an alias of -StatusNote. A refused status lists every refusing gate at once;
 entering BlockQuestions appends the note's missing '- Q:' lines to the open question block. -ExpectedStatus refuses the write when the ticket has moved meanwhile.
+-Check with -Status runs every gate of that transition, lists all failures and writes nothing (exit 0: it would pass).
 Exit 0: written, or help printed. Exit 1: refused or failed.
 #>
 # PositionalBinding = $false (S1504): a stray unnamed token is never intentional here, and the
@@ -33,6 +34,7 @@ param(
     [string] $StatusNote = $null,  # non-empty: set note; empty '': clear note; $null/omit: preserve - except that a status change to a non-Block* status clears it (S2796)
     [string] $ExpectedStatus,     # optional guard for callers acting on a prior catalog snapshot
     [switch] $Sync,               # finish the portfolio projection and block links before returning
+    [switch] $Check,              # judge the gates of -Status only; write nothing
     [switch] $Help
 )
 
@@ -60,8 +62,10 @@ trap {
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 $script:SzaWriteSync = [bool]$Sync
-$cmdTimer = Start-SzaCommandTiming -Command 'update'
-Repair-PendingOverviewRefresh
+if ($Check -and -not $PSBoundParameters.ContainsKey('Status')) { throw '-Check needs -Status <s>: it judges the gates of that transition.' }
+# A -Check run is timed apart, so its failures are not counted as refused status changes.
+$cmdTimer = Start-SzaCommandTiming -Command $(if ($Check) { 'update-check' } else { 'update' })
+if (-not $Check) { Repair-PendingOverviewRefresh }
 
 if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
 # TASK-FLOW 0.37: resolve former ids inside Enter-CatalogLock from the parsed journal so we do not read
@@ -232,7 +236,7 @@ if ($PSBoundParameters.ContainsKey('Status')) {
     # validate the text being replaced rather than the text replacing it.
     Assert-ClosingGates -Id $Id -OldStatus $oldStatus -NewStatus $Status `
         -StatusNote ([string]$StatusNote) -NoteSupplied ($PSBoundParameters.ContainsKey('StatusNote')) `
-        -DeferProbeExit
+        -DeferProbeExit -CheckOnly:$Check
 }
 elseif ($PSBoundParameters.ContainsKey('StatusNote') -and $oldStatus -eq 'Archived') {
     # TASK-FLOW 0.52: a note rewritten on an archived row is its archive reason.
@@ -258,6 +262,13 @@ if ($PSBoundParameters.ContainsKey('Status') -and $Status -eq 'Approved' -and $o
             throw ("Cannot promote '{0}' to Approved: the Owner inputs section is incomplete. Fill every bullet present in it with a concrete value (placeholders in square brackets are rejected), ensure 'Related tickets' is present, then re-run update.ps1." -f $Id)
         }
     }
+}
+
+if ($Check) {
+    Exit-CatalogLock
+    Write-Output ("CHECK PASS {0} {1} -> {2}: no gate refuses; nothing was written." -f $Id, $oldStatus, $Status)
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
+    exit 0
 }
 
 $updated.updated = Get-Now

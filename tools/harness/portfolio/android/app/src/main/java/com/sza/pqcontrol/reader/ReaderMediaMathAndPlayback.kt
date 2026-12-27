@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.reader
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.triage.TriageFetchResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -118,10 +120,10 @@ interface VoicePlaybackEngine {
 
 object NoOpVoicePlaybackEngine : VoicePlaybackEngine {
     override fun prepare(clipName: String, mimeType: String, bytes: ByteArray): Result<Long> =
-        Result.failure(UnsupportedOperationException("Движок воспроизведения аудио не настроен."))
+        Result.failure(UnsupportedOperationException())
 
     override fun play(): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Движок воспроизведения аудио не настроен."))
+        Result.failure(UnsupportedOperationException())
 
     override fun pause(): Result<Unit> = Result.success(Unit)
     override fun seekTo(positionMs: Long): Result<Long> = Result.success(positionMs.coerceAtLeast(0L))
@@ -132,8 +134,6 @@ object NoOpVoicePlaybackEngine : VoicePlaybackEngine {
 }
 
 object VoicePlaybackReducer {
-    const val UNAVAILABLE_OFFLINE_MESSAGE = "Голосовая запись недоступна офлайн. Подключитесь к сети для воспроизведения."
-
     fun clampPositionMs(positionMs: Long, durationMs: Long): Long {
         if (durationMs <= 0L) return 0L
         return positionMs.coerceIn(0L, durationMs)
@@ -156,7 +156,7 @@ object VoicePlaybackReducer {
             isCachedLocally = isCachedLocally,
         )
 
-    fun onUnavailableOffline(clipName: String, message: String = UNAVAILABLE_OFFLINE_MESSAGE): VoiceClipPlaybackState =
+    fun onUnavailableOffline(clipName: String, message: String): VoiceClipPlaybackState =
         VoiceClipPlaybackState(
             clipName = clipName,
             phase = VoicePlaybackPhase.UNAVAILABLE_OFFLINE,
@@ -222,7 +222,7 @@ object VoicePlaybackReducer {
             phase = VoicePlaybackPhase.ERROR,
             positionMs = 0L,
             durationMs = 0L,
-            errorMessage = message.ifBlank { "Не удалось воспроизвести голосовую запись." },
+            errorMessage = message,
             isCachedLocally = isCachedLocally,
         )
 }
@@ -232,6 +232,7 @@ object VoicePlaybackReducer {
  * pause/resume/seek transitions, and clean release.
  */
 class VoiceAttachmentPlayerController(
+    private val appText: AppText,
     private val engine: VoicePlaybackEngine,
 ) {
     private val _state = MutableStateFlow(VoiceClipPlaybackState())
@@ -251,7 +252,7 @@ class VoiceAttachmentPlayerController(
     ) {
         val clipName = descriptor.name.trim()
         if (clipName.isEmpty()) {
-            _state.value = VoicePlaybackReducer.onError("", "Не указано имя голосовой записи.", false)
+            _state.value = VoicePlaybackReducer.onError("", appText.get(R.string.rd_voice_no_name), false)
             return
         }
 
@@ -271,7 +272,7 @@ class VoiceAttachmentPlayerController(
                     val playResult = engine.play()
                     _state.value = playResult.fold(
                         onSuccess = { VoicePlaybackReducer.onResumed(current) },
-                        onFailure = { VoicePlaybackReducer.onError(clipName, it.message ?: "Ошибка воспроизведения.", current.isCachedLocally) },
+                        onFailure = { VoicePlaybackReducer.onError(clipName, it.message ?: appText.get(R.string.rd_voice_error), current.isCachedLocally) },
                     )
                     return
                 }
@@ -287,7 +288,7 @@ class VoiceAttachmentPlayerController(
                                 errorMessage = null,
                             )
                         },
-                        onFailure = { VoicePlaybackReducer.onError(clipName, it.message ?: "Ошибка воспроизведения.", current.isCachedLocally) },
+                        onFailure = { VoicePlaybackReducer.onError(clipName, it.message ?: appText.get(R.string.rd_voice_error), current.isCachedLocally) },
                     )
                     return
                 }
@@ -302,7 +303,7 @@ class VoiceAttachmentPlayerController(
         val cached = cachedClips[clipName]
         if (cached == null) {
             if (!isOnline || !descriptor.canFetch) {
-                _state.value = VoicePlaybackReducer.onUnavailableOffline(clipName)
+                _state.value = VoicePlaybackReducer.onUnavailableOffline(clipName, appText.get(R.string.rd_voice_offline))
                 return
             }
             _state.value = VoicePlaybackReducer.onLoadStarted(clipName, isCachedLocally = false)
@@ -312,9 +313,9 @@ class VoiceAttachmentPlayerController(
                 is TriageFetchResult.CachedOffline -> fetched.data
                 is TriageFetchResult.Unavailable -> {
                     _state.value = if (!isOnline) {
-                        VoicePlaybackReducer.onUnavailableOffline(clipName, fetched.reason.ifBlank { VoicePlaybackReducer.UNAVAILABLE_OFFLINE_MESSAGE })
+                        VoicePlaybackReducer.onUnavailableOffline(clipName, fetched.reason.ifBlank { appText.get(R.string.rd_voice_offline) })
                     } else {
-                        VoicePlaybackReducer.onError(clipName, fetched.reason, false)
+                        VoicePlaybackReducer.onError(clipName, fetched.reason.ifBlank { appText.get(R.string.rd_voice_play_failed) }, false)
                     }
                     return
                 }
@@ -341,7 +342,7 @@ class VoiceAttachmentPlayerController(
         val result = engine.seekTo(clamped)
         _state.value = result.fold(
             onSuccess = { VoicePlaybackReducer.onSeek(current, it) },
-            onFailure = { VoicePlaybackReducer.onError(current.clipName, it.message ?: "Не удалось перемотать запись.", current.isCachedLocally) },
+            onFailure = { VoicePlaybackReducer.onError(current.clipName, it.message ?: appText.get(R.string.rd_voice_seek_failed), current.isCachedLocally) },
         )
     }
 
@@ -370,7 +371,7 @@ class VoiceAttachmentPlayerController(
             preparedClipName = null
             _state.value = VoicePlaybackReducer.onError(
                 clipName = binary.name,
-                message = error.message ?: "Не удалось подготовить голосовую запись.",
+                message = error.message ?: appText.get(R.string.rd_voice_prepare_failed),
                 isCachedLocally = true,
             )
             return
@@ -390,7 +391,7 @@ class VoiceAttachmentPlayerController(
                 engine.stopAndRelease()
                 _state.value = VoicePlaybackReducer.onError(
                     clipName = binary.name,
-                    message = error.message ?: "Не удалось запустить воспроизведение.",
+                    message = error.message ?: appText.get(R.string.rd_voice_start_failed),
                     isCachedLocally = true,
                 )
             },

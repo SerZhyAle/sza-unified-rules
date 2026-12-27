@@ -147,6 +147,11 @@ rest of the run. Only a child's own context handoff relaunches the ticket with a
 up to twice per run, and the ceiling measures the minutes and the known cost of that whole chain.
 A move to `Implemented`, `Verified`, `Archived` or a `Block*` status ends the relaunch sequence.
 
+A check that outlives one tool call of the agent runs through `batch/long-run.ps1`: it starts the command detached
+and each call waits up to 9 minutes, ending with exit 75 while the run goes on and with the command's own exit code
+once it has finished (`long-run.ps1 -Help`). The run stays in the pass's job, so the end-of-pass sweep stops one the
+pass left behind.
+
 For canon lifecycle passes, the repository runner prepares the ticket context after reserving the
 lease. The agent reads that context and records its change summary and file list for the runner.
 The agent updates the ticket through the catalog tool, then the runner logs any status move and
@@ -171,6 +176,9 @@ an emulator, a `pq` worker, the background queue
 refresh and key agents are kept. `SZA_PASS_SWEEP=report` only names them, `off` skips the sweep.
 Both variables are read the same way as the two above.
 
+In a repository whose `.sza-profile.json` has an `android` block the runner starts the adb server before the
+job takes the child, so the server is never a member, and prints its pid at pass start and end, marking a change.
+
 `SZA_PQ_LEAN_PLUGINS=1`, set in the environment the runner starts from (off when unset), starts every child that goes
 through the Claude Code CLI (providers `claude`, `claude-api`, `zai`) with `--settings <runs folder>/<ticket>.lean-settings.json`.
 The overlay turns off every installed plugin but the canon's (the CLI's built-in ones are left alone), the skills the CLI
@@ -184,6 +192,10 @@ Robot passes of one lane keep one system prompt, so the next pass reads it from 
 gets `--exclude-dynamic-system-prompt-sections` when its `--help` lists it, and in a managed pass the ticket grade is
 written to the pass's `preamble.txt` and the compile lock name stays in `SZA_PASS_COMPILE_LOCK`. On by default;
 `SZA_PQ_STABLE_PREFIX=0` in the runner's environment restores the earlier arguments.
+
+Above the prefetched ticket neighborhood, `preamble.txt` states the repository's compile gate (`commands.compileCheck`, or
+`none declared` with the skip reason) and, for a child other than Claude Code, the `.claude/rules/*.md` files whose
+`paths:` cover the prefetched files. These lines follow `SZA_PASS_NEIGHBORHOOD` like the block itself.
 
 The operator steers two plain text files: `PORTFOLIO_QUEUE.md` in the portfolio root orders the projects
 (`pq queue` opens it), and each repository's own `PLAN/RELEASE_QUEUE.md` orders its tickets
@@ -242,6 +254,8 @@ in `.sza-profile.json` under `android`, and invoke `tools/harness.ps1 devices/an
 - **Every adb call is bounded:** 60 s by default, 300 s for `install`, `pull`, `push` and `logcat`
   (`SZA_ANDROID_ADB_TIMEOUT_MS`, `SZA_ANDROID_ADB_LONG_TIMEOUT_MS`). A call over its limit ends the verb with
   exit 7 and a reason naming the command and the limit; only the adb client is killed, never the server.
+- **Emulator start:** `boot -Avd <name>` claims `avd:<name>`, starts the emulator detached on the AVD's own port (the
+  map is `<portfolio root>/emulator-ports.json`), waits for boot completed and returns the serial; the lease stays held.
 - **Step instead of pause:** action verbs (`start`, `tap`, `tap-id`, `tap-label`, `type`, `set-text`, `swipe`,
   `key`, `rotary`) wait until the screen changes and settles (with `-FixedPauseMs` only for never-resting
   screens) and return the updated node tree, optional screenshot (`-Shot`), and app logcat errors since the
@@ -275,3 +289,20 @@ items older than 7 days from the root and `investigations/`, `build/`, `scratch/
 archive directories older than 30 days into verified `.zip` archives, and deletes `.zip` archives older than 90 days.
 Harness runtime directories, lock/queue files, and project `temp.protected*` declarations stay untouched. Fast fixture
 suite: `pwsh -NoProfile -File tools/tests/temp-clean.tests.ps1`.
+
+## Shared-library tools
+
+`libraries/pack-gate.ps1` is the portable pre-pack gate for shared library packages (`LIBRARY-PACKAGE` 0.1). It
+validates the in-package `sza-library.json` manifest (root of `.nupkg`, `META-INF/sza-library.json` of `.jar`/`.aar`),
+optional `.nuspec` and `-Expected*` parity, version immutability against `-PublishedDir` and/or `-PublishedIndex`, and
+catalog contract vector runs against `SZA_CONTRACTS_ROOT` (reporting contracts with no published vectors as `NO_VECTORS`
+without counting them as passed). Exit `0` pass, `1` gate failure, `2` bad arguments or unreadable input. Fast fixture
+suite: `pwsh -NoProfile -File tools/tests/library-pack-gate.tests.ps1`.
+
+`libraries/version-lag.ps1` is the read-only portfolio version-lag report for shared libraries (NuGet `Sza.*` and
+Maven `com.sza.*`). It compares each program's pinned version in the dependency ledger (`DEPENDENCY-LIBRARY` schema
+`"1"`, enriching `directOrTransitive` from `projects/*.json` when present) against the newest published release from
+`-PublishedIndex` (JSON/JSONL) and/or `-PublishedDir` (falling back honestly to `ledger-max` when no published source
+covers a library), counts `releasesBehind` and runtime `shippedCallerCount`, and supports `-OlderThan` for the
+"no shipped caller" condition of `rules/SHARED_LIBRARIES.md` section 6. Exit `0` report complete, `2` bad arguments or
+unreadable input. Fast fixture suite: `pwsh -NoProfile -File tools/tests/library-version-lag.tests.ps1`.

@@ -407,7 +407,11 @@ namespace PQShell.Modern.RemoteBridge
             string hostRaw = GetOpt(options, "public-host");
             if (hostRaw.Length > 0) current.PublicHost = hostRaw;
             string lanRaw = GetOpt(options, "lan");
-            if (lanRaw.Length > 0) current.LanAddress = lanRaw;
+            if (lanRaw.Length > 0)
+            {
+                current.LanAddress = lanRaw;
+                current.DetectedLanAddress = "";
+            }
 
             if (!RemoteBridgeConfig.IsValidPort(current.ListenPort))
             {

@@ -104,7 +104,7 @@ class TriageCacheAndOfflineDeviceTestQueueTest {
     fun offlineDeviceTestQueuePersistsNotesAndScreenshotsAndFlushesOnReconnect() = runTest {
         val dir = tempFolder.newFolder("dt-queue-ok")
         val storeFile = File(dir, "device_test_queue.json")
-        val store = AtomicFileOfflineDeviceTestQueueStore(storeFile)
+        val store = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), storeFile)
         val pngBytes = samplePng()
 
         val queued = store.enqueue(
@@ -120,13 +120,13 @@ class TriageCacheAndOfflineDeviceTestQueueTest {
         assertNotNull(queued.screenshotLocalPath)
         assertTrue(File(queued.screenshotLocalPath!!).isFile)
 
-        val reloaded = AtomicFileOfflineDeviceTestQueueStore(storeFile)
+        val reloaded = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), storeFile)
         val items = reloaded.load()
         assertEquals(1, items.size)
         assertTrue(reloaded.readScreenshotBytes(items.single())!!.contentEquals(pngBytes))
 
         val delivered = mutableListOf<String>()
-        val flusher = OfflineDeviceTestQueueFlusher(
+        val flusher = OfflineDeviceTestQueueFlusher(XmlAppText("values-ru"),
             store = reloaded,
             deliverer = DeviceTestDecisionDeliverer { item, bytes ->
                 assertNotNull(bytes)
@@ -148,12 +148,12 @@ class TriageCacheAndOfflineDeviceTestQueueTest {
     @Test
     fun offlineDeviceTestQueueKeepsItemsQueuedWhenBridgeDropsMidFlush() = runTest {
         val dir = tempFolder.newFolder("dt-queue-drop")
-        val store = AtomicFileOfflineDeviceTestQueueStore(File(dir, "device_test_queue.json"))
+        val store = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "device_test_queue.json"))
         store.enqueue("canon", "T-1", DeviceTestDecisionKind.PASS, note = "First", createdAtEpochMs = 1L, queueId = "q-1")
         store.enqueue("canon", "T-2", DeviceTestDecisionKind.FAIL, note = "Second", createdAtEpochMs = 2L, queueId = "q-2")
 
         val attempted = mutableListOf<String>()
-        val flusher = OfflineDeviceTestQueueFlusher(
+        val flusher = OfflineDeviceTestQueueFlusher(XmlAppText("values-ru"),
             store = store,
             deliverer = DeviceTestDecisionDeliverer { item, _ ->
                 attempted.add(item.queueId)

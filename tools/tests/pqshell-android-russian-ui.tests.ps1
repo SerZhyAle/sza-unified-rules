@@ -5,7 +5,7 @@
 .DESCRIPTION
     Validates res/values-ru/strings.xml XML integrity, completeness of all 474 baseline keys,
     Cyrillic coverage with a narrow explicit allowlist,
-    canonical glossary spot-checks, format-specifier parity across all 100 parameterized entries,
+    canonical glossary spot-checks, format-specifier parity across all 240 parameterized entries,
     house style (.., plain hyphen -, Russian yo), preservation of technical proper nouns, and
     provable-failable negative fixtures. Also guards CANONR-1105 Kotlin slices (Workers, Limits,
     Remote Build, Smart Notifications) against English leaks, missing Russian/protocol tokens,
@@ -20,7 +20,7 @@
     Cases:
       1  XML parse integrity, UTF-8 without BOM, and all 474 baseline keys
       2  Cyrillic coverage with narrow allowlist and canonical glossary spot-checks
-      3  format-specifier arity/type parity across all 100 entries and zero unescaped apostrophes
+      3  format-specifier arity/type parity across all 240 entries and zero unescaped apostrophes
       4  house style (no ..., em/en-dash, or e-for-yo regressions) and preserved proper nouns
       5  provable-failable negative fixtures (English leak, dropped format spec, house style, missing key, bad XML)
       6  CANONR-1105 Kotlin slice: Live Workers and Subscriptions & Limits
@@ -138,6 +138,146 @@ $script:ExpectedKeys = @(
 )
 
 $script:ExpectedFormatSpecs = @{
+    "build_msg_project_no_delivery" = @('%1$s')
+    "build_msg_platform_android" = @('%1$s')
+    "build_msg_platform_other" = @('%1$s')
+    "build_msg_artifacts_no_apk" = @('%1$s')
+    "build_msg_release_argument" = @('%1$s')
+    "build_msg_install_uri_failed" = @('%1$s')
+    "build_msg_install_uri_scheme" = @('%1$s')
+    "build_msg_hash_failed" = @('%1$s')
+    "build_msg_remote_failed" = @('%1$s')
+    "build_msg_unsafe_artifact_named" = @('%1$s')
+    "build_msg_downloading" = @('%1$s')
+    "build_msg_sha_mismatch" = @('%1$s', '%2$s')
+    "lab_msg_id_too_long" = @('%1$d')
+    "lab_age_seconds" = @('%1$d')
+    "lab_age_minutes" = @('%1$d')
+    "lab_age_hours" = @('%1$d', '%2$d')
+    "lab_age_days" = @('%1$d', '%2$d')
+    "lab_state_with_hold" = @('%1$s')
+    "lab_msg_held_note" = @('%1$s')
+    "lab_msg_refusal_guidance" = @('%1$s')
+    "lab_msg_action_wake" = @('%1$s')
+    "lab_msg_action_sleep" = @('%1$s')
+    "lab_msg_no_wake" = @('%1$s')
+    "lab_msg_no_sleep" = @('%1$s')
+    "lab_msg_no_screenshot" = @('%1$s')
+    "lab_msg_sleeping_capture" = @('%1$s')
+    "lab_msg_secure_window" = @('%1$s')
+    "lab_msg_offline_action" = @('%1$s')
+    "lab_msg_wake_first" = @('%1$s')
+    "lab_msg_target_offline" = @('%1$s')
+    "lab_msg_hold_on" = @('%1$s')
+    "lab_msg_hold_off" = @('%1$s')
+    "lab_msg_power_skipped" = @('%1$s')
+    "lab_msg_wake_requested" = @('%1$s')
+    "lab_msg_slept_mb" = @('%1$s', '%2$d')
+    "lab_msg_slept" = @('%1$s')
+    "lab_msg_server_memory_freed" = @('%1$s')
+    "lab_msg_bad_image_format" = @('%1$s')
+    "lab_msg_screenshot_too_big" = @('%1$d')
+    "lab_pool_stale" = @('%1$s', '%2$d')
+    "lab_lease_held_for" = @('%1$s')
+    "lab_meta_os" = @('%1$s')
+    "lab_state_description" = @('%1$s', '%2$s')
+    "build_download_progress" = @('%1$d', '%2$d', '%3$d')
+    rd_daily_overdue_hours = @('%1$d')
+    rd_daily_last_run = @('%1$d')
+    rd_days_short = @('%1$s')
+    rd_hours_short = @('%1$s')
+    rd_dur_seconds = @('%1$s')
+    rd_dur_hours_minutes = @('%1$d', '%2$d')
+    rd_dur_minutes_seconds = @('%1$d', '%2$d')
+    rd_exit_code = @('%1$d')
+    tr_queue_dir_failed = @('%1$s')
+    tr_queue_replace_failed = @('%1$s')
+    tr_queue_save_failed = @('%1$s')
+    tr_queue_checksum = @('%1$s')
+    tr_report_unparsed = @('%1$s')
+    tr_decision_unparsed = @('%1$s')
+    tr_screenshot_size = @('%1$d')
+    tr_dt_shot_count = @('%1$d')
+    tr_dt_recorded = @('%1$s', '%2$s', '%3$s')
+    tr_dt_queued = @('%1$s', '%2$s')
+    tr_stale_reason = @('%1$s')
+    tr_stale_ticket = @('%1$s')
+    tr_flush_partial = @('%1$d', '%2$d', '%3$d')
+    tr_flush_deferred = @('%1$d')
+    tr_flush_done = @('%1$d')
+    tr_size_kb = @('%1$d', '%2$s')
+    tr_cached_deck = @('%1$s')
+    tr_approved = @('%1$s', '%2$s')
+    tr_changes_requested = @('%1$s')
+    tr_rejected = @('%1$s')
+    tr_answer_applied = @('%1$d', '%2$s')
+    tr_answer_recorded = @('%1$s')
+    tr_answer_partial = @('%1$d', '%2$d', '%3$s')
+    tr_marked_done = @('%1$s')
+    tr_deferred = @('%1$s')
+    tr_tab_cd_groups = @('%1$s', '%2$d', '%3$d')
+    alert_red_nightly_title = @('%1$s')
+    alert_red_nightly_body = @('%1$s')
+    alert_red_nightly_body_count = @('%1$s', '%2$d')
+    alert_stalled_worker_title = @('%1$s')
+    alert_stalled_worker_body_default = @('%1$s', '%2$s')
+    alert_worker_stream_title = @('%1$s', '%2$s')
+    alert_worker_stream_body_default = @('%1$s')
+    alert_provider_limit_title = @('%1$s')
+    alert_provider_limit_body_default = @('%1$s')
+    alert_store_title_default = @('%1$s')
+    alert_store_body_default = @('%1$s')
+    alert_store_stream_title_default = @('%1$s')
+    alert_store_stream_body_default = @('%1$s')
+    alert_build_ready_title = @('%1$s')
+    alert_build_ready_body = @('%1$s')
+    alert_session_waiting_title_project = @('%1$s')
+    alert_session_waiting_body_interactive = @('%1$s')
+    alert_session_waiting_body_list = @('%1$s')
+    alert_owner_part_approvals = @('%1$d')
+    alert_owner_part_questions = @('%1$d')
+    alert_owner_part_actions = @('%1$d')
+    alert_owner_body = @('%1$s')
+    sessions_waiting_count_a11y = @('%1$d')
+    settings_bridge_connected = @('%1$s', '%2$s', '%3$d', '%4$s')
+    settings_bridge_connecting = @('%1$s')
+    vm_share_queued_with_images = @('%1$s', '%2$d')
+    vm_share_queued = @('%1$s')
+    vm_force_kill_confirm_blocked = @('%1$s')
+    vm_paired_via = @('%1$s')
+    vm_queued_offline_id = @('%1$s')
+    vm_sent_to_pqshell = @('%1$s')
+    vm_alert_opened_nightly_report = @('%1$s')
+    vm_alert_opened_nightly_status = @('%1$s')
+    vm_alert_opened_worker_slot = @('%1$s')
+    vm_alert_opened_provider_limits = @('%1$s')
+    vm_alert_session_waiting_unwired = @('%1$s')
+    vm_opened_ticket_project = @('%1$s', '%2$s')
+    vm_opened_ticket = @('%1$s')
+    bridge_auth_request_error = @('%1$s')
+    pairing_error_uri_prefix = @('%1$s')
+    bridge_error_keystore_key_failed = @('%1$s')
+    bridge_error_tls_connect_failed = @('%1$s')
+    bridge_pair_rejected = @('%1$s')
+    pairing_qr_preview_ready = @('%1$s', '%2$d', '%3$s')
+    voice_stt_error_code = @('%1$d')
+    voice_confirm_created_running = @('%1$s')
+    voice_ticket_created = @('%1$s')
+    voice_confirm_open_detail = @('%1$s')
+    voice_record_start_failed = @('%1$s')
+    voice_record_save_failed = @('%1$s')
+    voice_stt_fallback_warning = @('%1$s')
+    voice_ticket_running = @('%1$s')
+    share_size_kb = @('%1$d')
+    share_only_first_images = @('%1$d')
+    share_skip_over_limit = @('%1$d', '%2$s')
+    share_skip_reason = @('%1$d', '%2$s')
+    share_skip_empty = @('%1$d')
+    share_skip_packet_full = @('%1$d')
+    share_skip_format = @('%1$d')
+    share_skip_copy_failed = @('%1$d')
+    share_screenshot_too_large = @('%1$s', '%2$s')
+    share_size_mb = @('%1$d')
     duration_seconds = @('%1$d')
     duration_minutes = @('%1$d')
     duration_hours = @('%1$d')
@@ -406,8 +546,8 @@ Run-Case '2. Cyrillic coverage, narrow allowlist, and canonical glossary spot-ch
     }
 }
 
-Run-Case '3. format-specifier parity across all 100 entries and zero unescaped apostrophes' {
-    Assert-That ($script:ExpectedFormatSpecs.Count -eq 100) "expected 100 format spec entries, got $($script:ExpectedFormatSpecs.Count)"
+Run-Case '3. format-specifier parity across all 240 entries and zero unescaped apostrophes' {
+    Assert-That ($script:ExpectedFormatSpecs.Count -eq 240) "expected 240 format spec entries, got $($script:ExpectedFormatSpecs.Count)"
     foreach ($kv in $script:ExpectedFormatSpecs.GetEnumerator()) {
         Assert-That ($entryMap.ContainsKey($kv.Key)) "missing format key: $($kv.Key)"
         $act = (@([regex]::Matches($entryMap[$kv.Key], '%(\d+\$)?[sdfoe]') | ForEach-Object { $_.Value }) -join ',')
@@ -549,12 +689,12 @@ Run-Case '7. CANONR-1105 Kotlin slice: Remote Build, APK Installer, and Smart No
         },
         @{
             Rel = 'domain\build\RemoteBuildController.kt'
-            Req = @('PQShell -> External Control -> Device Grants', 'High-Risk Control', 'SHA-256 проверен', 'Загрузка $fileName..', 'несовпадение SHA-256')
+            Req = @('PQShell -> External Control -> Device Grants', 'High-Risk Control', 'SHA-256 проверен', 'Загрузка %1$s..', 'несовпадение SHA-256')
             Bad = @('Refused unsafe APK artifact filename.', 'Downloading $fileName..', 'SHA-256 verified and ready to install.', 'SHA-256 mismatch detected.')
         },
         @{
             Rel = 'ui\build\RemoteBuildDeliverSheet.kt'
-            Req = @('Загрузка: ${state.downloadedBytes} / ${state.totalBytes} байт ($pct%)')
+            Req = @('Загрузка: %1$d / %2$d байт (%3$d%%)')
             Bad = @('"Downloading: ${state.downloadedBytes}')
         },
         @{
@@ -618,12 +758,12 @@ Run-Case '9. CANONR-1106 Kotlin slice: Triage Deck, Policies, Device-Test Sign-O
         },
         @{
             Rel = 'triage\InlineVoiceDictationSeam.kt'
-            Req = @('Голосовая диктовка пока недоступна. Введите текст вручную.')
+            Req = @()
             Bad = @('"Voice dictation is not available yet.')
         },
         @{
             Rel = 'ui\triage\TriageDeckModels.kt'
-            Req = @('Требуется подключение к сети', '"Одобрения"', '"Вопросы"', '"Действия"', '"Тесты на устройствах"', '"Веб"', '"Все"', '"Другое"')
+            Req = @('Требуется подключение к сети', '"Веб"', '"Все"', '"Другое"')
             Bad = @('"Online connection required"', '"Approvals"', '"Questions"', '"Owner Actions"', '"Device Tests"', '"Web"', '"All"', '"Other"')
         },
         @{
@@ -633,12 +773,12 @@ Run-Case '9. CANONR-1106 Kotlin slice: Triage Deck, Policies, Device-Test Sign-O
         },
         @{
             Rel = 'ui\triage\TriageDeckScreen.kt'
-            Req = @('групп: ${badge.count}, тикетов: ${badge.secondaryCount}')
+            Req = @('групп: %2$d, тикетов: %3$d', '"Одобрения"', '"Вопросы"', '"Действия"', '"Тесты на устройствах"')
             Bad = @('${badge.count} groups, ${badge.secondaryCount} tickets')
         },
         @{
             Rel = 'ui\triage\DeviceTestSignOffModels.kt'
-            Req = @('"< 1 д"', '"${floor(ageDays).toInt()} д"', '"Все"', '"Веб"', '"Другое"')
+            Req = @('"< 1 д"', '"%1$s д"', '"Все"', '"Веб"', '"Другое"')
             Bad = @('"< 1d"', '"${floor(ageDays).toInt()}d"', 'ManualTestPlatformKind.ALL -> "All"', 'ManualTestPlatformKind.WEB -> "Web"', 'ManualTestPlatformKind.OTHER -> "Other"')
         },
         @{
@@ -648,12 +788,12 @@ Run-Case '9. CANONR-1106 Kotlin slice: Triage Deck, Policies, Device-Test Sign-O
         },
         @{
             Rel = 'ui\triage\DeviceTestSignOffScreen.kt'
-            Req = @('R.string.device_test_action_pass', 'R.string.device_test_action_fail', '$sizeKb КБ - ${draft.mimeType}')
+            Req = @('R.string.device_test_action_pass', 'R.string.device_test_action_fail', '%1$d КБ - %2$s')
             Bad = @('if (item.decision == DeviceTestDecisionKind.PASS) "Pass" else "Fail"', '$sizeKb KB - ${draft.mimeType}')
         },
         @{
             Rel = 'share\ShareIntentParser.kt'
-            Req = @('Неподдерживаемый тип данных.', 'Изображение #${index + 1} пропущено:', 'В переданных данных нет подходящего содержимого.', '$kb КБ', '$mb МБ')
+            Req = @('Неподдерживаемый тип данных.', 'Изображение #%1$d пропущено:', 'В переданных данных нет подходящего содержимого.', '%1$d КБ', '%1$d МБ')
             Bad = @('"Unsupported shared content type.', '"Skipped image #', '"Nothing usable was found', '"Selected image is empty."', '"$kb KB"', '"$mb MB"')
         },
         @{
@@ -690,12 +830,12 @@ Run-Case '10. CANONR-1106 Kotlin slice: Mobile Spec & Report Readers, MainActivi
         },
         @{
             Rel = 'reader\ReaderMediaMathAndPlayback.kt'
-            Req = @('Движок воспроизведения аудио не настроен.', 'Голосовая запись недоступна офлайн.', 'Не удалось воспроизвести голосовую запись.', 'Ошибка воспроизведения.', 'Не удалось перемотать запись.')
+            Req = @('Голосовая запись недоступна офлайн.', 'Не удалось воспроизвести голосовую запись.', 'Ошибка воспроизведения.', 'Не удалось перемотать запись.')
             Bad = @('"Audio playback engine is not configured."', '"Voice clip unavailable offline.', '"Unable to play voice clip."', '"Missing voice clip name."', '"Playback failed."', '"Seek failed."')
         },
         @{
             Rel = 'ui\reader\SpecAndReportReaderController.kt'
-            Req = @('"0 с"', '"агент"', 'Офлайн - показана кэшированная спецификация только для чтения.', 'Спецификация недоступна.', 'Скриншот недоступен офлайн.', 'Офлайн - показан кэшированный отчёт только для чтения.', 'Отчёт недоступен.')
+            Req = @('"%1$s с"', '"агент"', 'Офлайн - показана кэшированная спецификация только для чтения.', 'Спецификация недоступна.', 'Скриншот недоступен офлайн.', 'Офлайн - показан кэшированный отчёт только для чтения.', 'Отчёт недоступен.')
             Bad = @('return "0s"', 'else -> "agent"', '"Offline - showing cached specification read-only."', '"Specification is unavailable."', '"Screenshot unavailable offline.', '"Offline - showing cached report read-only."', '"Report is unavailable."')
         },
         @{
@@ -705,7 +845,7 @@ Run-Case '10. CANONR-1106 Kotlin slice: Mobile Spec & Report Readers, MainActivi
         },
         @{
             Rel = 'ui\reader\SpecReaderScreen.kt'
-            Req = @('if (entry.failed) "СБОЙ" else "ОК"', 'add("код $it")')
+            Req = @('"СБОЙ"', '"ОК"', '"код %1$d"')
             Bad = @('if (entry.failed) "FAIL" else "PASS"', 'add("exit $it")')
         },
         @{
@@ -715,7 +855,7 @@ Run-Case '10. CANONR-1106 Kotlin slice: Mobile Spec & Report Readers, MainActivi
         },
         @{
             Rel = 'ui\PqControlViewModel.kt'
-            Req = @('Свяжите PQShell для отправки решений онлайн.', 'Общая задача поставлена в офлайн-очередь', 'Входящие разбора пока не подключены в этой сборке.', 'Открыт отчёт Ежедневного обзора.')
+            Req = @('Голосовая диктовка пока недоступна. Введите текст вручную.', 'Свяжите PQShell для отправки решений онлайн.', 'Общая задача поставлена в офлайн-очередь', 'Входящие разбора пока не подключены в этой сборке.', 'Открыт отчёт Ежедневного обзора.')
             Bad = @('"Pair PQShell to submit decisions online.', '"Shared task queued offline (', '"Triage inbox is not wired in this build yet."', '"Opened nightly report for ', '"Opened Daily Watch report."', '"Pending owner items are ready for review')
         }
     )
@@ -758,12 +898,12 @@ $canon1104Slices = @(
     },
     @{
         Rel = 'ui\PqControlViewModel.kt'
-        Req = @('fieldLabel = "Запрос сессии"', 'Свяжите PQShell перед запуском удалённых сборок.', 'Устройство отвязано от PQShell.', 'Голосовая задача отменена.')
+        Req = @('R.string.session_prompt_field_label "Запрос сессии"', 'Свяжите PQShell перед запуском удалённых сборок.', 'Устройство отвязано от PQShell.', 'Голосовая задача отменена.')
         Bad = @('fieldLabel = "Session prompt"', 'Pair PQShell before starting remote builds.', 'Pair PQShell before sending steering commands.', 'Pair PQShell before launching or attaching to remote sessions.', 'Pair PQShell before running skills or scripts.', 'Pair PQShell before opening Test Lab & Stages.', 'Shared task queued offline (', 'Triage inbox is not wired in this build yet.', 'Offline - Force Kill is disabled', 'Offline - Clear Limit is disabled', 'Remote bridge manager is not configured.', 'Unpaired from PQShell.', 'Queued offline as ', 'Voice task cancelled (Undo).')
     },
     @{
         Rel = 'ui\pairing\PairingFlowDialog.kt'
-        Req = @('Готово: $endpoints', 'Срок действия кода привязки истёк.')
+        Req = @('Готово: %1$s :%2$d | Отпечаток %3$s..', 'Срок действия кода привязки истёк.')
         Bad = @('"Ready: $endpoints', 'This pairing code expired. Generate a fresh QR code in PQShell.')
     },
     @{
@@ -878,7 +1018,7 @@ $canon1107Slices = @(
     },
     @{
         Rel = 'domain\voice\VoiceCaptureModels.kt'
-        Req = @('AUTO("Авто", null)', 'RUSSIAN("Русский", "ru-RU")', 'UKRAINIAN("Украинский", "uk-UA")', 'ENGLISH("Английский", "en-US")', '"Задача"', '"Баг"', '"Хотфикс"')
+        Req = @('AUTO(R.string.voice_language_auto "Авто", null)', 'RUSSIAN(R.string.voice_language_russian "Русский", "ru-RU")', 'UKRAINIAN(R.string.voice_language_ukrainian "Украинский", "uk-UA")', 'ENGLISH(R.string.voice_language_english "Английский", "en-US")', '"Задача"', '"Баг"', '"Хотфикс"')
         Bad = @('AUTO("Auto"', 'RUSSIAN("Russian"', 'UKRAINIAN("Ukrainian"', 'ENGLISH("English"', '"Feature"', '"Bug"', '"Hotfix"')
     },
     @{
@@ -893,17 +1033,17 @@ $canon1107Slices = @(
     },
     @{
         Rel = 'domain\voice\VoiceDeliveryTracker.kt'
-        Req = @('Создан тикет $ticketDisplay', 'В работе: $ticketDisplay', 'Отправлено в PQShell - ожидание ID тикета..', 'Голосовая заметка в офлайн-очереди - доставится автоматически.', 'В офлайн-очереди - доставится автоматически.')
+        Req = @('Создан тикет %1$s', 'В работе: %1$s', 'Отправлено в PQShell - ожидание ID тикета..', 'Голосовая заметка в офлайн-очереди - доставится автоматически.', 'В офлайн-очереди - доставится автоматически.')
         Bad = @('Filed as $ticketDisplay', 'Running: $ticketDisplay', 'Sent to PQShell - awaiting ticket ID..', 'Voice-only note queued offline - will deliver automatically.', 'Queued offline - will deliver automatically.')
     },
     @{
         Rel = 'domain\voice\VoiceQuickEntryModels.kt'
-        Req = @('"В приложении"', '"Виджет"', '"Ярлык"', '"Плитка"', 'В офлайн-очереди - доставится автоматически', 'Создан тикет $qualified (в работе)', 'Создан тикет $qualified', '"Открыть тикет"', '"Статус"', '"Статус доставки"', 'Надёжно сохранено на устройстве.')
+        Req = @('"В приложении"', '"Виджет"', '"Ярлык"', '"Плитка"', 'В офлайн-очереди - доставится автоматически', 'Создан тикет %1$s (в работе)', 'Создан тикет %1$s', '"Открыть тикет"', '"Статус"', '"Статус доставки"', 'Надёжно сохранено на устройстве.')
         Bad = @('"In-App"', '"Home Widget"', '"App Shortcut"', '"Quick Settings Tile"', 'Queued offline - will deliver automatically', 'Filed as $qualified', '"Open Ticket"', '"View Status"', '"Delivery Status"', 'Saved safely on this device.')
     },
     @{
         Rel = 'data\voice\AndroidSpeechRecognizerEngine.kt'
-        Req = @('распознаватель речи недоступен', 'не удалось запустить распознаватель речи', 'не удалось начать распознавание речи', 'ошибка аудиозаписи', 'сеть недоступна', 'речь не распознана', 'ошибка распознавания (код $code)')
+        Req = @('распознаватель речи недоступен', 'не удалось запустить распознаватель речи', 'не удалось начать распознавание речи', 'ошибка аудиозаписи', 'сеть недоступна', 'речь не распознана', 'ошибка распознавания (код %1$d)')
         Bad = @('"speech-recognizer-unavailable"', '"speech-recognizer-init-failed"', '"speech-recognizer-start-failed"', '"audio-error"', '"network-unavailable"', '"no-speech-matched"', '"recognizer-error-$code"')
     },
     @{
@@ -913,12 +1053,12 @@ $canon1107Slices = @(
     },
     @{
         Rel = 'ui\voice\VoiceCaptureSheet.kt'
-        Req = @('?: "авто"', 'КБ)', '(голосовая заметка)')
+        Req = @('R.string.voice_project_auto_label "авто"', 'R.string.share_size_kb "%1$d КБ"', '(голосовая заметка)')
         Bad = @('?: "auto"', ' KB)', '(voice note)')
     },
     @{
         Rel = 'ui\voice\VoiceDeliveryConfirmationChip.kt'
-        Req = @('?: "авто"', '(голосовая заметка)')
+        Req = @('R.string.voice_project_auto_label "авто"', '(голосовая заметка)')
         Bad = @('?: "auto"', '(voice note)')
     },
     @{
@@ -953,7 +1093,7 @@ Run-Case '15. CANONR-1107 protocol, schema, routing lexicon, resource-backed fil
         'voice\VoiceShortcutManager.kt' = @('R.string.shortcut_dictate_task_short', 'R.string.shortcut_dictate_task_long')
         'voice\VoiceTaskTileService.kt' = @('R.string.tile_voice_task_label', 'R.string.tile_voice_task_subtitle')
         'voice\VoiceTaskWidgetProvider.kt' = @('R.string.widget_voice_task_subtitle')
-        'ui\PqControlViewModel.kt' = @('fieldLabel = "Запрос сессии"', 'Голосовая задача отменена.')
+        'ui\PqControlViewModel.kt' = @('R.string.session_prompt_field_label "Запрос сессии"', 'Голосовая задача отменена.')
     }
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($kv in $wireChecks.GetEnumerator()) {
@@ -1118,7 +1258,7 @@ $canon1108Group3And4Slices = @(
     },
     @{
         Rel = 'data\lab\TestLabWireDtos.kt'
-        Req = @('Удержание владельца включено для', 'Стенд $stageName усыплён - освобождено $reclaimedMb МБ памяти ПК.', 'память ПК освобождена', 'защищённое окно', '"Сборка"', '"Эмулятор"', '"Стенд"')
+        Req = @('Удержание владельца включено для', 'Стенд %1$s усыплён - освобождено %2$d МБ памяти ПК.', 'память ПК освобождена', 'защищённое окно', '"Сборка"', '"Эмулятор"', '"Стенд"')
         Bad = @('Owner Hold enabled on', 'PC memory reclaimed', 'Bridge returned invalid screenshot payload.', 'showing a secure window.', '"build" -> "Build"')
     },
     @{
@@ -1133,7 +1273,7 @@ $canon1108Group3And4Slices = @(
     },
     @{
         Rel = 'ui\lab\TestLabAndStageViewerScreen.kt'
-        Req = @('(устар.: ${usage.staleCount})', '"Удержание владельца"', '"Удержание: $duration"', '"УСТАР."', '"ОС ${target.osVersion}"', 'Статус ${target.displayName}: $label')
+        Req = @('(устар.: %2$d)', '"Удержание владельца"', '"Удержание: %1$s"', '"УСТАР."', '"ОС %1$s"', 'Статус %1$s: %2$s')
         Bad = @('stale)"', 'add("Owner Hold")', 'add("Held $duration")', 'add("STALE")', 'add("OS ${target.osVersion}")', 'status: $label')
     },
     @{

@@ -45,6 +45,7 @@ class SessionOutputStreamParser(
     // Terminal line ring state
     private val terminalLines = ArrayDeque<RawTerminalLine>()
     private val currentLineChars = mutableListOf<StyledChar>()
+    private var cursorColumn = 0
     private var currentStyle = AnsiStyle()
     private var escapeState = EscapeParseState.NORMAL
     private val escapeBuffer = StringBuilder()
@@ -91,10 +92,8 @@ class SessionOutputStreamParser(
                 if (ch == '\n') {
                     commitCurrentLineLocked(seq, timestampUtc)
                     continue
-                } else {
-                    // Standalone CR overwrites the current line (progress bars, prompt redraws).
-                    currentLineChars.clear()
                 }
+                cursorColumn = 0
             }
 
             when (escapeState) {
@@ -108,18 +107,10 @@ class SessionOutputStreamParser(
 
                     '\n' -> commitCurrentLineLocked(seq, timestampUtc)
 
-                    '\b' -> {
-                        if (currentLineChars.isNotEmpty()) {
-                            currentLineChars.removeAt(currentLineChars.lastIndex)
-                        }
-                    }
+                    '\b' -> if (cursorColumn > 0) cursorColumn--
 
-                    '\t' -> currentLineChars.add(StyledChar('\t', currentStyle))
-
-                    else -> {
-                        if (ch.code >= 0x20 && ch.code != 0x7F) {
-                            currentLineChars.add(StyledChar(ch, currentStyle))
-                        }
+                    else -> if (ch == '\t' || ch.code >= 0x20 && ch.code != 0x7F) {
+                        writeCharLocked(ch)
                     }
                 }
 
@@ -145,10 +136,7 @@ class SessionOutputStreamParser(
                         escapeState = EscapeParseState.NORMAL
                         escapeBuffer.setLength(0)
                     } else if (ch in '@'..'~') {
-                        if (ch == 'm') {
-                            applySgrSequenceLocked(escapeBuffer.toString())
-                        }
-                        // All non-SGR CSI commands (cursor move, erase, mode toggle) are stripped.
+                        applyCsiLocked(ch, escapeBuffer.toString())
                         escapeState = EscapeParseState.NORMAL
                         escapeBuffer.setLength(0)
                     } else {
@@ -220,6 +208,7 @@ class SessionOutputStreamParser(
     fun reset() = synchronized(lock) {
         terminalLines.clear()
         currentLineChars.clear()
+        cursorColumn = 0
         currentStyle = AnsiStyle()
         escapeState = EscapeParseState.NORMAL
         escapeBuffer.setLength(0)
@@ -247,6 +236,7 @@ class SessionOutputStreamParser(
         val spans = buildSpans(currentLineChars)
         val hasDangerColor = spans.any { it.color == TerminalSemanticColor.DANGER && it.text.isNotBlank() }
         currentLineChars.clear()
+        cursorColumn = 0
 
         val line = RawTerminalLine(
             lineNumber = nextLineNumber++,
@@ -548,6 +538,53 @@ class SessionOutputStreamParser(
         )
     }
 
+    private fun writeCharLocked(ch: Char) {
+        while (currentLineChars.size < cursorColumn) {
+            currentLineChars.add(StyledChar(' ', currentStyle))
+        }
+        val cell = StyledChar(ch, currentStyle)
+        if (cursorColumn == currentLineChars.size) {
+            currentLineChars.add(cell)
+        } else {
+            currentLineChars[cursorColumn] = cell
+        }
+        cursorColumn++
+    }
+
+    private fun applyCsiLocked(command: Char, params: String) {
+        if (command == 'm') {
+            applySgrSequenceLocked(params)
+            return
+        }
+        // Only the open line is editable. CUP/HVP supply a row as well as a column.
+        val column = when (command) {
+            'H', 'f' -> params.substringAfter(';', "")
+            'G', 'C', 'D', 'K' -> params
+            else -> return
+        }
+        val value = if (column.isEmpty()) 0 else column.toIntOrNull() ?: return
+        if (value !in 0..MAX_CURSOR_PARAMETER) return
+        val count = value.coerceAtLeast(1)
+        when (command) {
+            'G', 'H', 'f' -> cursorColumn = count - 1
+            'D' -> cursorColumn = (cursorColumn - count).coerceAtLeast(0)
+            'C' -> {
+                // A remote cursor jump must not allocate an arbitrary gap on the next write.
+                val limit = maxOf(currentLineChars.size, MAX_CURSOR_PARAMETER)
+                cursorColumn = (cursorColumn + count).coerceAtMost(limit)
+            }
+            'K' -> when (value) {
+                0 -> if (cursorColumn < currentLineChars.size) {
+                    currentLineChars.subList(cursorColumn, currentLineChars.size).clear()
+                }
+                1 -> for (i in 0..minOf(cursorColumn, currentLineChars.lastIndex)) {
+                    currentLineChars[i] = StyledChar(' ', currentStyle)
+                }
+                2 -> currentLineChars.clear()
+            }
+        }
+    }
+
     private fun applySgrSequenceLocked(paramsText: String) {
         if (paramsText.isBlank()) {
             currentStyle = AnsiStyle()
@@ -780,6 +817,7 @@ class SessionOutputStreamParser(
     }
 
     companion object {
+        private const val MAX_CURSOR_PARAMETER = 32_767
         private const val MAX_ESCAPE_SEQUENCE_CHARS = 512
         private const val MAX_PROSE_MESSAGE_CHARS = 2_000
         private const val MAX_QUICK_CHIPS = 6

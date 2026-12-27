@@ -72,7 +72,7 @@ function New-Fixture([string] $Root, [string] $RemoveCommand, [string[]] $Status
     foreach ($id in 'S0001', 'S0002', 'S0003') {
         $status = $Statuses[$n]; $n++
         $slug = "ticket-$($id.ToLower())"
-        [IO.File]::WriteAllText((Join-Path $Root "PLAN\${id}_$slug.md"), "# ${id}_$slug`n`n**Status:** $status`n", [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText((Join-Path $Root "PLAN\${id}_$slug.md"), "# ${id}_$slug`n`n**Status:** $status`n`n## Last Audit`n`n**Counts:** PASS 1 | FAIL 0 | RELEASE 0`n- ``fixture check`` - exit 0`n", [Text.UTF8Encoding]::new($false))
         $rows += ([ordered]@{ id = $id; name = $slug; status = $status; priority = 50; file = "PLAN/${id}_$slug.md"; created = '2026-11-01 10:00'; updated = '2026-11-01 10:00' } | ConvertTo-Json -Compress)
     }
     [IO.File]::WriteAllLines((Join-Path $Root 'PLAN\spec-catalog.jsonl'), $rows)

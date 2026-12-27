@@ -10,7 +10,7 @@
       3. Test-PqResourceAvailable returns ok=$true for edit/device, checks build before emulator for emulator verify,
          and handles stage including cap=0;
       4. Get-PqTicketVerify reuses cached ledger snapshots, xrepo spec|<path> full text (never truncating it),
-         verifyHead|<path>, and Add-PqSnapshotSpecCache even after the spec file is removed from disk, while
+         verifyHead|<path>, and Add-SzaFileDoTextCache even after the spec file is removed from disk, while
          keeping default behavior unchanged when -Snapshots is omitted;
       5. Get-PqLiveProviderSnapshot performs one read-only scan of run/worker-*.json (never calls Invoke-PqStateLock
          or Get-PqAgentLiveCount), skips current $PID and idle workers, and reads holds, claude-mode.json,
@@ -224,7 +224,7 @@ try {
         Assert-Eq (Get-PqTicketVerify -RepoPath $demoRepo -TicketId 'T4') 'edit' 'default read T4'
 
         $ledgerSnap = Get-PqLedgerSnapshot -RepoPath $demoRepo -Key 'demo'
-        Add-PqSnapshotSpecCache $ledgerSnap
+        Add-SzaFileDoTextCache -Path @($s1, $s2, $s3, $s4)
         $fullT1 = [IO.File]::ReadAllText($s1)
         $cache = @{ demo = $ledgerSnap; "spec|$s1" = $fullT1 }
         # Populate verifyHead cache for T2 via Get-PqTicketVerify, then delete T1/T2 from disk to prove in-memory reuse.
@@ -242,7 +242,7 @@ try {
             return (& $origGetTextLines -Path $Path -Head $Head -Tail $Tail)
         }
         try {
-            Assert-Eq (Get-PqTicketVerify -RepoPath $demoRepo -TicketId 'T3' -Snapshots $cache -RepoKey 'demo') 'build' 'T3 resolved via Add-PqSnapshotSpecCache'
+            Assert-Eq (Get-PqTicketVerify -RepoPath $demoRepo -TicketId 'T3' -Snapshots $cache -RepoKey 'demo') 'build' 'T3 resolved via Add-SzaFileDoTextCache'
             Assert-Eq $script:t3DiskReads 0 'T3 did not re-read disk via Get-SzaFileDoTextLines'
         }
         finally {

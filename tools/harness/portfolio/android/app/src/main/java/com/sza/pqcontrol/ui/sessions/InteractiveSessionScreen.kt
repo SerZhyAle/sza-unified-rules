@@ -347,6 +347,7 @@ private fun SessionReconnectBannerBar(banner: SessionReconnectBanner) {
         ReconnectBannerKind.AUTH_REJECTED -> palette.danger
         ReconnectBannerKind.OFFLINE_DESKTOP_ALIVE,
         ReconnectBannerKind.MISSING_GRANT,
+        ReconnectBannerKind.ATTACH_FAILED,
         -> palette.warning
         ReconnectBannerKind.ATTACHING,
         ReconnectBannerKind.RECONNECTING_CATCH_UP,
@@ -357,7 +358,9 @@ private fun SessionReconnectBannerBar(banner: SessionReconnectBanner) {
     val icon = when (banner.kind) {
         ReconnectBannerKind.AUTH_REJECTED -> Icons.Outlined.ErrorOutline
         ReconnectBannerKind.OFFLINE_DESKTOP_ALIVE -> Icons.Outlined.CloudOff
-        ReconnectBannerKind.MISSING_GRANT -> Icons.Outlined.WarningAmber
+        ReconnectBannerKind.MISSING_GRANT,
+        ReconnectBannerKind.ATTACH_FAILED,
+        -> Icons.Outlined.WarningAmber
         ReconnectBannerKind.RESYNC_GAP_NOTICE -> Icons.Outlined.Info
         else -> Icons.Outlined.Sync
     }

@@ -1,5 +1,9 @@
 package com.sza.pqcontrol.domain.voice
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
+
 const val PERMISSION_RECORD_AUDIO = "android.permission.RECORD_AUDIO"
 
 enum class VoicePermissionTrigger {
@@ -28,23 +32,22 @@ sealed interface VoicePermissionDecision {
  * app launch) and plain non-blocking guidance when denied or when no microphone exists.
  */
 object VoicePermissionPolicy {
-    const val REASON_NO_MICROPHONE =
-        "Микрофон на этом устройстве не обнаружен. Вы всё равно можете вводить задачи текстом и прикреплять скриншоты или файлы."
-    const val REASON_PERMISSION_DENIED_SETTINGS =
-        "Доступ к микрофону отключён. Откройте настройки приложения, чтобы разрешить микрофон, или продолжайте вводить задачи текстом и с вложениями."
+    @StringRes val REASON_NO_MICROPHONE_RES = R.string.voice_permission_no_microphone
+    @StringRes val REASON_PERMISSION_DENIED_SETTINGS_RES = R.string.voice_permission_denied_settings
 
     fun evaluate(
         trigger: VoicePermissionTrigger,
         hasMicrophoneHardware: Boolean,
         hasRecordAudioPermission: Boolean,
         isPermanentlyDenied: Boolean,
+        appText: AppText,
     ): VoicePermissionDecision {
         if (trigger == VoicePermissionTrigger.APP_LAUNCH) {
             return VoicePermissionDecision.DoNotRequestAtLaunch
         }
         if (!hasMicrophoneHardware) {
             return VoicePermissionDecision.Unavailable(
-                reason = REASON_NO_MICROPHONE,
+                reason = appText.get(REASON_NO_MICROPHONE_RES),
                 showOpenAppSettings = false,
                 typedCaptureRemainsAvailable = true,
             )
@@ -54,7 +57,7 @@ object VoicePermissionPolicy {
         }
         if (isPermanentlyDenied) {
             return VoicePermissionDecision.Unavailable(
-                reason = REASON_PERMISSION_DENIED_SETTINGS,
+                reason = appText.get(REASON_PERMISSION_DENIED_SETTINGS_RES),
                 showOpenAppSettings = true,
                 typedCaptureRemainsAvailable = true,
             )

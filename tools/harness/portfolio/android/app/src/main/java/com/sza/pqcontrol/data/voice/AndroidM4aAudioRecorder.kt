@@ -3,6 +3,7 @@ package com.sza.pqcontrol.data.voice
 import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.storage.AtomicJsonFileSupport
 import com.sza.pqcontrol.domain.voice.RecordedAudioClip
 import com.sza.pqcontrol.domain.voice.VoiceAudioRecorderEngine
@@ -62,9 +63,9 @@ class AndroidM4aAudioRecorder(
 
     override fun stop(): RecordedAudioClip {
         val recorder = mediaRecorder
-            ?: throw IllegalStateException("Запись не активна.")
+            ?: throw IllegalStateException(context.getString(R.string.voice_record_not_active))
         val file = currentOutputFile
-            ?: throw IllegalStateException("Отсутствует активный файл записи.")
+            ?: throw IllegalStateException(context.getString(R.string.voice_record_no_file))
         val durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
         try {
             recorder.stop()

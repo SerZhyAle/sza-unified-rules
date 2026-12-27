@@ -1,8 +1,8 @@
 #requires -Version 7.0
 # Tests for CANONR-0719: pq worker code-reload watch list covers the in-process picker module and its transitive dot-sources.
 # Cases:
-#   1. Real tree: Get-PqCodeFiles covers preflight entry files and transitive dot-sources (_release-prep.ps1, _help.ps1,
-#      schema-carrier.ps1), deduplicates shared files, and excludes unrelated spec_catalog scripts.
+#   1. Real tree: Get-PqCodeFiles covers preflight entry files and transitive dot-sources (_release-prep.ps1,
+#      schema-carrier.ps1), deduplicates shared files, and excludes unrelated spec_catalog scripts and _help.ps1.
 #   2. Real tree: Get-PqPreflightModule loads cleanly from the shared entry list and exports Invoke-SpecNextRankProjection.
 #   3. Sandbox: updating the write time of spec_catalog/_release-prep.ps1 advances Get-PqCodeMaxWriteTime.
 #   4. Sandbox: updating the write time of an unrelated file in spec_catalog/ does not advance Get-PqCodeMaxWriteTime.
@@ -31,9 +31,11 @@ try {
     $normReal = @($realFiles | ForEach-Object { $_ -replace '/', '\' })
     foreach ($mustSuffix in @(
         '\tools\harness\_profile.ps1'
-        '\tools\harness\_help.ps1'
         '\tools\harness\batch\_idle-runs.ps1'
         '\tools\harness\spec_catalog\_lib.ps1'
+        '\tools\harness\spec_catalog\_lib-write.ps1'
+        '\tools\harness\spec_catalog\_status-sets.ps1'
+        '\tools\harness\lib\tool-failure-journal.ps1'
         '\tools\harness\spec_catalog\_auto-skip.ps1'
         '\tools\harness\spec_catalog\_portfolio-order.ps1'
         '\tools\harness\spec_catalog\_rank-projection.ps1'
@@ -47,7 +49,9 @@ try {
             throw "Expected exactly 1 match for '$mustSuffix' in Get-PqCodeFiles, got $($hits.Count)"
         }
     }
+    # _help.ps1 is read from disk by each Show-SzaHelp call (CANONR-1293), so a worker never holds an old copy of it.
     foreach ($mustExclude in @(
+        '\tools\harness\_help.ps1'
         '\tools\harness\spec_catalog\update.ps1'
         '\tools\harness\spec_catalog\_release-note.ps1'
     )) {

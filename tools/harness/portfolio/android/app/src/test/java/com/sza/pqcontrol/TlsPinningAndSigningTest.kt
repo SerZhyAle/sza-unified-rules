@@ -28,6 +28,8 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
 class TlsPinningAndSigningTest {
+    private val ruText = XmlAppText("values-ru")
+
     @Test
     fun certAndSpkiPinValidatorMatchesAndFailsClosed() {
         val certBytes = "sample-cert-der-bytes".toByteArray(Charsets.UTF_8)
@@ -42,6 +44,7 @@ class TlsPinningAndSigningTest {
                 certSha256 = certHash.chunked(2).joinToString(":").uppercase(),
                 spkiSha256 = spkiHash,
             ),
+            ruText,
         )
         assertEquals(PinVerificationResult.Matched, matched)
 
@@ -49,6 +52,7 @@ class TlsPinningAndSigningTest {
             "tampered".toByteArray(Charsets.UTF_8),
             spkiBytes,
             BridgeCertificatePin(certSha256 = certHash, spkiSha256 = spkiHash),
+            ruText,
         )
         assertTrue(badCert is PinVerificationResult.Mismatch)
 
@@ -56,6 +60,7 @@ class TlsPinningAndSigningTest {
             certBytes,
             "tampered-spki".toByteArray(Charsets.UTF_8),
             BridgeCertificatePin(certSha256 = certHash, spkiSha256 = spkiHash),
+            ruText,
         )
         assertTrue(badSpki is PinVerificationResult.Mismatch)
 
@@ -63,10 +68,11 @@ class TlsPinningAndSigningTest {
             certBytes,
             spkiBytes,
             BridgeCertificatePin(certSha256 = "", spkiSha256 = ""),
+            ruText,
         )
         assertTrue(emptyPin is PinVerificationResult.Mismatch)
 
-        val tm = PinnedBridgeTrustManager(BridgeCertificatePin(certSha256 = certHash))
+        val tm = PinnedBridgeTrustManager(BridgeCertificatePin(certSha256 = certHash), ruText)
         try {
             tm.checkServerTrusted(emptyArray(), "ECDHE_ECDSA")
             fail("Expected PinMismatchException for empty certificate chain")

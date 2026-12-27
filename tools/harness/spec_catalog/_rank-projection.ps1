@@ -67,7 +67,7 @@ function Invoke-SpecNextRankProjection {
     if ($eligible.Count -gt 0) {
         $autoSkipCatalog = New-AutoSkipCatalog -Active $all -ArchiveLoader { $archived = Read-JsonlFile -Path (Get-ArchivePath); $archived } -LazyActive
         if ($releasePrepState.open) {
-            $finishingMap = Get-ReleasePrepFinishingMap -Records $eligible -ProjectRoot $projectRoot -State $releasePrepState -Catalog $autoSkipCatalog
+            $finishingMap = Get-ReleasePrepFinishingMap -Records $eligible -ProjectRoot $projectRoot -State $releasePrepState
             $finishingBuckets = $finishingMap.buckets
         }
         $releaseLines = Read-ReleaseQueue

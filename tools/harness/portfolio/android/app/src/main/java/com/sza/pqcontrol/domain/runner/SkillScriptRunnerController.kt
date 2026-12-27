@@ -474,7 +474,7 @@ class SkillScriptRunnerController(
         when (result) {
             is RemoteSessionOpResult.Success -> {
                 val exec = result.data
-                val tone = if (exec.status == RunnerExecutionStatus.AWAITING_PC_CONFIRM) {
+                val tone = if (exec.status == RunnerExecutionStatus.AWAITING_PC_CONFIRM || exec.status == RunnerExecutionStatus.CONSOLE_OPENED) {
                     RunnerFeedbackTone.WARNING
                 } else {
                     RunnerFeedbackTone.SUCCESS
@@ -483,7 +483,7 @@ class SkillScriptRunnerController(
                     current.copy(
                         selectedDraft = null,
                         doubleConfirmStep = RunnerDoubleConfirmStep.Idle,
-                        activeRun = exec,
+                        activeRun = current.activeRun?.takeIf { it.runId == exec.runId } ?: exec,
                         feedback = RunnerUiFeedback(exec.statusMessage, tone),
                     )
                 }

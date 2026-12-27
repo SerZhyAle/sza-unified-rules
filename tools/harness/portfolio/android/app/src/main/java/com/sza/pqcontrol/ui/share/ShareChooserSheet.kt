@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.share
 
+import androidx.compose.ui.platform.LocalContext
+import com.sza.pqcontrol.data.text.AndroidAppText
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -261,7 +263,7 @@ fun ShareChooserSheet(
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
-                                                text = "${card.ticketRef} - ${card.formattedPlatformLabel()}",
+                                                text = "${card.ticketRef} - ${card.formattedPlatformLabel(AndroidAppText(LocalContext.current))}",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = palette.accent,
                                             )

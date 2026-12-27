@@ -160,7 +160,7 @@ class ReaderLightboxAndVoicePlaybackTest {
     @Test
     fun voicePlaybackTransitionsIdleLoadingPlayingPausedSeekCompleted() = runTest {
         val engine = FakeVoiceEngine(durationMs = 12_000L)
-        val controller = VoiceAttachmentPlayerController(engine)
+        val controller = VoiceAttachmentPlayerController(XmlAppText("values-ru"), engine)
         val clip = TicketAttachmentDescriptor(
             name = "note.wav",
             kind = "voice",
@@ -208,7 +208,7 @@ class ReaderLightboxAndVoicePlaybackTest {
     @Test
     fun voicePlaybackDegradesGracefullyWhenOfflineOrUnfetchable() = runTest {
         val engine = FakeVoiceEngine()
-        val controller = VoiceAttachmentPlayerController(engine)
+        val controller = VoiceAttachmentPlayerController(XmlAppText("values-ru"), engine)
         var fetchCalls = 0
         val clip = TicketAttachmentDescriptor(name = "offline.ogg", kind = "voice", canFetch = true)
 
@@ -231,7 +231,7 @@ class ReaderLightboxAndVoicePlaybackTest {
     @Test
     fun voicePlaybackClipSwitchStopsPreviousAndDisposeReleasesEngine() = runTest {
         val engine = FakeVoiceEngine(durationMs = 5_000L)
-        val controller = VoiceAttachmentPlayerController(engine)
+        val controller = VoiceAttachmentPlayerController(XmlAppText("values-ru"), engine)
         val clipA = TicketAttachmentDescriptor(name = "a.wav", kind = "voice", canFetch = true)
         val clipB = TicketAttachmentDescriptor(name = "b.wav", kind = "voice", canFetch = true)
 
@@ -265,7 +265,7 @@ class ReaderLightboxAndVoicePlaybackTest {
     fun specReaderLightboxLoadsImageAndHandlesOfflineGracefully() = runTest {
         val dir = tempFolder.newFolder("lightbox")
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "cache.json"))
-        val queue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "queue.json"))
+        val queue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "queue.json"))
         val transport = FakeMediaTransport(online = true)
         val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
         val imgSha = AtomicJsonFileSupport.sha256Hex(pngBytes)
@@ -316,8 +316,8 @@ class ReaderLightboxAndVoicePlaybackTest {
             }
         }
 
-        val repo = TriageBridgeRepository(transport, cache, queue, clockMs = { 7_000L })
-        val controller = SpecReaderController(repo, FakeVoiceEngine(), initialOnline = true)
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, queue, clockMs = { 7_000L })
+        val controller = SpecReaderController(XmlAppText("values-ru"), repo, FakeVoiceEngine(), initialOnline = true)
 
         controller.openTicket("alpha", "ALP-0001")
         assertEquals(1, controller.state.value.imageAttachments.size)

@@ -296,7 +296,7 @@ try {
             @{ repo = 'r1'; id = 'T1'; verify = 'edit' }
             @{ repo = 'r2'; id = 'T2A'; verify = 'edit' }
             @{ repo = 'r2'; id = 'T2B'; verify = 'edit' }
-            @{ repo = 'r3'; id = 'T3'; verify = 'emulator' }
+            @{ repo = 'r3'; id = 'T3'; verify = 'stage' }
             @{ repo = 'r4'; id = 'T4'; verify = 'edit' }
         )
         $t0 = [DateTimeOffset]::UtcNow
@@ -313,12 +313,12 @@ try {
             tokens = [ordered]@{
                 build    = @{ held = 0; cap = 3 }
                 emulator = @{ held = 1; cap = 1 }
-                stage    = @{ held = 0; cap = 0 }
+                stage    = @{ held = 1; cap = 1 }
             }
         }
-        # Now r2 has 1 worker + 1 active cache claim = 2/2 (so T2B skipped), r3 needs saturated emulator (skipped), r4:T4 wins!
+        # Now r2 has 1 worker + 1 active cache claim = 2/2 (so T2B skipped), r3 needs a saturated stage (skipped), r4:T4 wins!
         $clFinal = Try-PqClaimFromRankCache -Registry $reg -CacheKey $key -Slot 3 -Exclude @('r1:T1') -ResourceSnapshot $resSnap -NowUtc $t0.AddSeconds(2)
-        Assert-Eq "$($clFinal.hit)/$($clFinal.candidate.repo):$($clFinal.candidate.id)" 'True/r4:T4' 'skips excluded r1:T1, full r2:T2B, saturated emulator r3:T3'
+        Assert-Eq "$($clFinal.hit)/$($clFinal.candidate.repo):$($clFinal.candidate.id)" 'True/r4:T4' 'skips excluded r1:T1, full r2:T2B, saturated stage r3:T3'
 
         # Occupied param skips r4
         $clOcc = Try-PqClaimFromRankCache -Registry $reg -CacheKey $key -Slot 4 -Occupied @('r1', 'r2', 'r3', 'r4') -NowUtc $t0.AddSeconds(3)

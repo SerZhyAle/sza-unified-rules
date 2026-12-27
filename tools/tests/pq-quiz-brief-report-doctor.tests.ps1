@@ -52,6 +52,7 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) ('pq-canonr0389-' + [guid]::NewG
 $savedPortfolioRoot = $env:SZA_PORTFOLIO_ROOT
 $savedInSync = $env:SZA_PQ_IN_SYNC
 $savedClaudeConfig = $env:SZA_CLAUDE_CONFIG
+$savedDeliveryRoot = $env:SZA_DELIVERY_ROOT
 $savedProjectRoot = $env:SZA_PROJECT_ROOT
 $savedProfilePath = $env:SZA_PROFILE_PATH
 
@@ -260,6 +261,7 @@ try {
         [void][IO.Directory]::CreateDirectory($port)
         $env:SZA_PORTFOLIO_ROOT = $port
         $env:SZA_CLAUDE_CONFIG = Join-Path $scratch 'missing-claude.json'
+        $env:SZA_DELIVERY_ROOT = Join-Path $scratch 'missing-delivery'
 
         $reposDir = Join-Path $scratch 'doctor-repos'
         $repoObjs = [Collections.Generic.List[object]]::new()
@@ -355,6 +357,7 @@ finally {
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolioRoot
     $env:SZA_PQ_IN_SYNC = $savedInSync
     $env:SZA_CLAUDE_CONFIG = $savedClaudeConfig
+    $env:SZA_DELIVERY_ROOT = $savedDeliveryRoot
     $env:SZA_PROJECT_ROOT = $savedProjectRoot
     $env:SZA_PROFILE_PATH = $savedProfilePath
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

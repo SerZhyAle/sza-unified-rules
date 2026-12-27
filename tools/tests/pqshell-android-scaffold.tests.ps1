@@ -21,6 +21,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -199,7 +200,7 @@ Run-Case '4. APP-STYLE/BUTTONS roles, WCAG AA contrast, sizing, house style, zer
 }
 
 Run-Case '5. adaptive shell destinations, WindowWidthSizeClass two-pane, and extension seams' {
-    $shellModels = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\shell\AdaptiveShellModels.kt') -Raw
+    $shellModels = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'ui\shell\AdaptiveShellModels.kt') -Raw)
     foreach ($dest in @('"Главная"', '"Проекты"', '"Воркеры"', '"Лимиты"', '"Настройки"')) {
         Assert-That ($shellModels.Contains($dest)) "AdaptiveShellModels missing destination $dest"
     }

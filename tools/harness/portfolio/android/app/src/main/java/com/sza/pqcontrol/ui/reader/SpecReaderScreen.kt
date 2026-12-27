@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.reader
 
+import androidx.compose.ui.platform.LocalContext
+import com.sza.pqcontrol.data.text.AndroidAppText
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -1228,7 +1230,7 @@ private fun PassHistoryTimelineSection(timeline: TicketPassTimeline) {
                     R.string.reader_timeline_summary,
                     timeline.shownPasses,
                     timeline.totalPasses,
-                    PassTimelineFormatter.formatDurationSeconds(timeline.totalDurationSeconds),
+                    PassTimelineFormatter.formatDurationSeconds(AndroidAppText(LocalContext.current), timeline.totalDurationSeconds),
                 ),
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textMuted,
@@ -1281,6 +1283,7 @@ private fun TimelineEntryRow(
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
     val tone = PassTimelineFormatter.classifyOutcomeTone(entry)
+    val appText = AndroidAppText(LocalContext.current)
     val badgeColor = when (tone) {
         ReportBadgeTone.DANGER -> palette.danger
         ReportBadgeTone.WARNING -> palette.warning
@@ -1342,7 +1345,7 @@ private fun TimelineEntryRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = PassTimelineFormatter.formatAgentModel(entry),
+                        text = PassTimelineFormatter.formatAgentModel(appText, entry),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary,
@@ -1356,7 +1359,7 @@ private fun TimelineEntryRow(
                         shape = RoundedCornerShape(metrics.cornerRadius),
                     ) {
                         Text(
-                            text = entry.outcome.ifBlank { if (entry.failed) "СБОЙ" else "ОК" },
+                            text = entry.outcome.ifBlank { appText.get(if (entry.failed) R.string.rd_outcome_failed else R.string.rd_outcome_ok) },
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeInk,
                             fontWeight = FontWeight.SemiBold,
@@ -1368,9 +1371,9 @@ private fun TimelineEntryRow(
                 val transition = PassTimelineFormatter.formatTransition(entry)
                 val metaParts = buildList {
                     entry.timestamp?.takeIf { it.isNotBlank() }?.let { add(formatReaderTimestamp(it)) }
-                    add(PassTimelineFormatter.formatDurationSeconds(entry.durationSeconds))
+                    add(PassTimelineFormatter.formatDurationSeconds(appText, entry.durationSeconds))
                     if (transition.isNotEmpty()) add(transition)
-                    entry.exitCode?.let { add("код $it") }
+                    entry.exitCode?.let { add(appText.get(R.string.rd_exit_code, it)) }
                 }
                 Text(
                     text = metaParts.joinToString(" | "),

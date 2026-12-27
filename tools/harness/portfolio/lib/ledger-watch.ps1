@@ -103,6 +103,7 @@ $script:PqRepoPathMap = [ordered]@{
     SpecsDir       = 'specsDir'
     SpecArchiveDir = 'specArchiveDir'
     TempDir        = 'tempDir'
+    SkipCache      = 'skipCache'
     CommandsDir = 'commandsDir'
     StopFile    = 'queueStopFile'
 }
@@ -145,6 +146,8 @@ function Test-PqLwHasField($Object, [string]$Name) {
 # A path value the way Get-SzaPath resolves it.
 function Resolve-PqRepoPathValue([string]$Base, [string]$Value) {
     if ([IO.Path]::IsPathRooted($Value)) { return $Value }
+    # [IO.Path]::Combine, not Join-Path: a rank resolves thousands of ticket files (CANONR-1187).
+    if ($Value) { return [IO.Path]::Combine($Base, $Value).Replace('/', [IO.Path]::DirectorySeparatorChar) }
     return (Join-Path $Base $Value).Replace('/', [IO.Path]::DirectorySeparatorChar)
 }
 
@@ -195,7 +198,11 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path 
 
 function Get-PqRepoPaths {
     param([string]$RepoPath)
-    if ([string]::IsNullOrWhiteSpace($RepoPath) -or -not (Test-SzaFileDoPath -Path $RepoPath -PathType Container)) {
+    # CANONR-1187: one rank asks the same repository many times; Get-PqNextRank opens the memo and drops it at its end.
+    $memo = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaRankMemo')
+    $memoKey = "paths|$RepoPath"
+    if ($null -ne $memo -and $memo.ContainsKey($memoKey)) { return $memo[$memoKey] }
+    if ([string]::IsNullOrWhiteSpace($RepoPath) -or -not (Test-SzaFileDoPath -Path $RepoPath -PathType Container -DotNet)) {
         throw "RepoPathMissing: $RepoPath"
     }
     $root = (Resolve-Path -LiteralPath $RepoPath).Path
@@ -203,7 +210,7 @@ function Get-PqRepoPaths {
     if ($trimmed.Length -gt 0 -and $trimmed -notmatch '^[A-Za-z]:$') { $root = $trimmed }
     $profileFile = Join-Path $root '.sza-profile.json'
     $profile_ = $null
-    if (Test-SzaFileDoPath -Path $profileFile -PathType Leaf) {
+    if (Test-SzaFileDoPath -Path $profileFile -PathType Leaf -DotNet) {
         try {
             $text = Get-SzaFileDoText -Path $profileFile
             $profile_ = ConvertFrom-Json -InputObject $text -DateKind String -NoEnumerate
@@ -237,12 +244,181 @@ function Get-PqRepoPaths {
     if (-not [string]::IsNullOrWhiteSpace($leaseRoot) -and -not [IO.Path]::IsPathRooted($values['LeasesDir'])) {
         $result['LeasesDir'] = Resolve-PqRepoPathValue $leaseRoot $values['LeasesDir']
     }
-    return [pscustomobject]$result
+    $resolved = [pscustomobject]$result
+    if ($null -ne $memo) { $memo[$memoKey] = $resolved }
+    return $resolved
 }
 
 # ---- the snapshot ----
 
+# The text of a ledger value that is not a plain string: $( ) takes a one-element array to its element, a composite
+# reads as $null.
+function ConvertTo-PqLedgerText($Value) {
+    $v = $($Value)
+    if ($null -eq $v -or (Test-PqLwComposite $v)) { return $null }
+    return [string]$v
+}
+
+# CANONR-1297: the compiled reader of the ordinary rows. Read(...) takes lines from $start on and returns the index of
+# the first line it does not handle (or the line count): a row whose snapshot fields are not plain (a composite, a
+# non-integer priority), one with a repeated name or id, and a broken line stay with the PowerShell reader, which alone judges it.
+# Match PowerShell after filtering: no surviving tags read as AutomationNull, one as a string, several as an array.
+$script:PqLedgerRowSource = @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Management.Automation;
+using System.Management.Automation.Internal;
+using System.Text.Json;
+
+public static class __CLASS__
+{
+    public static int Read(string[] lines, int start, bool archive, IDictionary tickets, IDictionary aliases, IDictionary notes)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = start; i < lines.Length; i++)
+        {
+            string line = lines[i].TrimEnd('\r');
+            if (line.Trim().Length == 0) continue;
+            try { if (!Add(line, names, archive, tickets, aliases, notes)) return i; }
+            catch (JsonException) { return i; }
+            catch (InvalidOperationException) { return i; }
+        }
+        return lines.Length;
+    }
+
+    // True when ConvertFrom-Json would surely parse the value too: no repeated or unusual member name at any depth.
+    static bool Sound(JsonElement v)
+    {
+        double d;
+        switch (v.ValueKind)
+        {
+            case JsonValueKind.String: v.GetString(); return true;
+            case JsonValueKind.Number: return v.TryGetDouble(out d) && !double.IsInfinity(d);
+            case JsonValueKind.Array:
+                foreach (JsonElement e in v.EnumerateArray()) if (!Sound(e)) return false;
+                return true;
+            case JsonValueKind.Object:
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty p in v.EnumerateObject())
+                    if (!Name(p.Name, names) || !Sound(p.Value)) return false;
+                return true;
+            default: return true;
+        }
+    }
+
+    static bool Name(string key, HashSet<string> names)
+    {
+        return key.Length > 0 && !key.StartsWith("ps", StringComparison.OrdinalIgnoreCase) && names.Add(key);
+    }
+
+    static bool Is(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+    static bool Add(string line, HashSet<string> names, bool archive, IDictionary tickets, IDictionary aliases, IDictionary notes)
+    {
+        using (JsonDocument doc = JsonDocument.Parse(line))
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            names.Clear();
+            string id = null, status = null, name = null, title = null, updated = null, created = null, file = null,
+                   type = null, source = null, kind = null, note = null;
+            object priority = null;
+            List<string> tags = null, former = null;
+            foreach (JsonProperty p in doc.RootElement.EnumerateObject())
+            {
+                string key = p.Name;
+                JsonElement v = p.Value;
+                if (!Name(key, names) || !Sound(v)) return false;
+                if (v.ValueKind == JsonValueKind.Array && (Is(key, "tags") || Is(key, "formerIds")))
+                {
+                    var items = new List<string>();
+                    foreach (JsonElement e in v.EnumerateArray())
+                        if (e.ValueKind == JsonValueKind.String && e.GetString().Length > 0) items.Add(e.GetString());
+                    if (!Is(key, "tags")) former = items;
+                    else tags = items;
+                    continue;
+                }
+                string s = v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                bool text = s != null || v.ValueKind == JsonValueKind.Null;
+                if (Is(key, "id")) id = s;
+                else if (Is(key, "status")) status = s;
+                else if (Is(key, "name")) { if (!text) return false; name = s; }
+                else if (Is(key, "title")) { if (!text) return false; title = s; }
+                else if (Is(key, "updated")) { if (!text) return false; updated = s; }
+                else if (Is(key, "created")) { if (!text) return false; created = s; }
+                else if (Is(key, "file")) { if (!text) return false; file = s; }
+                else if (Is(key, "type")) { if (!text) return false; type = s; }
+                else if (Is(key, "source")) { if (!text) return false; source = s; }
+                else if (Is(key, "kind")) { if (!text) return false; kind = s; }
+                else if (Is(key, "statusNote")) { if (!text) return false; note = s; }
+                else if (Is(key, "formerIds")) { if (s != null) former = new List<string> { s }; else if (!text) return false; }
+                else if (Is(key, "priority"))
+                {
+                    long n;
+                    if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out n)) priority = n;
+                    else if (text) priority = s;
+                    else return false;
+                }
+            }
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(status) || tickets.Contains(id)) return false;
+            var row = new PSObject();
+            Put(row, "id", id);
+            Put(row, "name", name);
+            Put(row, "title", title);
+            Put(row, "status", archive ? "Archived" : status);
+            Put(row, "updated", updated);
+            Put(row, "created", created);
+            Put(row, "priority", priority);
+            Put(row, "file", file);
+            Put(row, "type", type);
+            Put(row, "tags", tags == null || tags.Count == 0 ? (object)AutomationNull.Value
+                : tags.Count == 1 ? (object)tags[0] : Array.ConvertAll(tags.ToArray(), x => (object)x));
+            Put(row, "source", source);
+            Put(row, "kind", kind);
+            tickets[id] = row;
+            if (!archive && notes != null && !string.IsNullOrEmpty(note)) notes[id] = note;
+            if (aliases != null && former != null)
+                foreach (string f in former) if (f.Length > 0 && !aliases.Contains(f)) aliases[f] = id;
+            return true;
+        }
+    }
+
+    static void Put(PSObject row, string name, object value) { row.Properties.Add(new PSNoteProperty(name, value)); }
+}
+'@
+
+# The compiled type, built once per source and PowerShell version into the user's cache (compiling takes longer than a
+# rank saves). $null when it cannot be built or loaded: the PowerShell reader then reads every row, as before.
+function Get-PqLedgerRowReader {
+    if ($null -ne $script:PqLedgerRowType) { if ($script:PqLedgerRowType -is [type]) { return $script:PqLedgerRowType }; return $null }
+    $script:PqLedgerRowType = $false
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes("$($PSVersionTable.PSVersion)`n$script:PqLedgerRowSource")
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0, 16)
+        $class = "SzaPqLedgerRows_$hash"
+        if (-not ($class -as [type])) {
+            $dir = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'sza', 'cache')
+            $dll = [IO.Path]::Combine($dir, "$class.dll")
+            if (-not [IO.File]::Exists($dll)) {
+                $null = [IO.Directory]::CreateDirectory($dir)
+                $part = [IO.Path]::Combine($dir, "$class.$PID.part.dll")
+                Add-Type -TypeDefinition $script:PqLedgerRowSource.Replace('__CLASS__', $class) -OutputAssembly $part -ErrorAction Stop
+                # Another process may have published the same source meanwhile: theirs serves as well.
+                try { [IO.File]::Move($part, $dll) } catch { if (-not [IO.File]::Exists($dll)) { throw } }
+            }
+            Add-Type -LiteralPath $dll -ErrorAction Stop
+        }
+        $type = $class -as [type]
+        if ($type) { $script:PqLedgerRowType = $type; return $type }
+    }
+    catch { Write-Verbose "PqLedgerRowReader: $($_.Exception.Message)" }
+    return $null
+}
+
 function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$OnlyId) {
+    # CANONR-1187: thousands of rows per rank, so a field is read as a plain member (an absent one is $null only with
+    # strict mode off, which holds for this function alone) and only a value that is no string is looked at further.
+    Set-StrictMode -Off
     if (-not [IO.File]::Exists($Path)) { return } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     $text = $null
     try {
@@ -259,7 +435,16 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
     $canFilter = $OnlyId -cmatch '^[A-Za-z0-9_-]+$'
     $hasStatusNotes = ($null -ne $Snap.PSObject.Properties['statusNotes'] -and $Snap.statusNotes -is [Collections.IDictionary])
     $hasAliases = ($null -ne $Snap.PSObject.Properties['aliases'] -and $Snap.aliases -is [Collections.IDictionary])
-    foreach ($raw in $text.Split("`n")) {
+    $lines = $text.Split("`n")
+    $reader = if ($OnlyId) { $null } else { Get-PqLedgerRowReader }
+    $noteMap = if ($hasStatusNotes) { $Snap.statusNotes } else { $null }
+    $aliasMap = if ($hasAliases) { $Snap.aliases } else { $null }
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        if ($reader) {
+            $i = $reader::Read($lines, $i, $IsArchive, $Snap.tickets, $aliasMap, $noteMap)
+            if ($i -ge $lines.Length) { break }
+        }
+        $raw = $lines[$i]
         if ($canFilter -and -not ($raw.Contains($needle) -or $raw.Contains('\u'))) { continue }
         $line = $raw.TrimEnd("`r")
         if ($line.Trim().Length -eq 0) { continue }
@@ -284,7 +469,7 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
             $priority = ConvertTo-Json -InputObject $priority -Compress -Depth 20 -WarningAction Ignore
         }
         $pTags = $props['tags']
-        $tagsRaw = if ($null -ne $pTags) { $pTags.Value } else { $null }
+        $tagsRaw = ${pTags}?.Value
         $tagsList = if ($null -ne $tagsRaw -and ($tagsRaw -is [array] -or $tagsRaw -is [Collections.IList])) {
             $tl = [Collections.Generic.List[string]]::new()
             foreach ($tg in $tagsRaw) {
@@ -292,23 +477,23 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
             }
             $tl.ToArray()
         } else { @() }
-        $pUpd = $props['updated']; $vUpd = if ($null -ne $pUpd) { $pUpd.Value } else { $null }
-        $updated = if ($null -eq $vUpd -or $vUpd -is [array] -or $vUpd -is [Collections.IList] -or $vUpd -is [Collections.IDictionary] -or $vUpd -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vUpd }
-        $pCre = $props['created']; $vCre = if ($null -ne $pCre) { $pCre.Value } else { $null }
-        $created = if ($null -eq $vCre -or $vCre -is [array] -or $vCre -is [Collections.IList] -or $vCre -is [Collections.IDictionary] -or $vCre -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vCre }
-        $pFile = $props['file']; $vFile = if ($null -ne $pFile) { $pFile.Value } else { $null }
-        $file = if ($null -eq $vFile -or $vFile -is [array] -or $vFile -is [Collections.IList] -or $vFile -is [Collections.IDictionary] -or $vFile -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vFile }
-        $pType = $props['type']; $vType = if ($null -ne $pType) { $pType.Value } else { $null }
-        $type = if ($null -eq $vType -or $vType -is [array] -or $vType -is [Collections.IList] -or $vType -is [Collections.IDictionary] -or $vType -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vType }
-        $pName = $props['name']; $vName = if ($null -ne $pName) { $pName.Value } else { $null }
-        $name = if ($null -eq $vName -or $vName -is [array] -or $vName -is [Collections.IList] -or $vName -is [Collections.IDictionary] -or $vName -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vName }
-        $pTitle = $props['title']; $vTitle = if ($null -ne $pTitle) { $pTitle.Value } else { $null }
-        $title = if ($null -eq $vTitle -or $vTitle -is [array] -or $vTitle -is [Collections.IList] -or $vTitle -is [Collections.IDictionary] -or $vTitle -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vTitle }
-        $pSource = $props['source']; $vSource = if ($null -ne $pSource) { $pSource.Value } else { $null }
-        $source = if ($null -eq $vSource -or $vSource -is [array] -or $vSource -is [Collections.IList] -or $vSource -is [Collections.IDictionary] -or $vSource -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vSource }
-        $pKind = $props['kind']; $vKind = if ($null -ne $pKind) { $pKind.Value } else { $null }
-        $kind = if ($null -eq $vKind -or $vKind -is [array] -or $vKind -is [Collections.IList] -or $vKind -is [Collections.IDictionary] -or $vKind -is [Management.Automation.PSCustomObject]) { $null } else { [string]$vKind }
-        $Snap.tickets[$id] = [pscustomobject][ordered]@{
+        $updated = $row.updated
+        if ($null -ne $updated -and $updated -isnot [string]) { $updated = ConvertTo-PqLedgerText $updated }
+        $created = $row.created
+        if ($null -ne $created -and $created -isnot [string]) { $created = ConvertTo-PqLedgerText $created }
+        $file = $row.file
+        if ($null -ne $file -and $file -isnot [string]) { $file = ConvertTo-PqLedgerText $file }
+        $type = $row.type
+        if ($null -ne $type -and $type -isnot [string]) { $type = ConvertTo-PqLedgerText $type }
+        $name = $row.name
+        if ($null -ne $name -and $name -isnot [string]) { $name = ConvertTo-PqLedgerText $name }
+        $title = $row.title
+        if ($null -ne $title -and $title -isnot [string]) { $title = ConvertTo-PqLedgerText $title }
+        $source = $row.source
+        if ($null -ne $source -and $source -isnot [string]) { $source = ConvertTo-PqLedgerText $source }
+        $kind = $row.kind
+        if ($null -ne $kind -and $kind -isnot [string]) { $kind = ConvertTo-PqLedgerText $kind }
+        $Snap.tickets[$id] = [pscustomobject]@{
             id       = $id
             name     = $name
             title    = $title
@@ -333,9 +518,9 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
             }
         }
         # TASK-FLOW 0.37: the old ids a prefix migration replaced, kept apart from `tickets` so the diff never sees them.
-        $pFormer = $props['formerIds']
-        if ($null -ne $pFormer -and $null -ne $pFormer.Value -and $hasAliases) {
-            foreach ($f in @($pFormer.Value)) { if ($f -is [string] -and $f.Length -gt 0 -and -not $Snap.aliases.ContainsKey($f)) { $Snap.aliases[$f] = $id } }
+        $former = $row.formerIds
+        if ($null -ne $former -and $hasAliases) {
+            foreach ($f in @($former)) { if ($f -is [string] -and $f.Length -gt 0 -and -not $Snap.aliases.ContainsKey($f)) { $Snap.aliases[$f] = $id } }
         }
     }
 }

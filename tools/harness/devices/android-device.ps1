@@ -15,6 +15,9 @@
       - Integrated machine-wide device leasing via `_device-lease.ps1`: mutating verbs claim the target
         and refuse with exit 3 (naming the live holder) when another session holds it; real physical
         devices are preferred over emulators on automatic selection.
+      - `boot -Avd <name>`: claims the `avd:<name>` lease, starts the emulator detached on the AVD's own port, waits
+        for boot completed and returns the serial; an AVD already running is returned with its real serial. The lease
+        stays held. Use it instead of `emulator.exe`.
       - Full state restoration: `state-begin` snapshots display density/size, font scale, rotation lock,
         system/app locales, night mode, and declared DataStore files; `push` tracks newly added test
         files; `state-check` / `restore` puts every drifted setting back and removes tracked test files,
@@ -23,7 +26,7 @@
         when `-Yes` is passed.
 
     Verbs:
-      help, devices, ready, props, current, install, uninstall, start (launch), stop,
+      help, boot, devices, ready, props, current, install, uninstall, start (launch), stop,
       tap, tap-id, tap-label, type (set-text), text, swipe, key, rotary,
       screen (uidump), picture (shot), clip-check, log, logcat-clear (log-clear),
       pull, push, prefs, shell, font-scale, animations-off, state-begin, state-check (restore),
@@ -34,6 +37,15 @@
 
 .PARAMETER DeviceId
     Explicit adb serial. Required when multiple unleased targets are online unless -Module narrows to one.
+
+.PARAMETER Avd
+    For `boot`: AVD name to start (or to find when it already runs).
+
+.PARAMETER BootTimeoutSec
+    For `boot`: limit of the wait for boot completed (default: 300).
+
+.PARAMETER WaitSec
+    For `boot`: limit in seconds to wait for a busy emulator slot (default: 600 in a robot pass, 0 otherwise).
 
 .PARAMETER Package
     Override Android applicationId (bypasses `.sza-profile.json` `android.packageId`).
@@ -209,7 +221,7 @@
       4  - target package not installed
       5  - destructive verb refused (`clear`, missing `-Yes`, or protected device serial)
       6  - `pull`: remote path does not exist
-      7  - underlying adb failure, adb call over its time limit, or uiautomator refusal
+      7  - underlying adb failure, adb call over its time limit, uiautomator refusal, or `boot` that did not complete
       8  - `tap-id` / `tap-label` / `set-text`: node absent, sliver, or under soft keyboard
       9  - `clip-check`: OFF-GLASS defect
      10  - `clip-check -Strict`: CLIPPED defect in current frame
@@ -222,6 +234,9 @@
 param(
     [Parameter(Position = 0, ParameterSetName = 'Run')][string]$Verb = 'help',
     [string]$DeviceId = '',
+    [string]$Avd = '',
+    [int]$BootTimeoutSec = 300,
+    [int]$WaitSec = 0,
     [string]$Package = '',
     [switch]$Release,
     [string]$Module = '',
@@ -289,6 +304,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_device-rest.ps1')
 . (Join-Path $PSScriptRoot '_android-ui.ps1')
 . (Join-Path $PSScriptRoot '_android-state.ps1')
+. (Join-Path $PSScriptRoot '_android-boot.ps1')
 . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 
 $script:ModuleWasNamed = $PSBoundParameters.ContainsKey('Module')
@@ -882,11 +898,77 @@ try {
 switch ($Verb.ToLowerInvariant()) {
 
     'help' {
-        $verbs = 'help,devices,ready,props,current,install,uninstall,start,launch,stop,tap,tap-id,tap-label,type,set-text,text,swipe,key,rotary,screen,uidump,picture,shot,clip-check,log,logcat-clear,log-clear,pull,push,prefs,shell,font-scale,animations-off,state-begin,state-check,restore,wipe-data,clear'
+        $verbs = 'help,boot,devices,ready,props,current,install,uninstall,start,launch,stop,tap,tap-id,tap-label,type,set-text,text,swipe,key,rotary,screen,uidump,picture,shot,clip-check,log,logcat-clear,log-clear,pull,push,prefs,shell,font-scale,animations-off,state-begin,state-check,restore,wipe-data,clear'
         if ($Json) { Emit-Ok @{ verbs = $verbs } }
         Write-InfoLine 'android-device.ps1 - shared Android testing CLI (HARNESS-PROFILE rule 20)' 'Cyan'
         Write-InfoLine 'Usage: pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]' 'Gray'
         Write-InfoLine "Verbs: $verbs" 'White'
+        exit 0
+    }
+
+    'boot' {
+        if ($Avd -cnotmatch '^[A-Za-z0-9._-]{1,92}$') { Fail 1 "boot needs -Avd <name> (got '$Avd')" }
+        $avdKey = "avd:$Avd"
+        $effectiveWaitSec = if ($PSBoundParameters.ContainsKey('WaitSec')) { [Math]::Max(0, $WaitSec) }
+            elseif ([string]$env:SZA_TICKET_SOURCE -ieq 'robot') { 600 }
+            else { 0 }
+        $waitClock = [Diagnostics.Stopwatch]::StartNew()
+        $pollMs = if ($effectiveWaitSec -le 10) { 200 } else { 2000 }
+        while ($true) {
+            $leaseAnswer = Invoke-DeviceLease -Verb Claim -Id $avdKey -Reason 'android-device boot'
+            if ($leaseAnswer.Exit -eq 0) { break }
+            if ($leaseAnswer.Exit -ne 3) { Fail 1 $leaseAnswer.Text }
+            $remainingMs = ($effectiveWaitSec * 1000) - [int]$waitClock.ElapsedMilliseconds
+            if ($leaseAnswer.Outcome -cne 'emulator-slot') { Fail 3 $leaseAnswer.Text }
+            if ($remainingMs -le 0) {
+                # A robot pass hands the ticket back neutrally (TASK-FLOW 0.91 section 66 item D): the runner reads this marker.
+                $passTicket = [string]$env:SZA_PASS_TICKET
+                if ([string]$env:SZA_TICKET_SOURCE -ieq 'robot' -and $passTicket) {
+                    $waitDir = Join-Path (Get-SzaPath 'tempDir') $passTicket
+                    $null = [IO.Directory]::CreateDirectory($waitDir)
+                    $waitBody = [ordered]@{ id = $passTicket; repo = (Split-Path -Leaf (Get-SzaProjectRoot)) } | ConvertTo-Json -Compress
+                    [IO.File]::WriteAllText((Join-Path $waitDir 'device-wait.json'), $waitBody)
+                }
+                Fail 3 $leaseAnswer.Text
+            }
+            Start-Sleep -Milliseconds ([Math]::Min($pollMs, $remainingMs))
+        }
+        if ($leaseAnswer.Outcome -eq 'claimed') { $script:autoLeaseKeys = @($avdKey) }
+        # A slot was obtained after all: an earlier marker of this pass no longer speaks for it.
+        if ($env:SZA_PASS_TICKET) {
+            $staleWait = Join-Path (Join-Path (Get-SzaPath 'tempDir') $env:SZA_PASS_TICKET) 'device-wait.json'
+            if ([IO.File]::Exists($staleWait)) { [IO.File]::Delete($staleWait) }
+        }
+
+        $adbBin = Require-Adb
+        Start-AndroidAdbServerDetached -AdbPath $adbBin
+        $serial = Find-AndroidAvdSerial -AdbPath $adbBin -Avd $Avd
+        $proc = $null
+        $started = $false
+        if (-not $serial) {
+            $emulatorBin = Find-AndroidEmulator -AdbPath $adbBin
+            if (-not $emulatorBin) { Fail 1 'emulator.exe not found (checked SZA_ANDROID_EMULATOR, ANDROID_HOME, ANDROID_SDK_ROOT, the adb SDK folder, SDK default)' }
+            $port = Request-AndroidEmulatorPort -Avd $Avd -OnlineSerials @(Get-AndroidEmulatorSerials -AdbPath $adbBin)
+            if ($port -eq 0) { Fail 7 'no free emulator port in 5554..5682' }
+            $proc = Start-AndroidEmulator -EmulatorPath $emulatorBin -Avd $Avd -Port $port
+            $serial = "emulator-$port"
+            $started = $true
+        }
+        $wait = Wait-AndroidBootCompleted -AdbPath $adbBin -Serial $serial -TimeoutSec $BootTimeoutSec -Process $proc
+        $failure = $wait.reason
+        if ($wait.ok) {
+            $real = Get-AndroidAvdName -AdbPath $adbBin -Serial $serial
+            if ($real -ine $Avd) { $failure = "$serial answers as AVD '$real', not '$Avd'" }
+        }
+        if ($failure) {
+            # Only an emulator this run started is stopped.
+            if ($null -ne $proc -and -not $proc.HasExited) { try { $proc.Kill($true) } catch { } }
+            Fail 7 "boot of '$Avd' failed: $failure"
+        }
+        $script:result.device = $serial
+        $script:keepAutoLeaseOnExit = $true
+        if ($Json) { Emit-Ok @{ serial = $serial; avd = $Avd; started = $started; leaseKey = $avdKey } }
+        Write-InfoLine "BOOTED $Avd on $serial (lease $avdKey held)" 'Green'
         exit 0
     }
 
@@ -1690,7 +1772,10 @@ switch ($Verb.ToLowerInvariant()) {
         $script:keepAutoLeaseOnExit = $true
         $path = Get-StateJournalPath $id
         $preservedRotation = [ordered]@{}
-        $preservedLeaseKeys = @($script:autoLeaseKeys)
+        # A lease that `boot` took belongs to this run too, so state-check shuts that emulator down.
+        $stateKey = Get-StateKeyForDevice $id
+        $bootKeys = @(Get-DeviceLeases | Where-Object { $_.mine -and $_.reason -eq 'android-device boot' -and ($_.id -replace '^avd:', 'avd-') -ieq $stateKey } | ForEach-Object id)
+        $preservedLeaseKeys = @(@($script:autoLeaseKeys) + $bootKeys | Select-Object -Unique)
         $existing = Read-AndroidStateJournal -Path $path
         if ($null -ne $existing) {
             if (@($existing.leaseKeysOwned).Count -gt 0) {

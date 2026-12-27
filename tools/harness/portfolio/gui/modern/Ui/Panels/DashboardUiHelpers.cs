@@ -68,13 +68,13 @@ namespace PQShell.Modern.Ui.Panels
                     string? target = targetResolver(ctx);
                     if (string.IsNullOrEmpty(targetKind))
                     {
-                        await coordinator.StopPortfolioAsync(level).ConfigureAwait(false);
+                        await coordinator.StopPortfolioAsync(level).ConfigureAwait(true);
                     }
                     else if (!string.IsNullOrWhiteSpace(target))
                     {
-                        await coordinator.StopTargetAsync(level, targetKind, target).ConfigureAwait(false);
+                        await coordinator.StopTargetAsync(level, targetKind, target).ConfigureAwait(true);
                     }
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.stop",

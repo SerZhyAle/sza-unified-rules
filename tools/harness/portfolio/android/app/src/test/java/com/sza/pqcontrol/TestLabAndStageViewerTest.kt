@@ -13,6 +13,7 @@ import com.sza.pqcontrol.domain.lab.LabPaneMode
 import com.sza.pqcontrol.domain.lab.LabPowerState
 import com.sza.pqcontrol.domain.lab.LabTargetFilter
 import com.sza.pqcontrol.domain.lab.LabTargetKind
+import com.sza.pqcontrol.domain.lab.LabTargetLease
 import com.sza.pqcontrol.domain.lab.NO_AUTO_WAKE_ON_REFRESH
 import com.sza.pqcontrol.domain.lab.PERSONAL_DEVICE_SAFETY_NOTICE
 import com.sza.pqcontrol.domain.lab.StageScreenshotViewerState
@@ -71,6 +72,8 @@ private class FakeTestLabTransport : TestLabTransport {
 }
 
 class TestLabAndStageViewerTest {
+    private val ruText = XmlAppText("values-ru")
+
     @Test
     fun parsesRichAndCompactLabListRendersLeasesStatesHeldDurationAndResourceCounts() {
         val richJson = """
@@ -121,7 +124,7 @@ class TestLabAndStageViewerTest {
             }
         """.trimIndent()
 
-        val richSnapshot = TestLabWireParser.parseLabList(richJson)
+        val richSnapshot = TestLabWireParser.parseLabList(richJson, ruText)
         assertNotNull(richSnapshot)
         richSnapshot!!
         assertEquals(3, richSnapshot.targets.size)
@@ -137,25 +140,25 @@ class TestLabAndStageViewerTest {
         assertEquals(1, summary.leasedCount)
         assertEquals(1, summary.ownerHeldCount)
 
-        val projectedAll = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.ALL, "")
+        val projectedAll = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.ALL, "", ruText)
         assertEquals(listOf("stage:STAGING", "stage:STAGING2", "device:RF8M123"), projectedAll.map { it.targetId })
         assertTrue(projectedAll[0].isOwnerHeld)
-        assertEquals("15 мин", projectedAll[0].lease?.formatHeldDuration(0L))
-        assertTrue(projectedAll[1].effectivePlainLanguageState.contains("не будит", ignoreCase = true))
-        assertTrue(projectedAll[2].effectivePlainLanguageState.contains("Офлайн", ignoreCase = true))
+        assertEquals("15 мин", projectedAll[0].lease?.formatHeldDuration(0L, ruText))
+        assertTrue(projectedAll[1].effectivePlainLanguageState(ruText).contains("не будит", ignoreCase = true))
+        assertTrue(projectedAll[2].effectivePlainLanguageState(ruText).contains("Офлайн", ignoreCase = true))
         assertTrue(projectedAll[2].isPersonalDevice)
 
-        val heldOnly = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.LEASED_OR_HELD, "")
+        val heldOnly = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.LEASED_OR_HELD, "", ruText)
         assertEquals(listOf("stage:STAGING"), heldOnly.map { it.targetId })
 
-        val searched = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.ALL, "CANONR-1070")
+        val searched = TestLabProjector.project(richSnapshot.targets, LabTargetFilter.ALL, "CANONR-1070", ruText)
         assertEquals(listOf("stage:STAGING"), searched.map { it.targetId })
 
         // Compact FakeSessionLabHooks format compatibility
         val compactJson = """
             {"targets":[{"id":"STAGING","awake":false,"ownerHold":true,"tokens":["stage:STAGING"]}]}
         """.trimIndent()
-        val compactSnapshot = TestLabWireParser.parseLabList(compactJson)
+        val compactSnapshot = TestLabWireParser.parseLabList(compactJson, ruText)
         assertNotNull(compactSnapshot)
         compactSnapshot!!
         assertEquals(1, compactSnapshot.targets.size)
@@ -168,8 +171,8 @@ class TestLabAndStageViewerTest {
     @Test
     fun togglesOwnerHoldValidatesTargetsAndHandlesEverydayGrantRefusalWithoutSelfWidening() = runTest {
         val transport = FakeTestLabTransport()
-        val repo = TestLabRepository(transport)
-        val controller = TestLabController(repo) { transport.isOnline }
+        val repo = TestLabRepository(transport, ruText)
+        val controller = TestLabController(repo, ruText) { transport.isOnline }
 
         // Seed lab snapshot
         transport.handler = { verb, args ->
@@ -220,15 +223,15 @@ class TestLabAndStageViewerTest {
         assertNotNull(refusal)
         assertEquals(LabGrantTier.EVERYDAY, refusal!!.requiredTier)
         assertFalse(refusal.canSelfWiden)
-        assertTrue(PERSONAL_DEVICE_SAFETY_NOTICE.contains("никогда не очищаются", ignoreCase = true))
+        assertTrue(ruText.get(PERSONAL_DEVICE_SAFETY_NOTICE).contains("никогда не очищаются", ignoreCase = true))
         assertTrue(NO_AUTO_WAKE_ON_REFRESH)
     }
 
     @Test
     fun gatesStageWakeAndSleepBehindHighRiskGrantReclaimsMemoryAndNeverAutoWakesOnRefresh() = runTest {
         val transport = FakeTestLabTransport()
-        val repo = TestLabRepository(transport)
-        val controller = TestLabController(repo) { transport.isOnline }
+        val repo = TestLabRepository(transport, ruText)
+        val controller = TestLabController(repo, ruText) { transport.isOnline }
 
         transport.handler = { verb, args ->
             when (verb) {
@@ -260,8 +263,8 @@ class TestLabAndStageViewerTest {
         assertEquals(2, transport.recordedCalls.size)
 
         // Once PC grants High-Risk, wake and sleep succeed with explicit PC memory reclamation message
-        val repoGranted = TestLabRepository(transport)
-        val ctrlGranted = TestLabController(repoGranted) { transport.isOnline }
+        val repoGranted = TestLabRepository(transport, ruText)
+        val ctrlGranted = TestLabController(repoGranted, ruText) { transport.isOnline }
         transport.recordedCalls.clear()
         transport.handler = { verb, _ ->
             when (verb) {
@@ -298,8 +301,8 @@ class TestLabAndStageViewerTest {
     @Test
     fun capturesOnDemandScreenshotDecodesBase64ClampsPinchZoomPanBoundsAndHandlesFailures() = runTest {
         val transport = FakeTestLabTransport()
-        val repo = TestLabRepository(transport)
-        val controller = TestLabController(repo) { transport.isOnline }
+        val repo = TestLabRepository(transport, ruText)
+        val controller = TestLabController(repo, ruText) { transport.isOnline }
 
         val samplePngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
         val sampleBase64 = Base64Codec.encode(samplePngBytes)
@@ -416,8 +419,8 @@ class TestLabAndStageViewerTest {
     @Test
     fun handlesOfflineFallbackReadOnlyPreservationAndAdaptiveLayoutWiring() = runTest {
         val transport = FakeTestLabTransport()
-        val repo = TestLabRepository(transport)
-        val controller = TestLabController(repo) { transport.isOnline }
+        val repo = TestLabRepository(transport, ruText)
+        val controller = TestLabController(repo, ruText) { transport.isOnline }
 
         transport.handler = { _, _ ->
             BridgeCommandOutcome.Done(
@@ -443,6 +446,7 @@ class TestLabAndStageViewerTest {
             highRiskGrantStatus = HighRiskGrantStatus.UNKNOWN,
             everydayGrantStatus = HighRiskGrantStatus.UNKNOWN,
             lastGrantRefusal = null,
+            appText = ruText,
         )
         assertTrue(offlineGate is LabAccessGate.Offline && offlineGate.cachedTargetsPreserved)
 
@@ -451,6 +455,7 @@ class TestLabAndStageViewerTest {
             highRiskGrantStatus = HighRiskGrantStatus.UNKNOWN,
             everydayGrantStatus = HighRiskGrantStatus.UNKNOWN,
             lastGrantRefusal = null,
+            appText = ruText,
         )
         assertTrue(authGate is LabAccessGate.AuthRejected)
 
@@ -469,5 +474,19 @@ class TestLabAndStageViewerTest {
         }
         seam.openTestLab("STAGING")
         assertEquals("STAGING", openedTarget)
+    }
+
+    @Test
+    fun parseUtcEpochMsAcceptsUtcAndOffsetTimestamps() {
+        val expectedMs = 1_798_316_119_668L
+        listOf(
+            "2026-12-26T20:15:19.6686991Z",
+            "2026-12-26T20:15:19.6686991+00:00",
+            "2026-12-26T23:15:19.6686991+03:00",
+            "2026-12-26T15:45:19.6686991-04:30",
+        ).forEach { raw ->
+            assertEquals(raw, expectedMs, LabTargetLease.parseUtcEpochMs(raw))
+        }
+        assertEquals(null, LabTargetLease.parseUtcEpochMs("not-a-time"))
     }
 }

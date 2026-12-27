@@ -1,5 +1,8 @@
 package com.sza.pqcontrol.domain.model
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -32,15 +35,19 @@ enum class CaptureDeliveryState {
 }
 
 object CaptureDeliveryStatusLabels {
-    fun labelFor(state: CaptureDeliveryState): String = when (state) {
-        CaptureDeliveryState.RECORDED -> "Записано"
-        CaptureDeliveryState.QUEUED -> "В очереди"
-        CaptureDeliveryState.SENDING -> "Отправка"
-        CaptureDeliveryState.SENT -> "Отправлено"
-        CaptureDeliveryState.FILED -> "Оформлен тикет"
-        CaptureDeliveryState.RUNNING -> "В работе"
-        CaptureDeliveryState.FAILED -> "Повтор в очереди"
+    @StringRes
+    fun labelRes(state: CaptureDeliveryState): Int = when (state) {
+        CaptureDeliveryState.RECORDED -> R.string.capture_status_recorded
+        CaptureDeliveryState.QUEUED -> R.string.capture_status_queued
+        CaptureDeliveryState.SENDING -> R.string.capture_status_sending
+        CaptureDeliveryState.SENT -> R.string.capture_status_sent
+        CaptureDeliveryState.FILED -> R.string.capture_status_filed
+        CaptureDeliveryState.RUNNING -> R.string.capture_status_running
+        CaptureDeliveryState.FAILED -> R.string.capture_status_failed
     }
+
+    fun labelFor(state: CaptureDeliveryState, appText: AppText): String =
+        appText.get(labelRes(state))
 }
 
 @Serializable

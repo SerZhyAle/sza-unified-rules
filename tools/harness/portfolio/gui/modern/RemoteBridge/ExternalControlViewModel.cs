@@ -744,6 +744,7 @@ namespace PQShell.Modern.RemoteBridge
             RemoteBridgeConfig current = configStore.Load().Config;
             current.BindAddress = bind;
             current.PublicHost = pub;
+            if (!string.Equals(current.LanAddress, lan, StringComparison.Ordinal)) current.DetectedLanAddress = "";
             current.LanAddress = lan;
             if (!TrySaveConfig(current, out string err))
             {
@@ -898,14 +899,19 @@ namespace PQShell.Modern.RemoteBridge
                 networkChanged = true;
                 bindOrPortChanged = true;
             }
-            if (string.IsNullOrWhiteSpace(current.LanAddress))
+            // An empty or program-filled address follows this PC; a typed one (no matching record) is never overwritten.
+            // An address equal to the detected one is recorded as program-filled, which covers earlier builds.
+            bool programFilled = string.IsNullOrWhiteSpace(current.LanAddress) ||
+                string.Equals(current.LanAddress, current.DetectedLanAddress, StringComparison.Ordinal);
+            string detected = ResolveLanAddress();
+            if (detected.Length > 0 && IsValidHostToken(detected, allowPercent: false) && !IsLoopbackBindAddress(detected) &&
+                (programFilled || string.Equals(current.LanAddress, detected, StringComparison.Ordinal)) &&
+                (!string.Equals(current.LanAddress, detected, StringComparison.Ordinal) ||
+                 !string.Equals(current.DetectedLanAddress, detected, StringComparison.Ordinal)))
             {
-                string detected = ResolveLanAddress();
-                if (detected.Length > 0 && IsValidHostToken(detected, allowPercent: false) && !IsLoopbackBindAddress(detected))
-                {
-                    current.LanAddress = detected;
-                    networkChanged = true;
-                }
+                current.LanAddress = detected;
+                current.DetectedLanAddress = detected;
+                networkChanged = true;
             }
 
             if (networkChanged && !TrySaveConfig(current, out string saveErr))

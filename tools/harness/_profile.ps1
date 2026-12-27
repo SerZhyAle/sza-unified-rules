@@ -37,12 +37,14 @@
 # own strictness; the helpers below are written to be safe under either.
 # The portfolio preflight has one repository for its entire script scope. Its libraries can reuse
 # the already loaded profile there. Callers that re-source this file to switch projects keep the reset.
-if ((Get-Variable -Name SzaReuseProfile -Scope Local -ErrorAction Ignore) -and
-    (Get-Variable -Name SzaHarnessRoot -Scope Local -ErrorAction Ignore)) { return }
+# On the path of a cold load the session state answers instead of Get-Variable, Join-Path, Split-Path, Test-Path and
+# Get-Location: the same answers without a command lookup and, for the first of them, a module load (CANONR-1293).
+if ($ExecutionContext.SessionState.PSVariable.Get('local:SzaReuseProfile') -and
+    $ExecutionContext.SessionState.PSVariable.Get('local:SzaHarnessRoot')) { return }
 # CANONR-1207: a script that Invoke-WithSpecCatalogReuse (spec_catalog/_lib.ps1) runs in this process sees the
 # functions below in its caller's scope and needs only their `$script:` values in its own. The token names the
 # harness copy and the project it was made for; under any other the file loads in full.
-$SzaReuseToken = Get-Variable -Name SzaSpecCatalogReuse -ValueOnly -ErrorAction Ignore
+$SzaReuseToken = $ExecutionContext.SessionState.PSVariable.GetValue('SzaSpecCatalogReuse')
 if ($null -ne $SzaReuseToken -and $SzaReuseToken.HarnessRoot -ceq $PSScriptRoot -and
     $SzaReuseToken.Context -ceq (Get-SzaReuseContext)) {
     foreach ($SzaReuseName in $SzaReuseToken.State.Keys) {
@@ -60,7 +62,7 @@ $Script:SzaTicketIdPatternsCache = $null
 
 function Get-SzaReuseContext {
     # What decides which project and profile this process reads.
-    return (@($env:SZA_PROJECT_ROOT, $env:SZA_PROFILE_PATH, (Get-Location).Path) -join '|')
+    return (@($env:SZA_PROJECT_ROOT, $env:SZA_PROFILE_PATH, $ExecutionContext.SessionState.Path.CurrentLocation.Path) -join '|')
 }
 $Script:SzaProfileContext = Get-SzaReuseContext
 
@@ -82,11 +84,11 @@ function Reset-SzaProfileCache {
     $Script:SzaProfileCache = $null
     $Script:SzaTicketIdPatternsCache = $null
     $Script:SzaProfileContext = Get-SzaReuseContext
-    [AppDomain]::CurrentDomain.SetData('SzaProfileAppCache', $null)
+    $global:SzaProfileAppCache = $null
 }
-. (Join-Path $Script:SzaHarnessRoot '../lib/schema-carrier.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
-    . (Join-Path $Script:SzaHarnessRoot 'lib\filedo-cli.ps1')
+. "$Script:SzaHarnessRoot/../lib/schema-carrier.ps1"
+if (-not $ExecutionContext.SessionState.InvokeProvider.Item.Exists('Function:\Get-SzaFileDoText')) {
+    . "$Script:SzaHarnessRoot/lib/filedo-cli.ps1"
 }
 
 # Defaults describe the canon's own conventions. A project overrides any subset in its profile;
@@ -415,7 +417,11 @@ function Get-SzaDerivedDefaults {
     if ($template.StartsWith($shipped, [System.StringComparison]::Ordinal)) { $out.grammar['specFileTemplate'] = $specs + '/' + $template.Substring($shipped.Length) }
     $core = (([string]$TicketIdPattern).Trim() -replace '^\^', '') -replace '\$$', ''
     # TASK-FLOW 0.37: a migrated repository keeps the files of its closed tickets under their old ids.
-    $legacyCores = @(@($LegacyTicketIdPatterns) | ForEach-Object { (([string]$_).Trim() -replace '^\^', '') -replace '\$$', '' } | Where-Object { $_ })
+    # Plain loops, not pipelines: this runs on every cold load.
+    $legacyCores = @(foreach ($p in @($LegacyTicketIdPatterns)) {
+        $c = (([string]$p).Trim() -replace '^\^', '') -replace '\$$', ''
+        if ($c) { $c }
+    })
     if ($core -and $legacyCores.Count -gt 0) { $core = '(?:' + ((@($core) + $legacyCores) -join '|') + ')' }
     if ($core) {
         $archive = ([string]$SpecArchiveDir).Replace('\', '/').Trim().TrimEnd('/')
@@ -438,7 +444,7 @@ function Add-SzaDerivedDefaults {
     if (-not ($Merged -is [System.Collections.IDictionary])) { return }
     if (-not ($Merged['paths'] -is [System.Collections.IDictionary]) -or -not ($Merged['grammar'] -is [System.Collections.IDictionary])) { return }
     $derived = Get-SzaDerivedDefaults -SpecsDir ([string]$Merged['paths']['specsDir']) -SpecArchiveDir ([string]$Merged['paths']['specArchiveDir']) -TicketIdPattern ([string]$Merged['grammar']['ticketIdPattern']) `
-        -LegacyTicketIdPatterns ([string[]]@(@($Merged['grammar']['legacyTicketIdPatterns']) | Where-Object { $_ }))
+        -LegacyTicketIdPatterns $Merged['grammar']['legacyTicketIdPatterns']   # empty entries are skipped there
     foreach ($section in 'paths', 'grammar') {
         $own = $null
         if (Test-SzaHasProperty -Object $Declared -Name $section) { $own = $Declared.$section }
@@ -453,22 +459,62 @@ function Add-SzaDerivedDefaults {
 
 function Get-SzaHarnessRoot { return $Script:SzaHarnessRoot }
 
+function Test-SzaProfilePathSet {
+    # One FileDO exists call for the loader's own sets. It calls the compiled route directly, because the first call of
+    # the general Test-SzaFileDoPaths costs about 70 ms of a cold load; anything that route cannot take goes to it.
+    param([Parameter(Mandatory)][string[]]$Path, [string]$PathType = 'Any')
+    $full = [string[]]::new($Path.Count)
+    $plain = $true
+    for ($i = 0; $i -lt $Path.Count; $i++) {
+        $full[$i] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path[$i])
+        if ($full[$i].EndsWith('\') -and $full[$i].Contains(' ')) { $plain = $false }
+    }
+    if ($plain) {
+        $run = Invoke-SzaFileDoFastExists -Paths $full -PathType $PathType -Step 'exists-set'
+        if ($null -ne $run -and $run.Ok) { return $run.Answers }
+    }
+    return Test-SzaFileDoPaths -Path $full -PathType $PathType
+}
+
+function Read-SzaProfileFileSet {
+    # The texts of the loader's files in one FileDO call, $false for a file that is not there; $null when the compiled
+    # route cannot answer (FileDO off, a resident server, a folder or a locked file) and the caller asks step by step.
+    param([Parameter(Mandatory)][string[]]$Path)
+    $session = $ExecutionContext.SessionState
+    if ($null -ne $session.PSVariable.GetValue('global:SzaFileDoMcpClient') -or
+        $null -ne $session.PSVariable.GetValue('global:SzaFileDoTextStore')) { return $null }
+    $cli = Resolve-SzaFileDoCli
+    if ($null -eq $cli) { return $null }
+    $fast = Get-SzaFileDoFast
+    if ($null -eq $fast) { return $null }
+    $full = [string[]]::new($Path.Count)
+    for ($i = 0; $i -lt $Path.Count; $i++) { $full[$i] = $session.Path.GetUnresolvedProviderPathFromPSPath($Path[$i]) }
+    # A long-lived process may hold a build of filedo-fast.cs from before this method.
+    try { $run = $fast::ReadTexts($cli, $full) } catch { return $null }
+    if ($null -eq $run -or -not $run.Ok) { return $null }
+    return , $run.Answers
+}
+
 function Find-SzaMarkerUpward {
     param([Parameter(Mandatory)][string]$Start, [Parameter(Mandatory)][string]$Marker)
-    if (-not (Test-SzaFileDoPath -Path $Start)) { return $null }
-    $dir = (Resolve-Path -LiteralPath $Start).Path
-    if (Test-SzaFileDoPath -Path $dir -PathType Leaf) { $dir = Split-Path -Parent $dir }
+    $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Start)
     $chain = [System.Collections.Generic.List[string]]::new()
     while ($dir) {
         $chain.Add($dir)
-        $parent = Split-Path -Parent $dir
+        $parent = [IO.Path]::GetDirectoryName($dir)
         if (-not $parent -or $parent -eq $dir) { break }
         $dir = $parent
     }
     if ($chain.Count -eq 0) { return $null }
-    $found = @(Test-SzaFileDoPaths -Path @($chain | ForEach-Object { Join-Path $_ $Marker }))
+    # The start itself goes first in the same call: a missing start answers $null. A start that is a file needs no
+    # test of its own - nothing exists under it, so the walk continues at its folder.
+    $asked = [System.Collections.Generic.List[string]]::new()
+    $asked.Add($chain[0])
+    foreach ($d in $chain) { $asked.Add([IO.Path]::Combine($d, $Marker)) }
+    $found = @(Test-SzaProfilePathSet -Path $asked.ToArray())
+    if (-not $found[0]) { return $null }
     for ($i = 0; $i -lt $chain.Count; $i++) {
-        if ($found[$i]) { return $chain[$i] }
+        if ($found[$i + 1]) { return $chain[$i] }
     }
     return $null
 }
@@ -487,7 +533,7 @@ function Get-SzaProjectRoot {
         $Script:SzaProjectRootCache = (Resolve-Path -LiteralPath $explicit).Path
         return $Script:SzaProjectRootCache
     }
-    $cwd = (Get-Location).Path
+    $cwd = $ExecutionContext.SessionState.Path.CurrentLocation.Path
     $found = Find-SzaMarkerUpward -Start $cwd -Marker $Script:SzaProfileFileName
     if (-not $found) { $found = Find-SzaMarkerUpward -Start $Script:SzaHarnessRoot -Marker $Script:SzaProfileFileName }
     if (-not $found) { $found = Find-SzaMarkerUpward -Start $cwd -Marker '.git' }
@@ -524,7 +570,7 @@ function Merge-SzaProfileNode {
         # array branch below out of a returned value: `[object[]]@(..)` stored by an expression is
         # the only shape that survives.
         $v = $null
-        if ($Override -is [System.Collections.IDictionary]) { $v = $Override[$k] } else { $v = $Override.$k }
+        if ($Override -is [System.Collections.IDictionary]) { $v = $Override[$k] } else { $v = $Override.PSObject.Properties[$k].Value }
         if ($v -is [array]) { $out[$k] = [object[]]@($v); continue }
         if ($out.Contains($k)) { $out[$k] = Merge-SzaProfileNode -Default $out[$k] -Override $v }
         else { $out[$k] = $v }
@@ -566,19 +612,16 @@ function Get-SzaProfile {
     #>
     if ($Script:SzaProfileCache) { return $Script:SzaProfileCache }
     $root = Get-SzaProjectRoot
-    $path = Join-Path $root $Script:SzaProfileFileName
+    $path = [IO.Path]::Combine($root, $Script:SzaProfileFileName)
     $hasOverridePath = -not [string]::IsNullOrWhiteSpace($env:SZA_PROFILE_PATH)
     # A test or a migration may point at another profile file without touching the project's.
-    if ($hasOverridePath) {
-        $path = $env:SZA_PROFILE_PATH
-        if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { throw "sza-profile: SZA_PROFILE_PATH points at '$path', which does not exist." }
-    }
-    $stampPath = Join-Path $root '.sza-canon.json'
+    if ($hasOverridePath) { $path = $env:SZA_PROFILE_PATH }
+    $stampPath = [IO.Path]::Combine($root, '.sza-canon.json')
     # Cross-scope in-process cache keyed on stamp + profile path, length, and mtime (CANONR-1219).
     $stampFi = [IO.FileInfo]::new($stampPath)
     $profFi = [IO.FileInfo]::new($path)
     $cacheKey = '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $root, $path, $stampFi.Exists, $(if ($stampFi.Exists) { $stampFi.Length } else { -1 }), $(if ($stampFi.Exists) { $stampFi.LastWriteTimeUtc.Ticks } else { -1 }), $(if ($profFi.Exists) { $profFi.Length } else { -1 }), $(if ($profFi.Exists) { $profFi.LastWriteTimeUtc.Ticks } else { -1 })
-    $appCache = [AppDomain]::CurrentDomain.GetData('SzaProfileAppCache')
+    $appCache = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaProfileAppCache')
     if ($null -ne $appCache -and $appCache.Key -ceq $cacheKey) {
         $Script:SzaProfileCache = $appCache.Profile
         return $Script:SzaProfileCache
@@ -586,11 +629,22 @@ function Get-SzaProfile {
     # HARNESS-PROFILE rule 2 and the 2026-10-17 amendment: a dev-log must never
     # inherit a root changelog or structured inventory's format by accident.
     $changelog = 'dev/CHANGELOG.md'
-    $stampExists = Test-SzaFileDoPath -Path $stampPath -PathType Leaf
-    $profExists = if ($hasOverridePath) { $true } else { Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet }
+    # One FileDO read answers for both files: their text, or that a file is not there. Without that answer one exists
+    # call and a read of each file do the same.
+    $texts = Read-SzaProfileFileSet -Path $stampPath, $path
+    if ($null -ne $texts) {
+        $stampExists = $texts[0] -is [string]
+        $profExists = $texts[1] -is [string]
+    } else {
+        $present = @(Test-SzaProfilePathSet -Path $stampPath, $path -PathType Leaf)
+        $stampExists = $present[0]
+        $profExists = $present[1]
+    }
+    if ($hasOverridePath -and -not $profExists) { throw "sza-profile: SZA_PROFILE_PATH points at '$path', which does not exist." }
     if ($stampExists) {
         try {
-            $stamp = (Get-SzaFileDoText -Path $stampPath) | ConvertFrom-Json -AsHashtable
+            if ($null -ne $texts) { $stampText = $texts[0] } else { $stampText = Get-SzaFileDoText -Path $stampPath }
+            $stamp = $stampText | ConvertFrom-Json -AsHashtable
             if ($stamp -isnot [System.Collections.IDictionary]) { throw 'expected a JSON object' }
         } catch {
             throw "sza-profile: stamp '$stampPath' is not valid JSON object data - $($_.Exception.Message)"
@@ -602,26 +656,11 @@ function Get-SzaProfile {
             $changelog = ''
         }
     }
-    if ($null -eq $Script:SzaProfileDefaultObjects) {
-        $sharedDefObjs = [AppDomain]::CurrentDomain.GetData('SzaProfileDefaultObjects')
-        if ($null -ne $sharedDefObjs) {
-            $Script:SzaProfileDefaultObjects = $sharedDefObjs
-        } else {
-            $defObjs = @{}
-            foreach ($k in $Script:SzaProfileDefaults.Keys) {
-                $v = $Script:SzaProfileDefaults[$k]
-                if ($v -is [System.Collections.IDictionary]) { $defObjs[$k] = ConvertTo-SzaProfileObject $v }
-                elseif ($v -is [array]) { $defObjs[$k] = [object[]](ConvertTo-SzaProfileObject $v) }
-                else { $defObjs[$k] = $v }
-            }
-            $Script:SzaProfileDefaultObjects = $defObjs
-            [AppDomain]::CurrentDomain.SetData('SzaProfileDefaultObjects', $defObjs)
-        }
-    }
     $json = $null
     if ($profExists) {
         try {
-            $json = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json
+            if ($null -ne $texts) { $profText = $texts[1] } else { $profText = Get-SzaFileDoText -Path $path }
+            $json = $profText | ConvertFrom-Json
         } catch {
             throw "sza-profile: '$path' is not valid JSON - $($_.Exception.Message)"
         }
@@ -677,6 +716,21 @@ function Get-SzaProfile {
             $out[$k] = ConvertTo-SzaProfileObject (Merge-SzaProfileNode -Default $Script:SzaProfileDefaults[$k] -Override $json.$k)
         }
         else {
+            # A shipped section is converted on its first use only, then shared by every scope of this runspace.
+            # Never share PSCustomObject instances across runspaces (concurrent PSObject.Properties reads throw NullArray).
+            if ($null -eq $Script:SzaProfileDefaultObjects) {
+                $Script:SzaProfileDefaultObjects = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaProfileDefaultObjects')
+                if ($null -eq $Script:SzaProfileDefaultObjects) {
+                    $Script:SzaProfileDefaultObjects = @{}
+                    $global:SzaProfileDefaultObjects = $Script:SzaProfileDefaultObjects
+                }
+            }
+            if (-not $Script:SzaProfileDefaultObjects.ContainsKey($k)) {
+                $v = $Script:SzaProfileDefaults[$k]
+                if ($v -is [System.Collections.IDictionary]) { $Script:SzaProfileDefaultObjects[$k] = ConvertTo-SzaProfileObject $v }
+                elseif ($v -is [array]) { $Script:SzaProfileDefaultObjects[$k] = [object[]](ConvertTo-SzaProfileObject $v) }
+                else { $Script:SzaProfileDefaultObjects[$k] = $v }
+            }
             $out[$k] = $Script:SzaProfileDefaultObjects[$k]
         }
     }
@@ -686,7 +740,7 @@ function Get-SzaProfile {
         }
     }
     $Script:SzaProfileCache = [pscustomobject]$out
-    [AppDomain]::CurrentDomain.SetData('SzaProfileAppCache', @{ Key = $cacheKey; Profile = $Script:SzaProfileCache })
+    $global:SzaProfileAppCache = @{ Key = $cacheKey; Profile = $Script:SzaProfileCache }
     return $Script:SzaProfileCache
 }
 
@@ -961,8 +1015,13 @@ function Get-SzaHook {
     return (Join-Path (Get-SzaProjectRoot) $s)
 }
 
-# Show-SzaHelp, the -Help switch of a harness CLI.
-. (Join-Path $PSScriptRoot '_help.ps1')
+# Show-SzaHelp, the -Help switch of a harness CLI. Loaded on the first call: the dot-source puts the real function
+# into this call's scope, over the stub.
+function Show-SzaHelp {
+    param([Parameter(Mandatory)][string]$Path)
+    . (Join-Path $PSScriptRoot '_help.ps1')
+    Show-SzaHelp -Path $Path
+}
 
 function Test-SzaStatusName {
     param([Parameter(Mandatory)][string]$Status)

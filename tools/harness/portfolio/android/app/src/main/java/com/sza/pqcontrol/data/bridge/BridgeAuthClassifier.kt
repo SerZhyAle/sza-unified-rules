@@ -1,8 +1,10 @@
 package com.sza.pqcontrol.data.bridge
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.AuthRejectionKind
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
 import com.sza.pqcontrol.domain.model.OfflineReason
+import com.sza.pqcontrol.domain.text.AppText
 
 enum class AuthHandlingAction {
     NONE,
@@ -31,6 +33,7 @@ object BridgeAuthClassifier {
     fun classify(
         outcome: String,
         reason: String,
+        appText: AppText,
         httpStatusCode: Int? = null,
     ): AuthClassification {
         val normOutcome = outcome.trim().lowercase()
@@ -48,9 +51,9 @@ object BridgeAuthClassifier {
                 else -> AuthRejectionKind.REVOKED_DEVICE
             }
             val msg = when (kind) {
-                AuthRejectionKind.UNKNOWN_DEVICE -> "Это устройство больше не зарегистрировано в PQShell. Выполните привязку заново на ПК."
-                AuthRejectionKind.KEY_CHANGED -> "Ключ подписи устройства изменился. Выполните повторную привязку в PQShell на ПК."
-                else -> "Доступ этого устройства отозван на ПК. Выполните повторную привязку в PQShell External Control."
+                AuthRejectionKind.UNKNOWN_DEVICE -> appText.get(R.string.bridge_auth_unknown_device)
+                AuthRejectionKind.KEY_CHANGED -> appText.get(R.string.bridge_auth_key_changed)
+                else -> appText.get(R.string.bridge_auth_revoked_device)
             }
             return AuthClassification(
                 action = AuthHandlingAction.REVOKED_OR_UNTRUSTED,
@@ -69,9 +72,9 @@ object BridgeAuthClassifier {
             (normOutcome == "not-permitted" && normReason != "listening-is-off")
         ) {
             val msg = if (normReason == "setup-is-local-only") {
-                "Настройку разрешений можно менять только непосредственно на ПК."
+                appText.get(R.string.bridge_auth_setup_local_only)
             } else {
-                "Нет разрешения в PQShell External Control. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение на ПК."
+                appText.get(R.string.bridge_auth_missing_grant)
             }
             return AuthClassification(
                 action = AuthHandlingAction.MISSING_GRANT,
@@ -91,7 +94,7 @@ object BridgeAuthClassifier {
                 shouldRetry = true,
                 mustMarkRevoked = false,
                 canWidenPermissions = false,
-                userMessage = "Приём подключений PQShell External Control выключен на ПК.",
+                userMessage = appText.get(R.string.bridge_auth_listening_off),
             )
         }
 
@@ -110,13 +113,14 @@ object BridgeAuthClassifier {
             shouldRetry = false,
             mustMarkRevoked = false,
             canWidenPermissions = false,
-            userMessage = if (reason.isBlank()) "Ошибка запроса к мосту ($normOutcome)." else reason,
+            userMessage = if (reason.isBlank()) appText.get(R.string.bridge_auth_request_error, normOutcome) else reason,
         )
     }
 
     fun toCommandOutcome(
         verb: String,
         response: WireResponse,
+        appText: AppText,
     ): BridgeCommandOutcome {
         val result = response.commandResult
         val outcome = result?.outcome ?: response.outcome
@@ -124,7 +128,7 @@ object BridgeAuthClassifier {
         val exitCode = result?.exitCode ?: response.exitCode
         val requestId = result?.requestId.orEmpty()
 
-        val classification = classify(outcome, reason)
+        val classification = classify(outcome, reason, appText)
         return when (classification.action) {
             AuthHandlingAction.NONE -> BridgeCommandOutcome.Done(
                 requestId = requestId,

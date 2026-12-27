@@ -238,7 +238,7 @@ $releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -Em
 $finishingMap = $null
 $finishingBuckets = $null
 if ($eligible.Count -gt 0 -and $releasePrepState.open) {
-    $finishingMap = Get-ReleasePrepFinishingMap -Records $eligible -ProjectRoot $projectRoot -State $releasePrepState -Catalog $autoSkipCatalog
+    $finishingMap = Get-ReleasePrepFinishingMap -Records $eligible -ProjectRoot $projectRoot -State $releasePrepState
     $finishingBuckets = $finishingMap.buckets
 }
 

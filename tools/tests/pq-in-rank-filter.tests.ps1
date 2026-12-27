@@ -436,7 +436,7 @@ try {
         }
         function Get-PqTicketVerify {
             param($RepoPath, $TicketId, $Snapshots, $RepoKey)
-            if ($TicketId -ceq 'DEMO-0001') { return 'emulator' }
+            if ($TicketId -ceq 'DEMO-0001') { return 'stage' }
             return 'edit'
         }
 
@@ -452,10 +452,10 @@ try {
                     at = [DateTimeOffset]::UtcNow
                     tokens = [ordered]@{
                         build = @{ held = 0; cap = 3 }
-                        emulator = @{ held = 1; cap = 1 }
-                        stage = @{ held = 0; cap = 0 }
+                        emulator = @{ held = 0; cap = 1 }
+                        stage = @{ held = 1; cap = 1 }
                     }
-                    stageKeys = @(); emulatorLeases = @('avd:test'); stageLeases = @(); leasesOk = $true; leasesWhy = $null
+                    stageKeys = @('stage-1'); emulatorLeases = @(); stageLeases = @('stage-1'); leasesOk = $true; leasesWhy = $null
                 }
             }
             function Get-PqLiveProviderSnapshot {
@@ -493,6 +493,44 @@ try {
             Assert-Eq "$($resWaits.Count)/$($resSkips.Count)" '1/1' 'deduplicated resource.wait and dispatch.skip across 2 turns'
             Assert-Eq $phantomPicks.Count 0 'zero phantom dispatch.pick for skipped DEMO-0001'
             Assert-Eq $realPicks.Count 2 'real dispatch.pick emitted for launched DEMO-0002'
+        }
+
+        Test-Case '5b. Start-PqLoop launches an emulator ticket with no token while the emulator is leased, and frees a left build token' {
+            Clear-LoopLogs
+            $script:launchIds = [Collections.Generic.List[string]]::new()
+            $script:tokensAtLaunch = -1
+            $script:permit = ''
+            function Get-PqTicketVerify { param($RepoPath, $TicketId, $Snapshots, $RepoKey) return 'emulator' }
+            function Get-PqLiveResourceSnapshot {
+                param($Registry)
+                return @{
+                    at = [DateTimeOffset]::UtcNow
+                    tokens = [ordered]@{ build = @{ held = 3; cap = 3 }; emulator = @{ held = 1; cap = 1 }; stage = @{ held = 0; cap = 0 } }
+                    stageKeys = @(); emulatorLeases = @('avd:test'); stageLeases = @(); leasesOk = $true; leasesWhy = $null
+                }
+            }
+            function Get-PqLiveProviderSnapshot { param($Registry, $Skip) return $null }
+            function Lock-PqRepo { param([string]$RepoKey) return (Join-Path $portfolio 'run\repo-demo.lock') }
+            function Unlock-PqRepo { param($LockFile) return $null }
+            $buildToken = Get-PqPath -Kind resourceToken -Token 'build' -Repo 'demo' -Id 'DEMO-0001'
+            $emuToken = Get-PqPath -Kind resourceToken -Token 'emulator' -Repo 'demo' -Id 'DEMO-0001'
+            function Invoke-PqPassChild {
+                param($Script, $RepoPath, $TicketId, $TicketTitle, $Instance, $PermissionMode, $OnStarted, $AgentArgs, $OnTick, $StopWatcher, $OnBeat, $Follow, $Agent, $PermitRepo, $PermitPass)
+                $script:launchIds.Add($TicketId)
+                $script:permit = "$PermitRepo|$([bool]$PermitPass)"
+                $script:tokensAtLaunch = @(@($buildToken, $emuToken) | Where-Object { [IO.File]::Exists($_) }).Count
+                # What a killed pass leaves behind: the permit wrapper's token, owned by the dispatcher.
+                [void][IO.Directory]::CreateDirectory((Split-Path -Parent $buildToken))
+                $start = (Get-SzaFileDoProcessStart -ProcessId $PID).Utc.ToString('o')
+                [IO.File]::WriteAllText($buildToken, (@{ token = 'build'; repo = 'demo'; id = $TicketId; pid = $PID; procStart = $start; pass = $PermitPass } | ConvertTo-Json -Compress), $utf8)
+                [IO.File]::WriteAllText((Join-Path $portfolio 'STOP'), '{"level":"pass","by":"test"}', $utf8)
+                return @{ code = 0; pid = 12345; killed = $false; halted = $false; failed = $false; error = '' }
+            }
+            $null = Start-PqLoop -Registry $loopReg -MaxTickets 1 -Until ([DateTime]::Now.AddSeconds(15)) 6>$null
+            Assert-Eq ($script:launchIds -join ',') 'DEMO-0001' 'the emulator ticket is launched'
+            Assert-Eq $script:tokensAtLaunch 0 'no build or emulator token file at launch'
+            Assert-Eq $script:permit 'demo|True' 'the permit identity reaches the pass'
+            Assert-Eq ([IO.File]::Exists($buildToken)) $false 'the left build token is removed when the pass ends'
         }
 
         Test-Case '6. Start-PqLoop emits zero dispatch.pick when Request-PqResources rejects or Lock-PqRepo loses race' {
@@ -544,16 +582,16 @@ try {
                     return @{
                         at = [DateTimeOffset]::UtcNow
                         tokens = [ordered]@{
-                            build = @{ held = 3; cap = 3 }
-                            emulator = @{ held = 1; cap = 1 }
-                            stage = @{ held = 0; cap = 0 }
+                            build = @{ held = 0; cap = 3 }
+                            emulator = @{ held = 0; cap = 1 }
+                            stage = @{ held = 1; cap = 1 }
                         }
-                        stageKeys = @(); emulatorLeases = @(); stageLeases = @(); leasesOk = $true; leasesWhy = $null
+                        stageKeys = @('stage-1'); emulatorLeases = @(); stageLeases = @('stage-1'); leasesOk = $true; leasesWhy = $null
                     }
                 }
                 return $null
             }
-            function Get-PqTicketVerify { param($RepoPath, $TicketId, $Snapshots, $RepoKey) return 'build' }
+            function Get-PqTicketVerify { param($RepoPath, $TicketId, $Snapshots, $RepoKey) return 'stage' }
             function Get-PqLiveProviderSnapshot {
                 param($Registry, $Skip)
                 if ($script:case7Phase -eq 2) {

@@ -1,5 +1,8 @@
 package com.sza.pqcontrol.domain.lab
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
+import androidx.annotation.StringRes
 import com.sza.pqcontrol.domain.model.AuthRejectionKind
 import com.sza.pqcontrol.domain.model.ConnectionState
 import com.sza.pqcontrol.domain.model.OfflineReason
@@ -8,19 +11,20 @@ import com.sza.pqcontrol.reader.ImageZoomState
 import com.sza.pqcontrol.ui.shell.AdaptiveShellLayoutResolver
 import com.sza.pqcontrol.ui.shell.WindowWidthBucket
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.Locale
 
 const val MAX_LAB_TARGET_LENGTH = 128
 const val MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 const val NO_AUTO_WAKE_ON_REFRESH = true
-const val PERSONAL_DEVICE_SAFETY_NOTICE =
-    "Личные устройства никогда не очищаются, не сбрасываются, не выходят из аккаунтов и не удаляют приложения из PQ Control."
+@StringRes
+val PERSONAL_DEVICE_SAFETY_NOTICE: Int = R.string.lab_msg_personal_safety
 
-enum class LabTargetKind(val displayName: String) {
-    WINDOWS_STAGE("Windows-стенд"),
-    ANDROID_DEVICE("Android-устройство"),
-    EMULATOR("Эмулятор"),
-    BROWSER_PROFILE("Профиль браузера");
+enum class LabTargetKind(@StringRes val labelRes: Int) {
+    WINDOWS_STAGE(R.string.lab_kind_windows_stage),
+    ANDROID_DEVICE(R.string.lab_kind_android_device),
+    EMULATOR(R.string.lab_kind_emulator),
+    BROWSER_PROFILE(R.string.lab_kind_browser_profile);
 
     companion object {
         fun fromWire(raw: String?, targetId: String = ""): LabTargetKind {
@@ -47,36 +51,36 @@ enum class LabTargetKind(val displayName: String) {
 }
 
 enum class LabPowerState(
-    val displayName: String,
-    val plainLanguageSummary: String,
+    @StringRes val labelRes: Int,
+    @StringRes val summaryRes: Int,
 ) {
     ONLINE(
-        displayName = "В сети",
-        plainLanguageSummary = "В сети и готов к командам или скриншотам.",
+        labelRes = R.string.lab_state_online,
+        summaryRes = R.string.lab_state_online_summary,
     ),
     RUNNING(
-        displayName = "Работает",
-        plainLanguageSummary = "Работает и занимает память ПК. Усыпите в простое, чтобы освободить ОЗУ.",
+        labelRes = R.string.lab_state_running,
+        summaryRes = R.string.lab_state_running_summary,
     ),
     SLEEPING(
-        displayName = "Спит",
-        plainLanguageSummary = "Сохранён на диск для освобождения памяти ПК. Пассивное обновление никогда не будит его автоматически.",
+        labelRes = R.string.lab_state_sleeping,
+        summaryRes = R.string.lab_state_sleeping_summary,
     ),
     OFFLINE(
-        displayName = "Офлайн",
-        plainLanguageSummary = "Офлайн. Проверьте USB-кабель, подключение Wi-Fi или питание.",
+        labelRes = R.string.lab_state_offline,
+        summaryRes = R.string.lab_state_offline_summary,
     ),
     UNREACHABLE(
-        displayName = "Недоступен",
-        plainLanguageSummary = "Недоступен из PQShell. Проверьте сетевой доступ и повторите попытку.",
+        labelRes = R.string.lab_state_unreachable,
+        summaryRes = R.string.lab_state_unreachable_summary,
     ),
     OWNER_HELD(
-        displayName = "Удержание владельца",
-        plainLanguageSummary = "Защищено удержанием владельца, чтобы автоматические роботы пропускали эту цель.",
+        labelRes = R.string.lab_state_owner_held,
+        summaryRes = R.string.lab_state_owner_held_summary,
     ),
     UNKNOWN(
-        displayName = "Неизвестно",
-        plainLanguageSummary = "Состояние ещё не получено. Выполните пассивное обновление для получения снимка.",
+        labelRes = R.string.lab_state_unknown,
+        summaryRes = R.string.lab_state_unknown_summary,
     );
 
     val isAwake: Boolean
@@ -116,11 +120,11 @@ enum class LabPowerState(
     }
 }
 
-enum class LabTargetFilter(val label: String) {
-    ALL("Все"),
-    WINDOWS_STAGES("Стенды"),
-    DEVICES_EMULATORS("Устройства и эмуляторы"),
-    LEASED_OR_HELD("В аренде / удержаны"),
+enum class LabTargetFilter(@StringRes val labelRes: Int) {
+    ALL(R.string.lab_filter_all),
+    WINDOWS_STAGES(R.string.lab_filter_stages),
+    DEVICES_EMULATORS(R.string.lab_filter_devices),
+    LEASED_OR_HELD(R.string.lab_filter_leased),
 }
 
 enum class LabGrantTier(val displayName: String) {
@@ -137,22 +141,22 @@ enum class LabFeedbackTone {
 }
 
 object LabTargetValidator {
-    fun validateTarget(raw: String): String? {
+    fun validateTarget(raw: String, appText: AppText): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) {
-            return "Нужен ID цели лаборатории."
+            return appText.get(R.string.lab_msg_id_required)
         }
         if (trimmed.length > MAX_LAB_TARGET_LENGTH) {
-            return "ID цели лаборатории превышает $MAX_LAB_TARGET_LENGTH символов."
+            return appText.get(R.string.lab_msg_id_too_long, MAX_LAB_TARGET_LENGTH)
         }
         if (trimmed == "*" || trimmed.equals("all", ignoreCase = true)) {
-            return "Групповые шаблоны целей лаборатории запрещены."
+            return appText.get(R.string.lab_msg_id_wildcard)
         }
         if (trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\')) {
-            return "ID цели лаборатории содержит недопустимые символы пути."
+            return appText.get(R.string.lab_msg_id_path)
         }
         if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) {
-            return "ID цели лаборатории содержит недопустимые управляющие символы."
+            return appText.get(R.string.lab_msg_id_control)
         }
         return null
     }
@@ -172,7 +176,7 @@ data class LabTargetLease(
     val hasActiveHolder: Boolean
         get() = owner.isNotBlank() || sessionId.isNotBlank() || isOwnerHold
 
-    fun formatHeldDuration(nowEpochMs: Long): String {
+    fun formatHeldDuration(nowEpochMs: Long, appText: AppText): String {
         val explicitSeconds = heldDurationSeconds
         val deltaSec = if (explicitSeconds != null && explicitSeconds >= 0L) {
             explicitSeconds
@@ -180,32 +184,33 @@ data class LabTargetLease(
             val claimedMs = parseUtcEpochMs(claimedAtUtc) ?: return ""
             ((nowEpochMs - claimedMs) / 1_000L).coerceAtLeast(0L)
         }
-        return formatSeconds(deltaSec)
+        return formatSeconds(deltaSec, appText)
     }
 
     companion object {
         fun parseUtcEpochMs(utcIso: String): Long? {
             val trimmed = utcIso.trim()
             if (trimmed.isEmpty()) return null
-            return runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()
+            return runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }
+                .getOrElse { runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull() }
         }
 
-        fun formatSeconds(deltaSec: Long): String {
+        fun formatSeconds(deltaSec: Long, appText: AppText): String {
             val safe = deltaSec.coerceAtLeast(0L)
             return when {
-                safe < 10L -> "только что"
-                safe < 60L -> "${safe} с"
-                safe < 3_600L -> "${safe / 60L} мин"
+                safe < 10L -> appText.get(R.string.lab_age_now)
+                safe < 60L -> appText.get(R.string.lab_age_seconds, safe)
+                safe < 3_600L -> appText.get(R.string.lab_age_minutes, safe / 60L)
                 safe < 86_400L -> {
                     val hours = safe / 3_600L
                     val minutes = (safe % 3_600L) / 60L
-                    "${hours} ч ${minutes} мин"
+                    appText.get(R.string.lab_age_hours, hours, minutes)
                 }
 
                 else -> {
                     val days = safe / 86_400L
                     val hours = (safe % 86_400L) / 3_600L
-                    "${days} д ${hours} ч"
+                    appText.get(R.string.lab_age_days, days, hours)
                 }
             }
         }
@@ -255,24 +260,24 @@ data class LabTargetItem(
     val canCaptureScreenshot: Boolean
         get() = supportsScreenshot && state.isAwake
 
-    val effectiveStateLabel: String
-        get() = if (isOwnerHeld && state.isAwake) {
-            "${state.displayName} (удержание владельца)"
+    fun effectiveStateLabel(appText: AppText): String =
+        if (isOwnerHeld && state.isAwake) {
+            appText.get(R.string.lab_state_with_hold, appText.get(state.labelRes))
         } else if (isOwnerHeld) {
-            LabPowerState.OWNER_HELD.displayName
+            appText.get(LabPowerState.OWNER_HELD.labelRes)
         } else {
-            state.displayName
+            appText.get(state.labelRes)
         }
 
-    val effectivePlainLanguageState: String
-        get() = when {
+    fun effectivePlainLanguageState(appText: AppText): String =
+        when {
             diagnostic.isNotBlank() && state.isOfflineOrUnreachable -> diagnostic
-            isOwnerHeld && ownerHoldNote.isNotBlank() -> "Защищено удержанием владельца: $ownerHoldNote"
+            isOwnerHeld && ownerHoldNote.isNotBlank() -> appText.get(R.string.lab_msg_held_note, ownerHoldNote)
             isOwnerHeld && state.isSleeping ->
-                "Удержание владельца активно во сне. Автопроверки пропустят стенд и никогда не разбудят его."
-            isOwnerHeld -> LabPowerState.OWNER_HELD.plainLanguageSummary
+                appText.get(R.string.lab_msg_held_sleeping)
+            isOwnerHeld -> appText.get(LabPowerState.OWNER_HELD.summaryRes)
             diagnostic.isNotBlank() -> diagnostic
-            else -> state.plainLanguageSummary
+            else -> appText.get(state.summaryRes)
         }
 }
 
@@ -396,18 +401,18 @@ sealed interface LabAccessGate {
 }
 
 object LabAccessGateResolver {
-    val HIGH_RISK_PC_GUIDANCE_STEPS: List<String> = listOf(
-        "1. Откройте PQShell на ПК.",
-        "2. Свяжите телефон заново в личном режиме или переключите режим доступа на ПК на Личный.",
-        "3. Для строгого режима откройте External Control -> Device Grants и выберите этот телефон.",
-        "4. Включите High-Risk Control для пробуждения и сна стендов (приложение никогда не расширяет права само).",
+    fun highRiskPcGuidanceSteps(appText: AppText): List<String> = listOf(
+        appText.get(R.string.lab_guide_step1),
+        appText.get(R.string.lab_guide_step2),
+        appText.get(R.string.lab_guide_step3),
+        appText.get(R.string.lab_guide_step4_high_risk),
     )
 
-    val EVERYDAY_PC_GUIDANCE_STEPS: List<String> = listOf(
-        "1. Откройте PQShell на ПК.",
-        "2. Свяжите телефон заново в личном режиме или переключите режим доступа на ПК на Личный.",
-        "3. Для строгого режима откройте External Control -> Device Grants и выберите этот телефон.",
-        "4. Включите Everyday Control для удержания владельца (приложение никогда не расширяет права само).",
+    fun everydayPcGuidanceSteps(appText: AppText): List<String> = listOf(
+        appText.get(R.string.lab_guide_step1),
+        appText.get(R.string.lab_guide_step2),
+        appText.get(R.string.lab_guide_step3),
+        appText.get(R.string.lab_guide_step4_everyday),
     )
 
     fun resolve(
@@ -415,26 +420,27 @@ object LabAccessGateResolver {
         highRiskGrantStatus: HighRiskGrantStatus,
         everydayGrantStatus: HighRiskGrantStatus,
         lastGrantRefusal: LabGrantRefusalInfo?,
+        appText: AppText,
     ): LabAccessGate = when (connectionState) {
         is ConnectionState.Offline -> LabAccessGate.Offline(
             reason = connectionState.detail?.takeIf { it.isNotBlank() }
-                ?: "Мост ПК не в сети. Кэшированные цели лаборатории доступны только для чтения.",
+                ?: appText.get(R.string.lab_msg_gate_offline),
             cachedTargetsPreserved = true,
         )
 
         is ConnectionState.Connecting -> LabAccessGate.Offline(
-            reason = "Подключение к мосту PQShell.. Кэшированные цели лаборатории доступны только для чтения.",
+            reason = appText.get(R.string.lab_msg_gate_connecting),
             cachedTargetsPreserved = true,
         )
 
         ConnectionState.Unpaired -> LabAccessGate.Offline(
-            reason = "Свяжите PQShell по прямому TLS в Настройках перед просмотром или управлением целями лаборатории.",
+            reason = appText.get(R.string.lab_msg_gate_unpaired),
             cachedTargetsPreserved = true,
         )
 
         is ConnectionState.AuthRejected -> LabAccessGate.AuthRejected(
             reason = connectionState.reason.ifBlank {
-                "PQShell отклонил аутентификацию устройства. Повторите привязку в External Control на ПК."
+                appText.get(R.string.lab_msg_gate_auth)
             },
         )
 
@@ -445,7 +451,8 @@ object LabAccessGateResolver {
                         ?: defaultRefusal(
                             verb = "lab hold",
                             requiredTier = LabGrantTier.EVERYDAY,
-                            guidanceSteps = EVERYDAY_PC_GUIDANCE_STEPS,
+                            guidanceSteps = everydayPcGuidanceSteps(appText),
+                            appText = appText,
                         )
                     LabAccessGate.MissingEverydayGrant(refusal.copy(canSelfWiden = false))
                 }
@@ -455,7 +462,8 @@ object LabAccessGateResolver {
                         ?: defaultRefusal(
                             verb = "stage wake",
                             requiredTier = LabGrantTier.HIGH_RISK,
-                            guidanceSteps = HIGH_RISK_PC_GUIDANCE_STEPS,
+                            guidanceSteps = highRiskPcGuidanceSteps(appText),
+                            appText = appText,
                         )
                     LabAccessGate.MissingHighRiskGrant(refusal.copy(canSelfWiden = false))
                 }
@@ -468,11 +476,12 @@ object LabAccessGateResolver {
     fun defaultRefusal(
         verb: String,
         requiredTier: LabGrantTier,
+        appText: AppText,
         reason: String = "",
         guidanceSteps: List<String> = when (requiredTier) {
-            LabGrantTier.HIGH_RISK -> HIGH_RISK_PC_GUIDANCE_STEPS
-            LabGrantTier.EVERYDAY -> EVERYDAY_PC_GUIDANCE_STEPS
-            LabGrantTier.READ_ONLY -> HIGH_RISK_PC_GUIDANCE_STEPS
+            LabGrantTier.HIGH_RISK -> highRiskPcGuidanceSteps(appText)
+            LabGrantTier.EVERYDAY -> everydayPcGuidanceSteps(appText)
+            LabGrantTier.READ_ONLY -> highRiskPcGuidanceSteps(appText)
         },
     ): LabGrantRefusalInfo {
         val defaultReason = reason.ifBlank {
@@ -483,7 +492,7 @@ object LabAccessGateResolver {
             reason = defaultReason,
             requiredTier = requiredTier,
             httpEquivalentCode = 403,
-            userGuidance = "В PQShell External Control -> Device Grants нет разрешения ${requiredTier.displayName}. Свяжите телефон заново или смените режим доступа на ПК.",
+            userGuidance = appText.get(R.string.lab_msg_refusal_guidance, requiredTier.displayName),
             canSelfWiden = false,
             guidanceSteps = guidanceSteps,
         )
@@ -534,6 +543,7 @@ object TestLabProjector {
         targets: List<LabTargetItem>,
         filter: LabTargetFilter,
         searchQuery: String,
+        appText: AppText,
     ): List<LabTargetItem> {
         val normSearch = searchQuery.trim().lowercase(Locale.US)
         return targets
@@ -553,8 +563,8 @@ object TestLabProjector {
                 } else {
                     target.displayName.lowercase(Locale.US).contains(normSearch) ||
                         target.targetId.lowercase(Locale.US).contains(normSearch) ||
-                        target.kind.displayName.lowercase(Locale.US).contains(normSearch) ||
-                        target.effectiveStateLabel.lowercase(Locale.US).contains(normSearch) ||
+                        appText.get(target.kind.labelRes).lowercase(Locale.US).contains(normSearch) ||
+                        target.effectiveStateLabel(appText).lowercase(Locale.US).contains(normSearch) ||
                         target.ownerHoldNote.lowercase(Locale.US).contains(normSearch) ||
                         target.lease?.owner.orEmpty().lowercase(Locale.US).contains(normSearch) ||
                         target.lease?.ticketId.orEmpty().lowercase(Locale.US).contains(normSearch) ||

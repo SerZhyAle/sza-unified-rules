@@ -151,6 +151,61 @@ namespace Sza
 '@
 }
 
+function Get-SzaPassAdbServerIds {
+    <# Process ids of the adb server on this machine's adb port, by its `fork-server` command line. #>
+    $port = if ($env:ANDROID_ADB_SERVER_PORT) { [regex]::Escape($env:ANDROID_ADB_SERVER_PORT) } else { '5037' }
+    return @(Get-SzaFileDoProcesses -Name 'adb' -Details |
+            Where-Object { [string]$_.CommandLine -match "tcp:(\S*:)?$port\b.*fork-server" } |
+            ForEach-Object { [int]$_.ProcessId } | Sort-Object)
+}
+
+function Start-SzaPassAdbServer {
+    <#
+    .SYNOPSIS
+        CANONR-1268: starts the adb server before the pass job takes the child, so the server is never a member.
+    .DESCRIPTION
+        Only in a repository whose own profile file has an `android` block; elsewhere $null. Never throws: a server
+        that cannot be started does not stop the pass. Returns what Write-SzaPassAdbServerEnd compares with.
+    #>
+    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Ticket)
+    try {
+        $profilePath = if ($env:SZA_PROFILE_PATH) { $env:SZA_PROFILE_PATH } else { Join-Path $RepoPath '.sza-profile.json' }
+        if (-not [IO.File]::Exists($profilePath)) { return $null }
+        $doc = [IO.File]::ReadAllText($profilePath) | ConvertFrom-Json -AsHashtable
+        if (-not $doc.ContainsKey('android')) { return $null }
+        . (Join-Path $PSScriptRoot '..\devices\_android-core.ps1')
+        $adb = Find-AndroidAdb
+        if (-not $adb) {
+            Write-Host ("  run-spec-queue: {0} adb not found; no adb server was started before the pass" -f $Ticket) -ForegroundColor DarkYellow
+            return $null
+        }
+        Start-AndroidAdbServerDetached -AdbPath $adb
+        $ids = @(Get-SzaPassAdbServerIds)
+        Write-Host ("  run-spec-queue: {0} adb server at pass start: pid {1}" -f $Ticket, $(if ($ids) { $ids -join ', ' } else { 'none found' })) -ForegroundColor DarkGray
+        return [pscustomobject]@{ Ids = $ids }
+    } catch {
+        Write-Host ("  run-spec-queue: {0} the adb server was not started before the pass - {1}" -f $Ticket, $_.Exception.Message) -ForegroundColor DarkYellow
+        return $null
+    }
+}
+
+function Write-SzaPassAdbServerEnd {
+    <# The server's pid at the end of a pass, and whether it is still the one the pass started with. Never throws. #>
+    param([Parameter(Mandatory)]$Watch, [Parameter(Mandatory)][string]$Ticket)
+    try {
+        $before = @($Watch.Ids) -join ', '
+        $after = @(Get-SzaPassAdbServerIds) -join ', '
+        $line = "  run-spec-queue: {0} adb server at pass end: pid {1}" -f $Ticket, $(if ($after) { $after } else { 'none found' })
+        if ($before -ne $after) {
+            Write-Host ("{0} - CHANGED during the pass (was {1})" -f $line, $(if ($before) { $before } else { 'none found' })) -ForegroundColor Yellow
+        } else {
+            Write-Host $line -ForegroundColor DarkGray
+        }
+    } catch {
+        Write-Host ("  run-spec-queue: {0} the adb server was not read at pass end - {1}" -f $Ticket, $_.Exception.Message) -ForegroundColor DarkYellow
+    }
+}
+
 function New-SzaPassJob {
     <#
     .SYNOPSIS

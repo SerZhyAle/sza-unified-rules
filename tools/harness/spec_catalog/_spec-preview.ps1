@@ -110,7 +110,7 @@ function Get-SpecPreview {
         try {
             $activeRecs = if ($null -ne $Catalog.PendingActive) { @($Catalog.PendingActive) } elseif ($null -ne $Catalog.Index) { @($Catalog.Index.Values) } else { @() }
             if ($activeRecs.Count -gt 0) {
-                $fm = Get-ReleasePrepFinishingMap -Records $activeRecs -ProjectRoot $Root -State $ReleasePrepState -Catalog $Catalog
+                $fm = Get-ReleasePrepFinishingMap -Records $activeRecs -ProjectRoot $Root -State $ReleasePrepState
                 $effInChain = $fm.chainIds.Contains($Id)
                 $effIsBlocker = $fm.blockerIds.Contains($Id)
             }

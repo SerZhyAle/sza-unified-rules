@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -103,6 +104,10 @@ namespace PQShell.Modern.Dialogs
                         warnCount++;
                         Match mw = Regex.Match(line.TrimStart(), @"^WARN\s+\S+\s+([a-z0-9-]+)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
                         if (mw.Success) issues.Add(mw.Groups[1].Value);
+                        if (Regex.IsMatch(line.TrimStart(), @"^WARN\s+pqshell\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
+                        {
+                            issues.Add("pqshell");
+                        }
                         break;
                     case "fail":
                         failCount++;
@@ -176,6 +181,8 @@ namespace PQShell.Modern.Dialogs
                     hints.Add("Owner action parked as external: move the listed tickets to BlockQuestions with a DO: action.");
                 if (issues.Contains("agent-model"))
                     hints.Add("Unpinned subagent model: specify an explicit model tier in the listed .claude/agents files.");
+                if (issues.Contains("pqshell"))
+                    hints.Add("Installed PQShell panel is older than its source: run modern/build.ps1 publish -Configuration Release (or build.ps1 publish for legacy).");
                 if (hints.Count == 0)
                     hints.Add("Review the highlighted WARN or FAIL lines below for project-specific details.");
 
@@ -729,11 +736,25 @@ namespace PQShell.Modern.Dialogs
         }
     }
 
+    public sealed class PanelFreshnessResult
+    {
+        public string BuildStamp { get; set; } = "unknown";
+        public DateTime? ExeTimestampUtc { get; set; }
+        public DateTime? NewestSourceTimestampUtc { get; set; }
+        public string NewestSourceRelativePath { get; set; } = string.Empty;
+        public bool IsStale { get; set; }
+        public string WarningText { get; set; } = string.Empty;
+        public string StatusSegmentText { get; set; } = "Build: unknown";
+    }
+
     public sealed class AboutDialogSnapshot
     {
         public string Title { get; set; } = AboutDialogModel.AppTitle;
         public string Description { get; set; } = AboutDialogModel.AppDescription;
         public string Version { get; set; } = string.Empty;
+        public string BuildStamp { get; set; } = "unknown";
+        public bool IsStale { get; set; }
+        public string FreshnessNote { get; set; } = string.Empty;
         public string AuthorLine { get; set; } = $"Author: {AboutDialogModel.AuthorName}";
         public bool ContactsNetworkOnOpen { get; set; }
         public List<AboutLinkItem> Links { get; set; } = new List<AboutLinkItem>();
@@ -752,6 +773,145 @@ namespace PQShell.Modern.Dialogs
         public const string AuthorSiteUrl = "https://sza.od.ua";
         public const string ProgramPageUrl = "https://github.com/SerZhyAle/sza-unified-rules";
         public const string DocumentationUrl = "https://github.com/SerZhyAle/sza-unified-rules/blob/main/tools/harness/portfolio/README.md";
+        private const string FallbackModernSourceDir = @"P:\WEB\sza-unified-rules\tools\harness\portfolio\gui\modern";
+
+        private static readonly HashSet<string> SkipSourceDirs = new HashSet<string>(
+            new[] { "bin", "obj", "tmp", "packages" },
+            StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> ModernSourceExtensions = new HashSet<string>(
+            new[] { ".cs", ".csproj", ".manifest" },
+            StringComparer.OrdinalIgnoreCase);
+
+        public static PanelFreshnessResult EvaluatePanelFreshness(
+            string? exePathOverride = null,
+            string? modernSourceDirOverride = null)
+        {
+            var result = new PanelFreshnessResult();
+            string? exePath = !string.IsNullOrWhiteSpace(exePathOverride)
+                ? exePathOverride
+                : (!string.IsNullOrWhiteSpace(Environment.ProcessPath)
+                    ? Environment.ProcessPath
+                    : typeof(AboutDialogModel).Assembly.Location);
+
+            if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+            {
+                try
+                {
+                    DateTime exeUtc = File.GetLastWriteTimeUtc(exePath);
+                    result.ExeTimestampUtc = exeUtc;
+                    result.BuildStamp = exeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                    result.StatusSegmentText = $"Build: {result.BuildStamp}";
+                }
+                catch
+                {
+                    // Keep "unknown" on transient filesystem error.
+                }
+            }
+
+            string? sourceDir = ResolveModernSourceDir(modernSourceDirOverride);
+            if (!string.IsNullOrWhiteSpace(sourceDir) && Directory.Exists(sourceDir))
+            {
+                (DateTime? newestUtc, string newestRel) = FindNewestModernSource(sourceDir);
+                result.NewestSourceTimestampUtc = newestUtc;
+                result.NewestSourceRelativePath = newestRel;
+                if (result.ExeTimestampUtc.HasValue && newestUtc.HasValue && newestUtc.Value > result.ExeTimestampUtc.Value)
+                {
+                    result.IsStale = true;
+                    string srcStamp = newestUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                    result.WarningText = $"Panel build ({result.BuildStamp}) is older than source ({srcStamp}, {newestRel}). Run modern/build.ps1 publish -Configuration Release.";
+                    result.StatusSegmentText = $"Build: {result.BuildStamp} (stale)";
+                }
+            }
+
+            return result;
+        }
+
+        private static string? ResolveModernSourceDir(string? modernSourceDirOverride)
+        {
+            if (modernSourceDirOverride != null)
+            {
+                string trimmed = modernSourceDirOverride.Trim();
+                return (trimmed.Length > 0 && Directory.Exists(trimmed)) ? Path.GetFullPath(trimmed) : null;
+            }
+
+            string? envHarness = Environment.GetEnvironmentVariable("SZA_HARNESS_ROOT");
+            if (!string.IsNullOrWhiteSpace(envHarness))
+            {
+                string candidate = Path.Combine(envHarness.Trim(), "portfolio", "gui", "modern");
+                if (Directory.Exists(candidate)) return Path.GetFullPath(candidate);
+            }
+
+            string? envPq = Environment.GetEnvironmentVariable("SZA_PQ_SCRIPT");
+            if (!string.IsNullOrWhiteSpace(envPq))
+            {
+                string? pqDir = Path.GetDirectoryName(envPq.Trim());
+                if (!string.IsNullOrEmpty(pqDir))
+                {
+                    string candidate = Path.Combine(pqDir, "gui", "modern");
+                    if (Directory.Exists(candidate)) return Path.GetFullPath(candidate);
+                }
+            }
+
+            DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                string candidate = Path.Combine(dir.FullName, "tools", "harness", "portfolio", "gui", "modern");
+                if (File.Exists(Path.Combine(candidate, "PQShell.Modern.csproj")))
+                {
+                    return candidate;
+                }
+                dir = dir.Parent;
+            }
+
+            return Directory.Exists(FallbackModernSourceDir) ? FallbackModernSourceDir : null;
+        }
+
+        private static (DateTime? NewestUtc, string RelativePath) FindNewestModernSource(string sourceDir)
+        {
+            string rootFull = Path.GetFullPath(sourceDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            DateTime newestUtc = DateTime.MinValue;
+            string newestRel = string.Empty;
+            var stack = new Stack<string>();
+            stack.Push(rootFull);
+
+            while (stack.Count > 0)
+            {
+                string current = stack.Pop();
+                try
+                {
+                    foreach (string sub in Directory.EnumerateDirectories(current))
+                    {
+                        string leaf = Path.GetFileName(sub);
+                        if (!SkipSourceDirs.Contains(leaf))
+                        {
+                            stack.Push(sub);
+                        }
+                    }
+
+                    foreach (string file in Directory.EnumerateFiles(current))
+                    {
+                        string ext = Path.GetExtension(file);
+                        if (!ModernSourceExtensions.Contains(ext))
+                        {
+                            continue;
+                        }
+                        DateTime utc = File.GetLastWriteTimeUtc(file);
+                        if (utc > newestUtc)
+                        {
+                            newestUtc = utc;
+                            newestRel = file.Substring(rootFull.Length + 1).Replace('\\', '/');
+                        }
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable directories without failing startup.
+                }
+            }
+
+            return newestUtc == DateTime.MinValue ? (null, string.Empty) : (newestUtc, newestRel);
+        }
 
         public static string ResolveBuildVersion(string? assemblyInformationalVersion = null, string? canonRootOverride = null)
         {
@@ -794,7 +954,18 @@ namespace PQShell.Modern.Dialogs
             string? canonRootOverride = null,
             string? guidePathOverride = null)
         {
+            return BuildSnapshot(assemblyInformationalVersion, canonRootOverride, guidePathOverride, null, null);
+        }
+
+        public static AboutDialogSnapshot BuildSnapshot(
+            string? assemblyInformationalVersion,
+            string? canonRootOverride,
+            string? guidePathOverride,
+            string? exePathOverride,
+            string? modernSourceDirOverride)
+        {
             string version = ResolveBuildVersion(assemblyInformationalVersion, canonRootOverride);
+            PanelFreshnessResult freshness = EvaluatePanelFreshness(exePathOverride, modernSourceDirOverride);
             var links = new List<AboutLinkItem>
             {
                 new AboutLinkItem("about.author-site", AuthorSiteUrl, AuthorSiteUrl),
@@ -828,6 +999,9 @@ namespace PQShell.Modern.Dialogs
                 Title = AppTitle,
                 Description = AppDescription,
                 Version = version,
+                BuildStamp = freshness.BuildStamp,
+                IsStale = freshness.IsStale,
+                FreshnessNote = freshness.WarningText,
                 AuthorLine = $"Author: {AuthorName}",
                 ContactsNetworkOnOpen = false,
                 Links = links

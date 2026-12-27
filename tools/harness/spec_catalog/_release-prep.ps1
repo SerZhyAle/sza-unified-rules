@@ -468,9 +468,8 @@ function Get-ReleasePrepUnheldSplitChildren {
 function Test-ReleasePrepReleaseSlug {
     param([AllowNull()][AllowEmptyString()][string]$Slug)
     if ([string]::IsNullOrWhiteSpace($Slug)) { return $false }
-    $words = @($Slug -split '[-_\s]+' | Where-Object { $_ })
     $named = $false
-    foreach ($w in $words) {
+    foreach ($w in ($Slug -split '[-_\s]+')) {
         if ($script:ReleasePrepNotReleaseWords.Contains($w)) { return $false }
         if ($script:ReleasePrepReleaseWords.Contains($w)) { $named = $true }
     }
@@ -494,15 +493,6 @@ function Get-ReleasePrepTicketSlug {
     return ''
 }
 
-function Get-ReleasePrepHeaderType {
-    param([AllowNull()][AllowEmptyString()][string]$SpecText)
-    $header = Get-SpecHeaderBlock -SpecText $SpecText
-    if (-not $header) { return '' }
-    $m = [regex]::Match($header, '(?m)^\*\*Type:\*\*[ \t]*([^\r\n]+?)[ \t]*\r?$')
-    if ($m.Success) { return $m.Groups[1].Value.Trim().ToLowerInvariant() }
-    return ''
-}
-
 function Get-ReleasePrepRecordTags {
     param($Record)
     $raw = Get-ReleasePrepProp $Record 'tags' $null
@@ -519,8 +509,11 @@ function Get-ReleasePrepRecordTags {
 function Get-ReleasePrepComplexityGrade {
     param([AllowNull()][AllowEmptyString()][string]$SpecText)
     if ([string]::IsNullOrEmpty($SpecText)) { return -1 }
-    if (-not (Test-Path -LiteralPath 'Function:\Find-SzaComplexityLine') -or -not (Test-Path -LiteralPath 'Function:\ConvertFrom-SzaComplexityValue')) { return -1 }
-    $lines = @($SpecText -split "`r?`n")
+    # Asked once per unstarted ticket of a ranking, so no cmdlet here; only the header window is split off the text
+    # (CANONR-1296).
+    if ($null -eq ${function:Find-SzaComplexityLine} -or $null -eq ${function:ConvertFrom-SzaComplexityValue}) { return -1 }
+    $window = $ExecutionContext.SessionState.PSVariable.GetValue('script:SzaComplexityHeaderWindow')
+    $lines = if ($window) { @($SpecText -split "`r?`n", ($window + 1)) } else { @($SpecText -split "`r?`n") }
     $found = Find-SzaComplexityLine -Lines $lines
     if ($found.index -lt 0 -or [string]::IsNullOrWhiteSpace($found.value)) { return -1 }
     $parsed = ConvertFrom-SzaComplexityValue -Value $found.value
@@ -528,39 +521,55 @@ function Get-ReleasePrepComplexityGrade {
     return -1
 }
 
-function Test-ReleasePrepTicketIsRelease {
+function Get-ReleasePrepTicketFacts {
+    # What the classification tests below read from a record and its spec, parsed once: a caller that asks several of
+    # them passes the result as -Facts (CANONR-1296).
     param($Record, [AllowNull()][AllowEmptyString()][string]$SpecText = '')
-    $recType = [string](Get-ReleasePrepProp $Record 'type' '')
-    if ($recType.Trim().ToLowerInvariant() -ceq 'release') { return $true }
-    foreach ($tag in (Get-ReleasePrepRecordTags -Record $Record)) {
+    $header = Get-SpecHeaderBlock -SpecText $SpecText
+    $headerType = ''
+    if ($header) {
+        $m = [regex]::Match($header, '(?m)^\*\*Type:\*\*[ \t]*([^\r\n]+?)[ \t]*\r?$')
+        if ($m.Success) { $headerType = $m.Groups[1].Value.Trim().ToLowerInvariant() }
+    }
+    $slug = Get-ReleasePrepTicketSlug -Record $Record -SpecText $SpecText
+    return @{
+        status     = [string](Get-ReleasePrepProp $Record 'status' '')
+        type       = ([string](Get-ReleasePrepProp $Record 'type' '')).Trim().ToLowerInvariant()
+        tags       = Get-ReleasePrepRecordTags -Record $Record
+        header     = $header
+        headerType = $headerType
+        slug       = $slug
+        # May hold empty strings, which no word list matches.
+        words      = $slug -split '[-_\s]+'
+    }
+}
+
+function Test-ReleasePrepTicketIsRelease {
+    param($Record, [AllowNull()][AllowEmptyString()][string]$SpecText = '', [AllowNull()][hashtable]$Facts = $null)
+    if ($null -eq $Facts) { $Facts = Get-ReleasePrepTicketFacts -Record $Record -SpecText $SpecText }
+    if ($Facts.type -ceq 'release') { return $true }
+    foreach ($tag in $Facts.tags) {
         if ($tag -ceq 'release') { return $true }
     }
-    $hdrType = Get-ReleasePrepHeaderType -SpecText $SpecText
-    if ($hdrType -cmatch '^release(?:\b|$)') { return $true }
-    $slug = Get-ReleasePrepTicketSlug -Record $Record -SpecText $SpecText
-    return (Test-ReleasePrepReleaseSlug -Slug $slug)
+    if ($Facts.headerType -cmatch '^release(?:\b|$)') { return $true }
+    return (Test-ReleasePrepReleaseSlug -Slug $Facts.slug)
 }
 
 function Test-ReleasePrepTicketIsDefect {
-    param($Record, [AllowNull()][AllowEmptyString()][string]$SpecText = '')
-    $status = [string](Get-ReleasePrepProp $Record 'status' '')
-    if ($status -ieq 'Broken') { return $true }
-    $recType = ([string](Get-ReleasePrepProp $Record 'type' '')).Trim().ToLowerInvariant()
-    if ($recType -and $script:ReleasePrepDefectTypes.Contains($recType)) { return $true }
-    foreach ($tag in (Get-ReleasePrepRecordTags -Record $Record)) {
+    param($Record, [AllowNull()][AllowEmptyString()][string]$SpecText = '', [AllowNull()][hashtable]$Facts = $null)
+    if ($null -eq $Facts) { $Facts = Get-ReleasePrepTicketFacts -Record $Record -SpecText $SpecText }
+    if ($Facts.status -ieq 'Broken') { return $true }
+    if ($Facts.type -and $script:ReleasePrepDefectTypes.Contains($Facts.type)) { return $true }
+    foreach ($tag in $Facts.tags) {
         if ($script:ReleasePrepDefectTypes.Contains($tag)) { return $true }
     }
-    $hdrType = Get-ReleasePrepHeaderType -SpecText $SpecText
-    if ($hdrType) {
-        $first = ($hdrType -split '[-_\s]+', 2)[0]
+    if ($Facts.headerType) {
+        $first = ($Facts.headerType -split '[-_\s]+', 2)[0]
         if ($first -and $script:ReleasePrepDefectTypes.Contains($first)) { return $true }
     }
-    $slug = Get-ReleasePrepTicketSlug -Record $Record -SpecText $SpecText
-    if ($slug) {
-        if ($slug -imatch '^fix[-_]') { return $true }
-        foreach ($w in @($slug -split '[-_\s]+' | Where-Object { $_ })) {
-            if ($script:ReleasePrepDefectWords.Contains($w)) { return $true }
-        }
+    if ($Facts.slug -imatch '^fix[-_]') { return $true }
+    foreach ($w in $Facts.words) {
+        if ($script:ReleasePrepDefectWords.Contains($w)) { return $true }
     }
     return $false
 }
@@ -575,21 +584,16 @@ function Test-ReleasePrepTicketIsOwner {
 }
 
 function Test-ReleasePrepHasExplicitEpicMarker {
-    param($Record, [AllowNull()][AllowEmptyString()][string]$SpecText = '')
-    $recType = ([string](Get-ReleasePrepProp $Record 'type' '')).Trim().ToLowerInvariant()
-    if ($recType -ceq 'epic') { return $true }
-    foreach ($tag in (Get-ReleasePrepRecordTags -Record $Record)) {
+    param($Record, [AllowNull()][AllowEmptyString()][string]$SpecText = '', [AllowNull()][hashtable]$Facts = $null)
+    if ($null -eq $Facts) { $Facts = Get-ReleasePrepTicketFacts -Record $Record -SpecText $SpecText }
+    if ($Facts.type -ceq 'epic') { return $true }
+    foreach ($tag in $Facts.tags) {
         if ($tag -ceq 'epic') { return $true }
     }
-    $hdrType = Get-ReleasePrepHeaderType -SpecText $SpecText
-    if ($hdrType -cmatch '^epic(?:\b|$)') { return $true }
-    $header = Get-SpecHeaderBlock -SpecText $SpecText
-    if ($header -and [regex]::IsMatch($header, '(?m)^\*\*Tier:\*\*[ \t]*5(?:\b|$)')) { return $true }
-    $slug = Get-ReleasePrepTicketSlug -Record $Record -SpecText $SpecText
-    if ($slug) {
-        foreach ($w in @($slug -split '[-_\s]+' | Where-Object { $_ })) {
-            if ($w -ieq 'epic') { return $true }
-        }
+    if ($Facts.headerType -cmatch '^epic(?:\b|$)') { return $true }
+    if ($Facts.header -and [regex]::IsMatch($Facts.header, '(?m)^\*\*Tier:\*\*[ \t]*5(?:\b|$)')) { return $true }
+    foreach ($w in $Facts.words) {
+        if ($w -ieq 'epic') { return $true }
     }
     return $false
 }
@@ -599,14 +603,21 @@ function Test-ReleasePrepTicketIsNewEpic {
         $Record,
         [AllowNull()][AllowEmptyString()][string]$SpecText = '',
         [bool]$InReleaseChain = $false,
-        [bool]$IsBlocker = $false
+        [bool]$IsBlocker = $false,
+        # The caller has already answered both tests with "no" for this record and this text.
+        [switch]$NotReleaseOrDefect,
+        [AllowNull()][hashtable]$Facts = $null
     )
     if ($InReleaseChain -or $IsBlocker) { return $false }
-    if (Test-ReleasePrepTicketIsRelease -Record $Record -SpecText $SpecText) { return $false }
-    if (Test-ReleasePrepTicketIsDefect -Record $Record -SpecText $SpecText) { return $false }
+    # The cheap refusal first: the tests below read the spec header and the slug.
     $status = [string](Get-ReleasePrepProp $Record 'status' '')
     if ($script:ReleasePrepUnstartedStatuses -cnotcontains $status) { return $false }
-    if (Test-ReleasePrepHasExplicitEpicMarker -Record $Record -SpecText $SpecText) { return $true }
+    if ($null -eq $Facts) { $Facts = Get-ReleasePrepTicketFacts -Record $Record -SpecText $SpecText }
+    if (-not $NotReleaseOrDefect) {
+        if (Test-ReleasePrepTicketIsRelease -Record $Record -Facts $Facts) { return $false }
+        if (Test-ReleasePrepTicketIsDefect -Record $Record -Facts $Facts) { return $false }
+    }
+    if (Test-ReleasePrepHasExplicitEpicMarker -Record $Record -Facts $Facts) { return $true }
     if (Test-ReleasePrepTicketIsOwner -Record $Record) { return $false }
     return ((Get-ReleasePrepComplexityGrade -SpecText $SpecText) -ge 50)
 }
@@ -616,10 +627,9 @@ function Get-ReleasePrepFinishingMap {
         [AllowNull()][AllowEmptyCollection()][object[]]$Records = @(),
         [Parameter(Mandatory)][string]$ProjectRoot,
         [AllowNull()]$State = $null,
-        [AllowNull()]$Catalog = $null,
         [AllowNull()][AllowEmptyCollection()][string[]]$ExternalBlockerIds = @(),
         [AllowNull()][hashtable]$ExtraEdges = $null,
-        [AllowNull()][scriptblock]$ReleaseTest = $null
+        [AllowNull()][AllowEmptyString()][string]$TicketIdFragment = $null
     )
     $chainIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $blockerIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -654,61 +664,54 @@ function Get-ReleasePrepFinishingMap {
     }
 
     $specTexts = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    # A text the set read above holds is taken from the store here: the single reader's three layers cost more per
+    # record than the whole classification (CANONR-1296). Anything not held, or changed since, goes through it.
+    $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
     foreach ($rec in $eligible) {
         $id = [string](Get-ReleasePrepProp $rec 'id' '')
         $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
         $text = ''
         if ($fileRel) {
             $full = if ([IO.Path]::IsPathFullyQualified($fileRel)) { $fileRel } else { Join-Path $ProjectRoot $fileRel }
-            if ([IO.File]::Exists($full)) { # native-guard: loop site, a wrapper call costs about 21 ms per pass
-                try { $text = Read-ReleasePrepSharedText -Path $full } catch { $text = '' }
+            $info = [IO.FileInfo]::new($full) # native-guard: loop site, a wrapper call costs about 21 ms per pass
+            if ($info.Exists) {
+                $held = $null
+                if ($null -ne $store -and $store.Map.TryGetValue($info.FullName, [ref]$held) -and
+                    $held.Length -eq $info.Length -and $held.Ticks -eq $info.LastWriteTimeUtc.Ticks) {
+                    $text = $held.Text
+                }
+                else {
+                    try { $text = Read-ReleasePrepSharedText -Path $full } catch { $text = '' }
+                }
             }
         }
         $specTexts[$id] = $text
     }
 
     $hasGetBlockerLinks = (Test-Path -LiteralPath 'Function:\Get-BlockerLinks')
-    $hasTestBlockerReleased = (Test-Path -LiteralPath 'Function:\Test-BlockerReleased')
-    $hasFindCatalog = ($null -ne $Catalog -and (Test-Path -LiteralPath 'Function:\Find-AutoSkipRecord'))
-    $hasWaitFor = (Test-Path -LiteralPath 'Function:\Get-SpecWaitFor')
-    $hasRowPublished = (Test-Path -LiteralPath 'Function:\Test-RowPublished')
-
+    $explicitFragment = $PSBoundParameters.ContainsKey('TicketIdFragment')
+    $fragmentArg = @{}
+    $scanLocalBlockers = $true
+    if ($explicitFragment) {
+        if ($TicketIdFragment) { $fragmentArg['TicketIdFragment'] = $TicketIdFragment }
+        else { $scanLocalBlockers = $false }
+    }
     $blockersOf = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($rec in $eligible) {
         $id = [string](Get-ReleasePrepProp $rec 'id' '')
         $list = [Collections.Generic.List[string]]::new()
         $text = $specTexts[$id]
         $note = [string](Get-ReleasePrepProp $rec 'statusNote' '')
-        $waitFor = if ($hasWaitFor -and $text) { Get-SpecWaitFor -SpecText $text } else { '' }
-        if ($hasGetBlockerLinks -and ($text -or $note)) {
-            $deps = @(Get-BlockerLinks -SpecText $text -StatusNote $note -SelfId $id)
-            foreach ($depRaw in $deps) {
+        if ($hasGetBlockerLinks -and $scanLocalBlockers -and ($text -or $note)) {
+            foreach ($depRaw in @(Get-BlockerLinks -SpecText $text -StatusNote $note -SelfId $id @fragmentArg)) {
                 if (-not $depRaw) { continue }
                 $depId = if ($byId.ContainsKey($depRaw)) { $depRaw } elseif ($aliasToId.ContainsKey($depRaw)) { $aliasToId[$depRaw] } else { $depRaw }
-                if ($depId -ieq $id) { continue }
-                $depRec = if ($byId.ContainsKey($depId)) { $byId[$depId] } elseif ($hasFindCatalog) { Find-AutoSkipRecord -Catalog $Catalog -Id $depId } else { $null }
-                if ($null -eq $depRec) { continue }
-                $depStatus = [string](Get-ReleasePrepProp $depRec 'status' '')
-                $depFile = [string](Get-ReleasePrepProp $depRec 'file' '')
-                $depPublished = if ($hasRowPublished) { Test-RowPublished -Row $depRec } else { $false }
-                $released = $false
-                if ($null -ne $ReleaseTest) {
-                    try { $released = [bool](& $ReleaseTest $depStatus $depId $depFile $waitFor $depPublished) } catch { $released = $false }
-                }
-                elseif ($hasTestBlockerReleased) {
-                    try { $released = [bool](Test-BlockerReleased -Status $depStatus -Id $depId -File $depFile -WaitFor $waitFor -Published $depPublished) } catch { $released = $false }
-                }
-                else {
-                    $released = ($depStatus -cin @('Implemented', 'Verified', 'BlockNeedUserTest', 'Archived'))
-                    if ($waitFor -ceq 'implemented' -and $depStatus -ceq 'BlockNeedUserTest') { $released = $false }
-                    if ($waitFor -ceq 'published' -and $depStatus -cne 'Archived' -and -not $depPublished) { $released = $false }
-                }
-                if ($released) { continue }
-                if ($byId.ContainsKey($depId)) {
-                    $resolvedKey = [string](Get-ReleasePrepProp $byId[$depId] 'id' $depId)
-                    if (-not $list.Contains($resolvedKey)) { $list.Add($resolvedKey) }
-                    $null = $blockerIds.Add($resolvedKey)
-                }
+                # Only a ticket of this set is linked, and its eligible status is never a released one, so there is
+                # no release test to ask here.
+                if ($depId -ieq $id -or -not $byId.ContainsKey($depId)) { continue }
+                $resolvedKey = [string](Get-ReleasePrepProp $byId[$depId] 'id' $depId)
+                if (-not $list.Contains($resolvedKey)) { $list.Add($resolvedKey) }
+                $null = $blockerIds.Add($resolvedKey)
             }
         }
         if ($null -ne $ExtraEdges -and $ExtraEdges.ContainsKey($id)) {
@@ -740,15 +743,18 @@ function Get-ReleasePrepFinishingMap {
     }
 
     $queue = [Collections.Generic.Queue[string]]::new()
+    # Parsed once per record, in the order of $eligible; the second pass below reads the same entry.
+    $factsList = [Collections.Generic.List[hashtable]]::new($eligible.Count)
     foreach ($rec in $eligible) {
         $id = [string](Get-ReleasePrepProp $rec 'id' '')
-        $text = $specTexts[$id]
+        $facts = Get-ReleasePrepTicketFacts -Record $rec -SpecText $specTexts[$id]
+        $factsList.Add($facts)
         $isSeed = $false
-        if (Test-ReleasePrepTicketIsRelease -Record $rec -SpecText $text) {
+        if (Test-ReleasePrepTicketIsRelease -Record $rec -Facts $facts) {
             $isSeed = $true
         }
         else {
-            $stage = Get-SpecStage -SpecText $text
+            $stage = Get-SpecStage -SpecText $facts.header
             if ($stage -ceq 'release-prep') { $isSeed = $true }
             elseif ($stage -ceq 'release-prep-docs' -and ($freezeActive -or $docsAllowedIds.Contains($id))) { $isSeed = $true }
         }
@@ -764,16 +770,16 @@ function Get-ReleasePrepFinishingMap {
         }
     }
 
-    foreach ($rec in $eligible) {
+    for ($i = 0; $i -lt $eligible.Count; $i++) {
+        $rec = $eligible[$i]
         $id = [string](Get-ReleasePrepProp $rec 'id' '')
-        $text = $specTexts[$id]
         if ($chainIds.Contains($id)) {
             $buckets[$id] = 0
         }
-        elseif (Test-ReleasePrepTicketIsDefect -Record $rec -SpecText $text) {
+        elseif (Test-ReleasePrepTicketIsDefect -Record $rec -Facts $factsList[$i]) {
             $buckets[$id] = 1
         }
-        elseif (Test-ReleasePrepTicketIsNewEpic -Record $rec -SpecText $text -InReleaseChain $false -IsBlocker ($blockerIds.Contains($id))) {
+        elseif (Test-ReleasePrepTicketIsNewEpic -Record $rec -SpecText $specTexts[$id] -Facts $factsList[$i] -InReleaseChain $false -IsBlocker ($blockerIds.Contains($id)) -NotReleaseOrDefect) {
             $buckets[$id] = 4
             $newEpicIds.Add($id)
         }

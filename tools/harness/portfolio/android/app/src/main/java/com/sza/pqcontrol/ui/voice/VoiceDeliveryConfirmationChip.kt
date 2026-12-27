@@ -160,7 +160,7 @@ fun VoiceDeliveryStatusSheet(
             } else {
                 items.forEach { item ->
                     val isHighlighted = !highlightedPacketId.isNullOrBlank() && item.packetId == highlightedPacketId
-                    val label = CaptureDeliveryStatusLabels.labelFor(item.deliveryState)
+                    val label = stringResource(CaptureDeliveryStatusLabels.labelRes(item.deliveryState))
                     val ticketSuffix = if (item.assignedTicketIds.isNotEmpty()) {
                         " - ${item.assignedTicketIds.joinToString(", ")}"
                     } else {
@@ -195,13 +195,13 @@ fun VoiceDeliveryStatusSheet(
                                     },
                                 )
                                 Text(
-                                    text = item.manifest.project ?: "авто",
+                                    text = item.manifest.project ?: stringResource(R.string.voice_project_auto_label),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.textMuted,
                                 )
                             }
                             Text(
-                                text = item.manifest.text?.take(120) ?: "(голосовая заметка)",
+                                text = item.manifest.text?.take(120) ?: stringResource(R.string.voice_note_placeholder),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textPrimary,
                             )
@@ -218,7 +218,7 @@ fun VoiceDeliveryStatusSheet(
                                 VoiceDeliveryStateMachine.ORDERED_DISPLAY_STAGES.forEachIndexed { idx, stage ->
                                     val reached = idx <= currentIdx
                                     Text(
-                                        text = if (reached) "[x] ${CaptureDeliveryStatusLabels.labelFor(stage)}" else "[ ] ${CaptureDeliveryStatusLabels.labelFor(stage)}",
+                                        text = if (reached) "[x] ${stringResource(CaptureDeliveryStatusLabels.labelRes(stage))}" else "[ ] ${stringResource(CaptureDeliveryStatusLabels.labelRes(stage))}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (reached) palette.textPrimary else palette.textMuted,
                                     )

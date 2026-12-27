@@ -47,7 +47,10 @@ function Invoke-SzaNeighborhoodFileDo([string]$Exe, [string[]]$Arguments, [int]$
     $info = [Diagnostics.ProcessStartInfo]::new($Exe)
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
+    $hasConsole = $false
+    $fast = Get-SzaFileDoFast
+    if ($null -ne $fast) { try { $hasConsole = [bool]$fast::HasConsole() } catch { } }
+    $info.CreateNoWindow = -not $hasConsole
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
@@ -178,11 +181,71 @@ function Get-SzaPassNeighborhood([string]$Root, [string]$SpecPath) {
     }
 }
 
+# A `paths:` glob as a regex over a repo-relative path: `**` crosses folders, `*` and `?` do not, `{a,b}` is a choice.
+function ConvertTo-SzaRulePathRegex([string]$Glob) {
+    $pattern = [regex]::Escape($Glob.Replace('\', '/'))
+    $pattern = $pattern.Replace('\*\*/', '(?:.*/)?').Replace('\*\*', '.*').Replace('\*', '[^/]*').Replace('\?', '[^/]')
+    $pattern = [regex]::Replace($pattern, '\\\{([^}]*)}', { param($m) '(?:' + $m.Groups[1].Value.Replace(',', '|') + ')' })
+    return "^$pattern`$"
+}
+
+function Get-SzaRulePathGlobs([string]$Text) {
+    $front = [regex]::Match($Text, '\A\uFEFF?---\r?\n(?<body>[\s\S]*?)\r?\n---')
+    if (-not $front.Success) { return @() }
+    $paths = [regex]::Match($front.Groups['body'].Value, '(?m)^paths:[ \t]*(?<inline>[^\r\n]*)(?<list>(?:\r?\n[ \t]*-[^\r\n]*)*)')
+    if (-not $paths.Success) { return @() }
+    $items = @([regex]::Split($paths.Groups['inline'].Value.Trim().Trim('[', ']'), ',(?![^{]*})'))
+    $items += @([regex]::Matches($paths.Groups['list'].Value, '(?m)^[ \t]*-(?<item>[^\r\n]*)') | ForEach-Object { $_.Groups['item'].Value })
+    return @($items | ForEach-Object { $_.Trim().Trim('"', "'") } | Where-Object { $_ })
+}
+
+function Get-SzaPassRuleFiles([string]$Root, [string[]]$Files) {
+    $folder = Join-Path $Root '.claude/rules'
+    if ($Files.Count -eq 0 -or -not [IO.Directory]::Exists($folder)) { return @() }
+    $covering = foreach ($rule in @([IO.Directory]::GetFiles($folder, '*.md') | Sort-Object)) {
+        $hit = $false
+        foreach ($glob in @(Get-SzaRulePathGlobs ([IO.File]::ReadAllText($rule)))) {
+            if (@($Files -match (ConvertTo-SzaRulePathRegex $glob)).Count -gt 0) { $hit = $true; break }
+        }
+        if ($hit) { '.claude/rules/' + [IO.Path]::GetFileName($rule) }
+    }
+    return @($covering | Select-Object -First 8)
+}
+
+# Repository facts printed above the neighborhood block (CANONR-1204), at most 1 KB.
+function Get-SzaPassFacts([string]$Root, [string[]]$Files, [switch]$NonClaude) {
+    $lines = [Collections.Generic.List[string]]::new()
+    try {
+        $command = ([string](Get-SzaProfileValue 'commands.compileCheck') -replace '\s+', ' ').Trim()
+        if (-not $command) {
+            $reason = ([string](Get-SzaProfileValue 'commands.compileCheckSkipReason') -replace '\s+', ' ').Trim()
+            if (-not $reason) { $reason = 'no skip reason recorded' }
+            $command = "none declared - $reason"
+        }
+        $gate = "compile gate: $command"
+        while ([Text.Encoding]::UTF8.GetByteCount($gate) -gt 500) { $gate = $gate.Substring(0, $gate.Length - 8) }
+        $lines.Add($gate)
+        if ($NonClaude) {
+            $rules = @(Get-SzaPassRuleFiles -Root $Root -Files $Files)
+            for ($count = $rules.Count; $count -gt 0; $count--) {
+                $line = 'rule files covering these files: ' + ($rules[0..($count - 1)] -join ', ')
+                if ([Text.Encoding]::UTF8.GetByteCount("$gate`r`n$line`r`n") -le 1024) { $lines.Add($line); break }
+            }
+        }
+    } catch {
+        Write-Verbose "pass-facts: $($_.Exception.Message)"
+    }
+    return $lines.ToArray()
+}
+
 # The text to append to preamble.txt: empty for the control arm and on any failure.
-function Get-SzaPassNeighborhoodText([string]$Id, [string]$Root, [string]$SpecPath) {
+function Get-SzaPassNeighborhoodText([string]$Id, [string]$Root, [string]$SpecPath, [switch]$NonClaude) {
     try {
         if (-not (Test-SzaPassNeighborhoodArm -Id $Id)) { return '' }
         $lines = @(Get-SzaPassNeighborhood -Root $Root -SpecPath $SpecPath)
+        # Past the header, the unindented rows of the block are the prefetched files.
+        $files = @($lines | Select-Object -Skip 1 | Where-Object { -not $_.StartsWith('  ') })
+        $lines = @(Get-SzaPassFacts -Root $Root -Files $files -NonClaude:$NonClaude) + $lines
         if ($lines.Count -eq 0) { return '' }
         return ($lines -join [Environment]::NewLine) + [Environment]::NewLine
     } catch {

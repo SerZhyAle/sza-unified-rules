@@ -309,10 +309,12 @@ namespace PQShell.Modern.RemoteBridge.Sandbox
     public sealed class SandboxSessionLabHookBridge : IRemoteSessionLabHooks
     {
         private readonly SessionSkillRemoteHookAdapter _adapter;
+        private readonly string _sandboxRoot;
 
-        public SandboxSessionLabHookBridge(SessionSkillRemoteHookAdapter adapter)
+        public SandboxSessionLabHookBridge(SessionSkillRemoteHookAdapter adapter, string sandboxRoot = "")
         {
             _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
+            _sandboxRoot = sandboxRoot ?? "";
         }
 
         public Task<RemoteHookExecutionResult> ListSessionsAsync(string projectKey, CancellationToken ct = default)
@@ -337,7 +339,174 @@ namespace PQShell.Modern.RemoteBridge.Sandbox
             => _adapter.RunSkillAsync(skillName, args, doubleConfirmation, ct);
 
         public Task<RemoteHookExecutionResult> ListLabAsync(IReadOnlyDictionary<string, string> args, CancellationToken ct = default)
-            => NullRemoteSessionLabHooks.Instance.ListLabAsync(args, ct);
+        {
+            _ = ct;
+            if (!string.IsNullOrWhiteSpace(_sandboxRoot))
+            {
+                string customLabPath = System.IO.Path.Combine(_sandboxRoot, "control", "lab-snapshot.json");
+                if (System.IO.File.Exists(customLabPath))
+                {
+                    try
+                    {
+                        string customJson = System.IO.File.ReadAllText(customLabPath, new System.Text.UTF8Encoding(false));
+                        if (!string.IsNullOrWhiteSpace(customJson))
+                        {
+                            return Task.FromResult(RemoteHookExecutionResult.Ok(customJson, "ok"));
+                        }
+                    }
+                    catch
+                    {
+                        // Fall through to passive synthetic snapshot.
+                    }
+                }
+            }
+
+            string filterRaw = "";
+            if (args != null)
+            {
+                if (args.TryGetValue("group", out string? grpVal) && !string.IsNullOrWhiteSpace(grpVal))
+                {
+                    filterRaw = grpVal.Trim().ToLowerInvariant();
+                }
+                else if (args.TryGetValue("kind", out string? kindVal) && !string.IsNullOrWhiteSpace(kindVal))
+                {
+                    filterRaw = kindVal.Trim().ToLowerInvariant();
+                }
+            }
+
+            var allTargets = new[]
+            {
+                new
+                {
+                    id = "stage:STAGE_SANDBOX_1",
+                    key = "stage:STAGE_SANDBOX_1",
+                    displayName = "STAGE_SANDBOX_1",
+                    name = "STAGE_SANDBOX_1",
+                    group = "windows-stages",
+                    kind = "windows-stages",
+                    state = "running",
+                    ownerHold = true,
+                    ownerHoldNote = "Passive sandbox fixture",
+                    supportsWakeSleep = true,
+                    supportsScreenshot = true,
+                    isPersonalDevice = false,
+                    resolution = "1920x1080",
+                    displayScale = "100%",
+                    freeDiskText = "80 GB free",
+                    deviceModel = "",
+                    osVersion = "Windows 11 Sandbox",
+                    batteryPercent = (int?)null,
+                    diagnostic = "",
+                    lease = (object?)new
+                    {
+                        key = "stage:STAGE_SANDBOX_1",
+                        sessionId = "sandbox-demo",
+                        holder = "sandbox-pass",
+                        project = "pq-sandbox",
+                        reason = "Read-only fixture",
+                        claimedAt = DateTimeOffset.UtcNow.AddMinutes(-12).ToString("O"),
+                        ageMinutes = 12.0,
+                        isStale = false,
+                        isOwnerHold = true,
+                    },
+                },
+                new
+                {
+                    id = "stage:STAGE_SANDBOX_2",
+                    key = "stage:STAGE_SANDBOX_2",
+                    displayName = "STAGE_SANDBOX_2",
+                    name = "STAGE_SANDBOX_2",
+                    group = "windows-stages",
+                    kind = "windows-stages",
+                    state = "sleeping",
+                    ownerHold = false,
+                    ownerHoldNote = "",
+                    supportsWakeSleep = true,
+                    supportsScreenshot = true,
+                    isPersonalDevice = false,
+                    resolution = "1920x1080",
+                    displayScale = "125%",
+                    freeDiskText = "64 GB free",
+                    deviceModel = "",
+                    osVersion = "Windows 11 Sandbox",
+                    batteryPercent = (int?)null,
+                    diagnostic = "",
+                    lease = (object?)null,
+                },
+                new
+                {
+                    id = "device:SANDBOX_PHONE",
+                    key = "device:SANDBOX_PHONE",
+                    displayName = "SANDBOX_PHONE",
+                    name = "SANDBOX_PHONE",
+                    group = "android-devices",
+                    kind = "android-devices",
+                    state = "offline",
+                    ownerHold = false,
+                    ownerHoldNote = "",
+                    supportsWakeSleep = false,
+                    supportsScreenshot = true,
+                    isPersonalDevice = true,
+                    resolution = "",
+                    displayScale = "",
+                    freeDiskText = "",
+                    deviceModel = "Sandbox Phone",
+                    osVersion = "Android 15",
+                    batteryPercent = (int?)84,
+                    diagnostic = "Passive synthetic offline fixture.",
+                    lease = (object?)null,
+                },
+                new
+                {
+                    id = "avd:SANDBOX_EMU",
+                    key = "avd:SANDBOX_EMU",
+                    displayName = "SANDBOX_EMU",
+                    name = "SANDBOX_EMU",
+                    group = "emulators",
+                    kind = "emulators",
+                    state = "running",
+                    ownerHold = false,
+                    ownerHoldNote = "",
+                    supportsWakeSleep = false,
+                    supportsScreenshot = true,
+                    isPersonalDevice = false,
+                    resolution = "1080x2400",
+                    displayScale = "420dpi",
+                    freeDiskText = "",
+                    deviceModel = "Phone AVD",
+                    osVersion = "Android 16",
+                    batteryPercent = (int?)100,
+                    diagnostic = "",
+                    lease = (object?)null,
+                },
+            };
+
+            var filtered = new List<object>();
+            foreach (var item in allTargets)
+            {
+                if (filterRaw.Length == 0 || filterRaw == "all" || item.group.Contains(filterRaw, StringComparison.OrdinalIgnoreCase))
+                {
+                    filtered.Add(item);
+                }
+            }
+
+            string json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                capturedAtUtc = DateTimeOffset.UtcNow.ToString("O"),
+                activeLeaseCount = 1,
+                ownerHoldCount = 1,
+                staleLeaseCount = 0,
+                targets = filtered,
+                resourceTokens = new[]
+                {
+                    new { poolName = "build", name = "build", heldCount = 0, capacity = 2, staleCount = 0 },
+                    new { poolName = "emulator", name = "emulator", heldCount = 1, capacity = 2, staleCount = 0 },
+                    new { poolName = "stage", name = "stage", heldCount = 1, capacity = 2, staleCount = 0 },
+                },
+                warnings = Array.Empty<object>(),
+            });
+            return Task.FromResult(RemoteHookExecutionResult.Ok(json, "ok"));
+        }
 
         public Task<RemoteHookExecutionResult> SetLabHoldAsync(string target, bool holdOn, string note, IReadOnlyDictionary<string, string> args, CancellationToken ct = default)
             => NullRemoteSessionLabHooks.Instance.SetLabHoldAsync(target, holdOn, note, args, ct);
@@ -446,7 +615,84 @@ namespace PQShell.Modern.RemoteBridge.Sandbox
         }
 
         public Task<RemoteHookExecutionResult> RunBuildAsync(string projectKey, IReadOnlyDictionary<string, string> args, CancellationToken ct = default)
-            => NullRemoteHighRiskHooks.Instance.RunBuildAsync(projectKey, args, ct);
+        {
+            _ = ct;
+            if (string.IsNullOrWhiteSpace(projectKey))
+            {
+                return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "missing-arg-project"));
+            }
+            if (_runtime == null || string.IsNullOrWhiteSpace(_sandboxRoot))
+            {
+                return NullRemoteHighRiskHooks.Instance.RunBuildAsync(projectKey, args, ct);
+            }
+
+            string buildId = args != null && args.TryGetValue("build-id", out string? bVal) && !string.IsNullOrWhiteSpace(bVal)
+                ? bVal.Trim()
+                : _runtime.StreamAdapters.Builds.NewBuildId();
+
+            string mode = "ok";
+            string modePath = System.IO.Path.Combine(_sandboxRoot, "control", "build-mode.cmd");
+            if (System.IO.File.Exists(modePath))
+            {
+                try { mode = (System.IO.File.ReadAllText(modePath) ?? "").Trim().ToLowerInvariant(); } catch { }
+            }
+
+            string version = DateTimeOffset.UtcNow.ToString("yyMMdd.HHmm");
+            var tracker = _runtime.StreamAdapters.Builds;
+            string buildsDir = System.IO.Path.Combine(_sandboxRoot, "builds", buildId);
+            System.IO.Directory.CreateDirectory(buildsDir);
+            string apkPath = System.IO.Path.Combine(buildsDir, "sandbox-app-debug.apk");
+            // Synthetic APK payload (> 36 KB) so chunked Base64 transfer exercises multiple chunks end to end.
+            byte[] payload = new byte[40 * 1024];
+            payload[0] = 0x50; payload[1] = 0x4B; payload[2] = 0x03; payload[3] = 0x04;
+            byte[] seed = System.Text.Encoding.UTF8.GetBytes("sandbox-debug-apk:" + projectKey + ":" + buildId + ":" + version + "\n");
+            for (int i = 4; i < payload.Length; i++)
+            {
+                payload[i] = seed[(i - 4) % seed.Length];
+            }
+            System.IO.File.WriteAllBytes(apkPath, payload);
+            string realSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+            string sidecarHash = string.Equals(mode, "sidecar-mismatch", StringComparison.Ordinal)
+                ? new string('0', 64)
+                : realSha;
+            System.IO.File.WriteAllText(apkPath + ".sha256", sidecarHash + "  sandbox-app-debug.apk\n", new System.Text.UTF8Encoding(false));
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(350).ConfigureAwait(false);
+                    tracker.Report(buildId, projectKey, RemoteBuildProgressTracker.StageWaitingToken, version);
+                    await Task.Delay(350).ConfigureAwait(false);
+                    tracker.Report(buildId, projectKey, RemoteBuildProgressTracker.StageBuilding, version);
+                    await Task.Delay(350).ConfigureAwait(false);
+                    if (string.Equals(mode, "fail", StringComparison.Ordinal))
+                    {
+                        tracker.Report(buildId, projectKey, RemoteBuildProgressTracker.StageFailed, "sandbox-simulated-build-failure");
+                    }
+                    else
+                    {
+                        tracker.Report(buildId, projectKey, RemoteBuildProgressTracker.StageDelivering, version, apkPath);
+                        await Task.Delay(350).ConfigureAwait(false);
+                        tracker.Report(buildId, projectKey, RemoteBuildProgressTracker.StageReady, version, apkPath);
+                    }
+                }
+                catch
+                {
+                    // Best-effort sandbox build simulation.
+                }
+            });
+
+            string json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                project = projectKey,
+                buildId,
+                version,
+                stage = "queued",
+                message = "Sandbox debug build queued (" + mode + ").",
+            });
+            return Task.FromResult(RemoteHookExecutionResult.Ok(json, "queued"));
+        }
 
         public Task<RemoteHookExecutionResult> WakeStageAsync(string stageName, CancellationToken ct = default)
             => NullRemoteHighRiskHooks.Instance.WakeStageAsync(stageName, ct);
@@ -455,7 +701,7 @@ namespace PQShell.Modern.RemoteBridge.Sandbox
             => NullRemoteHighRiskHooks.Instance.SleepStageAsync(stageName, ct);
 
         public Task<RemoteHookExecutionResult> RunScriptPresetAsync(string presetName, IReadOnlyDictionary<string, string> args, CancellationToken ct = default)
-            => NullRemoteHighRiskHooks.Instance.RunScriptPresetAsync(presetName, args, ct);
+            => _sessionAdapter.RunScriptPresetAsync(presetName, args, ct);
 
         public Task<RemoteHookExecutionResult> CaptureScreenshotAsync(string target, CancellationToken ct = default)
             => NullRemoteHighRiskHooks.Instance.CaptureScreenshotAsync(target, ct);
@@ -685,7 +931,10 @@ try {
         $dataService,
         $sessionOpts
     )
-    $sessionBridge = [PQShell.Modern.RemoteBridge.Sandbox.SandboxSessionLabHookBridge]::new($sessionAdapter)
+    # Same wiring as PQShell (ModernShellWindow): without it launched sessions are never
+    # tracked, so 'sessions list' stays empty and 'session attach' answers target-missing.
+    $null = $terminalManager.SubscribeAllMirrors($runtime.StreamAdapters.Terminal)
+    $sessionBridge = [PQShell.Modern.RemoteBridge.Sandbox.SandboxSessionLabHookBridge]::new($sessionAdapter, $SandboxRoot)
     $runtime.SetSessionLabHooks($sessionBridge)
     $highRiskBridge = [PQShell.Modern.RemoteBridge.Sandbox.SandboxHighRiskHooks]::new(
         $sessionAdapter,

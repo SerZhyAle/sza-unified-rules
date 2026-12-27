@@ -26,7 +26,13 @@
 #   Split-DeviceLeaseIds <string[]>      each element split on , and ;, trimmed, de-duplicated, order kept
 #   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-NodeMap <path>] [-Node <ids>] [-Any] [-All] [-Reason <text>] [-OwnerSessionId <id>] [-Holder <label>]
 #       -> @{ Exit; Outcome; Text; Data }   Exit 0 done, 1 error, 3 claim lost, 4 release refused.
-#          Claim takes every key or none; with -Any it takes the first key that is free. Release is owner-checked;
+#          Claim takes every key or none; with -Any it takes the first key that is free. In a robot pass
+#          (SZA_TICKET_SOURCE=robot), claiming a new avd:/emulator- key checks the portfolio registry's
+#          resources.emulator cap under a machine-wide mutex and exits 3 ('emulator-slot') when other live
+#          emulator leases reach the cap. A second emulator also needs free physical memory of at least
+#          resources.emulatorSecondMinFreeGb (default 12), and two is the most; below it or unreadable the cap is one.
+#          Already-mine claims stay idempotent and owner sessions are exempt.
+#          Release is owner-checked;
 #          with -All it releases every lease of this session and holder, or with -OwnerSessionId every lease of that
 #          finished session with no liveness check (the queue runner's finally block, after the child exited). List is
 #          the keys of the live leases; Status is who holds what (both filter to -Id/-Node when passed); Sweep drops
@@ -51,6 +57,101 @@ $script:DeviceDeadOwnerGraceMinutes = 10
 function Get-DeviceLeaseDir { return (Join-Path (Get-PqRoot) 'devices') }
 
 function Test-DeviceLeaseId([string]$Id) { return ($Id -cmatch $script:DeviceLeaseIdPattern) }
+
+function Test-DeviceEmulatorLeaseKey([string]$Id) {
+    if ([string]::IsNullOrEmpty($Id)) { return $false }
+    return ($Id -match '^(avd:|emulator-)')
+}
+
+function Get-DeviceEmulatorCap {
+    try {
+        $regPath = Get-PqPath -Kind registry
+        if (-not [IO.File]::Exists($regPath)) { return 1 } # native-guard: read inside claim mutex
+        $reg = Get-SzaFileDoText -Path $regPath | ConvertFrom-Json
+        $res = Get-PqValue $reg 'resources'
+        $raw = Get-PqValue $res 'emulator' $null
+        if ($null -eq $raw) { return 1 }
+        $cap = 0
+        if ([int]::TryParse([string]$raw, [ref]$cap)) { return [Math]::Max(0, $cap) }
+    }
+    catch { }
+    return 1
+}
+
+# Free physical memory in GB, or $null when it cannot be read. SZA_DEVICE_FREE_MEMORY_GB is the test seam.
+function Get-DeviceFreeMemoryGb {
+    try {
+        $injected = [string]$env:SZA_DEVICE_FREE_MEMORY_GB
+        if ($injected) { return [double]::Parse($injected, [Globalization.CultureInfo]::InvariantCulture) }
+        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+        return [double]([Microsoft.VisualBasic.Devices.ComputerInfo]::new().AvailablePhysicalMemory / 1GB)
+    }
+    catch { return $null }
+}
+
+# TASK-FLOW 0.91 section 66 item C: one emulator is always allowed; a second only when the registry cap permits two and
+# free memory reaches resources.emulatorSecondMinFreeGb (default 12) at this claim.
+function Get-DeviceEmulatorBootCap([int]$RegistryCap) {
+    if ($RegistryCap -lt 2) { return $RegistryCap }
+    $minGb = 12.0
+    try {
+        $reg = Get-SzaFileDoText -Path (Get-PqPath -Kind registry) | ConvertFrom-Json
+        $raw = Get-PqValue (Get-PqValue $reg 'resources') 'emulatorSecondMinFreeGb' $null
+        if ($null -ne $raw -and [double]$raw -gt 0) { $minGb = [double]$raw }
+    }
+    catch { }
+    $freeGb = Get-DeviceFreeMemoryGb
+    if ($null -ne $freeGb -and $freeGb -ge $minGb) { return 2 }
+    return 1
+}
+
+function Test-DeviceLeaseAlreadyMine([string]$Id, [string]$SessionId, [string]$Holder) {
+    $path = Get-DeviceLeasePath $Id
+    if (-not [IO.File]::Exists($path)) { return $false } # native-guard: check inside claim mutex
+    $existing = Read-DeviceLease $path
+    return ($null -ne $existing -and (Test-DeviceLeaseOwner $existing $SessionId $Holder))
+}
+
+function Format-DeviceLeaseSummary($Lease, [string]$CallerSessionId = '') {
+    $session = [string]$Lease.sessionId
+    if ($session.Length -gt 8) { $session = $session.Substring(0, 8) }
+    $project = if ($Lease.project) { [string]$Lease.project } else { 'unknown project' }
+    $when = if ($null -ne $Lease.lastSeenMinutes) { "seen $($Lease.lastSeenMinutes) min ago" } else { 'last activity unknown' }
+    $who = if ($Lease.holder) { ", holder '$($Lease.holder)'" } elseif ([string]$Lease.sessionId -eq $CallerSessionId) { ', no holder label' } else { '' }
+    return ("session {0} of {1} on {2}{3}, {4}, reason '{5}'" -f $session, $project, $Lease.host, $who, $when, $Lease.reason)
+}
+
+function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder) {
+    $cap = Get-DeviceEmulatorCap
+    $others = @(Get-DeviceLeases -Holder $Holder | Where-Object { -not $_.mine -and $_.liveness -ne 'foreign-stale' -and (Test-DeviceEmulatorLeaseKey ([string]$_.id)) })
+    # Memory is read only when a second emulator is asked for.
+    if ($others.Count -gt 0) { $cap = Get-DeviceEmulatorBootCap $cap }
+    if ($others.Count -lt $cap) { return $null }
+    $summary = ($others | ForEach-Object { "$($_.id) ($(Format-DeviceLeaseSummary $_ $SessionId))" }) -join '; '
+    return [pscustomobject]@{
+        cap     = $cap
+        held    = $others.Count
+        others  = $others
+        summary = $summary
+    }
+}
+
+function Invoke-DeviceLeaseClaimMutex {
+    param([Parameter(Mandatory)][scriptblock]$ScriptBlock, [int]$TimeoutMs = 30000)
+    $root = Get-PqRoot
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))).Substring(0, 16)
+    $mutex = [Threading.Mutex]::new($false, "Global\sza-device-lease-$hash")
+    $held = $false
+    try {
+        try { $held = $mutex.WaitOne($TimeoutMs) } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { throw 'the device lease store stayed locked for 30 s' }
+        return (& $ScriptBlock)
+    }
+    finally {
+        if ($held) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
 
 function Get-DeviceLeasePath([string]$Id) {
     return (Join-Path (Get-DeviceLeaseDir) (($Id -replace ':', '_') + '.json'))
@@ -440,43 +541,76 @@ function Invoke-DeviceLease {
     switch ($Verb) {
         'Claim' {
             if ($ids.Count -eq 0) { return (New-DeviceLeaseResult 1 'no-id' 'device-lease: -Id or -NodeMap/-Node is required for Claim.' $null) }
-            [void](Invoke-DeviceLeaseSweep)
-            $project = Get-DeviceLeaseProject
-            $lost = [Collections.Generic.List[object]]::new()
-            if ($Any) {
-                foreach ($key in $ids) {
-                    $r = Request-DeviceLease $key $sessionId $Reason $project $Holder
-                    if ($r.state -ne 'lost') {
-                        $outcome = if ($r.state -eq 'claimed') { 'claimed' } else { 'already-mine' }
-                        $verbText = if ($r.state -eq 'claimed') { 'claimed' } else { 'already held by this session' }
-                        return (New-DeviceLeaseResult 0 $outcome "device-lease: $key $verbText." ([pscustomobject]@{ outcome = $outcome; id = $key; ids = @($key); sessionId = $sessionId }))
+            $isRobot = ([string]$env:SZA_TICKET_SOURCE -ieq 'robot')
+            return (Invoke-DeviceLeaseClaimMutex {
+                    [void](Invoke-DeviceLeaseSweep)
+                    $project = Get-DeviceLeaseProject
+                    $lost = [Collections.Generic.List[object]]::new()
+                    if ($Any) {
+                        foreach ($key in $ids) {
+                            if ($isRobot -and (Test-DeviceEmulatorLeaseKey $key) -and -not (Test-DeviceLeaseAlreadyMine $key $sessionId $Holder)) {
+                                $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder
+                                if ($null -ne $block) {
+                                    $lost.Add(@{ id = $key; slotBlock = $block; holder = $null })
+                                    continue
+                                }
+                            }
+                            $r = Request-DeviceLease $key $sessionId $Reason $project $Holder
+                            if ($r.state -ne 'lost') {
+                                $outcome = if ($r.state -eq 'claimed') { 'claimed' } else { 'already-mine' }
+                                $verbText = if ($r.state -eq 'claimed') { 'claimed' } else { 'already held by this session' }
+                                return (New-DeviceLeaseResult 0 $outcome "device-lease: $key $verbText." ([pscustomobject]@{ outcome = $outcome; id = $key; ids = @($key); sessionId = $sessionId }))
+                            }
+                            $lost.Add($r)
+                        }
                     }
-                    $lost.Add($r)
-                }
-            }
-            else {
-                $took = [Collections.Generic.List[string]]::new()
-                foreach ($key in $ids) {
-                    $r = Request-DeviceLease $key $sessionId $Reason $project $Holder
-                    if ($r.state -eq 'lost') { $lost.Add($r); break }
-                    if ($r.state -eq 'claimed') { $took.Add($key) }
-                }
-                if ($lost.Count -eq 0) {
-                    $outcome = if ($took.Count -gt 0) { 'claimed' } else { 'already-mine' }
-                    $text = if ($took.Count -gt 0) { 'device-lease: claimed ' + ($ids -join ', ') + '.' } else { 'device-lease: ' + ($ids -join ', ') + ' already held by this session.' }
-                    return (New-DeviceLeaseResult 0 $outcome $text ([pscustomobject]@{ outcome = $outcome; id = $ids[0]; ids = @($ids); sessionId = $sessionId }))
-                }
-                # All or nothing: what this call took is given back, so half a set never stays held.
-                foreach ($key in $took) { Remove-SzaFileDoItem -Path (Get-DeviceLeasePath $key) -Permanent -NoUndo -IgnoreErrors }
-            }
-            $first = $lost[0]
-            $holderText = if ($null -ne $first.holder) { Format-DeviceLeaseHolder $first.holder $sessionId } else { 'a session that could not be read' }
-            $names = ($lost | ForEach-Object { $_.id }) -join ', '
-            $text = "device-lease: $names held by $holderText. Take a different target or defer the device stage; do not wait for it and do not touch it."
-            $heldBy = if ($null -ne $first.holder) { [string]$first.holder.sessionId } else { 'unknown' }
-            $heldProject = if ($null -ne $first.holder) { [string]$first.holder.project } else { '' }
-            $heldLabel = if ($null -ne $first.holder) { Get-DeviceLeaseHolderLabel $first.holder } else { '' }
-            return (New-DeviceLeaseResult 3 'claim-lost' $text ([pscustomobject]@{ outcome = 'claim-lost'; id = $first.id; ids = @($lost | ForEach-Object { $_.id }); heldBy = $heldBy; project = $heldProject; heldByHolder = $heldLabel }))
+                    else {
+                        $took = [Collections.Generic.List[string]]::new()
+                        foreach ($key in $ids) {
+                            if ($isRobot -and (Test-DeviceEmulatorLeaseKey $key) -and -not (Test-DeviceLeaseAlreadyMine $key $sessionId $Holder)) {
+                                $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder
+                                if ($null -ne $block) {
+                                    $lost.Add(@{ id = $key; slotBlock = $block; holder = $null })
+                                    break
+                                }
+                            }
+                            $r = Request-DeviceLease $key $sessionId $Reason $project $Holder
+                            if ($r.state -eq 'lost') { $lost.Add($r); break }
+                            if ($r.state -eq 'claimed') { $took.Add($key) }
+                        }
+                        if ($lost.Count -eq 0) {
+                            $outcome = if ($took.Count -gt 0) { 'claimed' } else { 'already-mine' }
+                            $text = if ($took.Count -gt 0) { 'device-lease: claimed ' + ($ids -join ', ') + '.' } else { 'device-lease: ' + ($ids -join ', ') + ' already held by this session.' }
+                            return (New-DeviceLeaseResult 0 $outcome $text ([pscustomobject]@{ outcome = $outcome; id = $ids[0]; ids = @($ids); sessionId = $sessionId }))
+                        }
+                        # All or nothing: what this call took is given back, so half a set never stays held.
+                        foreach ($key in $took) { $null = Remove-SzaFileDoItem -Path (Get-DeviceLeasePath $key) -Permanent -NoUndo -IgnoreErrors }
+                    }
+                    $first = $lost[0]
+                    if ($first.ContainsKey('slotBlock') -and $null -ne $first.slotBlock) {
+                        $block = $first.slotBlock
+                        $firstOther = $block.others[0]
+                        $text = "device-lease: emulator slot full ($($block.held)/$($block.cap) in use by $($block.summary)). Wait for a slot or defer the device stage."
+                        return (New-DeviceLeaseResult 3 'emulator-slot' $text ([pscustomobject]@{
+                                    outcome      = 'emulator-slot'
+                                    id           = $first.id
+                                    ids          = @($lost | ForEach-Object { $_.id })
+                                    heldBy       = [string]$firstOther.sessionId
+                                    project      = [string]$firstOther.project
+                                    heldByHolder = [string]$firstOther.holder
+                                    heldCount    = $block.held
+                                    cap          = $block.cap
+                                    slotHolders  = @($block.others | ForEach-Object { [string]$_.id })
+                                }))
+                    }
+                    $holderText = if ($null -ne $first.holder) { Format-DeviceLeaseHolder $first.holder $sessionId } else { 'a session that could not be read' }
+                    $names = ($lost | ForEach-Object { $_.id }) -join ', '
+                    $text = "device-lease: $names held by $holderText. Take a different target or defer the device stage; do not wait for it and do not touch it."
+                    $heldBy = if ($null -ne $first.holder) { [string]$first.holder.sessionId } else { 'unknown' }
+                    $heldProject = if ($null -ne $first.holder) { [string]$first.holder.project } else { '' }
+                    $heldLabel = if ($null -ne $first.holder) { Get-DeviceLeaseHolderLabel $first.holder } else { '' }
+                    return (New-DeviceLeaseResult 3 'claim-lost' $text ([pscustomobject]@{ outcome = 'claim-lost'; id = $first.id; ids = @($lost | ForEach-Object { $_.id }); heldBy = $heldBy; project = $heldProject; heldByHolder = $heldLabel }))
+                })
         }
         'Release' {
             if (-not [string]::IsNullOrWhiteSpace($OwnerSessionId)) {

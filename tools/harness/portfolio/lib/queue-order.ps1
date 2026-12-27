@@ -1,18 +1,21 @@
 # The dependency order of the portfolio queue file (TASK-FLOW 0.68 section 44 item D; canon ticket CANONR-0521).
 #
 # Dot-source this file after queue-file.ps1, xrepo.ps1 and inbox.ps1 (pq.ps1 does); it defines functions only, sets no
-# preference and prints nothing. State: none.
+# preference and prints nothing. State: the reuse store only.
 #
 #   Test-PqReleaseSlug -Slug <text>
 #       $true when the slug names release, publish or publication and none of gate, walk, check, verify, test, audit.
 #   Test-PqPinnedRowText -Text <line>
 #       $true when the line carries the comment '# pin' that pq pin writes (item F).
-#   Get-PqQueueDependencies -Registry -Keys <"repo:id"[]> [-Snapshots <hashtable>]
+#   Get-PqQueueDependencies -Registry -Keys <"repo:id"[]> [-Snapshots <hashtable>] [-NoFinishing]
 #       @{ edges = @{ "repo:id" (waiting) -> string[] "repo:id" (blockers) }; unreadable = string[]; blocked = string[] }.
 #       An edge counts only when the blocker is one of -Keys and not released by the picker's release test; tokens are the
 #       qualified and local `Blocker:` tokens and the `**Depends on:**` line of the spec file and the statusNote (rules 9
 #       and 52). A former id resolves to its row through the ticket's spec file. blocked: the keys with any unreleased
-#       blocker (a row or not) and those in BlockQuestions or BlockExternal.
+#       blocker (a row or not) and those in BlockQuestions or BlockExternal. finishing: the release preparation context
+#       (rule 57), or $null with -NoFinishing - a caller that reads only the edges must not pay for it. What a row waits on
+#       is stored per repository (rank-projection-cache.ps1) and reused while that repository and every repository of
+#       its blockers are unchanged (CANONR-1336); an unreadable row is never stored.
 #   Get-PqDependencyOrder -Rows <@{ key; repo; kind; pinned; release; [repoOrder]; [blocked] }[] in reader order> -Edges
 #       pure (a pin passes to the pinned row's blockers, 0.84): @{ order = int[] (indexes into -Rows); bands = int[] (per order place); weights = @{ key -> n };
 #       cycles = string[]; violations = n }. Item D, one list across projects: band 0 pinned rows in their order; band 1
@@ -37,6 +40,10 @@ if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoPath')) {
 if (-not (Test-Path -LiteralPath 'Function:\Read-ReleasePrepState')) {
     $rpLibPath = Join-Path $PSScriptRoot '..\..\spec_catalog\_release-prep.ps1'
     if (Test-SzaFileDoPath -Path $rpLibPath -PathType Leaf) { . $rpLibPath }
+}
+if (-not (Test-Path -LiteralPath 'Function:\Get-PqRepoTicketIdFragment')) {
+    $inboxLibPath = Join-Path $PSScriptRoot 'inbox.ps1'
+    if (Test-SzaFileDoPath -Path $inboxLibPath -PathType Leaf) { . $inboxLibPath }
 }
 
 function Test-PqReleaseSlug([string]$Slug) {
@@ -82,14 +89,6 @@ function Get-PqFinishingContext {
         return @{ repos = $repos; buckets = $buckets; chainByRepo = $chainByRepo; newEpicsByRepo = $newEpicsByRepo }
     }
     $snaps = if ($null -ne $Snapshots) { $Snapshots } else { @{} }
-    $releaseTest = $null
-    if ($null -ne (Get-Variable -Name PqStatusSets -Scope Script -ErrorAction Ignore)) {
-        $ssMod = $script:PqStatusSets
-        $releaseTest = {
-            param($s, $i, $f, $w, $p)
-            & $ssMod { param($ms, $mi, $mf, $mw, $mp) Test-BlockerReleased -Status $ms -Id $mi -File $mf -WaitFor $mw -Published $mp } $s $i $f $w $p
-        }
-    }
     foreach ($r in @($Registry.repos)) {
         $rk = [string](Get-PqValue $r 'key' '')
         $rp = [string](Get-PqValue $r 'path' '')
@@ -99,34 +98,6 @@ function Get-PqFinishingContext {
         $state = Read-ReleasePrepState -SpecsDir $paths.SpecsDir
         if (-not $state.open) { continue }
         $null = $repos.Add($rk)
-        if (-not $snaps.ContainsKey($rk)) {
-            try {
-                $snaps[$rk] = Get-PqLedgerSnapshot -Paths $paths -SkipArchive
-                $snaps["archive|$rk"] = $paths.Archive
-            }
-            catch { continue }
-        }
-        $snap = $snaps[$rk]
-        if ($null -eq $snap -or -not $snap.complete) { continue }
-        $notesMap = $null
-        $snProp = $snap.PSObject.Properties['statusNotes']
-        if ($null -ne $snProp -and $snProp.Value -is [Collections.IDictionary]) { $notesMap = [Collections.IDictionary]$snProp.Value }
-        $records = [Collections.Generic.List[object]]::new()
-        foreach ($id in @($snap.tickets.Keys)) {
-            $t = $snap.tickets[$id]
-            $note = if ($null -ne $notesMap -and $notesMap.ContainsKey($id)) { [string]$notesMap[$id] } else { '' }
-            $records.Add([pscustomobject]@{
-                id         = [string]$t.id
-                name       = [string](Get-PqValue $t 'name' '')
-                status     = [string]$t.status
-                file       = [string](Get-PqValue $t 'file' '')
-                type       = [string](Get-PqValue $t 'type' '')
-                tags       = @(Get-PqValue $t 'tags' @())
-                source     = [string](Get-PqValue $t 'source' '')
-                kind       = [string](Get-PqValue $t 'kind' '')
-                statusNote = $note
-            })
-        }
         $extIds = [Collections.Generic.List[string]]::new()
         $extraEdges = @{}
         if ($null -ne $Edges) {
@@ -145,9 +116,62 @@ function Get-PqFinishingContext {
                 }
             }
         }
-        $fm = Get-ReleasePrepFinishingMap -Records $records.ToArray() -ProjectRoot $rp -State $state -ExternalBlockerIds $extIds.ToArray() -ExtraEdges $extraEdges -ReleaseTest $releaseTest
-        foreach ($id in @($fm.buckets.Keys)) {
-            $buckets["$rk`:$id"] = [int]$fm.buckets[$id]
+        # CANONR-1299: the map of an unchanged repository is taken from the store. What the caller passes in is part of
+        # the question; what is read from the repository is covered by its stamp, taken before the reads here.
+        $slot = $null
+        if ((Test-Path -LiteralPath 'Function:\Get-PqRankReuseSlot') -and (Test-Path -LiteralPath 'Function:\Get-PqHarnessRoot')) {
+            $asked = ConvertTo-Json -Compress -Depth 6 -InputObject @(
+                'finishing', $state,
+                @($extIds | Sort-Object),
+                @($extraEdges.Keys | Sort-Object | ForEach-Object { "$_=$(@($extraEdges[$_] | Sort-Object) -join ',')" })
+            )
+            $slot = Get-PqRankReuseSlot -RepoPath $rp -HarnessRoot (Get-PqHarnessRoot) -Question $asked
+        }
+        # The snapshot is loaded on a stored answer too: the rank reads ticket titles from it.
+        if (-not $snaps.ContainsKey($rk)) {
+            try {
+                $snaps[$rk] = Get-PqLedgerSnapshot -Paths $paths -SkipArchive
+                $snaps["archive|$rk"] = $paths.Archive
+            }
+            catch { continue }
+        }
+        $snap = $snaps[$rk]
+        if ($null -eq $snap -or -not $snap.complete) { continue }
+        $fm = if ($null -ne $slot) { Read-PqRankReuseValue -Slot $slot } else { $null }
+        if ($null -eq $fm) {
+            $notesMap = $null
+            $snProp = $snap.PSObject.Properties['statusNotes']
+            if ($null -ne $snProp -and $snProp.Value -is [Collections.IDictionary]) { $notesMap = [Collections.IDictionary]$snProp.Value }
+            $records = [Collections.Generic.List[object]]::new()
+            # CANONR-1187: the finishing map reads only rows of these statuses; a record for every closed ticket cost
+            # seconds. No @() here: -ValueOnly hands the array over as one object.
+            $eligibleStatuses = Get-Variable -Name ReleasePrepEligibleStatuses -Scope Script -ValueOnly -ErrorAction Ignore
+            foreach ($id in @($snap.tickets.Keys)) {
+                $t = $snap.tickets[$id]
+                if ($null -ne $eligibleStatuses -and $eligibleStatuses -cnotcontains [string]$t.status) { continue }
+                $note = if ($null -ne $notesMap -and $notesMap.ContainsKey($id)) { [string]$notesMap[$id] } else { '' }
+                $records.Add([pscustomobject]@{
+                    id         = [string]$t.id
+                    name       = [string](Get-PqValue $t 'name' '')
+                    status     = [string]$t.status
+                    file       = [string](Get-PqValue $t 'file' '')
+                    type       = [string](Get-PqValue $t 'type' '')
+                    tags       = @(Get-PqValue $t 'tags' @())
+                    source     = [string](Get-PqValue $t 'source' '')
+                    kind       = [string](Get-PqValue $t 'kind' '')
+                    statusNote = $note
+                })
+            }
+            # CANONR-1302: read local blocker tokens with each repository's own ticket-id fragment, never the caller's.
+            $fragment = if (Test-Path -LiteralPath 'Function:\Get-PqRepoTicketIdFragment') { [string](Get-PqRepoTicketIdFragment $r $snaps) } else { '' }
+            $map = Get-ReleasePrepFinishingMap -Records $records.ToArray() -ProjectRoot $rp -State $state -ExternalBlockerIds $extIds.ToArray() -ExtraEdges $extraEdges -TicketIdFragment $fragment
+            $byId = [ordered]@{}
+            foreach ($id in @($map.buckets.Keys)) { $byId[[string]$id] = [int]$map.buckets[$id] }
+            $fm = [pscustomobject]@{ buckets = [pscustomobject]$byId; chainIds = [string[]]@($map.chainIds); newEpicIds = [string[]]@($map.newEpicIds) }
+            if (Test-PqSnapshotStorable $slot $snap) { Save-PqRankReuseValue -Slot $slot -Value $fm }
+        }
+        foreach ($row in $fm.buckets.PSObject.Properties) {
+            $buckets["$rk`:$($row.Name)"] = [int]$row.Value
         }
         $chainByRepo[$rk] = [string[]]@($fm.chainIds | Sort-Object)
         $newEpicsByRepo[$rk] = [string[]]@($fm.newEpicIds | Sort-Object)
@@ -155,8 +179,32 @@ function Get-PqFinishingContext {
     return @{ repos = $repos; buckets = $buckets; chainByRepo = $chainByRepo; newEpicsByRepo = $newEpicsByRepo }
 }
 
+# CANONR-1336: what one row waits on is read from its own repository and from its blockers' repositories only, so it is
+# stored per repository with the stamp of every repository it was read from, and reused while all of them are equal.
+# A repository's slot is taken once per call, before the first of its files is read here.
+function Get-PqDependencySlot([hashtable]$Slots, $Repo, [string]$Question) {
+    $key = [string]$Repo.key
+    if (-not $Slots.ContainsKey($key)) {
+        $slot = $null
+        if ((Test-Path -LiteralPath 'Function:\Get-PqRankReuseSlot') -and (Test-Path -LiteralPath 'Function:\Get-PqHarnessRoot')) {
+            $slot = Get-PqRankReuseSlot -RepoPath ([string]$Repo.path) -HarnessRoot (Get-PqHarnessRoot) -Question $Question
+        }
+        $Slots[$key] = $slot
+    }
+    return $Slots[$key]
+}
+
+# A ledger snapshot can be older than the slot (the caller read it earlier in the walk): what was read from it is stored
+# only when no file of the repository was written since the snapshot was taken, with the quiet time of the store.
+function Test-PqSnapshotStorable($Slot, $Snapshot) {
+    if ($null -eq $Slot -or $null -eq $Snapshot -or -not $Snapshot.complete) { return $false }
+    $at = $Snapshot.PSObject.Properties['at']
+    if ($null -eq $at) { return $false }
+    return (([DateTimeOffset]$at.Value).UtcTicks - $Slot.newest) -ge [TimeSpan]::FromSeconds(2).Ticks
+}
+
 function Get-PqQueueDependencies {
-    param([Parameter(Mandatory)]$Registry, [AllowEmptyCollection()][string[]]$Keys = @(), [hashtable]$Snapshots = $null)
+    param([Parameter(Mandatory)]$Registry, [AllowEmptyCollection()][string[]]$Keys = @(), [hashtable]$Snapshots = $null, [switch]$NoFinishing)
     $snaps = if ($null -ne $Snapshots) { $Snapshots } else { @{} }
     if (Test-Path -LiteralPath 'Function:\Add-PqRepoStateCache') { Add-PqRepoStateCache $Registry }
     $edges = @{}
@@ -165,63 +213,115 @@ function Get-PqQueueDependencies {
     foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
     $rowSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($k in $Keys) { if ($k) { $null = $rowSet.Add($k) } }
-    # The spec file of every row, so a blocker named by a former id (TASK-FLOW 0.37) still finds its row.
-    $records = @{}
-    $byFile = @{}
+
+    # The registered keys and folders decide which token names a blocker at all.
+    $question = ConvertTo-Json -Compress -InputObject @('dependencies', @(foreach ($r in @($Registry.repos)) { "$($r.key)|$($r.path)" }))
+    $slots = @{}
+    $held = @{}   # repo key -> ticket id -> the stored or newly read facts of that row
+    $facts = @{}  # row key -> @{ file; waits; refs = repo key -> stamp; open = unreleased blockers @{ pair; file } }
+    $todo = [ordered]@{}
     foreach ($k in $rowSet) {
         $rk, $ri = $k -split ':', 2
         if (-not $byKey.ContainsKey($rk)) { $unreadable.Add($k); continue }
+        $slot = Get-PqDependencySlot $slots $byKey[$rk] $question
+        if (-not $held.ContainsKey($rk)) {
+            $held[$rk] = @{}
+            $stored = if ($null -ne $slot) { Read-PqRankReuseValue -Slot $slot } else { $null }
+            if ($null -ne $stored) { foreach ($p in $stored.rows.PSObject.Properties) { $held[$rk][$p.Name] = $p.Value } }
+        }
+        $row = if ($held[$rk].ContainsKey($ri)) { $held[$rk][$ri] } else { $null }
+        if ($null -ne $row) {
+            foreach ($ref in $row.refs.PSObject.Properties) {
+                $other = if ($byKey.ContainsKey($ref.Name)) { Get-PqDependencySlot $slots $byKey[$ref.Name] $question } else { $null }
+                if ($null -eq $other -or $other.key -cne [string]$ref.Value) { $row = $null; $held[$rk].Remove($ri); break }
+            }
+        }
+        if ($null -ne $row) { $facts[$k] = $row; continue }
         $t = $null
         try { $t = Get-PqXrepoTicket $byKey[$rk] $ri $snaps } catch { $t = $null }
         if ($null -eq $t) { $unreadable.Add($k); continue }
-        $records[$k] = $t
-        if ($t.file) { $byFile[([IO.Path]::GetFullPath([string]$t.file)).ToLowerInvariant()] = $k }
+        $todo[$k] = $t
     }
-    $blocked = [Collections.Generic.List[string]]::new()
-    foreach ($k in $records.Keys) {
-        $t = $records[$k]
+    # CANONR-1298: the specs opened below, in one set read. Only the rows' files: a pre-read of every open spec of every
+    # visited ledger cost far more than the few further blocker specs that are read one by one.
+    if (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache') {
+        Add-SzaFileDoTextCache -Path @(foreach ($t in $todo.Values) { if ($t.file) { [string]$t.file } })
+    }
+    $fresh = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($k in $todo.Keys) {
+        $t = $todo[$k]
         $rk, $ri = $k -split ':', 2
-        # A ticket that waits on the owner's answer or on an outside party waits, whatever its blockers.
-        if (@('BlockQuestions', 'BlockExternal') -ccontains [string]$t.status) { $blocked.Add($k) }
+        $refs = @{}
+        $open = [Collections.Generic.List[object]]::new()
+        $whole = $true  # $false when something could not be read for certain: such a row is not stored
         $spec = [string](Read-PqSpecText $t.file)
         $note = [string]$t.statusNote
-        if (-not $spec.Trim() -and -not $note.Trim()) { continue }
         $named = [Collections.Generic.List[string]]::new()
-        foreach ($pair in @(Get-PqXrepoBlockers -SpecText $spec -StatusNote $note)) { $named.Add([string]$pair) }
-        $fragment = Get-PqRepoTicketIdFragment $byKey[$rk] $snaps
-        if ($fragment) {
-            foreach ($lid in @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $ri -TicketIdFragment $fragment)) {
-                if ($lid -and $lid -cne $ri) { $named.Add("$rk`:$lid") }
+        if ($spec.Trim() -or $note.Trim()) {
+            foreach ($pair in @(Get-PqXrepoBlockers -SpecText $spec -StatusNote $note)) { $named.Add([string]$pair) }
+            $fragment = Get-PqRepoTicketIdFragment $byKey[$rk] $snaps
+            if ($fragment) {
+                foreach ($lid in @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $ri -TicketIdFragment $fragment)) {
+                    if ($lid -and $lid -cne $ri) { $named.Add("$rk`:$lid") }
+                }
             }
         }
-        $blockers = [Collections.Generic.List[string]]::new()
         foreach ($pair in $named) {
             $bk, $bi = $pair -split ':', 2
             if (-not $bi -or -not $byKey.ContainsKey($bk)) { continue }
+            $other = Get-PqDependencySlot $slots $byKey[$bk] $question
+            if ($bk -cne $rk -and $null -ne $other) { $refs[$bk] = $other.key }
             $bt = $null
             try { $bt = Get-PqXrepoTicket $byKey[$bk] $bi $snaps } catch { $bt = $null }
+            if (-not (Test-PqSnapshotStorable $other $snaps[$bk])) { $whole = $false }
             if ($null -eq $bt) { continue }
             $released = $false
             try {
                 $waitFor = & $script:PqStatusSets { param($x) Get-SpecWaitFor -SpecText $x } $spec
+                # The shipment is read from the walk's cached ledger lines, whose age no snapshot names.
+                if ($waitFor -ceq 'published') { $whole = $false }
                 $published = if ($waitFor -ceq 'published') { Test-PqXrepoPublished $bt.root $bt.id $snaps } else { $false }
                 $released = [bool](& $script:PqStatusSets { param($s, $i, $f, $w, $p) Test-BlockerReleased -Status $s -Id $i -File $f -WaitFor $w -Published $p } $bt.status $bi $bt.file $waitFor $published)
-            } catch { $released = $false }
-            if ($released) { continue }
-            # An unreleased blocker makes the row wait, also when the blocker is no row of the file.
-            if (-not $blocked.Contains($k)) { $blocked.Add($k) }
+            } catch { $released = $false; $whole = $false }
+            if (-not $released) { $open.Add([pscustomobject]@{ pair = $pair; file = [string]$bt.file }) }
+        }
+        # A ticket that waits on the owner's answer or on an outside party waits, whatever its blockers.
+        $fact = [pscustomobject]@{
+            file  = [string]$t.file
+            waits = (@('BlockQuestions', 'BlockExternal') -ccontains [string]$t.status)
+            refs  = [pscustomobject]$refs
+            open  = $open.ToArray()
+        }
+        $facts[$k] = $fact
+        if ($whole -and (Test-PqSnapshotStorable $slots[$rk] $snaps[$rk])) { $held[$rk][$ri] = $fact; $null = $fresh.Add($rk) }
+    }
+    foreach ($rk in $fresh) { Save-PqRankReuseValue -Slot $slots[$rk] -Value ([pscustomobject]@{ rows = [pscustomobject]$held[$rk] }) }
+
+    # The spec file of every row, so a blocker named by a former id (TASK-FLOW 0.37) still finds its row.
+    $byFile = @{}
+    foreach ($k in $rowSet) {
+        if ($facts.ContainsKey($k) -and $facts[$k].file) { $byFile[([IO.Path]::GetFullPath([string]$facts[$k].file)).ToLowerInvariant()] = $k }
+    }
+    $blocked = [Collections.Generic.List[string]]::new()
+    foreach ($k in $rowSet) {
+        if (-not $facts.ContainsKey($k)) { continue }
+        $open = @($facts[$k].open)
+        # An unreleased blocker makes the row wait, also when the blocker is no row of the file.
+        if ($facts[$k].waits -or $open.Count -gt 0) { $blocked.Add($k) }
+        $blockers = [Collections.Generic.List[string]]::new()
+        foreach ($o in $open) {
             $target = $null
-            if ($bt.file) {
-                $fk = ([IO.Path]::GetFullPath([string]$bt.file)).ToLowerInvariant()
+            if ($o.file) {
+                $fk = ([IO.Path]::GetFullPath([string]$o.file)).ToLowerInvariant()
                 if ($byFile.ContainsKey($fk)) { $target = $byFile[$fk] }
             }
-            if ($null -eq $target -and $rowSet.Contains($pair)) { $target = $pair }
+            if ($null -eq $target -and $rowSet.Contains([string]$o.pair)) { $target = [string]$o.pair }
             if ($null -eq $target -or $target -ceq $k -or $blockers.Contains($target)) { continue }
             $blockers.Add($target)
         }
         if ($blockers.Count -gt 0) { $edges[$k] = [string[]]$blockers.ToArray() }
     }
-    $finishing = Get-PqFinishingContext -Registry $Registry -Edges $edges -Snapshots $snaps
+    $finishing = if ($NoFinishing) { $null } else { Get-PqFinishingContext -Registry $Registry -Edges $edges -Snapshots $snaps }
     return @{ edges = $edges; unreadable = [string[]]$unreadable.ToArray(); blocked = [string[]]$blocked.ToArray(); finishing = $finishing }
 }
 

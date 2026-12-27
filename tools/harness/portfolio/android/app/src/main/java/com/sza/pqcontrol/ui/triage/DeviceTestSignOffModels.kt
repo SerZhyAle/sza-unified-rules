@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.triage
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.triage.DeviceTestCard
 import com.sza.pqcontrol.triage.DeviceTestDecisionKind
 import com.sza.pqcontrol.triage.DeviceTestQueueState
@@ -9,7 +11,6 @@ import kotlin.math.floor
 
 data class DeviceTestPlatformChip(
     val platform: ManualTestPlatformKind,
-    val label: String,
     val count: Int,
 )
 
@@ -73,11 +74,11 @@ data class DeviceTestsTabUiState(
 
     companion object {
         fun defaultPlatformChips(): List<DeviceTestPlatformChip> = listOf(
-            DeviceTestPlatformChip(ManualTestPlatformKind.ALL, "Все", 0),
-            DeviceTestPlatformChip(ManualTestPlatformKind.ANDROID, "Android", 0),
-            DeviceTestPlatformChip(ManualTestPlatformKind.WINDOWS, "Windows", 0),
-            DeviceTestPlatformChip(ManualTestPlatformKind.WEB, "Веб", 0),
-            DeviceTestPlatformChip(ManualTestPlatformKind.OTHER, "Другое", 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.ALL, 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.ANDROID, 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.WINDOWS, 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.WEB, 0),
+            DeviceTestPlatformChip(ManualTestPlatformKind.OTHER, 0),
         )
     }
 }
@@ -98,20 +99,21 @@ object DeviceTestSignOffReducer {
         return cards.sortedWith(androidFirstOrder)
     }
 
-    fun formatAgeLabel(ageDays: Double): String {
-        if (ageDays <= 0.0 || ageDays < 1.0) return "< 1 д"
-        return "${floor(ageDays).toInt()} д"
+    fun formatAgeLabel(appText: AppText, ageDays: Double): String {
+        if (ageDays <= 0.0 || ageDays < 1.0) return appText.get(R.string.tr_age_under_day)
+        return appText.get(R.string.rd_days_short, floor(ageDays).toInt().toString())
     }
 
-    fun platformDisplayLabel(platform: ManualTestPlatformKind): String = when (platform) {
-        ManualTestPlatformKind.ALL -> "Все"
+    fun platformDisplayLabel(appText: AppText, platform: ManualTestPlatformKind): String = when (platform) {
+        ManualTestPlatformKind.ALL -> appText.get(R.string.tr_platform_all)
         ManualTestPlatformKind.ANDROID -> "Android"
         ManualTestPlatformKind.WINDOWS -> "Windows"
-        ManualTestPlatformKind.WEB -> "Веб"
-        ManualTestPlatformKind.OTHER -> "Другое"
+        ManualTestPlatformKind.WEB -> appText.get(R.string.tr_platform_web)
+        ManualTestPlatformKind.OTHER -> appText.get(R.string.tr_platform_other)
     }
 
     fun reduce(
+        appText: AppText,
         allCards: List<DeviceTestCard>,
         selectedPlatform: ManualTestPlatformKind,
         queuedItems: List<QueuedDeviceTestDecision>,
@@ -138,7 +140,6 @@ object DeviceTestSignOffReducer {
             }
             DeviceTestPlatformChip(
                 platform = platform,
-                label = platformDisplayLabel(platform),
                 count = count,
             )
         }
@@ -153,7 +154,7 @@ object DeviceTestSignOffReducer {
             val key = "${card.repo.trim().lowercase()}:${card.id.trim().lowercase()}"
             DeviceTestCardPresentation(
                 card = card,
-                ageLabel = formatAgeLabel(card.ageDays),
+                ageLabel = formatAgeLabel(appText, card.ageDays),
                 queuedItem = pendingByTicket[key],
             )
         }

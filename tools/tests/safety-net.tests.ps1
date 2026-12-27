@@ -2,6 +2,8 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\harness\portfolio\lib\safety-net.ps1')
 $fails = 0; $cases = 0
+# The real drives of this machine are not under test here (pq-disk-guard.tests.ps1 covers the disk warning).
+$global:PqDiskReader = { param($Roots) foreach ($r in $Roots) { [pscustomobject]@{ root = $r; freeBytes = 500GB; totalBytes = 1000GB } } }
 function Check([string]$Name, [bool]$Ok) { $script:cases++; if (-not $Ok) { $script:fails++; Write-Host "FAIL $Name" } }
 
 $box = Join-Path ([IO.Path]::GetTempPath()) "sza-safety-net-$PID"

@@ -305,8 +305,7 @@ function Invoke-PqBrief {
     Write-PqBriefOwnPrograms $registry
     Write-PqBriefCrossAudit $registry
     . (Join-Path $PSScriptRoot 'safety-net.ps1')
-    $safety = @(Get-PqSafetyNetLines $registry | Where-Object { $_.StartsWith('WARN ') })
-    if ($safety.Count) { "Safety net: $($safety.Count) warning(s)"; $safety | ForEach-Object { "  $($_.Substring(5))" } }
+    Get-PqBriefSafetyLines $registry
     'Collected in {0:F2} s' -f $stopwatch.Elapsed.TotalSeconds
     return 0
 }

@@ -19,6 +19,9 @@
       5  live run status streaming, bounded ANSI-stripped output, and offline read-only state
       6  GuidedRunnerSeam wiring across Shell, Projects, ViewModel, Activity, strings, manifest
       7  GuidedSkillScriptRunnerTest.kt covers all 6 required JVM unit tests
+      8  new run card scrolled into view; sandbox host runs script presets (CANONR-1236)
+      9  blank/ANSI-only output filtered, empty placeholder, ConPTY stdio fix (CANONR-1288)
+      10 console-only skill run status and truthful copy (CANONR-1289)
 #>
 [CmdletBinding()]
 param()
@@ -239,6 +242,70 @@ Run-Case '7. GuidedSkillScriptRunnerTest.kt covers all 6 required JVM unit tests
     )) {
         Assert-That ($txt.Contains("fun $fn(")) "GuidedSkillScriptRunnerTest.kt missing test method: $fn"
     }
+}
+
+Run-Case '8. a new inline run card is scrolled into view; the sandbox host runs script presets (+ neg)' {
+    $ui = Get-Content -LiteralPath (Join-Path $uiDir 'GuidedSkillScriptRunnerScreen.kt') -Raw
+    Assert-That ($ui.Contains('state = listState') -and $ui.Contains('listState.animateScrollToItem(0)')) 'RunnerCatalogListPane must scroll a new run card into view'
+
+    $bridge = Get-Content -LiteralPath (Join-Path $androidRoot 'sandbox-bridge.ps1') -Raw
+    $real = '=> _sessionAdapter.RunScriptPresetAsync('
+    Assert-That ($bridge.Contains($real)) 'sandbox-bridge.ps1 must delegate script run to the session adapter, as PQShell does'
+    $stub = $bridge.Replace($real, '=> NullRemoteHighRiskHooks.Instance.RunScriptPresetAsync(')
+    Assert-That (-not $stub.Contains($real)) 'negative fixture still passes the delegation check'
+}
+
+Run-Case '9. blank/ANSI-only output filtered, empty placeholder, non-clobbering run state, ConPTY stdio (+ neg)' {
+    $repo = Get-Content -LiteralPath (Join-Path $dataDir 'SkillScriptRunnerRepository.kt') -Raw
+    Assert-That ($repo.Contains('if (cleaned.isBlank())') -and $repo.Contains('if (line.isEmpty()) continue')) 'SkillScriptRunnerRepository.kt must drop blank/ANSI-only output chunks instead of inserting empty lines'
+    Assert-That (-not $repo.Contains('if (line.isEmpty() && splitLines.size > 1) continue')) 'SkillScriptRunnerRepository.kt must not keep single empty lines after stripAnsi'
+
+    $controller = Get-Content -LiteralPath (Join-Path $domainDir 'SkillScriptRunnerController.kt') -Raw
+    Assert-That ($controller.Contains('current.activeRun?.takeIf { it.runId == exec.runId } ?: exec')) 'SkillScriptRunnerController.kt must not overwrite streamed activeRun with stale executeItem result'
+
+    $ui = Get-Content -LiteralPath (Join-Path $uiDir 'GuidedSkillScriptRunnerScreen.kt') -Raw
+    Assert-That ($ui.Contains('activeRun.outputLines.any { it.text.isNotBlank() }') -and $ui.Contains('R.string.runner_output_empty') -and $ui.Contains('R.string.runner_output_waiting')) `
+        'ActiveRunMonitorPane must fall back to runner_output_empty/runner_output_waiting when no visible output line exists'
+
+    $enXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $ruXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
+    Assert-That ($enXml.Contains('name="runner_output_empty"') -and $ruXml.Contains('name="runner_output_empty"')) 'Both EN and RU strings.xml must define runner_output_empty'
+
+    $testTxt = Get-Content -LiteralPath (Join-Path $testRoot 'GuidedSkillScriptRunnerTest.kt') -Raw
+    Assert-That ($testTxt.Contains('fun ignoresAnsiOnlyAndBlankOutputChunksThenShowsScriptOutput(')) 'GuidedSkillScriptRunnerTest.kt missing ANSI-only/blank output regression test'
+
+    $conPtyNative = Get-Content -LiteralPath (Join-Path $repoRoot 'tools\harness\portfolio\gui\modern\Terminal\ConPtyNative.cs') -Raw
+    $conPtyProcess = Get-Content -LiteralPath (Join-Path $repoRoot 'tools\harness\portfolio\gui\modern\Terminal\ConPtyProcess.cs') -Raw
+    $fixTok = 'dwFlags = ConPtyNative.STARTF_USESTDHANDLES'
+    Assert-That ($conPtyNative.Contains('STARTF_USESTDHANDLES = 0x00000100') -and $conPtyProcess.Contains($fixTok)) 'ConPtyProcess.cs must pass STARTF_USESTDHANDLES with null std handles'
+    Assert-That (-not ($conPtyProcess.Replace($fixTok, 'dwFlags = 0')).Contains($fixTok)) 'negative fixture still passes ConPTY stdio check'
+}
+
+Run-Case '10. console-only skill run status, truthful copy, no agent stub claim (+ neg)' {
+    $adapter = Get-Content -LiteralPath (Join-Path $repoRoot 'tools\harness\portfolio\gui\modern\RemoteBridge\SessionSkillRemoteHookAdapter.cs') -Raw
+    Assert-That (-not $adapter.Contains('Started skill ')) 'SessionSkillRemoteHookAdapter.cs must not claim Started skill when no agent launches'
+    Assert-That (-not $adapter.Contains("Remote skill: '")) 'SessionSkillRemoteHookAdapter.cs must not keep the old Remote skill stub line'
+    Assert-That ($adapter.Contains('status = "console-opened"') -and $adapter.Contains('agentStarted = false') -and $adapter.Contains('executionMode = "console-only"')) `
+        'SessionSkillRemoteHookAdapter.cs must report console-opened, agentStarted = false, executionMode = console-only'
+    Assert-That ($adapter.Contains('SessionType = TerminalSessionType.Shell') -and $adapter.Contains('runtime: "console"')) `
+        'SessionSkillRemoteHookAdapter.cs must tag skill console sessions as Shell / console'
+
+    $models = Get-Content -LiteralPath (Join-Path $domainDir 'SkillScriptRunnerModels.kt') -Raw
+    $repo = Get-Content -LiteralPath (Join-Path $dataDir 'SkillScriptRunnerRepository.kt') -Raw
+    $controller = Get-Content -LiteralPath (Join-Path $domainDir 'SkillScriptRunnerController.kt') -Raw
+    $ui = Get-Content -LiteralPath (Join-Path $uiDir 'GuidedSkillScriptRunnerScreen.kt') -Raw
+    $testTxt = Get-Content -LiteralPath (Join-Path $testRoot 'GuidedSkillScriptRunnerTest.kt') -Raw
+
+    $consoleIdx = $repo.IndexOf('raw == "console-opened"')
+    $startedIdx = $repo.IndexOf('eventTypeLower.endsWith(".started")')
+    Assert-That ($models.Contains('CONSOLE_OPENED(')) 'SkillScriptRunnerModels.kt missing CONSOLE_OPENED status'
+    Assert-That ($consoleIdx -ge 0 -and $startedIdx -gt $consoleIdx) 'SkillScriptRunnerRepository.kt must match console-opened before .started'
+    Assert-That ($controller.Contains('RunnerExecutionStatus.CONSOLE_OPENED')) 'SkillScriptRunnerController.kt must map CONSOLE_OPENED to warning tone'
+    Assert-That ($ui.Contains('RunnerExecutionStatus.CONSOLE_OPENED')) 'GuidedSkillScriptRunnerScreen.kt must style CONSOLE_OPENED'
+    Assert-That ($testTxt.Contains('fun treatsConsoleOpenedSkillRunAsNonRunningConsoleStatus(')) 'GuidedSkillScriptRunnerTest.kt missing console-opened test'
+
+    $stubAdapter = $adapter.Replace('status = "console-opened"', 'status = "running"')
+    Assert-That (-not $stubAdapter.Contains('status = "console-opened"')) 'negative fixture still passes console-opened check'
 }
 
 $clock.Stop()

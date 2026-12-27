@@ -695,6 +695,10 @@ try {
 
         Assert-That ($processText -match 'UpdateProcThreadAttribute\(\s*attributeList,\s*0,\s*\(IntPtr\)ConPtyNative\.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,\s*hPc,\s*\(IntPtr\)IntPtr\.Size') `
             'UpdateProcThreadAttribute must pass hPC directly as lpValue with size IntPtr.Size'
+        Assert-That ($nativeText -match 'STARTF_USESTDHANDLES\s*=\s*0x00000100') 'ConPtyNative.cs missing STARTF_USESTDHANDLES = 0x00000100'
+        Assert-That ($processText.Contains('dwFlags = ConPtyNative.STARTF_USESTDHANDLES')) 'ConPtyProcess.cs must set STARTF_USESTDHANDLES so redirected parent pipes do not swallow child output (CANONR-1288)'
+        Assert-That ($processText.Contains('hStdOutput = IntPtr.Zero') -and $processText.Contains('hStdError = IntPtr.Zero') -and $processText.Contains('hStdInput = IntPtr.Zero')) `
+            'ConPtyProcess.cs must zero hStdInput/hStdOutput/hStdError under STARTF_USESTDHANDLES'
 
         Assert-That ([PQShell.Modern.Terminal.Tests.NativeContractProbe]::CoordSize -eq 4) 'COORD struct size must be 4 bytes'
         Assert-That ([PQShell.Modern.Terminal.Tests.NativeContractProbe]::PseudoConsoleAttribute -eq [uint32]0x00020016) `

@@ -130,9 +130,43 @@ function Invoke-FileDo([string[]]$Arguments) {
     } catch { return $null }
 }
 
+function Test-ControlCharsOnly([AllowNull()]$Data) {
+    if ($null -eq $Data) { return $false }
+    $dp = $Data.PSObject.Properties
+    if (-not $dp['encoding'] -or $null -eq $Data.encoding) { return $false }
+    $ep = $Data.encoding.PSObject.Properties
+    $encName = if ($ep['name'] -and $null -ne $Data.encoding.name) { ([string]$Data.encoding.name).ToLowerInvariant() } else { '' }
+    if ($encName -notin @('utf-8', 'ascii')) { return $false }
+    if (-not $dp['broken'] -or $null -eq $Data.broken) { return $false }
+    $broken = $Data.broken
+    if ($broken -is [string] -or $broken -is [ValueType] -or $broken -is [Collections.IEnumerable]) { return $false }
+    $hasCtrl = $false
+    $ctrlCount = 0.0
+    foreach ($prop in $broken.PSObject.Properties) {
+        $name = $prop.Name
+        $val = $prop.Value
+        if ($name -ceq 'controlCharCount') {
+            if (-not ($val -is [ValueType]) -or $val -is [bool] -or $val -is [char]) { return $false }
+            $ctrlCount = [double]$val
+            $hasCtrl = $true
+        } elseif ($name -ceq 'controlCharLines') {
+            if ($null -ne $val -and ($val -is [string] -or -not ($val -is [Collections.IEnumerable]))) { return $false }
+        } elseif ($name -cin @('invalidUtf8Count', 'replacementCount', 'strayBomCount', 'loneSurrogateCount', 'c1Count', 'nulCount')) {
+            if ($null -ne $val -and (-not ($val -is [ValueType]) -or $val -is [bool] -or $val -is [char] -or [double]$val -ne 0.0)) { return $false }
+        } elseif ($name -cin @('invalidUtf8Lines', 'replacementLines', 'strayBomLines', 'loneSurrogateLines', 'c1Lines', 'nulLines')) {
+            if ($null -ne $val -and ($val -is [string] -or -not ($val -is [Collections.IEnumerable]) -or @($val).Count -ne 0)) { return $false }
+        } elseif ($name -ceq 'oddUtf16Bytes') {
+            if ($null -ne $val -and (-not ($val -is [bool]) -or [bool]$val)) { return $false }
+        } else {
+            return $false
+        }
+    }
+    return ($hasCtrl -and $ctrlCount -gt 0.0)
+}
+
 function Read-Lines([string]$Path) {
     $a = Invoke-FileDo @('read-text', $Path, '--only', 'text', '--max-bytes', '64MB')
-    if ($a -and -not $a.data.truncated -and -not $a.data.hasBroken -and $a.data.encoding.name -in @('utf-8', 'ascii')) {
+    if ($a -and -not $a.data.truncated -and (-not $a.data.hasBroken -or (Test-ControlCharsOnly $a.data)) -and $a.data.encoding.name -in @('utf-8', 'ascii')) {
         return ([string]$a.data.text) -split "`r?`n"
     }
     return [IO.File]::ReadAllLines($Path) # native-guard: fallback when FileDO did not answer

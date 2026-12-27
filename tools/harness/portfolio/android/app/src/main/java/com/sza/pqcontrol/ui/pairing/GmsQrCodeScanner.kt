@@ -6,6 +6,7 @@ import com.google.android.gms.common.GoogleApiAvailability
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.sza.pqcontrol.R
 
 /**
  * Google Play services Code Scanner implementation of [QrScannerSeam].
@@ -28,7 +29,7 @@ class GmsQrCodeScanner(
         onError: (String) -> Unit,
     ) {
         if (!isAvailable) {
-            onError("Сервисы Google Play недоступны. Вставьте ссылку привязки вручную.")
+            onError(context.getString(R.string.pairing_qr_gms_unavailable))
             return
         }
         val options = GmsBarcodeScannerOptions.Builder()
@@ -39,7 +40,7 @@ class GmsQrCodeScanner(
             .getOrElse { error ->
                 onError(
                     error.message?.takeIf { it.isNotBlank() }
-                        ?: "Не удалось запустить сканер QR-кода. Вставьте ссылку вручную.",
+                        ?: context.getString(R.string.pairing_qr_scanner_start_failed),
                 )
                 return
             }
@@ -49,7 +50,7 @@ class GmsQrCodeScanner(
                 if (raw.isNotEmpty()) {
                     onScanned(raw)
                 } else {
-                    onError("В QR-коде не найдена ссылка привязки.")
+                    onError(context.getString(R.string.pairing_qr_no_link_found))
                 }
             }
             .addOnCanceledListener {
@@ -58,7 +59,7 @@ class GmsQrCodeScanner(
             .addOnFailureListener { error ->
                 onError(
                     error.message?.takeIf { it.isNotBlank() }
-                        ?: "Не удалось отсканировать QR-код. Попробуйте ещё раз или вставьте ссылку.",
+                        ?: context.getString(R.string.pairing_qr_scan_failed),
                 )
             }
     }

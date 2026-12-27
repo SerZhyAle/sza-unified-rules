@@ -215,15 +215,17 @@ class RemoteSessionsRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    synchronized(lock) { runtimeById[cleanId]?.catchUpInFlight = false }
-                    return RemoteSessionOpResult.Failed("failed", 1, "Мост вернул пустые данные подключения к сессии.")
+                    val message = "Мост вернул пустые данные подключения к сессии."
+                    markAttachFailed(cleanId, message)
+                    return RemoteSessionOpResult.Failed("failed", 1, message)
                 }
                 val payload = runCatching {
                     AtomicJsonFileSupport.json.decodeFromString(WireSessionAttachPayload.serializer(), raw)
                 }.getOrNull()
                 if (payload == null) {
-                    synchronized(lock) { runtimeById[cleanId]?.catchUpInFlight = false }
-                    return RemoteSessionOpResult.Failed("failed", 1, "Не удалось разобрать данные подключения к сессии.")
+                    val message = "Не удалось разобрать данные подключения к сессии."
+                    markAttachFailed(cleanId, message)
+                    return RemoteSessionOpResult.Failed("failed", 1, message)
                 }
 
                 val attachedState = synchronized(lock) {
@@ -300,6 +302,8 @@ class RemoteSessionsRepository(
                             }
 
                             else -> {
+                                // A refused attach must leave the spinner state.
+                                record.syncStatus = SessionSyncStatus.IDLE
                                 record.lastErrorNotice = (mappedError as? RemoteSessionOpResult.Failed)?.reason
                             }
                         }
@@ -307,6 +311,17 @@ class RemoteSessionsRepository(
                     }
                 }
                 mappedError
+            }
+        }
+    }
+
+    private fun markAttachFailed(sessionId: String, message: String) {
+        synchronized(lock) {
+            runtimeById[sessionId]?.let { record ->
+                record.catchUpInFlight = false
+                record.syncStatus = SessionSyncStatus.IDLE
+                record.lastErrorNotice = message
+                publishAttachedSnapshotLocked()
             }
         }
     }

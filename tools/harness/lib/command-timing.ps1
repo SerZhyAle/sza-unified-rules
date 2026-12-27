@@ -38,7 +38,8 @@ function Resolve-SzaCommandTimingsPath {
         if ([string]::IsNullOrWhiteSpace($profileDir)) { return '' }
         $pqRoot = Join-Path (Join-Path $profileDir '.sza') 'portfolio'
     }
-    if (-not (Test-SzaFileDoPath -Path $pqRoot -PathType Container -DotNet)) { return '' }
+    # CANONR-1294: the answer -DotNet gives, without the helper's first-call cost on every ticket command.
+    if (-not [IO.Directory]::Exists($pqRoot)) { return '' }
     return (Join-Path $pqRoot 'cmd-timings.jsonl')
 }
 

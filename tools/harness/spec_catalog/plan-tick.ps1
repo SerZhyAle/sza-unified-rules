@@ -30,6 +30,8 @@
     layout, or the `# Phase <Phase>` block inside PLAN/<Id>_<slug>.md in the compact layout, where
     the Simple path writes the phase into the strategic file itself (S2666). Both layouts get the
     same states, the same counters and the same Step Log; only the folder layout has an INDEX.md.
+    Optional when the strategic spec holds a `## <N>. Tactical Plan` (or `## Tactical Plan`)
+    section with `- [ ] **Step N: ..**` or plain GFM checkbox bullets.
 
 .PARAMETER Steps
     Comma-separated step numbers. Either bare (3,4,5) or fully qualified (02.3,02.4).
@@ -51,9 +53,11 @@
     carries the account of the run; one parameter serving both forced a paragraph into the marker.
 
 .PARAMETER Checkbox
-    Comma-separated label fragments naming ordinary GFM bullets (- [ ] / - [x]) to flip.
-    Mutually exclusive with -Steps. A fragment matching no bullet, or more than one, is an
-    error naming the candidates - a guess here would tick the wrong gate silently.
+    Comma-separated label fragments naming ordinary GFM bullets (- [ ] / - [x], plus [~] and
+    [manual - deferred] in a compact Tactical Plan section) to flip. Mutually exclusive with -Steps.
+    A fragment matching no bullet, or more than one, is an error naming the candidates - a guess
+    here would tick the wrong gate silently. In a compact Tactical Plan section, -State Done also
+    runs any `**Check:**` command attached to the matched bullet before writing.
     The separator is a comma, so a fragment may not contain one; pick a comma-free substring
     of the bullet instead.
 
@@ -88,7 +92,7 @@ param(
     [ValidatePattern('^[A-Za-z][A-Za-z0-9-]*\d{2,}$')]   # the shape only; the profile's grammar is checked after it loads
     [string]$Id,
 
-    [Parameter(Mandatory = $true, ParameterSetName = 'Steps')]
+    [Parameter(Mandatory = $false, ParameterSetName = 'Steps')]
     [Parameter(Mandatory = $false, ParameterSetName = 'Checkbox')]
     [ValidatePattern('^\d{1,2}$')]
     [string]$Phase,
@@ -222,17 +226,167 @@ function Resolve-PhaseSurface {
     return $null
 }
 
+function Resolve-CompactPlanSurface {
+    <#
+        Returns the `## <N>. Tactical Plan` (or `## Tactical Plan`) section inside a compact spec
+        file, skipping fenced code blocks. The range runs to the next heading of equal or higher
+        level (or EOF), so `###` subsections stay inside the plan while `## Last Audit`,
+        `## Release note`, or a later `##` section closes it.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowNull()][object]$Compact
+    )
+    if (-not $Compact) { return $null }
+    $compactBody = Get-SzaFileDoTextLines -Path $Compact.FullName
+    $inFence = $false
+    $fenceChar = ''
+    $fenceLen = 0
+    $planStart = -1
+    $planLevel = 0
+    for ($scan = 0; $scan -lt $compactBody.Length; $scan++) {
+        $line = $compactBody[$scan]
+        $trimmed = $line.Trim()
+        if ($inFence) {
+            if ($trimmed -match ('^{0}{{{1},}}\s*$' -f [regex]::Escape($fenceChar), $fenceLen)) {
+                $inFence = $false; $fenceChar = ''; $fenceLen = 0
+            }
+            continue
+        }
+        if ($trimmed -match '^(`{3,}|~{3,})') {
+            $inFence = $true; $fenceChar = $Matches[1].Substring(0, 1); $fenceLen = $Matches[1].Length
+            continue
+        }
+        if ($line -match '^(#{2,6})\s+(.+?)\s*$') {
+            $level = $Matches[1].Length
+            $heading = $Matches[2].Trim()
+            if ($planStart -ge 0) {
+                if ($level -le $planLevel) {
+                    return [PSCustomObject]@{
+                        Path  = $Compact.FullName
+                        Shape = 'compact-plan'
+                        Start = $planStart
+                        End   = $scan
+                        Lines = $compactBody
+                    }
+                }
+            } elseif ($heading -match '^(?:\d+\.?\s+)?Tactical\s+Plan\b') {
+                $planStart = $scan
+                $planLevel = $level
+            }
+        } elseif ($planStart -ge 0 -and $line -match '^#\s') {
+            return [PSCustomObject]@{
+                Path  = $Compact.FullName
+                Shape = 'compact-plan'
+                Start = $planStart
+                End   = $scan
+                Lines = $compactBody
+            }
+        }
+    }
+    if ($planStart -ge 0) {
+        return [PSCustomObject]@{
+            Path  = $Compact.FullName
+            Shape = 'compact-plan'
+            Start = $planStart
+            End   = $compactBody.Length
+            Lines = $compactBody
+        }
+    }
+    return $null
+}
+
+function Get-BulletStepCheck {
+    <#
+        Extracts the first `**Check:** \`<cmd>\`` line belonging to a compact Tactical Plan bullet
+        at BulletIndex, stopping before the next checkbox bullet, heading, or horizontal rule and
+        ignoring fenced code blocks.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][AllowEmptyCollection()][string[]]$Lines,
+        [Parameter(Mandatory)][int]$BulletIndex,
+        [Parameter(Mandatory)][int]$End
+    )
+    $inFence = $false
+    $fenceChar = ''
+    $fenceLen = 0
+    for ($j = $BulletIndex + 1; $j -lt $End; $j++) {
+        $line = $Lines[$j]
+        $trimmed = $line.Trim()
+        if ($inFence) {
+            if ($trimmed -match ('^{0}{{{1},}}\s*$' -f [regex]::Escape($fenceChar), $fenceLen)) {
+                $inFence = $false; $fenceChar = ''; $fenceLen = 0
+            }
+            continue
+        }
+        if ($trimmed -match '^(`{3,}|~{3,})') {
+            $inFence = $true; $fenceChar = $Matches[1].Substring(0, 1); $fenceLen = $Matches[1].Length
+            continue
+        }
+        if ($line -match '^#{1,6}\s' -or $line -match '^---\s*$') { break }
+        if ($line -match '^\s*(?:[-*+]|\d+\.)\s*\[(?:[ xX~]|manual\s*-\s*deferred)\]') { break }
+        if ($line -match '^\s*(?:[-*+]\s+)?\*\*Check:\*\*\s*`([^`]+)`') {
+            return $Matches[1].Trim()
+        }
+    }
+    return $null
+}
+
+function Invoke-PlanStepCheck {
+    <#
+        Runs a step's `**Check:**` command from the project root with a 5-second ceiling. Returns
+        $true on exit 0; writes the failure or timeout diagnostic and returns $false otherwise.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$StepId,
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][string]$WorkingDir
+    )
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = 'pwsh'
+    $psi.ArgumentList.Add('-NoProfile')
+    $psi.ArgumentList.Add('-Command')
+    $psi.ArgumentList.Add($Command)
+    $psi.WorkingDirectory = $WorkingDir
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    $finished = $proc.WaitForExit(5000)
+
+    if (-not $finished) {
+        try { $proc.Kill($true) } catch { try { $proc.Kill() } catch {} }
+        $proc.WaitForExit(1000) | Out-Null
+        $outText = if ($stdoutTask.IsCompleted) { $stdoutTask.Result } else { '' }
+        $errText = if ($stderrTask.IsCompleted) { $stderrTask.Result } else { '' }
+        $combined = (($outText, $errText) -join "`n").Trim()
+        $tailLines = if ($combined) { @($combined -split '\r?\n' | Where-Object { $_ -ne '' }) } else { @() }
+        if ($tailLines.Count -gt 5) { $tailLines = $tailLines[($tailLines.Count - 5)..($tailLines.Count - 1)] }
+        $tailText = if ($tailLines.Count -gt 0) { $tailLines -join "`n" } else { '(no output)' }
+        Write-Error "plan-tick: check for step $StepId timed out after 5s: ``$Command```n$tailText`nNothing was written." -ErrorAction Continue
+        return $false
+    }
+
+    $proc.WaitForExit()
+    $outText = $stdoutTask.GetAwaiter().GetResult()
+    $errText = $stderrTask.GetAwaiter().GetResult()
+    if ($proc.ExitCode -ne 0) {
+        $combined = (($outText, $errText) -join "`n").Trim()
+        $tailLines = if ($combined) { @($combined -split '\r?\n' | Where-Object { $_ -ne '' }) } else { @() }
+        if ($tailLines.Count -gt 5) { $tailLines = $tailLines[($tailLines.Count - 5)..($tailLines.Count - 1)] }
+        $tailText = if ($tailLines.Count -gt 0) { $tailLines -join "`n" } else { '(no output)' }
+        Write-Error "plan-tick: check for step $StepId failed (exit $($proc.ExitCode)): ``$Command```n$tailText`nNothing was written." -ErrorAction Continue
+        return $false
+    }
+    return $true
+}
+
 if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
     if ($Reconcile) {
         Write-Error 'plan-tick: -Reconcile applies only to -Steps because a checkbox has no phase-step counter.' -ErrorAction Continue
-        exit 2
-    }
-    if ($State -notin @('NotDone', 'Done')) {
-        Write-Error "plan-tick: -Checkbox supports -State NotDone or Done only; a GFM bullet has no '$State' form." -ErrorAction Continue
-        exit 2
-    }
-    if ($Target -eq 'Phase' -and -not $PSBoundParameters.ContainsKey('Phase')) {
-        Write-Error 'plan-tick: -Checkbox -Target Phase needs -Phase to say which phase file to match in.' -ErrorAction Continue
         exit 2
     }
 
@@ -257,18 +411,41 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
             Write-Error "plan-tick: -Target Index needs $(Get-SzaPath 'specsDir' -Relative)/$($Id)_<slug>/INDEX.md and this ticket has none - a compact spec keeps its gates in the phase block, so use -Target Phase." -ErrorAction Continue
             exit 2
         }
-    } else {
+    } elseif ($PSBoundParameters.ContainsKey('Phase')) {
         $boxSurface = Resolve-PhaseSurface -Folder $planFolder -Compact $compactFile -PhaseNumber $phaseNumber
         if (-not $boxSurface) {
             Write-Error "plan-tick: no phase $phaseNumber to match -Checkbox against - looked for PHASE_$($phaseNumber)__*.md and for a '# Phase $phaseNumber' block in $($Id)_<slug>.md." -ErrorAction Continue
             exit 2
         }
+    } else {
+        $boxSurface = Resolve-CompactPlanSurface -Compact $compactFile
+        if (-not $boxSurface) {
+            Write-Error "plan-tick: -Checkbox -Target Phase needs -Phase when $($Id)_<slug>.md has no '## ... Tactical Plan' section." -ErrorAction Continue
+            exit 2
+        }
+    }
+
+    $isCompactPlanBox = ($boxSurface.Shape -eq 'compact-plan')
+    if ($isCompactPlanBox) {
+        if ($State -notin @('NotDone', 'InProgress', 'Done')) {
+            Write-Error "plan-tick: -Checkbox in a compact Tactical Plan supports -State NotDone, InProgress, or Done only; use -Steps for '$State'." -ErrorAction Continue
+            exit 2
+        }
+    } elseif ($State -notin @('NotDone', 'Done')) {
+        Write-Error "plan-tick: -Checkbox supports -State NotDone or Done only; a GFM bullet has no '$State' form." -ErrorAction Continue
+        exit 2
     }
 
     $boxFile = $boxSurface.Path
     $boxLines = $boxSurface.Lines
-    $boxMark = if ($State -eq 'Done') { 'x' } else { ' ' }
-    $flipped = New-Object System.Collections.Generic.List[object]
+    $boxMark = switch ($State) {
+        'Done' { 'x' }
+        'InProgress' { '~' }
+        default { ' ' }
+    }
+    $boxMatchPattern = if ($isCompactPlanBox) { '^\s*-\s*\[(?:[ xX~]|manual\s*-\s*deferred)\]\s*(.*)$' } else { '^\s*-\s*\[[ xX]\]\s*(.*)$' }
+    $boxReplacePattern = if ($isCompactPlanBox) { '^(\s*-\s*)\[(?:[ xX~]|manual\s*-\s*deferred)\]' } else { '^(\s*-\s*)\[[ xX]\]' }
+    $matchesToFlip = New-Object System.Collections.Generic.List[object]
 
     foreach ($rawFragment in ($Checkbox -split ',')) {
         $fragment = $rawFragment.Trim()
@@ -277,8 +454,24 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
         # as character classes, and plan files are made of `code spans` and [links]. A fragment
         # lifted straight out of the document would silently match nothing.
         $hits = @()
+        $inFence = $false
+        $fenceChar = ''
+        $fenceLen = 0
         for ($i = $boxSurface.Start; $i -lt $boxSurface.End; $i++) {
-            if ($boxLines[$i] -match '^\s*-\s*\[[ xX]\]\s*(.*)$') {
+            if ($isCompactPlanBox) {
+                $trimmed = $boxLines[$i].Trim()
+                if ($inFence) {
+                    if ($trimmed -match ('^{0}{{{1},}}\s*$' -f [regex]::Escape($fenceChar), $fenceLen)) {
+                        $inFence = $false; $fenceChar = ''; $fenceLen = 0
+                    }
+                    continue
+                }
+                if ($trimmed -match '^(`{3,}|~{3,})') {
+                    $inFence = $true; $fenceChar = $Matches[1].Substring(0, 1); $fenceLen = $Matches[1].Length
+                    continue
+                }
+            }
+            if ($boxLines[$i] -match $boxMatchPattern) {
                 $label = $Matches[1]
                 if ($label.IndexOf($fragment, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
                     $hits += $i
@@ -290,9 +483,26 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
             Write-Error "plan-tick: -Checkbox fragment '$fragment' is ambiguous - $detail. Nothing was written." -ErrorAction Continue
             exit 4
         }
-        $line = $boxLines[$hits[0]]
-        $boxLines[$hits[0]] = $line -replace '^(\s*-\s*)\[[ xX]\]', "`${1}[$boxMark]"
-        $flipped.Add([PSCustomObject]@{ fragment = $fragment; line = $hits[0] + 1; after = $boxLines[$hits[0]].Trim() })
+        $matchesToFlip.Add([PSCustomObject]@{ fragment = $fragment; index = $hits[0] })
+    }
+
+    if ($State -eq 'Done' -and $isCompactPlanBox) {
+        $checkedIndices = @{}
+        foreach ($entry in $matchesToFlip) {
+            if ($checkedIndices.ContainsKey($entry.index)) { continue }
+            $checkedIndices[$entry.index] = $true
+            $cmd = Get-BulletStepCheck -Lines $boxLines -BulletIndex $entry.index -End $boxSurface.End
+            if ($cmd -and -not (Invoke-PlanStepCheck -StepId ("line $($entry.index + 1)") -Command $cmd -WorkingDir $root)) {
+                exit 1
+            }
+        }
+    }
+
+    $flipped = New-Object System.Collections.Generic.List[object]
+    foreach ($entry in $matchesToFlip) {
+        $line = $boxLines[$entry.index]
+        $boxLines[$entry.index] = $line -replace $boxReplacePattern, "`${1}[$boxMark]"
+        $flipped.Add([PSCustomObject]@{ fragment = $entry.fragment; line = $entry.index + 1; after = $boxLines[$entry.index].Trim() })
     }
 
     try {
@@ -317,7 +527,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
     if ($Json) {
         [PSCustomObject]$boxResult | ConvertTo-Json -Compress -Depth 4
     } else {
-        Write-Host "plan-tick $Id $Target checkbox -> $State" -ForegroundColor Cyan
+        $boxHeading = if ($isCompactPlanBox) { 'compact-plan' } else { $Target }
+        Write-Host "plan-tick $Id $boxHeading checkbox -> $State" -ForegroundColor Cyan
         foreach ($entry in $flipped) {
             Write-Host ("  line {0,-5} {1}" -f $entry.line, $entry.after) -ForegroundColor DarkGray
         }
@@ -325,20 +536,35 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
     exit 0
 }
 
-$surface = Resolve-PhaseSurface -Folder $planFolder -Compact $compactFile -PhaseNumber $phaseNumber
+$hasPhase = $PSBoundParameters.ContainsKey('Phase')
+$surface = if ($hasPhase) {
+    Resolve-PhaseSurface -Folder $planFolder -Compact $compactFile -PhaseNumber $phaseNumber
+} else {
+    if ($Reconcile) {
+        Write-Error 'plan-tick: -Reconcile applies only to -Phase with an INDEX.md.' -ErrorAction Continue
+        exit 2
+    }
+    Resolve-CompactPlanSurface -Compact $compactFile
+}
 if (-not $surface) {
-    $folderName = if ($planFolder) { $planFolder.Name } else { "$($Id)_<slug>/" }
-    $compactName = if ($compactFile) { $compactFile.Name } else { "$($Id)_<slug>.md" }
-    Write-Error "plan-tick: no phase $phaseNumber - looked for PHASE_$($phaseNumber)__*.md in $folderName and for a '# Phase $phaseNumber' block in $compactName." -ErrorAction Continue
+    if ($hasPhase) {
+        $folderName = if ($planFolder) { $planFolder.Name } else { "$($Id)_<slug>/" }
+        $compactName = if ($compactFile) { $compactFile.Name } else { "$($Id)_<slug>.md" }
+        Write-Error "plan-tick: no phase $phaseNumber - looked for PHASE_$($phaseNumber)__*.md in $folderName and for a '# Phase $phaseNumber' block in $compactName." -ErrorAction Continue
+    } else {
+        $compactName = if ($compactFile) { $compactFile.Name } else { "$($Id)_<slug>.md" }
+        Write-Error "plan-tick: -Steps needs -Phase when $compactName has no '## ... Tactical Plan' section." -ErrorAction Continue
+    }
     exit 2
 }
+$isCompactPlan = ($surface.Shape -eq 'compact-plan')
 $phaseFileName = Split-Path -Leaf $surface.Path
 $blockStart = $surface.Start
 $blockEnd = $surface.End
 
-# Step ids arrive either bare (3) or qualified (02.3). Both normalise to <phase>.<n>; a
-# qualified id naming a different phase is a caller mistake worth refusing rather than
-# silently retargeting.
+# Step ids arrive either bare (3) or qualified (02.3). Both normalise to <phase>.<n> in phase
+# layouts; in compact-plan layouts bare ids stay <n> (matching `**Step N**`) and dotted ids
+# normalise to <p>.<n> (matching `**Step P.N**`).
 $requested = New-Object System.Collections.Generic.List[string]
 foreach ($token in ($Steps -split ',')) {
     $trimmed = $token.Trim()
@@ -347,13 +573,17 @@ foreach ($token in ($Steps -split ',')) {
     # ticked steps numbers it 4a rather than renumbering everything after it.
     if ($trimmed -match '^(\d{1,2})\.(\d{1,3})([a-z]?)$') {
         $tokenPhase = '{0:d2}' -f [int]$Matches[1]
-        if ($tokenPhase -ne $phaseNumber) {
+        if (-not $isCompactPlan -and $tokenPhase -ne $phaseNumber) {
             Write-Error "plan-tick: step '$trimmed' names phase $tokenPhase but -Phase is $phaseNumber." -ErrorAction Continue
             exit 2
         }
-        $requested.Add("$phaseNumber.$([int]$Matches[2])$($Matches[3])")
+        $requested.Add("$tokenPhase.$([int]$Matches[2])$($Matches[3])")
     } elseif ($trimmed -match '^(\d{1,3})([a-z]?)$') {
-        $requested.Add("$phaseNumber.$([int]$Matches[1])$($Matches[2])")
+        if ($isCompactPlan) {
+            $requested.Add("$([int]$Matches[1])$($Matches[2])")
+        } else {
+            $requested.Add("$phaseNumber.$([int]$Matches[1])$($Matches[2])")
+        }
     } else {
         Write-Error "plan-tick: '$trimmed' is not a step number." -ErrorAction Continue
         exit 2
@@ -382,75 +612,75 @@ function Get-MarkerText {
 
 $lines = $surface.Lines
 
-# Map every step heading to the index of the Status marker that belongs to it: the first
-# marker after the heading and before the next heading. Scanning once keeps the rewrite
-# independent of how much prose a step carries.
+# Map every step heading (phase layout) or step checkbox bullet (compact-plan layout) to its
+# line index and optional `**Check:**` command.
 $markerIndexByStep = @{}
 $checkByStep = @{}
-$currentStep = $null
-for ($i = $blockStart; $i -lt $blockEnd; $i++) {
-    $line = $lines[$i]
-    if ($line -match '^###\s+Step\s+(\d{1,2})\.(\d{1,3})([a-z]?)(?![\w.])') {
-        $currentStep = "$('{0:d2}' -f [int]$Matches[1]).$([int]$Matches[2])$($Matches[3])"
-        continue
+if ($isCompactPlan) {
+    $inFence = $false
+    $fenceChar = ''
+    $fenceLen = 0
+    for ($i = $blockStart; $i -lt $blockEnd; $i++) {
+        $line = $lines[$i]
+        $trimmed = $line.Trim()
+        if ($inFence) {
+            if ($trimmed -match ('^{0}{{{1},}}\s*$' -f [regex]::Escape($fenceChar), $fenceLen)) {
+                $inFence = $false; $fenceChar = ''; $fenceLen = 0
+            }
+            continue
+        }
+        if ($trimmed -match '^(`{3,}|~{3,})') {
+            $inFence = $true; $fenceChar = $Matches[1].Substring(0, 1); $fenceLen = $Matches[1].Length
+            continue
+        }
+        $stepKey = $null
+        if ($line -match '^\s*-\s*\[(?:[ xX~]|manual\s*-\s*deferred)\]\s*\*{0,2}Step\s+(\d{1,2})\.(\d{1,3})([a-z]?)(?![\w.])') {
+            $stepKey = "$('{0:d2}' -f [int]$Matches[1]).$([int]$Matches[2])$($Matches[3])"
+        } elseif ($line -match '^\s*-\s*\[(?:[ xX~]|manual\s*-\s*deferred)\]\s*\*{0,2}Step\s+(\d{1,3})([a-z]?)(?![\w.])') {
+            $stepKey = "$([int]$Matches[1])$($Matches[2])"
+        }
+        if (-not $stepKey) { continue }
+        if ($markerIndexByStep.ContainsKey($stepKey)) {
+            $prevLine = $markerIndexByStep[$stepKey] + 1
+            Write-Error "plan-tick: duplicate step marker '$stepKey' in $phaseFileName (lines $prevLine and $($i + 1)) - nothing was written." -ErrorAction Continue
+            exit 1
+        }
+        $markerIndexByStep[$stepKey] = $i
+        $cmd = Get-BulletStepCheck -Lines $lines -BulletIndex $i -End $blockEnd
+        if ($cmd) { $checkByStep[$stepKey] = $cmd }
     }
-    if ($line -match '^##\s') { $currentStep = $null; continue }
-    if ($currentStep -and $line -match '^\*\*Status:\*\*' -and -not $markerIndexByStep.ContainsKey($currentStep)) {
-        $markerIndexByStep[$currentStep] = $i
-    }
-    if ($currentStep -and $line -match '^\*\*Check:\*\*\s*`([^`]+)`' -and -not $checkByStep.ContainsKey($currentStep)) {
-        $checkByStep[$currentStep] = $Matches[1].Trim()
+} else {
+    $currentStep = $null
+    for ($i = $blockStart; $i -lt $blockEnd; $i++) {
+        $line = $lines[$i]
+        if ($line -match '^###\s+Step\s+(\d{1,2})\.(\d{1,3})([a-z]?)(?![\w.])') {
+            $currentStep = "$('{0:d2}' -f [int]$Matches[1]).$([int]$Matches[2])$($Matches[3])"
+            continue
+        }
+        if ($line -match '^##\s') { $currentStep = $null; continue }
+        if ($currentStep -and $line -match '^\*\*Status:\*\*' -and -not $markerIndexByStep.ContainsKey($currentStep)) {
+            $markerIndexByStep[$currentStep] = $i
+        }
+        if ($currentStep -and $line -match '^\*\*Check:\*\*\s*`([^`]+)`' -and -not $checkByStep.ContainsKey($currentStep)) {
+            $checkByStep[$currentStep] = $Matches[1].Trim()
+        }
     }
 }
 
 $missing = @($requested | Where-Object { -not $markerIndexByStep.ContainsKey($_) })
 if ($missing.Count -gt 0) {
-    Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName - nothing was written." -ErrorAction Continue
+    if ($isCompactPlan) {
+        Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName (compact Tactical Plan expects '- [ ] **Step N: ..**' bullets; use -Checkbox for plain bullets) - nothing was written." -ErrorAction Continue
+    } else {
+        Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName - nothing was written." -ErrorAction Continue
+    }
     exit 1
 }
 
 if ($State -eq 'Done') {
     foreach ($stepId in $requested) {
         if (-not $checkByStep.ContainsKey($stepId)) { continue }
-        $cmd = $checkByStep[$stepId]
-        $psi = [System.Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = 'pwsh'
-        $psi.ArgumentList.Add('-NoProfile')
-        $psi.ArgumentList.Add('-Command')
-        $psi.ArgumentList.Add($cmd)
-        $psi.WorkingDirectory = $root
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.CreateNoWindow = $true
-
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-        $stderrTask = $proc.StandardError.ReadToEndAsync()
-        $finished = $proc.WaitForExit(5000)
-
-        if (-not $finished) {
-            try { $proc.Kill($true) } catch { try { $proc.Kill() } catch {} }
-            $proc.WaitForExit(1000) | Out-Null
-            $outText = if ($stdoutTask.IsCompleted) { $stdoutTask.Result } else { '' }
-            $errText = if ($stderrTask.IsCompleted) { $stderrTask.Result } else { '' }
-            $combined = (($outText, $errText) -join "`n").Trim()
-            $tailLines = if ($combined) { @($combined -split '\r?\n' | Where-Object { $_ -ne '' }) } else { @() }
-            if ($tailLines.Count -gt 5) { $tailLines = $tailLines[($tailLines.Count - 5)..($tailLines.Count - 1)] }
-            $tailText = if ($tailLines.Count -gt 0) { $tailLines -join "`n" } else { '(no output)' }
-            Write-Error "plan-tick: check for step $stepId timed out after 5s: ``$cmd```n$tailText`nNothing was written." -ErrorAction Continue
-            exit 1
-        }
-
-        $proc.WaitForExit()
-        $outText = $stdoutTask.GetAwaiter().GetResult()
-        $errText = $stderrTask.GetAwaiter().GetResult()
-        if ($proc.ExitCode -ne 0) {
-            $combined = (($outText, $errText) -join "`n").Trim()
-            $tailLines = if ($combined) { @($combined -split '\r?\n' | Where-Object { $_ -ne '' }) } else { @() }
-            if ($tailLines.Count -gt 5) { $tailLines = $tailLines[($tailLines.Count - 5)..($tailLines.Count - 1)] }
-            $tailText = if ($tailLines.Count -gt 0) { $tailLines -join "`n" } else { '(no output)' }
-            Write-Error "plan-tick: check for step $stepId failed (exit $($proc.ExitCode)): ``$cmd```n$tailText`nNothing was written." -ErrorAction Continue
+        if (-not (Invoke-PlanStepCheck -StepId $stepId -Command $checkByStep[$stepId] -WorkingDir $root)) {
             exit 1
         }
     }
@@ -461,23 +691,25 @@ function Measure-DoneMarkers {
     # [string[]] rejects an array containing one.
     param(
         [Parameter(Mandatory)][AllowEmptyString()][AllowEmptyCollection()][string[]]$Body,
-        [Parameter(Mandatory)][hashtable]$MarkerMap
+        [Parameter(Mandatory)][hashtable]$MarkerMap,
+        [switch]$BulletMode
     )
     $done = 0
+    $pattern = if ($BulletMode) { '^\s*-\s*\[[xX]\]' } else { '^\*\*Status:\*\*\s*`\[x\]`' }
     foreach ($index in $MarkerMap.Values) {
-        if ($Body[$index] -match '^\*\*Status:\*\*\s*`\[x\]`') { $done++ }
+        if ($Body[$index] -match $pattern) { $done++ }
     }
     return $done
 }
 
 $totalSteps = $markerIndexByStep.Count
-$doneBefore = Measure-DoneMarkers -Body $lines -MarkerMap $markerIndexByStep
+$doneBefore = Measure-DoneMarkers -Body $lines -MarkerMap $markerIndexByStep -BulletMode:$isCompactPlan
 
 # The index is checked BEFORE anything is written. Reporting a divergence after half the write
 # has landed would be a report about damage this script had just done.
 # A compact ticket has no INDEX.md, so the divergence check and its exit 3 simply do not apply -
 # there is no second surface to disagree with the phase block.
-$indexFile = if ($planFolder) { Join-Path $planFolder.FullName 'INDEX.md' } else { $null }
+$indexFile = if ($planFolder -and -not $isCompactPlan) { Join-Path $planFolder.FullName 'INDEX.md' } else { $null }
 $indexLines = $null
 $indexRowNumber = -1
 $reconciledIndex = $false
@@ -517,67 +749,82 @@ foreach ($step in $requested) {
     $index = $markerIndexByStep[$step]
     $before = $lines[$index]
 
-    # Trailing prose on a done marker records why, and is not the caller's to lose: it survives
-    # unless -Note explicitly replaces it.
-    $trailing = $Note
-    if ($State -eq 'Done' -and -not $Note -and $before -match '^\*\*Status:\*\*\s*`\[x\]`\s*done\s*-\s*(.+)$') {
-        $trailing = $Matches[1].Trim()
-    }
+    if ($isCompactPlan) {
+        $bulletMark = switch ($State) {
+            'NotDone' { ' ' }
+            'InProgress' { '~' }
+            'Manual' { 'manual - deferred' }
+            default { 'x' }
+        }
+        $after = $before -replace '^(\s*-\s*)\[(?:[ xX~]|manual\s*-\s*deferred)\]', "`${1}[$bulletMark]"
+        if ($State -eq 'Manual' -and $Note -and $after.IndexOf($Note, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+            $after = "$after - $Note"
+        }
+    } else {
+        # Trailing prose on a done marker records why, and is not the caller's to lose: it survives
+        # unless -Note explicitly replaces it.
+        $trailing = $Note
+        if ($State -eq 'Done' -and -not $Note -and $before -match '^\*\*Status:\*\*\s*`\[x\]`\s*done\s*-\s*(.+)$') {
+            $trailing = $Matches[1].Trim()
+        }
 
-    $after = Get-MarkerText -TargetState $State -Trailing $trailing
+        $after = Get-MarkerText -TargetState $State -Trailing $trailing
+    }
     $lines[$index] = $after
     $changed.Add([PSCustomObject]@{ step = $step; line = $index + 1; before = $before; after = $after })
 }
 
-$doneAfter = Measure-DoneMarkers -Body $lines -MarkerMap $markerIndexByStep
+$doneAfter = Measure-DoneMarkers -Body $lines -MarkerMap $markerIndexByStep -BulletMode:$isCompactPlan
 
-# The phase file carries the same counter in its own header; leaving it stale while fixing the
-# index would swap one divergence for another. Done before the write, so the file is touched once.
-for ($i = $blockStart; $i -lt $blockEnd; $i++) {
-    if ($lines[$i] -match '^\*\*Steps done:\*\*') {
-        $lines[$i] = "**Steps done:** $doneAfter / $totalSteps"
-        break
+if (-not $isCompactPlan) {
+    # The phase file carries the same counter in its own header; leaving it stale while fixing the
+    # index would swap one divergence for another. Done before the write, so the file is touched once.
+    for ($i = $blockStart; $i -lt $blockEnd; $i++) {
+        if ($lines[$i] -match '^\*\*Steps done:\*\*') {
+            $lines[$i] = "**Steps done:** $doneAfter / $totalSteps"
+            break
+        }
     }
-}
 
-# S1723: the phase file's own header used to be left alone, so a finished phase read
-# "Status: not started" inside the very file documenting it while INDEX.md said Done for the same
-# phase - measured on 2026-08-17 as 74 of 138 phase files in PLAN/. The counter above and the row
-# in the index were kept in step with each other and with nothing else. Recomputed from the
-# markers, never incremented, for the same reason the index row is: a header that already drifted
-# by hand must end up equal to what the steps say, not equal to itself plus one.
-#
-# S1710: the two surfaces disagreed on the way down. The header recomputed all three states, while
-# the index row only ever moved up - Not started -> In Progress -> Done - so a step reopened after a
-# phase had finished left the row reading "✅ Done" above a "2/5" count, and **Phases:** below counts
-# exactly those ticks, which made the whole plan claim one more finished phase than it had. One
-# computed label now feeds both surfaces, so neither can drift from the markers in either direction.
-$phaseStatusLabel = if ($doneAfter -ge $totalSteps -and $totalSteps -gt 0) {
-    '✅ Done'
-} elseif ($doneAfter -gt 0) {
-    '🚧 In Progress'
-} else {
-    '⬜ Not started'
-}
-$phaseStatusText = "**Status:** $phaseStatusLabel"
-$today = Get-Date -Format 'yyyy-MM-dd'
-for ($i = $blockStart; $i -lt $blockEnd; $i++) {
-    if ($lines[$i] -match '^\*\*Status:\*\*\s*(⛔|⏭)') {
-        # Blocked and Skipped are set by a person and carry a reason no step counter can express, so
-        # a tick leaves them standing; the operator clears them deliberately. The index row below
-        # applies the same exemption, because the two surfaces have to agree about it too.
-        continue
-    } elseif ($lines[$i] -match '^\*\*Status:\*\*\s*(⬜|🚧|✅)') {
-        # Only the header form is touched: a step's own "**Status:** `[x] done`" line never starts
-        # with one of these glyphs, so it cannot be hit by this branch.
-        $lines[$i] = $phaseStatusText
-    } elseif ($lines[$i] -match '^\*\*Started:\*\*\s*-\s*$' -and $doneAfter -gt 0) {
-        $lines[$i] = "**Started:** $today"
-    } elseif ($lines[$i] -match '^\*\*Completed:\*\*' -and $doneAfter -ge $totalSteps -and $totalSteps -gt 0) {
-        $lines[$i] = "**Completed:** $today"
-    } elseif ($lines[$i] -match '^\*\*Completed:\*\*' -and $doneAfter -lt $totalSteps) {
-        # A step reopened after the phase was finished: the completion date is no longer true.
-        $lines[$i] = '**Completed:** -'
+    # S1723: the phase file's own header used to be left alone, so a finished phase read
+    # "Status: not started" inside the very file documenting it while INDEX.md said Done for the same
+    # phase - measured on 2026-08-17 as 74 of 138 phase files in PLAN/. The counter above and the row
+    # in the index were kept in step with each other and with nothing else. Recomputed from the
+    # markers, never incremented, for the same reason the index row is: a header that already drifted
+    # by hand must end up equal to what the steps say, not equal to itself plus one.
+    #
+    # S1710: the two surfaces disagreed on the way down. The header recomputed all three states, while
+    # the index row only ever moved up - Not started -> In Progress -> Done - so a step reopened after a
+    # phase had finished left the row reading "✅ Done" above a "2/5" count, and **Phases:** below counts
+    # exactly those ticks, which made the whole plan claim one more finished phase than it had. One
+    # computed label now feeds both surfaces, so neither can drift from the markers in either direction.
+    $phaseStatusLabel = if ($doneAfter -ge $totalSteps -and $totalSteps -gt 0) {
+        '✅ Done'
+    } elseif ($doneAfter -gt 0) {
+        '🚧 In Progress'
+    } else {
+        '⬜ Not started'
+    }
+    $phaseStatusText = "**Status:** $phaseStatusLabel"
+    $today = Get-Date -Format 'yyyy-MM-dd'
+    for ($i = $blockStart; $i -lt $blockEnd; $i++) {
+        if ($lines[$i] -match '^\*\*Status:\*\*\s*(⛔|⏭)') {
+            # Blocked and Skipped are set by a person and carry a reason no step counter can express, so
+            # a tick leaves them standing; the operator clears them deliberately. The index row below
+            # applies the same exemption, because the two surfaces have to agree about it too.
+            continue
+        } elseif ($lines[$i] -match '^\*\*Status:\*\*\s*(⬜|🚧|✅)') {
+            # Only the header form is touched: a step's own "**Status:** `[x] done`" line never starts
+            # with one of these glyphs, so it cannot be hit by this branch.
+            $lines[$i] = $phaseStatusText
+        } elseif ($lines[$i] -match '^\*\*Started:\*\*\s*-\s*$' -and $doneAfter -gt 0) {
+            $lines[$i] = "**Started:** $today"
+        } elseif ($lines[$i] -match '^\*\*Completed:\*\*' -and $doneAfter -ge $totalSteps -and $totalSteps -gt 0) {
+            $lines[$i] = "**Completed:** $today"
+        } elseif ($lines[$i] -match '^\*\*Completed:\*\*' -and $doneAfter -lt $totalSteps) {
+            # A step reopened after the phase was finished: the completion date is no longer true.
+            $lines[$i] = '**Completed:** -'
+        }
     }
 }
 
@@ -585,7 +832,7 @@ for ($i = $blockStart; $i -lt $blockEnd; $i++) {
 # invocation - a process audit reads transcripts, and the ticket, phase and step numbers are
 # right there in the arguments. The Step Log is the in-repository copy, so someone reading the
 # plan sees the same fact as someone reading the transcript. No other file is written.
-if ($State -eq 'Done' -and $changed.Count -gt 0) {
+if (-not $isCompactPlan -and $State -eq 'Done' -and $changed.Count -gt 0) {
     $body = New-Object System.Collections.Generic.List[string]
     $body.AddRange([string[]]$lines)
     $stamp = (Get-Date).ToString('yyyy-MM-dd')
@@ -707,7 +954,8 @@ $result = [ordered]@{
 if ($Json) {
     [PSCustomObject]$result | ConvertTo-Json -Compress -Depth 4
 } else {
-    Write-Host "plan-tick $Id phase $phaseNumber -> $State" -ForegroundColor Cyan
+    $heading = if ($isCompactPlan) { 'compact-plan' } else { "phase $phaseNumber" }
+    Write-Host "plan-tick $Id $heading -> $State" -ForegroundColor Cyan
     foreach ($entry in $changed) {
         Write-Host ("  step {0,-8} line {1,-5} {2}" -f $entry.step, $entry.line, $entry.after) -ForegroundColor DarkGray
     }

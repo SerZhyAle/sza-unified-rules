@@ -412,4 +412,18 @@ class SessionLauncherAndDeckUiTest {
         assertNull(controller.state.value.activeAttachedSessionId)
         assertFalse(transport.recordedCalls.any { it.first == "session stop" })
     }
+
+    @Test
+    fun parseUtcEpochMsAcceptsUtcAndOffsetTimestamps() {
+        val expectedMs = 1_798_316_119_668L
+        listOf(
+            "2026-12-26T20:15:19.6686991Z",
+            "2026-12-26T20:15:19.6686991+00:00",
+            "2026-12-26T23:15:19.6686991+03:00",
+            "2026-12-26T15:45:19.6686991-04:30",
+        ).forEach { raw ->
+            assertEquals(raw, expectedMs, LiveDesktopSessionsProjector.parseUtcEpochMs(raw))
+        }
+        assertEquals(null, LiveDesktopSessionsProjector.parseUtcEpochMs("not-a-time"))
+    }
 }

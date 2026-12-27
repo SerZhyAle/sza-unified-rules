@@ -1,14 +1,15 @@
 package com.sza.pqcontrol.domain.voice
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.queue.CaptureDeliveryResult
 import com.sza.pqcontrol.data.queue.CaptureTransport
 import com.sza.pqcontrol.data.queue.OfflineCaptureQueueStore
 import com.sza.pqcontrol.data.queue.QueuePayloadAttachment
 import com.sza.pqcontrol.domain.model.ActiveWorkerSnapshot
 import com.sza.pqcontrol.domain.model.CaptureDeliveryState
-import com.sza.pqcontrol.domain.model.CaptureDeliveryStatusLabels
 import com.sza.pqcontrol.domain.model.InboxFileRole
 import com.sza.pqcontrol.domain.model.OfflineCaptureQueueItem
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,7 @@ class VoiceCaptureController(
     private val recorder: VoiceAudioRecorderEngine,
     private val stt: SpeechTranscriptionEngine,
     private val clipsDirectory: File,
+    private val appText: AppText,
     private val deliveryCoordinator: VoiceTaskDeliveryCoordinator? = null,
     private val registryProvider: () -> List<VoiceProjectRegistryEntry> = { emptyList() },
     private val preferOfflineStt: Boolean = true,
@@ -177,6 +179,7 @@ class VoiceCaptureController(
             hasMicrophoneHardware = hasMicrophoneHardware,
             hasRecordAudioPermission = hasRecordAudioPermission,
             isPermanentlyDenied = isPermanentlyDenied,
+            appText = appText,
         )
         when (decision) {
             VoicePermissionDecision.Proceed -> {
@@ -220,10 +223,11 @@ class VoiceCaptureController(
                 hasMicrophoneHardware = true,
                 hasRecordAudioPermission = false,
                 isPermanentlyDenied = isPermanentlyDenied,
+                appText = appText,
             )
             val guidance = decision as? VoicePermissionDecision.Unavailable
                 ?: VoicePermissionDecision.Unavailable(
-                    reason = VoicePermissionPolicy.REASON_PERMISSION_DENIED_SETTINGS,
+                    reason = appText.get(VoicePermissionPolicy.REASON_PERMISSION_DENIED_SETTINGS_RES),
                     showOpenAppSettings = true,
                     typedCaptureRemainsAvailable = true,
                 )
@@ -253,7 +257,7 @@ class VoiceCaptureController(
             activeClipFile = null
             _state.value = _state.value.copy(
                 phase = VoiceRecorderPhase.ERROR,
-                errorMessage = "Не удалось начать запись: ${err.message ?: err::class.java.simpleName}",
+                errorMessage = appText.get(R.string.voice_record_start_failed, err.message ?: err::class.java.simpleName),
             )
             return
         }
@@ -304,7 +308,7 @@ class VoiceCaptureController(
                         sttWarning = if (hasText) {
                             sttErr
                         } else {
-                            "Офлайн-распознавание недоступно ($sttErr). Ваша запись .m4a сохранена как голосовая заметка."
+                            appText.get(R.string.voice_stt_fallback_warning, sttErr)
                         },
                         isVoiceOnlyFallback = !hasText,
                     )
@@ -312,7 +316,7 @@ class VoiceCaptureController(
             )
         } else {
             _state.value = _state.value.copy(
-                sttWarning = "Распознавание речи на устройстве недоступно. Ваша запись .m4a сохранится как голосовая заметка.",
+                sttWarning = appText.get(R.string.voice_stt_missing_warning),
                 isVoiceOnlyFallback = true,
             )
         }
@@ -363,7 +367,7 @@ class VoiceCaptureController(
             activeClipFile = null
             _state.value = _state.value.copy(
                 phase = VoiceRecorderPhase.ERROR,
-                errorMessage = "Не удалось сохранить запись: ${err.message ?: err::class.java.simpleName}",
+                errorMessage = appText.get(R.string.voice_record_save_failed, err.message ?: err::class.java.simpleName),
             )
             return
         }
@@ -453,7 +457,7 @@ class VoiceCaptureController(
             selectedLanguage = current.selectedLanguage,
             undoWindowSeconds = current.undoWindowSeconds,
             undoWindowState = cancelled,
-            lastDeliverySummary = "Голосовая задача отменена.",
+            lastDeliverySummary = appText.get(R.string.voice_task_cancelled),
             lastDeliveryConfirmation = current.lastDeliveryConfirmation,
         )
     }
@@ -527,7 +531,7 @@ class VoiceCaptureController(
         val transcript = current.effectiveText
         if (transcript.isBlank()) {
             _state.value = current.copy(
-                errorMessage = "Речь ещё не распознана. Продиктуйте снова или закройте окно для ручного ввода.",
+                errorMessage = appText.get(R.string.voice_inline_nothing_recognized),
             )
             return false
         }
@@ -577,6 +581,7 @@ class VoiceCaptureController(
             language = current.selectedLanguage,
         )
         val confirmation = VoiceDeliveryConfirmationPresenter.fromOutcome(
+            appText = appText,
             outcome = outcome,
             projectKey = current.effectiveProjectKey,
             createdAtEpochMs = clockMs(),

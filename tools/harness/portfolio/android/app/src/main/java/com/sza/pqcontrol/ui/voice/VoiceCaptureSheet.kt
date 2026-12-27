@@ -143,7 +143,7 @@ fun VoiceCaptureSheet(
             ) {
                 VoiceLanguage.entries.forEach { lang ->
                     PqActionButton(
-                        label = lang.label,
+                        label = stringResource(lang.labelRes),
                         behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
                         isSelected = state.selectedLanguage == lang,
                         enabled = state.phase == VoiceRecorderPhase.IDLE || state.phase == VoiceRecorderPhase.REVIEW,
@@ -376,7 +376,7 @@ fun VoiceCaptureSheet(
                                     color = palette.textMuted,
                                 )
                                 Text(
-                                    text = "${countdown?.suggestedProjectKey ?: "авто"} | ${countdown?.taskType?.label ?: VoiceTaskType.FEATURE.label} | ${state.entrySource.label}",
+                                    text = "${countdown?.suggestedProjectKey ?: stringResource(R.string.voice_project_auto_label)} | ${stringResource(countdown?.taskType?.labelRes ?: VoiceTaskType.FEATURE.labelRes)} | ${stringResource(state.entrySource.labelRes)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.textMuted,
                                 )
@@ -423,7 +423,7 @@ fun VoiceCaptureSheet(
                                         tint = palette.accent,
                                     )
                                     Text(
-                                        text = "${clip.fileName} (${clip.sizeBytes / 1024L} КБ)",
+                                        text = "${clip.fileName} (${stringResource(R.string.share_size_kb, clip.sizeBytes / 1024L)})",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = palette.textPrimary,
                                     )
@@ -542,7 +542,7 @@ fun VoiceCaptureSheet(
                 ) {
                     VoiceTaskType.entries.forEach { type ->
                         PqActionButton(
-                            label = type.label,
+                            label = stringResource(type.labelRes),
                             behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
                             isSelected = state.effectiveTaskType == type,
                             onClick = { onSelectTaskTypeOverride(type) },
@@ -647,13 +647,13 @@ internal fun VoiceAmplitudeMeterBar(
 private fun VoiceDeliveryStatusRow(item: OfflineCaptureQueueItem) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
-    val label = CaptureDeliveryStatusLabels.labelFor(item.deliveryState)
+    val label = stringResource(CaptureDeliveryStatusLabels.labelRes(item.deliveryState))
     val ticketSuffix = if (item.assignedTicketIds.isNotEmpty()) {
         " - ${item.assignedTicketIds.joinToString(", ")}"
     } else {
         ""
     }
-    val summary = item.manifest.text?.take(48) ?: "(голосовая заметка)"
+    val summary = item.manifest.text?.take(48) ?: stringResource(R.string.voice_note_placeholder)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -681,7 +681,7 @@ private fun VoiceDeliveryStatusRow(item: OfflineCaptureQueueItem) {
                     },
                 )
                 Text(
-                    text = item.manifest.project ?: "авто",
+                    text = item.manifest.project ?: stringResource(R.string.voice_project_auto_label),
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textMuted,
                 )
@@ -711,7 +711,7 @@ private fun VoiceDeliveryStatusRow(item: OfflineCaptureQueueItem) {
                 VoiceDeliveryStateMachine.ORDERED_DISPLAY_STAGES.forEachIndexed { idx, stage ->
                     val reached = idx <= currentIdx
                     Text(
-                        text = if (reached) "[x] ${CaptureDeliveryStatusLabels.labelFor(stage)}" else "[ ] ${CaptureDeliveryStatusLabels.labelFor(stage)}",
+                        text = if (reached) "[x] ${stringResource(CaptureDeliveryStatusLabels.labelRes(stage))}" else "[ ] ${stringResource(CaptureDeliveryStatusLabels.labelRes(stage))}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (reached) palette.textPrimary else palette.textMuted,
                     )

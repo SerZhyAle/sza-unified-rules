@@ -26,6 +26,8 @@ import java.nio.file.Files
 import java.security.MessageDigest
 
 class RemoteBuildLifecycleAndPolicyTest {
+    private val ruText = XmlAppText("values-ru")
+
     @Test
     fun evaluatesAndroidProjectEligibilityAndExcludesNonAndroidProjects() {
         val explicitAndroid = ProjectSummary(
@@ -60,13 +62,13 @@ class RemoteBuildLifecycleAndPolicyTest {
             name = "Sample Unknown",
         )
 
-        assertTrue(AndroidProjectEligibilityPolicy.evaluate(explicitAndroid).isEligible)
-        assertTrue(AndroidProjectEligibilityPolicy.evaluate(apkArtifactProject).isEligible)
-        assertTrue(AndroidProjectEligibilityPolicy.evaluate(wearOverlayProject).isEligible)
-        assertFalse(AndroidProjectEligibilityPolicy.evaluate(windowsProject).isEligible)
-        assertFalse(AndroidProjectEligibilityPolicy.evaluate(disabledAndroid).isEligible)
-        assertFalse(AndroidProjectEligibilityPolicy.evaluate(unknownProject).isEligible)
-        assertFalse(AndroidProjectEligibilityPolicy.evaluate(null).isEligible)
+        assertTrue(AndroidProjectEligibilityPolicy.evaluate(explicitAndroid, ruText).isEligible)
+        assertTrue(AndroidProjectEligibilityPolicy.evaluate(apkArtifactProject, ruText).isEligible)
+        assertTrue(AndroidProjectEligibilityPolicy.evaluate(wearOverlayProject, ruText).isEligible)
+        assertFalse(AndroidProjectEligibilityPolicy.evaluate(windowsProject, ruText).isEligible)
+        assertFalse(AndroidProjectEligibilityPolicy.evaluate(disabledAndroid, ruText).isEligible)
+        assertFalse(AndroidProjectEligibilityPolicy.evaluate(unknownProject, ruText).isEligible)
+        assertFalse(AndroidProjectEligibilityPolicy.evaluate(null, ruText).isEligible)
     }
 
     @Test
@@ -81,6 +83,7 @@ class RemoteBuildLifecycleAndPolicyTest {
                 },
                 downloader = NoOpDownloader,
                 cacheRootDir = cacheRoot,
+                appText = ruText,
             )
             val androidProject = ProjectSummary(
                 key = "sample_mob",
@@ -102,7 +105,7 @@ class RemoteBuildLifecycleAndPolicyTest {
             }
             assertTrue("No forbidden command may reach the bridge", dispatchedVerbs.isEmpty())
 
-            val safeArgs = RemoteBuildSafetyPolicy.buildSafeDebugDeliverArgs("sample_mob").getOrThrow()
+            val safeArgs = RemoteBuildSafetyPolicy.buildSafeDebugDeliverArgs("sample_mob", ruText).getOrThrow()
             assertEquals("sample_mob", safeArgs["project"])
             assertEquals("debug-deliver", safeArgs["mode"])
             assertEquals("apk", safeArgs["artifact"])
@@ -144,6 +147,7 @@ class RemoteBuildLifecycleAndPolicyTest {
                     }
                 },
                 cacheRootDir = cacheRoot,
+                appText = ruText,
                 buildReadyListener = { event -> readyEvents.add(event) },
                 clockMs = { 1766680000000L },
             )
@@ -234,6 +238,7 @@ class RemoteBuildLifecycleAndPolicyTest {
                 },
                 downloader = NoOpDownloader,
                 cacheRootDir = cacheRoot,
+                appText = ruText,
             )
             val missingGrant = grantController.startBuildAndDeliver(project, isOnline = true)
             assertEquals(1, grantCalls)
@@ -251,6 +256,7 @@ class RemoteBuildLifecycleAndPolicyTest {
                 },
                 downloader = NoOpDownloader,
                 cacheRootDir = cacheRoot,
+                appText = ruText,
             )
             val offlineState = offlineController.startBuildAndDeliver(project, isOnline = false)
             assertEquals(0, offlineCalls)
@@ -262,10 +268,151 @@ class RemoteBuildLifecycleAndPolicyTest {
                 },
                 downloader = NoOpDownloader,
                 cacheRootDir = cacheRoot,
+                appText = ruText,
             )
             val revokedState = revokedController.startBuildAndDeliver(project, isOnline = true)
             assertEquals(BuildFailureKind.AUTH_REJECTED, revokedState.failureKind)
             assertNull(revokedState.artifact)
+        } finally {
+            cacheRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun alignsWithRemoteBridgeTopicsBuildArgTrackerFieldsAndSidecarMismatch() = runTest {
+        assertTrue(
+            "BridgeConnectionManager.DEFAULT_TOPICS must subscribe to builds",
+            com.sza.pqcontrol.data.bridge.BridgeConnectionManager.DEFAULT_TOPICS.contains("builds"),
+        )
+
+        val cacheRoot = Files.createTempDirectory("pqbuild-wire-").toFile()
+        try {
+            val apkBytes = "PK\u0003\u0004real-bridge-wire-apk-payload".toByteArray(Charsets.UTF_8)
+            val expectedHash = sha256Hex(apkBytes)
+            val seenArtifactArgs = mutableListOf<Map<String, String>>()
+            val project = ProjectSummary(
+                key = "pq-sandbox",
+                name = "pq-sandbox",
+                supportsAndroidBuild = true,
+            )
+
+            val controller = RemoteBuildController(
+                gateway = RemoteBuildCommandGateway { verb, args ->
+                    when (verb) {
+                        "build run" -> BridgeCommandOutcome.Done(
+                            "req-wire-1",
+                            """{"buildId":"b-wire-99","buildStage":"waiting-token","detail":"261227.04"}""",
+                            "ok",
+                        )
+                        "build artifact" -> {
+                            seenArtifactArgs.add(args)
+                            val b64 = com.sza.pqcontrol.data.bridge.Base64Codec.encode(apkBytes)
+                            BridgeCommandOutcome.Done(
+                                "req-wire-2",
+                                """{"project":"pq-sandbox","build":"${args["build"]}","name":"sandbox-app-debug.apk","totalBytes":${apkBytes.size},"hasMore":false,"sha256":"$expectedHash","sidecarSha256":"$expectedHash","dataBase64":"$b64"}""",
+                                "ok",
+                            )
+                        }
+                        else -> error("Unexpected verb: $verb")
+                    }
+                },
+                downloader = com.sza.pqcontrol.domain.build.BridgeChunkedApkDownloader(
+                    appText = ruText,
+                    gateway = RemoteBuildCommandGateway { verb, args ->
+                        if (verb != "build artifact") error("Unexpected verb: $verb")
+                        seenArtifactArgs.add(args)
+                        val b64 = com.sza.pqcontrol.data.bridge.Base64Codec.encode(apkBytes)
+                        BridgeCommandOutcome.Done(
+                            "req-wire-2",
+                            """{"project":"pq-sandbox","build":"${args["build"]}","name":"sandbox-app-debug.apk","totalBytes":${apkBytes.size},"hasMore":false,"sha256":"$expectedHash","sidecarSha256":"$expectedHash","dataBase64":"$b64"}""",
+                            "ok",
+                        )
+                    },
+                ),
+                cacheRootDir = cacheRoot,
+                appText = ruText,
+                clockMs = { 1766700000000L },
+            )
+
+            val started = controller.startBuildAndDeliver(project, isOnline = true)
+            assertEquals(BuildStage.WAITING_FOR_BUILD_TOKEN, started.stage)
+            assertEquals("b-wire-99", started.buildId)
+            assertEquals("261227.04", started.statusMessage)
+
+            // Backward/duplicate queued event for same buildId must be ignored.
+            val ignoredBack = controller.applyStreamEvent(
+                WireStreamEvent(
+                    seq = 2L,
+                    topic = "builds",
+                    eventType = "build.queued",
+                    projectKey = "pq-sandbox",
+                    entityId = "b-wire-99",
+                    dataJson = """{"buildId":"b-wire-99","project":"pq-sandbox","stage":"queued"}""",
+                ),
+            )
+            assertEquals(BuildStage.WAITING_FOR_BUILD_TOKEN, ignoredBack?.stage)
+
+            // Server RemoteBuildProgressTracker emits artifactName and detail (no artifactFileName/sizeBytes).
+            val ready = controller.applyStreamEvent(
+                WireStreamEvent(
+                    seq = 3L,
+                    topic = "builds",
+                    eventType = "build.ready",
+                    projectKey = "pq-sandbox",
+                    entityId = "b-wire-99",
+                    dataJson = """{"buildId":"b-wire-99","project":"pq-sandbox","stage":"ready","detail":"261227.04","artifactName":"sandbox-app-debug.apk"}""",
+                ),
+            )
+            assertEquals(BuildStage.READY, ready?.stage)
+            assertTrue(ready?.canInstall == true)
+            assertEquals(expectedHash, ready?.artifact?.verifiedSha256)
+            assertEquals(1, seenArtifactArgs.size)
+            assertEquals("b-wire-99", seenArtifactArgs.first()["build"])
+            assertNull(seenArtifactArgs.first()["buildId"])
+
+            // Server sidecar-mismatch must map to SHA256_MISMATCH and block install.
+            val mismatchController = RemoteBuildController(
+                gateway = RemoteBuildCommandGateway { _, _ ->
+                    BridgeCommandOutcome.Done("req-mm-1", """{"buildId":"b-mm-1","buildStage":"queued"}""", "ok")
+                },
+                downloader = com.sza.pqcontrol.domain.build.BridgeChunkedApkDownloader(
+                    appText = ruText,
+                    gateway = RemoteBuildCommandGateway { _, _ ->
+                        BridgeCommandOutcome.BridgeError("failed", 1, "sidecar-mismatch")
+                    },
+                ),
+                cacheRootDir = cacheRoot,
+                appText = ruText,
+            )
+            mismatchController.startBuildAndDeliver(project, isOnline = true)
+            val mmState = mismatchController.applyStreamEvent(
+                WireStreamEvent(
+                    seq = 4L,
+                    topic = "builds",
+                    eventType = "build.ready",
+                    projectKey = "pq-sandbox",
+                    entityId = "b-mm-1",
+                    dataJson = """{"buildId":"b-mm-1","project":"pq-sandbox","stage":"ready","artifactName":"sandbox-app-debug.apk"}""",
+                ),
+            )
+            assertEquals(BuildStage.FAILED, mmState?.stage)
+            assertEquals(BuildFailureKind.SHA256_MISMATCH, mmState?.failureKind)
+            assertFalse(mmState?.canInstall == true)
+            assertNull(mmState?.artifact)
+
+            // build run returning buildStage=failed must surface BUILD_FAILED with detail.
+            val failStartController = RemoteBuildController(
+                gateway = RemoteBuildCommandGateway { _, _ ->
+                    BridgeCommandOutcome.Done("req-fs-1", """{"buildId":"b-fs-1","buildStage":"failed","detail":"compile-error"}""", "ok")
+                },
+                downloader = NoOpDownloader,
+                cacheRootDir = cacheRoot,
+                appText = ruText,
+            )
+            val fsState = failStartController.startBuildAndDeliver(project, isOnline = true)
+            assertEquals(BuildStage.FAILED, fsState.stage)
+            assertEquals(BuildFailureKind.BUILD_FAILED, fsState.failureKind)
+            assertEquals("compile-error", fsState.failureReason)
         } finally {
             cacheRoot.deleteRecursively()
         }

@@ -180,9 +180,11 @@ try {
         Assert-Tool $p 'spec_catalog/capture-draft.ps1' @('-Slug', 'preview-tests-probe-x', '-Text', 'probe') | Out-Null
         Assert-That ((Get-Row $p 'S0003').name -eq 'preview-tests-probe-x') 'the probe did not get S0003'
         Assert-Tool $p 'spec_catalog/delete.ps1' @('-Id', 'S0003', '-Confirm', '-Reason', 'not needed: probe') | Out-Null
+        $probeFile = @(Read-Jsonl (Join-Path $p 'PLAN/spec-catalog-archive.jsonl') | Where-Object id -eq 'S0003')[0].file
+        Assert-That ([bool]$probeFile) 'the archived probe row lacks its file path'
         Assert-Tool $p 'spec_catalog/purge-probe-records.ps1' | Out-Null
-        # delete.ps1 is a soft delete and purge removes only the record; the probe's own file is the fixture's to remove.
-        Remove-Item -LiteralPath (Join-Path $p 'PLAN/S0003_preview-tests-probe-x.md')
+        # delete.ps1 is a soft delete (and relocates the file to its status home) and purge removes only the record; the probe's own file is the fixture's to remove.
+        Remove-Item -LiteralPath (Join-Path $p $probeFile)
         $burned = @(Read-Jsonl (Join-Path $p 'PLAN/spec-catalog-burned-ids.jsonl'))
         Assert-That (@($burned | Where-Object id -eq 'S0003').Count -eq 1) 'the purged id is not on the burned list'
         $row = $burned | Where-Object id -eq 'S0003'

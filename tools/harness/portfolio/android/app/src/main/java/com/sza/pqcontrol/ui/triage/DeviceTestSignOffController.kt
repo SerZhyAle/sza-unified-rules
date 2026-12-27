@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.triage
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.share.ScreenshotPreparationResult
 import com.sza.pqcontrol.share.ShareIntentParser
 import com.sza.pqcontrol.triage.DeviceTestCard
@@ -30,12 +32,14 @@ import kotlinx.coroutines.flow.asStateFlow
 class DeviceTestSignOffController(
     private val repository: TriageBridgeRepository,
     private val deviceTestQueue: OfflineDeviceTestQueueStore,
+    private val appText: AppText,
     private val voiceDictationSeam: InlineVoiceDictationSeam = UnavailableInlineVoiceDictationSeam,
     private val screenshotCompressor: ((sourceBytes: ByteArray, maxBytes: Int) -> ByteArray?)? = null,
     initialOnline: Boolean = false,
 ) {
     private val _state = MutableStateFlow(
         DeviceTestSignOffReducer.reduce(
+            appText = appText,
             allCards = emptyList(),
             selectedPlatform = ManualTestPlatformKind.ALL,
             queuedItems = emptyList(),
@@ -85,6 +89,7 @@ class DeviceTestSignOffController(
                 val prepared = ShareIntentParser.prepareDeviceTestScreenshot(
                     bytes = prefilledScreenshotBytes,
                     fileName = prefilledScreenshotName,
+                    appText = appText,
                     maxBytes = TriageDecisionPolicy.MAX_SCREENSHOT_BYTES,
                     compressor = screenshotCompressor,
                 )
@@ -142,6 +147,7 @@ class DeviceTestSignOffController(
             val prepared = ShareIntentParser.prepareDeviceTestScreenshot(
                 bytes = bytes,
                 fileName = fileName,
+                appText = appText,
                 maxBytes = TriageDecisionPolicy.MAX_SCREENSHOT_BYTES,
                 compressor = screenshotCompressor,
             )
@@ -194,7 +200,7 @@ class DeviceTestSignOffController(
         val expectedTicketRef = current.card.ticketRef
         val request = InlineDictationRequest(
             target = InlineDictationTarget.DEVICE_TEST_NOTE,
-            fieldLabel = "Заметки по тесту на устройстве",
+            fieldLabel = appText.get(R.string.tr_dt_note_field),
             existingText = current.noteText,
             projectKey = current.card.repo,
             ticketId = current.card.id,
@@ -221,7 +227,7 @@ class DeviceTestSignOffController(
 
     suspend fun submitSignOff(): TriageDecisionResult<DeviceTestDecisionResponse> {
         val sheet = _state.value.activeSheet
-            ?: return TriageDecisionResult.Failed("Сначала откройте панель отметки теста на устройстве.")
+            ?: return TriageDecisionResult.Failed(appText.get(R.string.tr_dt_open_sheet_first))
 
         val card = sheet.card
         val screenshot = sheet.attachedScreenshot
@@ -240,14 +246,14 @@ class DeviceTestSignOffController(
             expectedUpdatedAtUtc = card.updatedAtUtc,
         )
 
-        val decisionLabel = if (sheet.decision == DeviceTestDecisionKind.PASS) "Пройдено" else "Не пройдено"
+        val decisionLabel = if (sheet.decision == DeviceTestDecisionKind.PASS) appText.get(R.string.tr_dt_passed) else appText.get(R.string.tr_dt_failed)
         when (result) {
             is TriageDecisionResult.Applied -> {
                 val remaining = _state.value.allCards.filterNot {
                     it.repo.equals(card.repo, ignoreCase = true) && it.id.equals(card.id, ignoreCase = true)
                 }
                 val shotMsg = if (result.data.copiedAttachments.isNotEmpty()) {
-                    " (скриншотов: ${result.data.copiedAttachments.size})"
+                    " " + appText.get(R.string.tr_dt_shot_count, result.data.copiedAttachments.size)
                 } else {
                     ""
                 }
@@ -256,7 +262,7 @@ class DeviceTestSignOffController(
                     activeSheet = null,
                     overrideSheet = true,
                     feedback = TriageDeckFeedback(
-                        message = "Записано: $decisionLabel для ${card.ticketRef}$shotMsg.",
+                        message = appText.get(R.string.tr_dt_recorded, decisionLabel, card.ticketRef, shotMsg),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -269,7 +275,7 @@ class DeviceTestSignOffController(
                     activeSheet = null,
                     overrideSheet = true,
                     feedback = TriageDeckFeedback(
-                        message = "В очереди офлайн: $decisionLabel для ${card.ticketRef}. Отправится автоматически после подключения.",
+                        message = appText.get(R.string.tr_dt_queued, decisionLabel, card.ticketRef),
                         isError = false,
                     ),
                     overrideFeedback = true,
@@ -287,11 +293,11 @@ class DeviceTestSignOffController(
                 updateState(
                     activeSheet = sheet.copy(
                         isSubmitting = false,
-                        validationError = "Тикет изменился на ПК. Обновите список и проверьте снова (${result.reason}).",
+                        validationError = appText.get(R.string.tr_stale_reason, result.reason),
                     ),
                     overrideSheet = true,
                     feedback = TriageDeckFeedback(
-                        message = "Тикет изменился на ПК (${card.ticketRef}). Обновите список, чтобы продолжить.",
+                        message = appText.get(R.string.tr_stale_ticket, card.ticketRef),
                         isError = true,
                     ),
                     overrideFeedback = true,
@@ -342,14 +348,14 @@ class DeviceTestSignOffController(
         updateState(isFlushingQueue = true)
         val summary = repository.flushOfflineDeviceTests()
         val message = when {
-            summary.attempted == 0 -> "Нет решений по тестам в очереди на отправку."
+            summary.attempted == 0 -> appText.get(R.string.tr_flush_none)
             summary.failed > 0 ->
-                "Отправлено ${summary.delivered} из ${summary.attempted} решений; требуют повтора: ${summary.failed}."
+                appText.get(R.string.tr_flush_partial, summary.delivered, summary.attempted, summary.failed)
 
             summary.deferredOffline > 0 ->
-                "Отправлено решений: ${summary.delivered}; остальные останутся в офлайн-очереди."
+                appText.get(R.string.tr_flush_deferred, summary.delivered)
 
-            else -> "Отправлено решений по тестам из очереди: ${summary.delivered}."
+            else -> appText.get(R.string.tr_flush_done, summary.delivered)
         }
         updateState(
             queuedItems = deviceTestQueue.items.value,
@@ -363,7 +369,7 @@ class DeviceTestSignOffController(
         deviceTestQueue.remove(queueId)
         updateState(
             queuedItems = deviceTestQueue.items.value,
-            feedback = TriageDeckFeedback("Решение удалено из очереди.", isError = false),
+            feedback = TriageDeckFeedback(appText.get(R.string.tr_decision_removed), isError = false),
             overrideFeedback = true,
         )
     }
@@ -381,6 +387,7 @@ class DeviceTestSignOffController(
     ) {
         val current = _state.value
         _state.value = DeviceTestSignOffReducer.reduce(
+            appText = appText,
             allCards = allCards,
             selectedPlatform = selectedPlatform,
             queuedItems = queuedItems,

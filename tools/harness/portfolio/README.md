@@ -363,6 +363,10 @@ real portfolio, not the one on screen, and the fragment is hidden (a caller-set 
 
 A night runner reports through `night-report.ps1`: `-Action Start` first (a killed run stays visible), then `-Action Report -Verdict green|red|oldTree`, with `-Check <ticket name>` and `-FailureFile` or `-LogFile` when red. A red check with no open ticket files a Draft (`<check>`, then `-2`, ..) naming the closed one (`Implemented` counts as closed); an open ticket gets the failing list only when it changed. `-Action Watch -ResultFile <path>` lets `pq brief` read the result file of a project whose runner does not report yet. State: `<portfolioRoot>/nightly.json`.
 
+## Ticket neighborhood - arm report
+
+`pass-neighborhood-report.ps1 -Since <date> [-Runs <path>]` compares the treatment and control arms of the prefetched ticket neighborhood over the Draft and Approved rows of `runs.jsonl`. It prints one row per agent and arm with the verdict `insufficient-data`, `keep` or `no-effect`, and writes nothing. A `no-effect` verdict is grounds for a removal Draft.
+
 ## Remote delivery - build-deliver
 
 After a pass changed a project, `build-deliver.ps1` (S0048) builds a fresh version and puts it where the owner
@@ -475,7 +479,7 @@ loop:  stop files? -> end (see Stopping); paused? -> wait; end time (-Until) rea
        the owner in any repository (transcripts, all read before the rank)?  -> mark them, one walk goes past all of them
        the owner in the one the rank returned (a lease)?    -> mark it, rank again
        agent       -> first of agentOrder that may take it
-       the build / emulator resource the ticket's Verify: level needs is taken?  -> skip it for a minute, rank again
+       a `stage` ticket and no free stage?         -> skip it for a minute, rank again
        repository lock -> worker slot -> run-spec-queue.ps1 -Ids <id> -MaxTickets 1 -Instance pq<k>   (waits for it)
        read the outcome -> runs.jsonl + events -> drop the ticket if the pass did not advance it
 empty: wait, see Waiting
@@ -502,12 +506,15 @@ empty: wait, see Waiting
 - **Shared resources.** A ticket's `**Verify:** <level> - <why>` line names what proves it: `edit` takes nothing, `build`
   one `build` token, `emulator` a `build` and the `emulator` token, `device` takes no token and is worked like any other
   level: the robot does the work and parks the ticket in `BlockNeedUserTest` (the hardware check is yours). No line, or a word outside the four, is `build`. The caps are `resources.build` (3) and `resources.emulator`
-  (1) in the registry; a token is a file `resources\<token>\<key>__<id>.json` of the dispatcher that holds it, and one
-  whose process is gone is cleared. A ticket that cannot get its token is skipped for a minute. **Device leases count
-  too** (TASK-FLOW 0.41): a session of yours that drives an emulator holds a lease in `<root>\devices` (the `device-lease`
-  skill, `tools/harness/devices/device-lease.ps1`), and the `emulator` count is the larger of the token files and the live
-  emulator leases, so a robot is not started on the emulator you are in. `pq status` lists the live leases. `build` and
-  `device` read none, and a lease the dispatcher cannot read is no lease.
+  (1) in the registry; a token is a file `resources\<token>\<key>__<id>.json`, and one whose owner process is gone is
+  cleared. **When each permit is taken** (TASK-FLOW 0.91 section 66): `stage` by the dispatcher before the launch, held
+  to the end of the pass (a `stage` ticket that cannot get it is skipped for a minute); `build` by
+  `with-build-permit.ps1` around one command inside the pass (it waits up to 600 s, then exits 3); the emulator at the
+  device claim (`android-device.ps1 boot`, exit 3 with `emulator slot full`), as a lease in `<root>\devices`. One
+  emulator is always allowed; a second needs `resources.emulator` 2 or more and free physical memory of at least
+  `resources.emulatorSecondMinFreeGb` (default 12) at the claim, and two is the most. A `build`
+  or `emulator` ticket is therefore launched even when those are taken. A token a killed pass left is removed by the
+  dispatcher when the pass ends. `pq status` lists the live leases.
 - **`concurrent` and `fill`.** A `concurrent` repository takes at most its `maxWorkers` workers at once. With `fill`
   `breadth` in the registry, a repository that already has a worker waits for the projects that have none; `depth` (the
   default) lets the project at the top take every worker it may have first. Under `pq order list` `fill` is not read: a
@@ -581,7 +588,7 @@ empty: wait, see Waiting
 
 ## The shared rank cache and dispatch churn
 
-- **Availability is filtered inside the rank.** A head that cannot be started now (its build or emulator token is taken, or
+- **Availability is filtered inside the rank.** A head that cannot be started now (it needs a stage and none is free, or
   its agents are busy) is left out of that walk and the next one is offered, so a worker does not pick a ticket, refuse it
   and rank again. A named start (`pq start -Ticket`) skips this filter. A resource refusal is still logged as
   `dispatch.skip` and `resource.wait`.
@@ -592,6 +599,12 @@ empty: wait, see Waiting
   `reservations`. It is safe to delete.
 - **`rankCacheTtlSeconds`** in `repos.json` is how long an entry lives (default 10). `0` is the kill switch: the cache is
   neither read nor written and every worker ranks for itself.
+- **`run\rank-projection\`** holds one repository's own ranking and finishing map, reused by every `pq` process while that
+  repository's inputs are unchanged (`lib/rank-projection-cache.ps1` names them): its plan folder, ledger and release
+  files, profile, idle-run journals, other sessions' leases, the harness code, the environment and the date. A change in
+  one repository ranks that one again, and a repository with a non-empty skip cache is always ranked afresh. The
+  environment variable `SZA_PQ_RANK_REUSE=0` switches the reuse off. The folder is safe to delete. What each queue row
+  waits on is kept there too, read again when its repository or a repository of one of its blockers changes.
 - **`dispatchChurn`** in the report object counts `ranks`, `picks`, `launches`, `ranksPerLaunch` and `picksPerLaunch`
   (empty when nothing launched), `silentPickReranks` (a pick followed by a new rank on the same worker with no resource
   taken and no launch), `resourceWaits`, `collisionSkips` (`maxWorkers` or `leased`), `rankMsTotal` and `rankMsAvg`.
@@ -941,6 +954,14 @@ higher grade. Nothing is raised when the pass changed the grade itself, ended `c
 `{ "project", "id", "expected" }`, prints how many of the rater's grades agree with the expected ones within one - the
 report that decides which model rates. Every row is a model call.
 
+**Rating ahead (CANONR-1261).** While a worker runs a pass or waits, at most once a minute, it starts one hidden
+`pre-rater.ps1` that rates the next `rateAhead` ungraded tickets of `PORTFOLIO_QUEUE.md` (top-level key of `repos.json`,
+0-20, default 5, 0 turns it off), so a pickup finds the grade already written. It skips disabled, held and stopped
+repositories, `Block*` tickets, a ticket a live worker or a lease file names, a spec written in the last 2 minutes and a
+ticket whose background rating failed within the hour. A grade that a model wrote and whose spec has changed since (the
+owner hash in `run/pre-rate.json`) is rated again; a pinned, escalated or hand-written one never is. Its
+`ticket.complexity` events carry no worker. `pre-rater.ps1 -DryRun` prints the list and calls no model.
+
 **Parallel passes (moved from TASK-FLOW 0.33 in 0.80).** A `claude` route row may also carry `"parallel": "ultracode"`
 (`AgentRoutesInvalid` on another agent or value); no row carries it
 unless the owner writes it. A pass is then a workflow (several agents side by side) only when the ticket's spec carries
@@ -1172,6 +1193,24 @@ the timer's last run (`safety-net-seen.json`). The machine's values live in
 `forceInclude` (ignored folders to keep, by key), `extraRepos` (key to path) and `afterPassOff` (folder names whose
 after-pass snapshot takes 5 s or more).
 
+Both also warn when a watched drive runs low (`WARN <drive> disk - ..`); `pq doctor` prints `PASS disk` when none does.
+Watched are the drives of the registered repositories, `extraRepos`, `diskGuard.extraPaths` and the set, existing
+`GOCACHE`, `GRADLE_USER_HOME`, `NUGET_PACKAGES` and `SZA_PASS_TEMP` folders. `diskGuard` in the same file holds
+`warnFreeGb` (20), `stopBuildFreeGb` (10) and `extraPaths`.
+
+`trim-dev-caches.ps1` (`-DryRun` by default, `-Apply` deletes permanently) removes Go build cache entries older than
+`goCacheMaxAgeHours` (48) and top-level folders of `buildScratchDirs` untouched for `buildScratchMaxAgeDays` (3).
+Settings are `diskGuard.trim`: `enabled`, `intervalHours` (6), `trimGoCache`, `goCacheDir` (else `GOCACHE`),
+`goCacheMaxAgeHours`, `buildScratchDirs`, `buildScratchMaxAgeDays` and `keepPatterns` (wildcards). When `enabled`, the
+snapshot timer applies it every `intervalHours`, and on every run while a watched drive is low. Never deleted: anything
+inside a registered repository, `extraRepos`, `backupDir` or the delivery root, and any folder holding `.git`, `PLAN`,
+`evidence`, `RELEASES.md`, `.keep` or a link.
+
+Below `stopBuildFreeGb` on the drive of a repository or of a build cache (`extraPaths` only warn) a pass that builds -
+a `build` or `emulator` ticket, or any ticket of a repository with `commands.compileCheck`, a cross-model audit
+excepted - is held: `dispatch.skip` `disk-low`, `resource.wait` `disk` (`held` = free GB, `cap` = the threshold), a
+line naming the drive, and a new look on the transient window. `with-build-permit.ps1` runs nothing there and exits 3.
+
 ## Where things are
 
 The portfolio root is `SZA_PORTFOLIO_ROOT`, else `%USERPROFILE%\.sza\portfolio`. It is outside every repository and never in git.
@@ -1230,8 +1269,8 @@ environment values or keys.
 | a worker window was closed by force | its state files stay; the next start reclaims files whose process is gone, and writes an `orphaned` run row for the pass it held that ends at the pass's last `pass.beat` (else the repository lock's write time, else its start), with `detectedAfterMinutes` for the time nobody noticed. If only the worker process ended and its runner ran on, the repository stays `occupied` until that pass ends |
 | `skip <key> - stopped`, `frozen` in the worker's wait line, a `Frozen:` line of `pq status`, or `repository <key> is stopped` in the worker's console | that repository's own queue stop file exists (its `rs`, or a release freeze) - see Stopping. A freeze that expired while nobody opened the repository leaves its stop in place for good, because the freeze clears itself only when something reads it and a skipped repository is never read: run the repository's own freeze Status (FMS_A: `scripts/utils/release-freeze.ps1 -Verb Status -Scope wear`, or `-Scope phone`), which removes the expired marker and the stop it asked for, or delete the file |
 | `repository <key> is occupied` | a session of yours wrote a transcript there within `occupiedMinutes`, or holds a live lease or a live code or build lock: the robot goes past it to the next repository and looks again when the window can have run out (never sooner than half a minute); a session that ended is seen as gone after the window. A `pq start -Repo <key>` worker never prints it for transcripts of `<key>` - start the worker that way when you work in the repository yourself |
-| `waits for the build resource` | `resources.build` tokens are all held (or `emulator`); the ticket is skipped for a minute. A `Verify: device` ticket takes no token, so it never waits here |
-| `waits for the emulator resource (1 of 1 held)` | an `emulator` token is held, or a live session of yours holds an emulator lease (`pq status` lists the `Device leases`); the ticket is skipped for a minute and goes on when the lease is released or its session has been quiet long enough to be swept |
+| `waits for the stage resource` | every stage is held or leased; the ticket is skipped for a minute. Only a `Verify: stage` ticket waits here |
+| `emulator slot full` (inside a pass) | every emulator is leased (`pq status` lists the `Device leases`); the pass waits at the device claim and then ends with no status change |
 | `pq stop` says `no worker is running` | exit 3, nothing is written; a worker window may have been closed by force, see its state files in `run\` |
 | `paused - pq resume continues` | `PAUSE` is in the portfolio root: `pq resume` |
 

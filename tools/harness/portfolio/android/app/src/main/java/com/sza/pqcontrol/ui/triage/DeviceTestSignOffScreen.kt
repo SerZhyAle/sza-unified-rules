@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.triage
 
+import androidx.compose.ui.platform.LocalContext
+import com.sza.pqcontrol.data.text.AndroidAppText
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -84,7 +86,7 @@ fun DeviceTestsTabPane(
             contentPadding = PaddingValues(vertical = 2.dp),
         ) {
             items(state.platformChips, key = { it.platform.wireName }) { chip ->
-                val label = "${chip.label} (${chip.count})"
+                val label = "${DeviceTestSignOffReducer.platformDisplayLabel(AndroidAppText(LocalContext.current), chip.platform)} (${chip.count})"
                 PqActionButton(
                     label = label,
                     behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
@@ -274,7 +276,7 @@ private fun DeviceTestSignOffCard(
                         shape = RoundedCornerShape(metrics.cornerRadius),
                     ) {
                         Text(
-                            text = card.formattedPlatformLabel(),
+                            text = card.formattedPlatformLabel(AndroidAppText(LocalContext.current)),
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textPrimary,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -640,7 +642,7 @@ private fun ScreenshotThumbnailPreviewCard(
                     color = palette.textPrimary,
                 )
                 Text(
-                    text = "$sizeKb КБ - ${draft.mimeType}",
+                    text = stringResource(R.string.tr_size_kb, sizeKb, draft.mimeType),
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textMuted,
                 )

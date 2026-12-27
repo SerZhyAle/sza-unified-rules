@@ -1,18 +1,20 @@
 package com.sza.pqcontrol.ui.shell
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.reader.MobileReportKind
 import com.sza.pqcontrol.triage.InlineVoiceDictationSeam
 import com.sza.pqcontrol.triage.TriageTabKind
 
 enum class PqDestination(
     val routeKey: String,
-    val label: String,
+    @StringRes val labelRes: Int,
 ) {
-    HOME("home", "Главная"),
-    PROJECTS("projects", "Проекты"),
-    WORKERS("workers", "Воркеры"),
-    LIMITS("limits", "Лимиты"),
-    SETTINGS("settings", "Настройки"),
+    HOME("home", R.string.nav_home),
+    PROJECTS("projects", R.string.nav_projects),
+    WORKERS("workers", R.string.nav_workers),
+    LIMITS("limits", R.string.nav_limits),
+    SETTINGS("settings", R.string.nav_settings),
 }
 
 enum class WindowWidthBucket {

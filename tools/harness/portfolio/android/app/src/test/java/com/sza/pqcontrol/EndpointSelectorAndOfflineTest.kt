@@ -38,6 +38,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.IOException
 
 class EndpointSelectorAndOfflineTest {
+    private val ruText = XmlAppText("values-ru")
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -62,7 +64,7 @@ class EndpointSelectorAndOfflineTest {
         val cfg = BridgeEndpointConfig(publicHost = "203.0.113.10", lanAddress = "192.168.1.50", port = 48443)
         val probed = mutableListOf<String>()
 
-        val lanUpSelector = EndpointSelector(EndpointReachabilityProbe { host, _, _ ->
+        val lanUpSelector = EndpointSelector(ruText, EndpointReachabilityProbe { host, _, _ ->
             probed.add(host)
             host == "192.168.1.50"
         })
@@ -72,7 +74,7 @@ class EndpointSelectorAndOfflineTest {
         assertEquals(listOf("192.168.1.50"), probed)
 
         probed.clear()
-        val wanFallbackSelector = EndpointSelector(EndpointReachabilityProbe { host, _, _ ->
+        val wanFallbackSelector = EndpointSelector(ruText, EndpointReachabilityProbe { host, _, _ ->
             probed.add(host)
             host == "203.0.113.10"
         })
@@ -94,12 +96,12 @@ class EndpointSelectorAndOfflineTest {
         assertTrue(airplane.detail.any { it in '\u0400'..'\u04FF' })
         assertTrue(probed.isEmpty())
 
-        val offlineAll = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> false })
+        val offlineAll = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> false })
             .selectEndpoint(cfg, NetworkEnvironment.WIFI)
         assertTrue(offlineAll is EndpointSelection.Offline)
         assertEquals(OfflineReason.BRIDGE_OFF_OR_UNREACHABLE, (offlineAll as EndpointSelection.Offline).reason)
 
-        val lanOnlyOnCellular = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true })
+        val lanOnlyOnCellular = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true })
             .selectEndpoint(BridgeEndpointConfig(publicHost = "", lanAddress = "192.168.1.50", port = 48443), NetworkEnvironment.CELLULAR)
         assertTrue(lanOnlyOnCellular is EndpointSelection.Offline)
     }
@@ -166,10 +168,11 @@ class EndpointSelectorAndOfflineTest {
             profileStore = profileStore,
             keyProvider = keys,
             transport = transport,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = network,
             snapshotCache = cache,
             captureQueue = queue,
+            appText = ruText,
             clockMs = { cachedAt + 5000L },
         )
 
@@ -259,10 +262,11 @@ class EndpointSelectorAndOfflineTest {
             profileStore = profileStore,
             keyProvider = keys,
             transport = transport,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(ruText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = FakeNetworkProvider(NetworkEnvironment.WIFI),
             snapshotCache = cache,
             captureQueue = queue,
+            appText = ruText,
             clockMs = { cachedAt + 3000L },
         )
         managerHolder[0] = manager

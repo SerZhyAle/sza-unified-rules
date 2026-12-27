@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.triage
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.storage.AtomicJsonFileSupport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,6 +76,7 @@ interface OfflineDeviceTestQueueStore {
  * (Section 7.2). Screenshot payloads are written privately with fsync and SHA-256 verification.
  */
 class AtomicFileOfflineDeviceTestQueueStore(
+    private val appText: AppText,
     private val storeFile: File,
     private val attachmentsDir: File = File(storeFile.parentFile ?: File("."), "device_test_screenshots"),
 ) : OfflineDeviceTestQueueStore {
@@ -108,7 +111,7 @@ class AtomicFileOfflineDeviceTestQueueStore(
         createdAtEpochMs: Long,
         queueId: String,
     ): QueuedDeviceTestDecision = mutex.withLock {
-        val validation = TriageDecisionPolicy.validateDeviceTest(
+        val validation = TriageDecisionPolicy.validateDeviceTest(appText,
             project = project,
             id = ticketId,
             decision = decision,
@@ -132,12 +135,12 @@ class AtomicFileOfflineDeviceTestQueueStore(
 
         if (screenshotBytes != null) {
             val ext = TriageDecisionPolicy.detectSupportedImageExtension(screenshotBytes)
-                ?: throw IllegalArgumentException("Скриншот должен быть корректным изображением PNG, JPEG или WebP.")
+                ?: throw IllegalArgumentException(appText.get(R.string.tr_screenshot_invalid))
             savedName = resolveSafeScreenshotName(screenshotName, ext, createdAtEpochMs)
             savedSha256 = AtomicJsonFileSupport.sha256Hex(screenshotBytes)
             savedSize = screenshotBytes.size
             if (!attachmentsDir.exists() && !attachmentsDir.mkdirs()) {
-                throw IOException("Не удалось создать папку очереди скриншотов: ${attachmentsDir.absolutePath}")
+                throw IOException(appText.get(R.string.tr_queue_dir_failed, attachmentsDir.absolutePath))
             }
             val target = File(attachmentsDir, "${queueId}_$savedName")
             val temp = File(attachmentsDir, "${target.name}.tmp")
@@ -148,10 +151,10 @@ class AtomicFileOfflineDeviceTestQueueStore(
             }
             if (!temp.renameTo(target)) {
                 if (target.exists() && !target.delete()) {
-                    throw IOException("Не удалось заменить файл скриншота в очереди: ${target.absolutePath}")
+                    throw IOException(appText.get(R.string.tr_queue_replace_failed, target.absolutePath))
                 }
                 if (!temp.renameTo(target)) {
-                    throw IOException("Не удалось сохранить файл скриншота в очереди: ${target.absolutePath}")
+                    throw IOException(appText.get(R.string.tr_queue_save_failed, target.absolutePath))
                 }
             }
             savedPath = target.absolutePath
@@ -193,7 +196,7 @@ class AtomicFileOfflineDeviceTestQueueStore(
         if (expectedSha.isNotEmpty()) {
             val actualSha = AtomicJsonFileSupport.sha256Hex(bytes)
             if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                throw IOException("Не совпала контрольная сумма скриншота в очереди для ${item.queueId}.")
+                throw IOException(appText.get(R.string.tr_queue_checksum, item.queueId))
             }
         }
         bytes
@@ -311,6 +314,7 @@ data class DeviceTestFlushSummary(
 )
 
 class OfflineDeviceTestQueueFlusher(
+    private val appText: AppText,
     private val store: OfflineDeviceTestQueueStore,
     private val deliverer: DeviceTestDecisionDeliverer,
 ) {
@@ -326,7 +330,7 @@ class OfflineDeviceTestQueueFlusher(
             store.markSending(item.queueId)
             val screenshotBytes = runCatching { store.readScreenshotBytes(item) }
                 .getOrElse { error ->
-                    store.markFailed(item.queueId, error.message ?: "Не удалось прочитать скриншот из очереди.")
+                    store.markFailed(item.queueId, error.message ?: appText.get(R.string.tr_queue_read_failed))
                     failed++
                     continue
                 }

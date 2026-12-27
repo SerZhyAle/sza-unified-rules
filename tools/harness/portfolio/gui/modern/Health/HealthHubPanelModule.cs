@@ -480,7 +480,7 @@ namespace PQShell.Modern.Health
                 },
                 new KitCommand("health.action.run-watch", "Run Daily Watch Now", async _ =>
                 {
-                    DailyWatchRefreshResult result = await _actionBridge.RunDailyWatchNowAsync().ConfigureAwait(false);
+                    DailyWatchRefreshResult result = await _actionBridge.RunDailyWatchNowAsync().ConfigureAwait(true);
                     if (!string.IsNullOrWhiteSpace(result.Summary))
                     {
                         _reportStatus?.Invoke(result.Summary, result.Success);

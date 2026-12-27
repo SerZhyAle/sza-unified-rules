@@ -1,7 +1,9 @@
 package com.sza.pqcontrol.data.bridge
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.BridgeEndpointConfig
 import com.sza.pqcontrol.domain.model.PairingPayload
+import com.sza.pqcontrol.domain.text.AppText
 import java.io.ByteArrayOutputStream
 
 sealed interface PairingParseResult {
@@ -20,18 +22,19 @@ object PairingPayloadParser {
 
     fun parseUri(
         rawUri: String?,
+        appText: AppText,
         nowEpochSec: Long = System.currentTimeMillis() / 1000L,
     ): PairingParseResult {
         val text = rawUri?.trim().orEmpty()
         if (text.isEmpty()) {
-            return PairingParseResult.Invalid("URI привязки из QR пуст.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_empty))
         }
         if (!text.startsWith(PAIRING_URI_PREFIX)) {
-            return PairingParseResult.Invalid("URI должен начинаться с $PAIRING_URI_PREFIX")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_prefix, PAIRING_URI_PREFIX))
         }
         val query = text.substring(PAIRING_URI_PREFIX.length)
         if (query.isEmpty()) {
-            return PairingParseResult.Invalid("URI привязки из QR не содержит параметров.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_no_params))
         }
 
         var publicHost = ""
@@ -46,19 +49,19 @@ object PairingPayloadParser {
             if (pair.isEmpty()) continue
             val eq = pair.indexOf('=')
             if (eq <= 0) {
-                return PairingParseResult.Invalid("Некорректный параметр в URI привязки.")
+                return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_malformed_param))
             }
             val key = runCatching { percentDecode(pair.substring(0, eq)) }
-                .getOrElse { return PairingParseResult.Invalid("Некорректная %-кодировка в имени параметра.") }
+                .getOrElse { return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_bad_key_encoding)) }
             val value = runCatching { percentDecode(pair.substring(eq + 1)) }
-                .getOrElse { return PairingParseResult.Invalid("Некорректная %-кодировка в значении параметра.") }
+                .getOrElse { return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_bad_value_encoding)) }
             when (key) {
                 "host" -> publicHost = value.trim()
                 "lan" -> lanAddress = value.trim()
                 "port" -> {
                     val parsedPort = value.toIntOrNull()
                     if (parsedPort == null || parsedPort !in BridgeEndpointConfig.MIN_PORT..BridgeEndpointConfig.MAX_PORT) {
-                        return PairingParseResult.Invalid("Порт должен быть в диапазоне от 1024 до 65535.")
+                        return PairingParseResult.Invalid(appText.get(R.string.pairing_error_port_range))
                     }
                     port = parsedPort
                 }
@@ -68,37 +71,37 @@ object PairingPayloadParser {
                 "token" -> pairingCode = value.trim()
                 "exp" -> {
                     val parsedExp = value.toLongOrNull()
-                        ?: return PairingParseResult.Invalid("Срок действия должен быть указан в секундах Unix epoch.")
+                        ?: return PairingParseResult.Invalid(appText.get(R.string.pairing_error_exp_invalid))
                     expEpochSec = parsedExp
                 }
             }
         }
 
         if (port == 0) {
-            return PairingParseResult.Invalid("В URI привязки отсутствует корректный порт.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_missing_port))
         }
         if (publicHost.isEmpty() && lanAddress.isEmpty()) {
-            return PairingParseResult.Invalid("URI привязки должен содержать статический хост или адрес LAN.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_uri_missing_host))
         }
         if (publicHost.isNotEmpty() && !BridgeEndpointConfig.isSafeHost(publicHost)) {
-            return PairingParseResult.Invalid("Внешний хост содержит недопустимые символы.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_public_host_invalid))
         }
         if (lanAddress.isNotEmpty() && !BridgeEndpointConfig.isSafeHost(lanAddress)) {
-            return PairingParseResult.Invalid("Адрес LAN содержит недопустимые символы.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_lan_invalid))
         }
         val certFp = TlsPinValidator.normalizeSha256Hex(certFpRaw)
-            ?: return PairingParseResult.Invalid("Отпечаток SHA-256 сертификата должен содержать 64 hex-символа.")
+            ?: return PairingParseResult.Invalid(appText.get(R.string.pairing_error_cert_fp_length))
         val spkiFp = if (spkiFpRaw.isBlank()) {
             ""
         } else {
             TlsPinValidator.normalizeSha256Hex(spkiFpRaw)
-                ?: return PairingParseResult.Invalid("Отпечаток SPKI SHA-256 должен содержать 64 hex-символа.")
+                ?: return PairingParseResult.Invalid(appText.get(R.string.pairing_error_spki_fp_length))
         }
         if (pairingCode.isEmpty()) {
-            return PairingParseResult.Invalid("Отсутствует код привязки.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_code_missing))
         }
         val exp = expEpochSec
-            ?: return PairingParseResult.Invalid("Отсутствует срок действия кода привязки.")
+            ?: return PairingParseResult.Invalid(appText.get(R.string.pairing_error_exp_missing))
 
         val payload = PairingPayload(
             publicHost = publicHost,
@@ -123,34 +126,35 @@ object PairingPayloadParser {
         certFingerprint: String,
         spkiFingerprint: String = "",
         pairingCode: String,
+        appText: AppText,
         nowEpochSec: Long = System.currentTimeMillis() / 1000L,
     ): PairingParseResult {
         val cleanPublic = publicHost.trim()
         val cleanLan = lanAddress.trim()
         if (cleanPublic.isEmpty() && cleanLan.isEmpty()) {
-            return PairingParseResult.Invalid("Укажите статический IP/хост или локальный адрес LAN.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_manual_host_required))
         }
         if (cleanPublic.isNotEmpty() && !BridgeEndpointConfig.isSafeHost(cleanPublic)) {
-            return PairingParseResult.Invalid("Статический IP или хост содержит недопустимые символы.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_manual_host_invalid))
         }
         if (cleanLan.isNotEmpty() && !BridgeEndpointConfig.isSafeHost(cleanLan)) {
-            return PairingParseResult.Invalid("Адрес LAN содержит недопустимые символы.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_lan_invalid))
         }
         val port = portText.trim().toIntOrNull()
         if (port == null || port !in BridgeEndpointConfig.MIN_PORT..BridgeEndpointConfig.MAX_PORT) {
-            return PairingParseResult.Invalid("Проброшенный порт должен быть числом от 1024 до 65535.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_manual_port_range))
         }
         val certFp = TlsPinValidator.normalizeSha256Hex(certFingerprint)
-            ?: return PairingParseResult.Invalid("Отпечаток SHA-256 сертификата должен содержать 64 hex-символа.")
+            ?: return PairingParseResult.Invalid(appText.get(R.string.pairing_error_cert_fp_length))
         val spkiFp = if (spkiFingerprint.isBlank()) {
             ""
         } else {
             TlsPinValidator.normalizeSha256Hex(spkiFingerprint)
-                ?: return PairingParseResult.Invalid("Отпечаток SPKI SHA-256 должен содержать 64 hex-символа.")
+                ?: return PairingParseResult.Invalid(appText.get(R.string.pairing_error_spki_fp_length))
         }
         val cleanCode = pairingCode.trim()
         if (cleanCode.isEmpty()) {
-            return PairingParseResult.Invalid("Введите одноразовый код привязки из PQShell.")
+            return PairingParseResult.Invalid(appText.get(R.string.pairing_error_manual_code_required))
         }
         return PairingParseResult.Valid(
             PairingPayload(

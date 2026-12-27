@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.ui.lab
 
+import com.sza.pqcontrol.ui.text.rememberAppText
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -112,14 +113,16 @@ fun TestLabAndStageViewerScreen(
         }
     }
 
+    val appText = rememberAppText()
     val summary = remember(panelState.snapshot.targets) {
         TestLabProjector.summarize(panelState.snapshot.targets)
     }
-    val rows = remember(panelState.snapshot.targets, panelState.filter, panelState.searchQuery) {
+    val rows = remember(panelState.snapshot.targets, panelState.filter, panelState.searchQuery, appText) {
         TestLabProjector.project(
             targets = panelState.snapshot.targets,
             filter = panelState.filter,
             searchQuery = panelState.searchQuery,
+            appText = appText,
         )
     }
     val paneMode = AdaptiveLabLayoutResolver.resolve(widthBucket)
@@ -249,7 +252,7 @@ fun TestLabAndStageViewerScreen(
         ) {
             LabTargetFilter.entries.forEach { filter ->
                 PqActionButton(
-                    label = filter.label,
+                    label = stringResource(filter.labelRes),
                     behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
                     isSelected = panelState.filter == filter,
                     onClick = { onSelectFilter(filter) },
@@ -614,7 +617,7 @@ private fun LabResourceUsageChip(usage: LabResourceUsage) {
         else -> palette.border
     }
     val label = if (usage.staleCount > 0) {
-        "${usage.badgeText} (устар.: ${usage.staleCount})"
+        stringResource(R.string.lab_pool_stale, usage.badgeText, usage.staleCount)
     } else {
         usage.badgeText
     }
@@ -682,7 +685,7 @@ private fun LabTargetCard(
                 ) {
                     Icon(
                         imageVector = targetKindIcon(target.kind),
-                        contentDescription = target.kind.displayName,
+                        contentDescription = stringResource(target.kind.labelRes),
                         tint = palette.textMuted,
                         modifier = Modifier.size(20.dp),
                     )
@@ -694,7 +697,7 @@ private fun LabTargetCard(
                             color = palette.textPrimary,
                         )
                         Text(
-                            text = target.kind.displayName,
+                            text = stringResource(target.kind.labelRes),
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textMuted,
                         )
@@ -704,14 +707,14 @@ private fun LabTargetCard(
             }
 
             Text(
-                text = target.effectivePlainLanguageState,
+                text = target.effectivePlainLanguageState(rememberAppText()),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textMuted,
             )
 
             val lease = target.lease
             if (lease != null && lease.hasActiveHolder) {
-                val duration = lease.formatHeldDuration(nowEpochMs)
+                val duration = lease.formatHeldDuration(nowEpochMs, rememberAppText())
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = palette.surfaceSunken,
@@ -725,8 +728,9 @@ private fun LabTargetCard(
                         modifier = Modifier.padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        val ownerHoldLabel = stringResource(R.string.lab_lease_owner_hold)
                         val holderParts = buildList {
-                            if (lease.isOwnerHold) add("Удержание владельца")
+                            if (lease.isOwnerHold) add(ownerHoldLabel)
                             if (lease.owner.isNotBlank()) add(lease.owner)
                             if (lease.projectKey.isNotBlank()) add(lease.projectKey)
                             if (lease.ticketId.isNotBlank()) add(lease.ticketId)
@@ -750,9 +754,11 @@ private fun LabTargetCard(
                             )
                         }
                         if (duration.isNotBlank() || lease.isStale) {
+                            val heldLabel = stringResource(R.string.lab_lease_held_for, duration)
+                            val staleLabel = stringResource(R.string.lab_lease_stale)
                             val durText = buildList {
-                                if (duration.isNotBlank()) add("Удержание: $duration")
-                                if (lease.isStale) add("УСТАР.")
+                                if (duration.isNotBlank()) add(heldLabel)
+                                if (lease.isStale) add(staleLabel)
                             }.joinToString(" - ")
                             Text(
                                 text = durText,
@@ -765,12 +771,13 @@ private fun LabTargetCard(
             }
 
             if (!compact) {
+                val osLabel = stringResource(R.string.lab_meta_os, target.osVersion)
                 val metaParts = buildList {
                     if (target.resolution.isNotBlank()) add(target.resolution)
                     if (target.displayScale.isNotBlank()) add(target.displayScale)
                     if (target.freeDiskText.isNotBlank()) add(target.freeDiskText)
                     if (target.deviceModel.isNotBlank()) add(target.deviceModel)
-                    if (target.osVersion.isNotBlank()) add("ОС ${target.osVersion}")
+                    if (target.osVersion.isNotBlank()) add(osLabel)
                     target.batteryPercent?.let { add("$it%") }
                 }
                 if (metaParts.isNotEmpty()) {
@@ -849,8 +856,8 @@ private fun LabStateBadge(target: LabTargetItem) {
         target.state.isOfflineOrUnreachable -> palette.danger to palette.dangerInk
         else -> palette.surfaceSunken to palette.textPrimary
     }
-    val label = target.effectiveStateLabel
-    val desc = "Статус ${target.displayName}: $label"
+    val label = target.effectiveStateLabel(rememberAppText())
+    val desc = stringResource(R.string.lab_state_description, target.displayName, label)
     Surface(
         color = bg,
         border = BorderStroke(metrics.borderWidth, palette.border),

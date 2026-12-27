@@ -357,7 +357,7 @@ function Test-TriageDeckUiSafety([string]$ModelsText, [string]$ControllerText, [
             $problems.Add("TriageDeckController missing inline dictation target: $target")
         }
     }
-    $hasModelOfflineGuard = $ModelsText.Contains('Требуется подключение')
+    $hasModelOfflineGuard = $ModelsText.Contains('R.string.tr_offline_required')
     $hasStringOfflineGuard = $StringsText.Contains('name="triage_offline_required"') -and $StringsText.Contains('Требуется подключение')
     if (-not $hasModelOfflineGuard -or -not $hasStringOfflineGuard) {
         $problems.Add('Explicit offline guard text missing in TriageDeckModels.kt or strings.xml')
@@ -766,7 +766,7 @@ Run-Case '19. TriageSeam, overlay shell integration, Home report links, Projects
     }
 
     $activity = Get-Content -LiteralPath (Join-Path $srcRoot 'MainActivity.kt') -Raw
-    foreach ($tok in @('val triageSeam = object : TriageSeam', 'triage = triageSeam', 'AndroidMediaPlayerVoiceEngine(cacheDir)', 'viewModel::openTriageDeck', 'viewModel::openSpecReader', 'viewModel.openReportReader(')) {
+    foreach ($tok in @('val triageSeam = object : TriageSeam', 'triage = triageSeam', 'AndroidMediaPlayerVoiceEngine(AndroidAppText(applicationContext), cacheDir)', 'viewModel::openTriageDeck', 'viewModel::openSpecReader', 'viewModel.openReportReader(')) {
         Assert-That ($activity.Contains($tok)) "MainActivity.kt missing triage integration: $tok"
     }
 
@@ -816,7 +816,7 @@ Run-Case '21. OfflineDeviceTestQueueStore auto-flush and CANONR-1059 JSON wire c
     Assert-That ($vm.Contains('triageRepository.observeReconnectAndFlush(viewModelScope)')) `
         'PqControlViewModel must start triageRepository.observeReconnectAndFlush(viewModelScope)'
     Assert-That ($act.Contains('AtomicFileTriageAndReaderCacheStore(File(offlineCacheDir, "triage_reader_cache.json"))') -and
-        $act.Contains('AtomicFileOfflineDeviceTestQueueStore(File(offlineCacheDir, "device_test_queue.json"))') -and
+        $act.Contains('AtomicFileOfflineDeviceTestQueueStore(AndroidAppText(applicationContext), File(offlineCacheDir, "device_test_queue.json"))') -and
         $act.Contains('triageCacheStore = triageCacheStore') -and
         $act.Contains('deviceTestQueueStore = deviceTestQueueStore')) `
         'MainActivity must store triage cache and offline device-test queue under durable offlineCacheDir (filesDir)'

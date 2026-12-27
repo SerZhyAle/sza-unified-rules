@@ -41,7 +41,7 @@ if (-not (Test-SzaFunction Get-SzaFileDoText)) { . (Join-Path $PSScriptRoot '..\
 $script:PqRaterPromptFile = Join-Path $PSScriptRoot '..\rater\RATER_PROMPT.md'
 $script:PqRaterFailureOutcomes = @('child-failed', 'no-progress', 'timeout')
 # Ends nothing counts against the ticket (TASK-FLOW 0.44 section 20 item D, 0.67, 0.73, 0.74, 0.89 section 64 item E): no escalation, whatever status they leave.
-$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce', 'drift-requeue')
+$script:PqRaterNeutralOutcomes = @('limit-hit', 'launch-failed', 'claim-lost-before-launch', 'provider-error', 'killed', 'halted', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce', 'drift-requeue', 'device-wait')
 # The arguments of a rater record that names none: Claude Code in print mode with no built-in tool, no MCP server and no
 # saved session, the prompt on the standard input (rule 71: the rater is given no tools).
 $script:PqRaterDefaultArgs = @('-p', '--model', '{model}', '--tools', '', '--strict-mcp-config', '--no-session-persistence')
@@ -273,7 +273,20 @@ function Invoke-PqRaterRecord($Rater, [string]$Prompt, [string]$WorkingDirectory
     finally { if ($null -ne $proc) { try { $proc.Dispose() } catch { } } }
 }
 
-function Test-PqSpecRatingDue([string]$SpecPath) {
+# Whether the line read now is one a rater wrote (not pinned, escalated or hand-written).
+function Test-PqSpecRatedByModel([string]$SpecPath) {
+    try { $lines = @(Get-SzaFileDoTextLines -Path $SpecPath) } catch { return $false }
+    $hit = Find-SzaComplexityLine $lines
+    if ($hit.index -lt 0 -or (ConvertFrom-SzaComplexityValue $hit.value).pinned) { return $false }
+    return ($hit.value -cmatch '^\s*\d+\s*-\s*rated by ')
+}
+
+# -StaleHash (CANONR-1261): the owner hash of the spec at its last rating; a rated line whose spec has another one is due.
+function Test-PqSpecRatingDue([string]$SpecPath, [string]$StaleHash = '') {
+    if ($StaleHash -and (Test-PqSpecRatedByModel $SpecPath)) {
+        $now = Get-PqSpecOwnerHash -SpecPath $SpecPath
+        if ($now -and $now -cne $StaleHash) { return $true }
+    }
     try { $lines = @(Get-SzaFileDoTextLines -Path $SpecPath) } catch { return $false }
     $hit = Find-SzaComplexityLine $lines
     if ($hit.index -lt 0) { return $true }
@@ -356,7 +369,7 @@ function Get-PqInfoGrade($Info) {
     return -1
 }
 
-function Invoke-PqTicketRating($Registry, $Info, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, $Worker) {
+function Invoke-PqTicketRating($Registry, $Info, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, $Worker, [string]$StaleHash = '') {
     $nothing = @{ ok = $false; score = -1; rater = '' }
     # Longer than the whole chain of raters may take in the worker that holds the lock.
     $waitMs = 30000
@@ -371,8 +384,8 @@ function Invoke-PqTicketRating($Registry, $Info, [string]$RepoKey, [string]$Tick
         }
         # The holder died in the middle of its rating: nobody has answered, so this worker asks.
         catch [Threading.AbandonedMutexException] { $held = $true }
-        if (-not $held -or $waited -or -not (Test-PqSpecRatingDue $Info.spec)) { return $nothing }
-        return Invoke-PqRaterChain $Registry $Info $RepoKey $TicketId $Log $Run $Worker
+        if (-not $held -or $waited -or -not (Test-PqSpecRatingDue $Info.spec -StaleHash $StaleHash)) { return $nothing }
+        return Invoke-PqRaterChain $Registry $Info $RepoKey $TicketId $Log $Run $Worker $StaleHash
     }
     finally {
         if ($held) { $mutex.ReleaseMutex() }
@@ -381,7 +394,7 @@ function Invoke-PqTicketRating($Registry, $Info, [string]$RepoKey, [string]$Tick
 }
 
 # The rating itself, run under the ticket's lock by Invoke-PqTicketRating alone.
-function Invoke-PqRaterChain($Registry, $Info, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, $Worker) {
+function Invoke-PqRaterChain($Registry, $Info, [string]$RepoKey, [string]$TicketId, $Log, [string]$Run, $Worker, [string]$StaleHash = '') {
     $tried = [Collections.Generic.List[string]]::new()
     $lastWhy = 'noAnswer'
     $prompt = $null
@@ -400,7 +413,7 @@ function Invoke-PqRaterChain($Registry, $Info, [string]$RepoKey, [string]$Ticket
             $reason = if ($ans.reason) { $ans.reason } else { 'no reason given' }
             $line = Format-SzaComplexityLine -Score $ans.score -Reason ("rated by {0} ({1}): {2}" -f $model, $ans.confidence, $reason)
             # Read again: the owner or a pass may have written a grade while the model was answering.
-            if (-not (Test-PqSpecRatingDue $Info.spec)) { return @{ ok = $false; score = -1; rater = '' } }
+            if (-not (Test-PqSpecRatingDue $Info.spec -StaleHash $StaleHash)) { return @{ ok = $false; score = -1; rater = '' } }
             $wrote = $false
             try { $wrote = Set-PqSpecComplexity -SpecPath $Info.spec -Line $line } catch { $wrote = $false }
             if (-not $wrote) { $lastWhy = 'invalid'; break }

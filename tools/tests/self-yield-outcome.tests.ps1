@@ -325,7 +325,9 @@ try {
         Assert-That $idleMatch.Success 'IdleNeutralOutcomes must include "self-yield"'
         $fnStart = $psVb.IndexOf('Public Shared Function ClassifyPassOutcome', [StringComparison]::Ordinal)
         Assert-That ($fnStart -ge 0) 'ClassifyPassOutcome not found'
-        $fnBody = $psVb.Substring($fnStart, [Math]::Min(600, $psVb.Length - $fnStart))
+        $fnEnd = $psVb.IndexOf('End Function', $fnStart, [StringComparison]::Ordinal)
+        Assert-That ($fnEnd -gt $fnStart) 'ClassifyPassOutcome End Function not found'
+        $fnBody = $psVb.Substring($fnStart, $fnEnd - $fnStart)
         $syPos = $fnBody.IndexOf('"self-yield"', [StringComparison]::Ordinal)
         $movedPos = $fnBody.IndexOf('If moved OrElse', [StringComparison]::Ordinal)
         Assert-That ($syPos -ge 0 -and $movedPos -gt $syPos -and $fnBody.Contains('Return "neutral"')) 'ClassifyPassOutcome must return "neutral" for "self-yield" before moved/ok check'

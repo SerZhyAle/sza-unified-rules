@@ -155,11 +155,11 @@ namespace PQShell.Modern.Ui
 
         public async Task<DialogOutcome> OpenNewSpecDialogAsync(Window? owner = null, string defaultProjectKey = "")
         {
-            IReadOnlyList<PortfolioRepoItem> repos = await _dataService.GetRepositoriesAsync().ConfigureAwait(false);
+            IReadOnlyList<PortfolioRepoItem> repos = await _dataService.GetRepositoriesAsync().ConfigureAwait(true);
             string[] keys = repos.Select(r => r.Key).ToArray();
             using var dlg = new NewSpecDialog(_dataService, defaultProjectKey, _voiceProvider);
             dlg.SpecDrafted += (_, msg) => PortfolioMutated?.Invoke(this, msg);
-            return await KitDialogs.ShowAsync(owner, dlg.CreateEditorDialog(keys)).ConfigureAwait(false);
+            return await KitDialogs.ShowAsync(owner, dlg.CreateEditorDialog(keys)).ConfigureAwait(true);
         }
 
         public KitWindow OpenRegisterProject(IntPtr ownerHandle = default)
@@ -179,7 +179,7 @@ namespace PQShell.Modern.Ui
         {
             var dlg = new RegisterProjectDialog(_dataService);
             dlg.RepositoryRegistered += (_, msg) => PortfolioMutated?.Invoke(this, msg);
-            return await KitDialogs.ShowAsync(owner, dlg.CreateEditorDialog()).ConfigureAwait(false);
+            return await KitDialogs.ShowAsync(owner, dlg.CreateEditorDialog()).ConfigureAwait(true);
         }
 
         public KitWindow OpenDoctor(IntPtr ownerHandle = default)
@@ -198,7 +198,7 @@ namespace PQShell.Modern.Ui
         public async Task<DialogOutcome> OpenDoctorDialogAsync(Window? owner = null)
         {
             using var win = new DoctorWindow(_host, _dataService);
-            return await KitDialogs.ShowAsync(owner, win.CreateReportDialog()).ConfigureAwait(false);
+            return await KitDialogs.ShowAsync(owner, win.CreateReportDialog()).ConfigureAwait(true);
         }
 
         public KitWindow OpenReport(ReportViewKind kind, IntPtr ownerHandle = default)
@@ -218,7 +218,7 @@ namespace PQShell.Modern.Ui
         public async Task<DialogOutcome> OpenReportDialogAsync(ReportViewKind kind, Window? owner = null)
         {
             using var win = new ReportsWindow(_host, _dataService, kind);
-            return await KitDialogs.ShowAsync(owner, win.CreateReportDialog()).ConfigureAwait(false);
+            return await KitDialogs.ShowAsync(owner, win.CreateReportDialog()).ConfigureAwait(true);
         }
 
         public KitWindow OpenAbout(IntPtr ownerHandle = default)

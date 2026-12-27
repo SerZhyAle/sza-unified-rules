@@ -132,15 +132,15 @@ class TriageModelsAndPolicyTest {
             assertFalse("Expected offline refusal for $action", TriageDecisionPolicy.isAllowedOffline(action))
             assertTrue(
                 "Expected RefusedOffline for $action",
-                TriageDecisionPolicy.evaluate(action, isOnline = false) is TriagePolicyVerdict.RefusedOffline,
+                TriageDecisionPolicy.evaluate(XmlAppText("values-ru"), action, isOnline = false) is TriagePolicyVerdict.RefusedOffline,
             )
-            assertEquals(TriagePolicyVerdict.AllowOnline, TriageDecisionPolicy.evaluate(action, isOnline = true))
+            assertEquals(TriagePolicyVerdict.AllowOnline, TriageDecisionPolicy.evaluate(XmlAppText("values-ru"), action, isOnline = true))
         }
 
         for (action in listOf(TriageActionKind.DEVICE_TEST_PASS, TriageActionKind.DEVICE_TEST_FAIL)) {
             assertTrue(TriageDecisionPolicy.isAllowedOffline(action))
-            assertEquals(TriagePolicyVerdict.AllowOfflineQueue, TriageDecisionPolicy.evaluate(action, isOnline = false))
-            assertEquals(TriagePolicyVerdict.AllowOnline, TriageDecisionPolicy.evaluate(action, isOnline = true))
+            assertEquals(TriagePolicyVerdict.AllowOfflineQueue, TriageDecisionPolicy.evaluate(XmlAppText("values-ru"), action, isOnline = false))
+            assertEquals(TriagePolicyVerdict.AllowOnline, TriageDecisionPolicy.evaluate(XmlAppText("values-ru"), action, isOnline = true))
         }
     }
 
@@ -149,7 +149,7 @@ class TriageModelsAndPolicyTest {
         for (batch in listOf("all", "ALL", "*", "a:1,b:2", "a:1;b:2")) {
             assertTrue(TriageDeckNormalizer.isBatchApprovalTarget(batch))
             assertTrue(
-                TriageDecisionPolicy.validateApprovalRequest(
+                TriageDecisionPolicy.validateApprovalRequest(XmlAppText("values-ru"),
                     approvalTarget = batch,
                     decision = ApprovalDecisionKind.APPROVE,
                     isOnline = true,
@@ -158,7 +158,7 @@ class TriageModelsAndPolicyTest {
         }
 
         assertTrue(
-            TriageDecisionPolicy.validateApprovalRequest(
+            TriageDecisionPolicy.validateApprovalRequest(XmlAppText("values-ru"),
                 approvalTarget = "canon:CANONR-1060",
                 decision = ApprovalDecisionKind.REQUEST_CHANGES,
                 feedback = "  ",
@@ -166,7 +166,7 @@ class TriageModelsAndPolicyTest {
             ) is TriagePolicyVerdict.RefusedInvalidInput,
         )
         assertTrue(
-            TriageDecisionPolicy.validateApprovalRequest(
+            TriageDecisionPolicy.validateApprovalRequest(XmlAppText("values-ru"),
                 approvalTarget = "canon:CANONR-1060",
                 decision = ApprovalDecisionKind.REJECT,
                 reason = "",
@@ -174,7 +174,7 @@ class TriageModelsAndPolicyTest {
             ) is TriagePolicyVerdict.RefusedInvalidInput,
         )
         assertTrue(
-            TriageDecisionPolicy.validateOwnerAction(
+            TriageDecisionPolicy.validateOwnerAction(XmlAppText("values-ru"),
                 target = "canon:CANONR-1060",
                 decision = OwnerActionDecisionKind.DONE,
                 observed = "",
@@ -191,7 +191,7 @@ class TriageModelsAndPolicyTest {
         assertNull(TriageDecisionPolicy.detectSupportedImageExtension(byteArrayOf(0x01, 0x02, 0x03)))
 
         assertTrue(
-            TriageDecisionPolicy.validateDeviceTest(
+            TriageDecisionPolicy.validateDeviceTest(XmlAppText("values-ru"),
                 project = "canon",
                 id = "CANONR-1060",
                 decision = DeviceTestDecisionKind.FAIL,
@@ -200,7 +200,7 @@ class TriageModelsAndPolicyTest {
             ) is TriagePolicyVerdict.RefusedInvalidInput,
         )
         assertTrue(
-            TriageDecisionPolicy.validateDeviceTest(
+            TriageDecisionPolicy.validateDeviceTest(XmlAppText("values-ru"),
                 project = "canon",
                 id = "CANONR-1060",
                 decision = DeviceTestDecisionKind.FAIL,

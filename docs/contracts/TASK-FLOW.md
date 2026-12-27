@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.89, draft |
+| Version | 0.92, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -172,9 +172,15 @@
   (reader auto-flush). Fast suites: `tools/tests/pq-async-queue-sync-e2e.tests.ps1`, `pq-dirty-spool`,
   `pq-sync-flusher`, `pq-writers-async-mode`, `pq-readers-auto-flush`. Release suites that assert inline projection
   (`block-links`, `lease-queue-visibility`, `catalog-lock-order`, `portfolio-queue`) pin `SZA_SYNC_MODE=sync`.
+- 0.92 (2026-12-27, CANONR-1230, section 67, amending section 64 item A per `CANONR-1155` owner decision):
+  `concurrent: true` repositories without `concurrencyMode` remain `log-only`; no portfolio-wide switch runs after
+  `CANONR-1155`. Repositories opt into enforcement explicitly via `concurrencyMode: domain` once their
+  `locks.domains` are split (first opt-in: `fms-lite`, after `fms-lite:FMSWIN-1339`). Amendments `0.90` (section 65)
+  and `0.91` (section 66) are recorded in the catalog.
 - 0.89 (2026-12-26, CANONR-1159, section 64, rules 41, 46, 60 and 62, `EVENTS.md` section 27): domain-partitioned
   parallel implementation inside a single working tree: optional repo `concurrencyMode` (`serial` | `log-only` |
-  `domain`; existing `concurrent: true` repos default to `log-only` until `CANONR-1155` lands), optional agent
+  `domain`; existing `concurrent: true` repos default to `log-only` - amended by `0.92` section 67 to stay `log-only`
+  unless opted in), optional agent
   `hookEnforced` (default `true` for Claude and Antigravity/Gemini), tactical target-file/domain resolution with
   built-in shared-file exclusion and fail-closed `Code`, additive `run/worker-<k>.json` domain claims, atomic
   disjoint admission (`dispatch.skip` `domainConflict`), mid-pass `PreToolUse` drift guard and post-pass diff audit

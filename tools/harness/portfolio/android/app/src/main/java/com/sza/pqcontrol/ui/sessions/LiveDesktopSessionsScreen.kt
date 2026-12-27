@@ -104,6 +104,11 @@ fun LiveDesktopSessionsScreen(
     val paneMode = AdaptiveSessionsLayoutResolver.resolve(widthBucket)
     val activeAttached = panelState.activeAttachedSessionId?.let { panelState.attachedSessions[it] }
 
+    // On a phone an open session owns the screen: the list controls would squeeze its output.
+    val sessionFocused = paneMode == SessionsPaneMode.STACKED_LIST &&
+        activeAttached != null &&
+        attachedSessionContent != null
+
     BackHandler(onBack = onClose)
     BackHandler(
         enabled = paneMode == SessionsPaneMode.STACKED_LIST &&
@@ -181,78 +186,80 @@ fun LiveDesktopSessionsScreen(
             }
         }
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PqActionButton(
-                label = stringResource(R.string.queue_action_refresh),
-                enabled = isOnline && !panelState.isRefreshing,
-                icon = Icons.Outlined.Refresh,
-                onClick = onRefresh,
-            )
-            if (!launchProjectKey.isNullOrBlank()) {
+        if (!sessionFocused) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 PqActionButton(
-                    label = stringResource(R.string.action_start_session),
-                    rank = ButtonRank.PRIMARY,
-                    behavior = ButtonBehavior.PARAMETERIZED,
-                    icon = Icons.Outlined.Terminal,
-                    onClick = { onOpenLauncher(launchProjectKey) },
+                    label = stringResource(R.string.queue_action_refresh),
+                    enabled = isOnline && !panelState.isRefreshing,
+                    icon = Icons.Outlined.Refresh,
+                    onClick = onRefresh,
                 )
+                if (!launchProjectKey.isNullOrBlank()) {
+                    PqActionButton(
+                        label = stringResource(R.string.action_start_session),
+                        rank = ButtonRank.PRIMARY,
+                        behavior = ButtonBehavior.PARAMETERIZED,
+                        icon = Icons.Outlined.Terminal,
+                        onClick = { onOpenLauncher(launchProjectKey) },
+                    )
+                }
             }
-        }
 
-        if (accessGate !is SessionAccessGate.Ready) {
-            SessionAccessGateBanner(gate = accessGate)
-        }
+            if (accessGate !is SessionAccessGate.Ready) {
+                SessionAccessGateBanner(gate = accessGate)
+            }
 
-        panelState.feedback?.let { feedback ->
-            SessionsFeedbackBanner(feedback = feedback, onDismiss = onDismissFeedback)
-        }
+            panelState.feedback?.let { feedback ->
+                SessionsFeedbackBanner(feedback = feedback, onDismiss = onDismissFeedback)
+            }
 
-        OutlinedTextField(
-            value = panelState.searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text(stringResource(R.string.sessions_search_hint)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = stringResource(R.string.sessions_search_hint),
-                )
-            },
-            trailingIcon = {
-                if (panelState.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Clear,
-                            contentDescription = stringResource(R.string.action_close),
-                        )
+            OutlinedTextField(
+                value = panelState.searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text(stringResource(R.string.sessions_search_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.sessions_search_hint),
+                    )
+                },
+                trailingIcon = {
+                    if (panelState.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Clear,
+                                contentDescription = stringResource(R.string.action_close),
+                            )
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            LiveSessionsFilter.entries.forEach { filter ->
-                if (filter == LiveSessionsFilter.CURRENT_PROJECT && panelState.projectFilterKey.isNullOrBlank()) {
-                    return@forEach
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LiveSessionsFilter.entries.forEach { filter ->
+                    if (filter == LiveSessionsFilter.CURRENT_PROJECT && panelState.projectFilterKey.isNullOrBlank()) {
+                        return@forEach
+                    }
+                    val label = if (filter == LiveSessionsFilter.WAITING_ONLY && waitingCount > 0) {
+                        "${filter.label} ($waitingCount)"
+                    } else {
+                        filter.label
+                    }
+                    PqActionButton(
+                        label = label,
+                        behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                        isSelected = panelState.filter == filter,
+                        onClick = { onSelectFilter(filter) },
+                    )
                 }
-                val label = if (filter == LiveSessionsFilter.WAITING_ONLY && waitingCount > 0) {
-                    "${filter.label} ($waitingCount)"
-                } else {
-                    filter.label
-                }
-                PqActionButton(
-                    label = label,
-                    behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
-                    isSelected = panelState.filter == filter,
-                    onClick = { onSelectFilter(filter) },
-                )
             }
         }
 

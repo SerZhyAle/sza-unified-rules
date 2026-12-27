@@ -15,6 +15,8 @@ import java.nio.file.Files
 import java.security.MessageDigest
 
 class ApkSha256AndInstallerIntentTest {
+    private val ruText = XmlAppText("values-ru")
+
     @Test
     fun verifiesMatchingSha256SidecarAndAllowsInstall() {
         val dir = Files.createTempDirectory("apk-verify-ok-").toFile()
@@ -25,6 +27,7 @@ class ApkSha256AndInstallerIntentTest {
             val hash = sha256Hex(bytes)
 
             val result = ApkSha256Verifier.verifyAndEnforce(
+                appText = ruText,
                 apkFile = apkFile,
                 expectedHashOrSidecar = "$hash  sample-debug.apk\n",
                 expectedFileName = "sample-debug.apk",
@@ -48,6 +51,7 @@ class ApkSha256AndInstallerIntentTest {
             val wrongHash = "0".repeat(64)
 
             val mismatchResult = ApkSha256Verifier.verifyAndEnforce(
+                appText = ruText,
                 apkFile = mismatchApk,
                 expectedHashOrSidecar = "$wrongHash  tampered.apk",
                 expectedFileName = "tampered.apk",
@@ -59,6 +63,7 @@ class ApkSha256AndInstallerIntentTest {
             val missingHashApk = File(dir, "unsigned.apk")
             missingHashApk.writeBytes("missing-hash-payload".toByteArray(Charsets.UTF_8))
             val missingResult = ApkSha256Verifier.verifyAndEnforce(
+                appText = ruText,
                 apkFile = missingHashApk,
                 expectedHashOrSidecar = "   ",
                 expectedFileName = "unsigned.apk",
@@ -82,6 +87,7 @@ class ApkSha256AndInstallerIntentTest {
                 isVerified = false,
             )
             val installDecision = ApkInstallPlanner.planInstall(
+                appText = ruText,
                 artifact = unverifiedMeta,
                 apkFile = mismatchApk,
                 cacheSubdir = dir,
@@ -120,6 +126,7 @@ class ApkSha256AndInstallerIntentTest {
             )
 
             val decision = ApkInstallPlanner.planInstall(
+                appText = ruText,
                 artifact = meta,
                 apkFile = apkFile,
                 cacheSubdir = dir,
@@ -161,6 +168,7 @@ class ApkSha256AndInstallerIntentTest {
             )
 
             val modernDecision = ApkInstallPlanner.planInstall(
+                appText = ruText,
                 artifact = meta,
                 apkFile = apkFile,
                 cacheSubdir = dir,
@@ -178,6 +186,7 @@ class ApkSha256AndInstallerIntentTest {
             assertTrue(modernSpec.contentUri.startsWith("content://com.sza.pqcontrol.debug.fileprovider/"))
 
             val api24Decision = ApkInstallPlanner.planInstall(
+                appText = ruText,
                 artifact = meta,
                 apkFile = apkFile,
                 cacheSubdir = dir,
@@ -193,6 +202,7 @@ class ApkSha256AndInstallerIntentTest {
             )
 
             val fileUriRefused = ApkInstallPlanner.planInstall(
+                appText = ruText,
                 artifact = meta,
                 apkFile = apkFile,
                 cacheSubdir = dir,

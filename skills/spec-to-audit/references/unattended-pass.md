@@ -8,10 +8,27 @@ Reference for the [spec-to-audit](../SKILL.md#unattended-pass---headless-queue-r
 - **Console milestones & concise result (`CANONR-1151`):** emit one-line `[STAGE: Research|Spec|Plan|Implement|Verify|Audit] <brief why>` when crossing lifecycle stages, and end with 3-5 plain lines (`Summary`, `Checks` with exit codes, `Next` only if open/blocked; no markdown tables or `file://` links).
 - **Repository scope:** work inside this repository; file cross-repo blockers via `spec-draft.ps1 -Project <key>` (`BlockByOtherTask`). In `canon-home`, owner-approved catalog amendments are performed by this pass under `tools/contracts-writer-lock.ps1` with pre/post snapshots ([spec-and-blockers.md](spec-and-blockers.md#canon-home-catalog-amendments-in-unattended-passes)).
 - **Waits are neither blockers nor yields (`TASK-FLOW` 0.78):** a busy device, stage or lease leaves status and grade unchanged. A criterion needing a build, stage or device is `RELEASE` or `**Device check:**`. A `DO:` says why only the owner can do it (own account, own switch, by ear, outdoors, money, one-way step); a build, stage capture or test-machine install is not a `DO:`.
+- **Build permit (`TASK-FLOW` 0.91 section 66):** the dispatcher takes no `build` token at launch. When `SZA_PQ_PERMIT_ID` is set, run every build and compile command, the compile gate included, as `pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/portfolio/with-build-permit.ps1" -- <command> <args>`; it holds the token only while the command runs and exits with its code. Exit `3` means the permit stayed busy: a wait, not a blocker.
+- **No emulator slot (`TASK-FLOW` 0.91 section 66):** when `android-device.ps1 boot` exits 3 with `emulator slot full`, end the pass and change no status; the runner reads the `device-wait` marker the tool wrote.
 - **No `In Progress` / `Partial` on blockers (`TASK-FLOW` 0.59):** on an environment, external, dependency, or owner-action blocker (missing interactive desktop, unresolvable file/process lock, forbidden release/publish step, waiting ticket), never leave the ticket in `In Progress` or `Partial`. Move it to the matching `Block*` status with its required reason note and literal token (`BlockNeedUserTest` only after full implementation + self-audit with `**Device check:**`; `BlockByOtherTask` with `Blocker: <id>` or `Blocker: <repoKey>:<id>`; `BlockExternal` strictly outside the portfolio; `BlockQuestions` with `Q: ..?` or `DO: <action>` plus `### Questions (v1, <yyyy-MM-dd>)`).
+- **Pre-check the closing move:** do not cite `temp/` files as evidence in the spec; run `update.ps1 -Id <id> -Status <s> -Check` (all gate failures at once, no write) before the real call.
 - **Verify every status write before reporting (`TASK-FLOW` 0.59):** never emit `Blocked (<Block*>)` or claim a status transition unless the status tool actually ran in the same turn, exited `0`, and the post-write ledger status matches. On non-zero exit, satisfy the refused gate and re-run until exit `0`, or honestly report the refusal and unchanged status.
 - **Mega-ticket split after `ceiling-hit`:** if an `In Progress` or `Partial` ticket stopped at `passCeiling` (`ceiling-hit`) without reaching `Implemented` or a `Block*` status, the resuming pass must **not** retry the full monolith. Split remaining unfinished slices into focused `Draft` tickets via `spec-draft`, preserve the shared fast gate at the split boundary, record the child ids with `Blocker:` tokens in the parent spec, and move the parent to `BlockByOtherTask` with every child id in the `-StatusNote` (`Blocker: <id1>, <id2>`; a list in a free spec section blocks nothing) ([spec-and-blockers.md](spec-and-blockers.md#mega-ticket-split-after-ceiling-hit)).
 - **Context handoff:** ask for a relaunch only when your readable context is `>= 150000` tokens, by writing `<tempDir>/<id>/context-handoff.json` (`id`, `tokens`, `boundary`); the runner relaunches up to `handoffCap` (default `2`) under cumulative `passCeiling` ([spec-and-blockers.md](spec-and-blockers.md#context-handoff-threshold-mechanics)). Never hand off at a mere phase boundary or without a real token reading.
+
+## Long runs
+
+A check that outlives one foreground tool call (a release preflight, above 10 minutes) is not a blocker and is not left out. Run it through the harness (`CANONR-1290`); it is the one way a pass may leave a command running between tool calls:
+
+```powershell
+pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/batch/long-run.ps1" -Name preflight -TimeoutMinutes 40 -- pwsh -NoProfile -File scripts/Release.ps1
+pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/batch/long-run.ps1" -Name preflight    # repeat while it exits 75
+```
+
+- Each call waits up to 9 minutes: give the tool call a timeout of `600000` ms. Exit `75` means still running - call again with `-Name` only; any other code is the verdict (`124` killed at `-TimeoutMinutes`, `70` lost).
+- A build goes inside: `-- pwsh -NoProfile -File <with-build-permit.ps1> -- <command>`.
+- Never end the turn while it runs: the end-of-pass sweep stops it.
+- Only for a run the ticket names (between releases nothing above 5 s runs otherwise), and it counts against `runner.passCeiling`.
 
 ## Honest yield and self-escalation
 

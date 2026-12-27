@@ -252,7 +252,7 @@ private fun ProviderLimitPoolCard(
                     modifier = Modifier.weight(1f),
                 )
                 LimitBadgePill(
-                    text = "${card.statusCue} ${card.statusLabel}",
+                    text = card.statusLabel,
                     color = toneColor,
                     borderColor = toneColor,
                     icon = statusIcon,
@@ -267,16 +267,19 @@ private fun ProviderLimitPoolCard(
                 )
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                LimitBadgePill(
-                    text = card.countdownText,
-                    color = if (card.status == ProviderPoolStatus.LIMIT_HELD) palette.warning else palette.textMuted,
-                    borderColor = if (card.status == ProviderPoolStatus.LIMIT_HELD) palette.warning else palette.border,
-                    icon = Icons.Outlined.Schedule,
-                )
+            // "-" means no reset time is known; a clock pill with a dash says nothing.
+            if (card.countdownText != "-") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LimitBadgePill(
+                        text = card.countdownText,
+                        color = if (card.status == ProviderPoolStatus.LIMIT_HELD) palette.warning else palette.textMuted,
+                        borderColor = if (card.status == ProviderPoolStatus.LIMIT_HELD) palette.warning else palette.border,
+                        icon = Icons.Outlined.Schedule,
+                    )
+                }
             }
 
             if (card.status == ProviderPoolStatus.LIMIT_HELD) {

@@ -14,6 +14,7 @@ using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PQShell.Modern.Data;
 using PQShell.Modern.Dialogs;
+using PQShell.Modern.Host;
 using PQShell.Modern.Terminal;
 using PQShell.Modern.Voice;
 using Sza.UiKit.Controls;
@@ -42,6 +43,7 @@ namespace PQShell.Modern.Ui
         private bool _allowClosedDupChecked;
         private string _lastErrorFullText = string.Empty;
         private string? _lastSaveError;
+        private string? _lastSuccessMessage;
         private bool _disposed;
 
         public NewSpecDialog(
@@ -233,6 +235,7 @@ namespace PQShell.Modern.Ui
                 FlushActiveTextInput(attachedWindow);
                 isSubmitting = true;
                 footerRow?.Refresh();
+                bool scriptSucceeded = false;
                 try
                 {
                     DraftResult res = await SaveAsync(
@@ -246,14 +249,35 @@ namespace PQShell.Modern.Ui
                         session.Cancel).ConfigureAwait(true);
                     if (ReferenceEquals(res, DraftResult.Applied))
                     {
-                        session.Notify("Specification drafted.", Tone.Ok);
-                        session.CloseWindow(true);
+                        scriptSucceeded = true;
+                        string successMsg = _lastSuccessMessage ?? "Specification drafted.";
+                        session.Notify(successMsg, Tone.Ok);
+                        try
+                        {
+                            session.CloseWindow(true);
+                        }
+                        catch (Exception closeEx)
+                        {
+                            PqTraceLogListener.LogException("newspec.close", closeEx, "CloseWindow failed after spec-draft exit 0");
+                        }
                     }
                     else
                     {
                         string msg = _lastSaveError ?? "Could not create specification.";
+                        if (!string.IsNullOrEmpty(_lastErrorFullText)
+                            && !msg.Contains("View error details..", StringComparison.Ordinal))
+                        {
+                            msg += " Use 'View error details..' for full output.";
+                        }
                         session.Notify(msg, Tone.Danger);
-                        await session.RefreshAsync().ConfigureAwait(true);
+                        try
+                        {
+                            await session.RefreshAsync().ConfigureAwait(true);
+                        }
+                        catch (Exception refreshEx)
+                        {
+                            PqTraceLogListener.LogException("newspec.refresh", refreshEx);
+                        }
                     }
                 }
                 catch (OperationCanceledException)
@@ -261,12 +285,28 @@ namespace PQShell.Modern.Ui
                 }
                 catch (Exception ex)
                 {
-                    session.Notify($"Could not create specification: {ex.Message}", Tone.Danger);
+                    PqTraceLogListener.LogException("newspec.submit", ex);
+                    if (!scriptSucceeded)
+                    {
+                        (string statusLine, string fullDetails) = NewSpecController.FormatUnexpectedError(
+                            ex,
+                            PqTraceLogListener.GetCurrentLogRelativePath());
+                        _lastErrorFullText = fullDetails;
+                        _lastSaveError = statusLine;
+                        session.Notify(statusLine, Tone.Danger);
+                    }
                 }
                 finally
                 {
                     isSubmitting = false;
-                    footerRow?.Refresh();
+                    try
+                    {
+                        footerRow?.Refresh();
+                    }
+                    catch (Exception footerEx)
+                    {
+                        PqTraceLogListener.LogException("newspec.footer-refresh", footerEx);
+                    }
                 }
             }
 
@@ -432,7 +472,7 @@ namespace PQShell.Modern.Ui
                     {
                         description = updated;
                     }
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.mic",
@@ -443,7 +483,7 @@ namespace PQShell.Modern.Ui
                 new KitCommand("newspec.add-file", "Add file..", async ctx =>
                 {
                     AddFilesViaOpenDialog();
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.attach",
@@ -452,7 +492,7 @@ namespace PQShell.Modern.Ui
                 new KitCommand("newspec.paste", "Paste image", async ctx =>
                 {
                     PasteFromClipboard(null, ctx.Session);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.paste",
@@ -461,11 +501,27 @@ namespace PQShell.Modern.Ui
                 new KitCommand("newspec.clear-attachments", "Clear files", async ctx =>
                 {
                     _controller.ClearAttachments();
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.clear",
                     Place = CommandPlace.More
+                },
+                new KitCommand("newspec.error-details", "View error details..", async ctx =>
+                {
+                    if (!string.IsNullOrEmpty(_lastErrorFullText))
+                    {
+                        await KitDialogs.ShowAsync(
+                            Application.Current?.MainWindow,
+                            CreateErrorDetailsDialog(_lastErrorFullText)).ConfigureAwait(true);
+                    }
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
+                })
+                {
+                    Glyph = "status.error",
+                    Place = CommandPlace.More,
+                    CanRun = _ => !string.IsNullOrEmpty(_lastErrorFullText),
+                    DisabledReason = _ => string.IsNullOrEmpty(_lastErrorFullText) ? "No error details available." : string.Empty
                 }
             };
             return page;
@@ -637,13 +693,40 @@ namespace PQShell.Modern.Ui
                 return DraftResult.Refused(_lastSaveError, rowId);
             }
 
-            PortfolioCliResult cliResult = await _dataService.DraftSpecAsync(request!, ct).ConfigureAwait(false);
+            PortfolioCliResult cliResult;
+            try
+            {
+                cliResult = await _dataService.DraftSpecAsync(request!, ct).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                PqTraceLogListener.LogException("newspec.draft", ex);
+                (string statusLine, string fullDetails) = NewSpecController.FormatUnexpectedError(
+                    ex,
+                    PqTraceLogListener.GetCurrentLogRelativePath());
+                _lastErrorFullText = fullDetails;
+                _lastSaveError = statusLine;
+                return DraftResult.Refused(statusLine, "newspec.description");
+            }
+
             NewSpecSubmitOutcome outcome = NewSpecController.EvaluateSubmitResult(cliResult);
             if (outcome.Success)
             {
                 _lastErrorFullText = string.Empty;
                 _lastSaveError = null;
-                SpecDrafted?.Invoke(this, outcome.Message);
+                _lastSuccessMessage = NewSpecController.FormatSuccessNotice(outcome.Message);
+                try
+                {
+                    SpecDrafted?.Invoke(this, outcome.Message);
+                }
+                catch (Exception postSaveEx)
+                {
+                    PqTraceLogListener.LogException("newspec.post-save", postSaveEx, "SpecDrafted handler failed after spec-draft exit 0");
+                }
                 return DraftResult.Applied;
             }
 
@@ -808,7 +891,7 @@ namespace PQShell.Modern.Ui
                 ExistingPromptText = existingDescription ?? string.Empty
             };
 
-            VoiceDictationResult result = await _voiceProvider.CaptureOnceAsync(request, ct).ConfigureAwait(false);
+            VoiceDictationResult result = await _voiceProvider.CaptureOnceAsync(request, ct).ConfigureAwait(true);
             if (result.Cancelled)
             {
                 notify("Dictation cancelled.", Tone.Neutral);
@@ -869,7 +952,9 @@ namespace PQShell.Modern.Ui
     public sealed class RegisterProjectDialog
     {
         private readonly IPortfolioDataService _dataService;
+        private string _lastErrorFullText = string.Empty;
         private string? _lastSaveError;
+        private string? _lastSuccessMessage;
 
         public RegisterProjectDialog(IPortfolioDataService dataService)
         {
@@ -893,6 +978,24 @@ namespace PQShell.Modern.Ui
                 () => permissionMode, v => permissionMode = v,
                 () => enableNow, v => enableNow = v);
 
+            var commands = new[]
+            {
+                new EditorCommand("register.error-details", "View error details..", async session =>
+                {
+                    if (!string.IsNullOrEmpty(_lastErrorFullText))
+                    {
+                        await KitDialogs.ShowAsync(
+                            Application.Current?.MainWindow,
+                            CreateErrorDetailsDialog(_lastErrorFullText)).ConfigureAwait(true);
+                    }
+                    session.Refresh();
+                })
+                {
+                    Glyph = "status.error",
+                    DisabledReason = _ => string.IsNullOrEmpty(_lastErrorFullText) ? "No error details available." : string.Empty
+                }
+            };
+
             return new EditorDialog(
                 OperationalDialogIds.RegisterProject,
                 "Register Project",
@@ -907,6 +1010,7 @@ namespace PQShell.Modern.Ui
                 SaveCaption = "Register",
                 Width = DialogWidth.Medium,
                 Resizable = true,
+                Commands = commands,
                 HelpSurface = OperationalDialogIds.HelpRegister,
                 InitialFocus = "register.path"
             };
@@ -947,22 +1051,80 @@ namespace PQShell.Modern.Ui
                             new KitCommand("register.submit", "Register", async ctx =>
                             {
                                 // Back on the window's thread: CloseWindow is thread-affine and throws from a pool thread.
-                                DraftResult res = await SaveAsync(repoPath, repoKey, permissionMode, enableNow, ctx.Session.Cancel).ConfigureAwait(true);
-                                if (ReferenceEquals(res, DraftResult.Applied))
+                                bool scriptSucceeded = false;
+                                try
                                 {
-                                    ctx.Session.Notify("Project registered.", Tone.Ok);
-                                    ctx.Session.CloseWindow(true);
+                                    DraftResult res = await SaveAsync(repoPath, repoKey, permissionMode, enableNow, ctx.Session.Cancel).ConfigureAwait(true);
+                                    if (ReferenceEquals(res, DraftResult.Applied))
+                                    {
+                                        scriptSucceeded = true;
+                                        string successMsg = _lastSuccessMessage ?? "Project registered.";
+                                        ctx.Session.Notify(successMsg, Tone.Ok);
+                                        try
+                                        {
+                                            ctx.Session.CloseWindow(true);
+                                        }
+                                        catch (Exception closeEx)
+                                        {
+                                            PqTraceLogListener.LogException("register.close", closeEx, "CloseWindow failed after pq register exit 0");
+                                        }
+                                    }
+                                    else
+                                    {
+                                        string msg = _lastSaveError ?? "Registration failed.";
+                                        if (!string.IsNullOrEmpty(_lastErrorFullText)
+                                            && !msg.Contains("View error details..", StringComparison.Ordinal))
+                                        {
+                                            msg += " Use 'View error details..' for full output.";
+                                        }
+                                        ctx.Session.Notify(msg, Tone.Danger);
+                                        try
+                                        {
+                                            await ctx.Session.RefreshAsync().ConfigureAwait(true);
+                                        }
+                                        catch (Exception refreshEx)
+                                        {
+                                            PqTraceLogListener.LogException("register.refresh", refreshEx);
+                                        }
+                                    }
                                 }
-                                else
+                                catch (OperationCanceledException)
                                 {
-                                    string msg = _lastSaveError ?? "Registration failed.";
-                                    ctx.Session.Notify(msg, Tone.Danger);
+                                }
+                                catch (Exception ex)
+                                {
+                                    PqTraceLogListener.LogException("register.submit", ex);
+                                    if (!scriptSucceeded)
+                                    {
+                                        (string statusLine, string fullDetails) = RegisterProjectController.FormatUnexpectedError(
+                                            ex,
+                                            PqTraceLogListener.GetCurrentLogRelativePath());
+                                        _lastErrorFullText = fullDetails;
+                                        _lastSaveError = statusLine;
+                                        ctx.Session.Notify(statusLine, Tone.Danger);
+                                    }
                                 }
                             })
                             {
                                 Glyph = "action.register",
                                 Place = CommandPlace.Bar,
                                 Rank = CommandRank.Primary
+                            },
+                            new KitCommand("register.error-details", "View error details..", async ctx =>
+                            {
+                                if (!string.IsNullOrEmpty(_lastErrorFullText))
+                                {
+                                    await KitDialogs.ShowAsync(
+                                        Application.Current?.MainWindow,
+                                        CreateErrorDetailsDialog(_lastErrorFullText)).ConfigureAwait(true);
+                                }
+                                await ctx.Session.RefreshAsync().ConfigureAwait(true);
+                            })
+                            {
+                                Glyph = "status.error",
+                                Place = CommandPlace.More,
+                                CanRun = _ => !string.IsNullOrEmpty(_lastErrorFullText),
+                                DisabledReason = _ => string.IsNullOrEmpty(_lastErrorFullText) ? "No error details available." : string.Empty
                             }
                         };
                         return page;
@@ -1066,18 +1228,67 @@ namespace PQShell.Modern.Ui
                 return DraftResult.Refused(_lastSaveError, "register.path");
             }
 
-            PortfolioCliResult res = await _dataService.RunPqCommandAsync(args, ct).ConfigureAwait(false);
+            PortfolioCliResult res;
+            try
+            {
+                res = await _dataService.RunPqCommandAsync(args, ct).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                PqTraceLogListener.LogException("register.run", ex);
+                (string statusLine, string fullDetails) = RegisterProjectController.FormatUnexpectedError(
+                    ex,
+                    PqTraceLogListener.GetCurrentLogRelativePath());
+                _lastErrorFullText = fullDetails;
+                _lastSaveError = statusLine;
+                return DraftResult.Refused(statusLine, "register.path");
+            }
+
             if (res.Success)
             {
+                _lastErrorFullText = string.Empty;
                 _lastSaveError = null;
                 string output = (res.Output ?? string.Empty).Trim();
-                RepositoryRegistered?.Invoke(this, output);
+                _lastSuccessMessage = RegisterProjectController.FormatSuccessNotice(output);
+                try
+                {
+                    RepositoryRegistered?.Invoke(this, output);
+                }
+                catch (Exception postSaveEx)
+                {
+                    PqTraceLogListener.LogException("register.post-save", postSaveEx, "RepositoryRegistered handler failed after pq register exit 0");
+                }
                 return DraftResult.Applied;
             }
 
             string friendly = RegisterProjectController.FormatRegistrationError(res.Message);
+            _lastErrorFullText = res.Message;
             _lastSaveError = friendly;
             return DraftResult.Refused(friendly, "register.path");
+        }
+
+        private static ReportDialog CreateErrorDetailsDialog(string fullError)
+        {
+            return new ReportDialog("pq.dialog.register-error", "Error Details", "Full error output from project registration.")
+            {
+                Severity = Tone.Danger,
+                Width = DialogWidth.Wide,
+                HelpSurface = OperationalDialogIds.HelpRegister,
+                Sections = new[]
+                {
+                    new ReportSection("Details", new[]
+                    {
+                        new ReportLine("Output", fullError) { LabelAbove = true }
+                    })
+                },
+                CopyText = () => fullError,
+                CopiedLine = "Copied error details to clipboard.",
+                CopyFailedLine = "Could not copy error details."
+            };
         }
     }
 }

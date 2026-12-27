@@ -821,7 +821,11 @@ internal fun HorizontallyScrollableReportTable(
                                 .padding(horizontal = 10.dp),
                         ) {
                             if (cell != null && cell.isBadge) {
-                                ReportBadgePill(text = cell.text, tone = cell.tone)
+                                ReportBadgePill(
+                                    text = cell.text,
+                                    tone = cell.tone,
+                                    maxLines = Int.MAX_VALUE,
+                                )
                             } else {
                                 Text(
                                     text = cell?.text ?: "-",
@@ -961,6 +965,7 @@ private fun BulletNoteCard(
 private fun ReportBadgePill(
     text: String,
     tone: ReportBadgeTone,
+    maxLines: Int = 1,
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
@@ -974,8 +979,8 @@ private fun ReportBadgePill(
             style = MaterialTheme.typography.labelSmall,
             color = toneInkColor(tone, palette),
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = maxLines,
+            overflow = if (maxLines == 1) TextOverflow.Ellipsis else TextOverflow.Clip,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }

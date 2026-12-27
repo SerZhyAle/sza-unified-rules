@@ -201,6 +201,28 @@ try {
         Check ($snap.next -like '*batch-runner*') "next extracted: $($snap.next)"
     }
 
+    Case '10. A .cmd launcher receives quotes and pipes of an argument unchanged (CANONR-1266)' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("sza cmd {0}" -f [guid]::NewGuid().ToString('N'))
+        [void][IO.Directory]::CreateDirectory($dir)
+        try {
+            [IO.File]::WriteAllText((Join-Path $dir 'echo.ps1'), 'ConvertTo-Json -InputObject @($args) -Compress')
+            [IO.File]::WriteAllText((Join-Path $dir 'fake.cmd'), "@pwsh -NoProfile -File `"%~dp0echo.ps1`" %*`r`n")
+            $sent = @('-p', '/spec-all DEMO-0001', (Get-PassConsoleDirective), 'a|b&c', 'say "x | y" & z', 'C:\dir\', "two`nlines")
+            $psi = [Diagnostics.ProcessStartInfo]::new()
+            Set-PassChildCommand -StartInfo $psi -Path (Join-Path $dir 'fake.cmd') -ChildArgs $sent
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [Diagnostics.Process]::Start($psi)
+            $err = $proc.StandardError.ReadToEndAsync()
+            $out = $proc.StandardOutput.ReadToEnd()
+            $proc.WaitForExit()
+            Check ($proc.ExitCode -eq 0) "exit $($proc.ExitCode): $($err.Result)"
+            $got = @(ConvertFrom-Json -InputObject $out)
+            $want = @($sent | ForEach-Object { $_ -replace "`n", ' ' })
+            Check (($got -join [char]1) -ceq ($want -join [char]1)) "args: $out"
+        } finally { [IO.Directory]::Delete($dir, $true) }
+    }
+
     Case '7. Backward compatibility: raw formatters keep original signatures and output' {
         Check ((Format-PqTranscriptRecord '{"type":"assistant","message":{"content":"hello world"}}') -join '|' -ceq '> hello world') 'raw claude text'
         $tool = @(Format-PqTranscriptRecord '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"P:/x/y.md"}}]}}')

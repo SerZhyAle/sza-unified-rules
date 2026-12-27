@@ -1,9 +1,11 @@
 package com.sza.pqcontrol.data.bridge
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.BridgeEndpointConfig
 import com.sza.pqcontrol.domain.model.EndpointKind
 import com.sza.pqcontrol.domain.model.NetworkEnvironment
 import com.sza.pqcontrol.domain.model.OfflineReason
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
@@ -44,6 +46,7 @@ class TcpEndpointReachabilityProbe : EndpointReachabilityProbe {
  * - CELLULAR -> skips LAN, probes WAN only
  */
 class EndpointSelector(
+    private val appText: AppText,
     private val probe: EndpointReachabilityProbe = TcpEndpointReachabilityProbe(),
     private val lanProbeTimeoutMs: Int = DEFAULT_LAN_TIMEOUT_MS,
     private val wanProbeTimeoutMs: Int = DEFAULT_WAN_TIMEOUT_MS,
@@ -81,21 +84,21 @@ class EndpointSelector(
         if (network == NetworkEnvironment.AIRPLANE_MODE) {
             return EndpointSelection.Offline(
                 reason = OfflineReason.AIRPLANE_MODE,
-                detail = "Включён режим полёта.",
+                detail = appText.get(R.string.bridge_endpoint_airplane_mode),
             )
         }
         if (network == NetworkEnvironment.OFFLINE) {
             return EndpointSelection.Offline(
                 reason = OfflineReason.NO_NETWORK,
-                detail = "Нет активного сетевого подключения.",
+                detail = appText.get(R.string.bridge_endpoint_no_network),
             )
         }
         val candidates = orderedCandidates(config, network)
         if (candidates.isEmpty()) {
             val msg = if (network == NetworkEnvironment.CELLULAR) {
-                "Профиль только для LAN недоступен через мобильную сеть."
+                appText.get(R.string.bridge_endpoint_lan_only_cellular)
             } else {
-                "Адрес подключения не настроен."
+                appText.get(R.string.bridge_endpoint_not_configured)
             }
             return EndpointSelection.Offline(
                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
@@ -111,7 +114,7 @@ class EndpointSelector(
         }
         return EndpointSelection.Offline(
             reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-            detail = "Удалённый мост PQShell спит, выключен или недоступен.",
+            detail = appText.get(R.string.bridge_endpoint_unreachable),
         )
     }
 

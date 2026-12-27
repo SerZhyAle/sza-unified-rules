@@ -120,7 +120,7 @@ namespace PQShell.Modern.Ui
             {
                 new KitCommand("doctor.rerun", "Re-run Doctor", async ctx =>
                 {
-                    await RunDoctorAsync(ctx.Session).ConfigureAwait(false);
+                    await RunDoctorAsync(ctx.Session).ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.refresh",
@@ -155,7 +155,7 @@ namespace PQShell.Modern.Ui
         {
             _terminal.Clear();
             _terminal.AppendOutput("Running repository health checks.. Please wait.", TerminalSurfaceTone.Info);
-            PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "doctor", "-All" }).ConfigureAwait(false);
+            PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "doctor", "-All" }).ConfigureAwait(true);
             DoctorSummaryResult summary = DoctorController.BuildSummary(CombineCliOutput(res), res.ExitCode);
             _lastSummary = summary;
 
@@ -341,7 +341,7 @@ namespace PQShell.Modern.Ui
             {
                 new KitCommand("report.refresh", "Refresh", async ctx =>
                 {
-                    await LoadReportAsync(ctx.Session).ConfigureAwait(false);
+                    await LoadReportAsync(ctx.Session).ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.refresh",
@@ -377,7 +377,7 @@ namespace PQShell.Modern.Ui
         {
             _terminal.Clear();
             _terminal.AppendOutput("Loading.. Please wait.", TerminalSurfaceTone.Info);
-            PortfolioCliResult res = await _dataService.RunPqCommandAsync(ReportsController.GetCliArguments(_kind)).ConfigureAwait(false);
+            PortfolioCliResult res = await _dataService.RunPqCommandAsync(ReportsController.GetCliArguments(_kind)).ConfigureAwait(true);
             StructuredReportResult report = ReportsController.BuildReport(_kind, CombineCliOutput(res), res.ExitCode);
             _lastReport = report;
 
@@ -484,6 +484,18 @@ namespace PQShell.Modern.Ui
                 })
                 .ToArray();
 
+            var reportLines = new List<ReportLine>
+            {
+                new ReportLine("Version", snap.Version),
+                new ReportLine("Build", snap.BuildStamp)
+            };
+            if (snap.IsStale && !string.IsNullOrWhiteSpace(snap.FreshnessNote))
+            {
+                reportLines.Add(new ReportLine("Source status", snap.FreshnessNote));
+            }
+            reportLines.Add(new ReportLine("Author", AboutDialogModel.AuthorName));
+            reportLines.Add(new ReportLine("Website", AboutDialogModel.AuthorSiteUrl) { LeftToRight = true });
+
             return new ReportDialog(
                 OperationalDialogIds.About,
                 "About PQ Control Panel",
@@ -494,15 +506,10 @@ namespace PQShell.Modern.Ui
                 HelpSurface = OperationalDialogIds.HelpAbout,
                 Sections = new[]
                 {
-                    new ReportSection(snap.Title, new[]
-                    {
-                        new ReportLine("Version", snap.Version),
-                        new ReportLine("Author", AboutDialogModel.AuthorName),
-                        new ReportLine("Website", AboutDialogModel.AuthorSiteUrl) { LeftToRight = true }
-                    })
+                    new ReportSection(snap.Title, reportLines.ToArray())
                 },
                 Commands = linkCommands,
-                CopyText = () => $"{snap.Title} {snap.Version}{Environment.NewLine}{snap.AuthorLine} - {AboutDialogModel.AuthorSiteUrl}",
+                CopyText = () => $"{snap.Title} {snap.Version} (build {snap.BuildStamp}){Environment.NewLine}{snap.AuthorLine} - {AboutDialogModel.AuthorSiteUrl}",
                 CopiedLine = "Copied version details.",
                 CopyFailedLine = "Could not copy version details."
             };
@@ -530,27 +537,7 @@ namespace PQShell.Modern.Ui
                             {
                                 InitiallyOpen = true,
                                 Collapsible = false,
-                                Rows = new SettingBase[]
-                                {
-                                    new InfoSetting("about.description", "Description") { Value = () => snap.Description },
-                                    new InfoSetting("about.version", "Version") { Value = () => snap.Version, IsData = true, Monospace = true },
-                                    new InfoSetting("about.author", "Author") { Value = () => AboutDialogModel.AuthorName },
-                                    new ActionSetting("about.links", "Links")
-                                    {
-                                        Commands = snap.Links.Select(link => new KitCommand(
-                                            link.Id,
-                                            link.Caption,
-                                            ctx =>
-                                            {
-                                                string? err = OpenTarget(link.Target);
-                                                if (err != null) ctx.Session.Notify(err, Tone.Warning);
-                                                return Task.CompletedTask;
-                                            })
-                                        {
-                                            Glyph = link.IsLocalFile ? "app.help" : "nav.open-external"
-                                        }).ToArray()
-                                    }
-                                }
+                                Rows = BuildAboutRows(snap)
                             }
                         }
                     }
@@ -569,6 +556,37 @@ namespace PQShell.Modern.Ui
                 Searchable = false,
                 FirstPage = OperationalDialogIds.About
             };
+        }
+
+        private static SettingBase[] BuildAboutRows(AboutDialogSnapshot snap)
+        {
+            var rows = new List<SettingBase>
+            {
+                new InfoSetting("about.description", "Description") { Value = () => snap.Description },
+                new InfoSetting("about.version", "Version") { Value = () => snap.Version, IsData = true, Monospace = true },
+                new InfoSetting("about.build", "Build") { Value = () => snap.BuildStamp, IsData = true, Monospace = true }
+            };
+            if (snap.IsStale && !string.IsNullOrWhiteSpace(snap.FreshnessNote))
+            {
+                rows.Add(new InfoSetting("about.freshness", "Source status") { Value = () => snap.FreshnessNote });
+            }
+            rows.Add(new InfoSetting("about.author", "Author") { Value = () => AboutDialogModel.AuthorName });
+            rows.Add(new ActionSetting("about.links", "Links")
+            {
+                Commands = snap.Links.Select(link => new KitCommand(
+                    link.Id,
+                    link.Caption,
+                    ctx =>
+                    {
+                        string? err = OpenTarget(link.Target);
+                        if (err != null) ctx.Session.Notify(err, Tone.Warning);
+                        return Task.CompletedTask;
+                    })
+                {
+                    Glyph = link.IsLocalFile ? "app.help" : "nav.open-external"
+                }).ToArray()
+            });
+            return rows.ToArray();
         }
 
         private static string? OpenTarget(string target)

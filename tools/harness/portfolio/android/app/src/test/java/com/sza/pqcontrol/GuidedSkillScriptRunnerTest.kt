@@ -458,4 +458,127 @@ class GuidedSkillScriptRunnerTest {
         assertEquals(0, finished?.exitCode)
         assertTrue(finished?.status?.isTerminal == true)
     }
+
+    @Test
+    fun ignoresAnsiOnlyAndBlankOutputChunksThenShowsScriptOutput() = runTest {
+        val transport = FakeRunnerTransport(online = true)
+        transport.handler = { verb, _, _ ->
+            when (verb) {
+                RUNNER_VERB_SKILLS_LIST -> BridgeCommandOutcome.Done("r1", sampleSkillsJson, "ok")
+                RUNNER_VERB_SCRIPTS_LIST -> BridgeCommandOutcome.Done("r2", sampleScriptsJson, "ok")
+                RUNNER_VERB_SCRIPT_RUN -> BridgeCommandOutcome.Done(
+                    "r3",
+                    """{"runId":"run-1288","sessionId":"sess-1288","status":"running","message":"Started"}""",
+                    "ok",
+                )
+                else -> BridgeCommandOutcome.Done("r4", "{}", "ok")
+            }
+        }
+        val repo = SkillScriptRunnerRepository(transport)
+        repo.refreshCatalog()
+        val script = repo.catalog.value.scripts.first { it.id == "fast-check" }
+        assertTrue(repo.executeItem(script, "canon", "", emptyMap()) is RemoteSessionOpResult.Success)
+
+        val vtInit = "\u001B[?9001h\u001B[?1004h"
+        val vtReset = "\u001B[?25l\u001B[2J\u001B[m\u001B[H\u001B]0;pwsh.exe\u0007\u001B[?25h"
+        val afterVtOnly = repo.applyStreamEvent(
+            WireStreamEvent(
+                seq = 1L,
+                topic = "terminal",
+                eventType = "terminal.output",
+                timestampUtc = "2026-12-27T02:00:00Z",
+                entityId = "sess-1288",
+                dataJson = """{"sessionId":"sess-1288","firstSequence":1,"lastSequence":1,"text":${kotlinx.serialization.json.JsonPrimitive(vtInit).toString()}}""",
+            ),
+        )
+        assertNotNull(afterVtOnly)
+        assertTrue("ANSI-only chunk must not add a blank output line", afterVtOnly!!.outputLines.isEmpty())
+
+        val afterBlankAndVt = repo.applyStreamEvent(
+            WireStreamEvent(
+                seq = 2L,
+                topic = "terminal",
+                eventType = "terminal.output",
+                timestampUtc = "2026-12-27T02:00:01Z",
+                entityId = "sess-1288",
+                dataJson = """{"sessionId":"sess-1288","firstSequence":2,"lastSequence":2,"text":${kotlinx.serialization.json.JsonPrimitive("$vtReset\r\n   \r\n").toString()}}""",
+            ),
+        )
+        assertNotNull(afterBlankAndVt)
+        assertTrue("Whitespace/ANSI-only chunk must not add blank output lines", afterBlankAndVt!!.outputLines.isEmpty())
+
+        val afterRealText = repo.applyStreamEvent(
+            WireStreamEvent(
+                seq = 3L,
+                topic = "terminal",
+                eventType = "terminal.output",
+                timestampUtc = "2026-12-27T02:00:06Z",
+                entityId = "sess-1288",
+                dataJson = """{"sessionId":"sess-1288","firstSequence":3,"lastSequence":3,"text":"\u001B[?25lHELLO_FROM_SCRIPT\r\n\u001B[?25h"}""",
+            ),
+        )
+        assertNotNull(afterRealText)
+        assertEquals(listOf("HELLO_FROM_SCRIPT"), afterRealText!!.outputLines.map { it.text })
+
+        val done = repo.applyStreamEvent(
+            WireStreamEvent(
+                seq = 4L,
+                topic = "terminal",
+                eventType = "script.completed",
+                timestampUtc = "2026-12-27T02:00:06Z",
+                entityId = "run-1288",
+                dataJson = """{"runId":"run-1288","sessionId":"sess-1288","status":"completed","exitCode":0,"message":"Done"}""",
+            ),
+        )
+        assertEquals(RunnerExecutionStatus.SUCCEEDED, done?.status)
+        assertEquals(listOf("HELLO_FROM_SCRIPT"), done?.outputLines?.map { it.text })
+    }
+
+    @Test
+    fun treatsConsoleOpenedSkillRunAsNonRunningConsoleStatus() = runTest {
+        val transport = FakeRunnerTransport(online = true)
+        transport.handler = { verb, _, _ ->
+            when (verb) {
+                RUNNER_VERB_SKILLS_LIST -> BridgeCommandOutcome.Done("r1", sampleSkillsJson, "ok")
+                RUNNER_VERB_SCRIPTS_LIST -> BridgeCommandOutcome.Done("r2", sampleScriptsJson, "ok")
+                RUNNER_VERB_SKILL_RUN -> BridgeCommandOutcome.Done(
+                    "r3",
+                    """{"runId":"run-1289","sessionId":"sess-1289","skill":"spec-to-audit","status":"console-opened","agentStarted":false,"executionMode":"console-only","suggestedCommand":"/sza:spec-to-audit ALPHA-001","message":"Opened console for skill spec-to-audit (agent not started; run /sza:spec-to-audit ALPHA-001 manually)."}""",
+                    "ok",
+                )
+                else -> BridgeCommandOutcome.Done("r4", "{}", "ok")
+            }
+        }
+        val repo = SkillScriptRunnerRepository(transport)
+        repo.refreshCatalog()
+        val skill = repo.catalog.value.skills.first { it.id == "spec-to-audit" }
+        assertTrue(repo.executeItem(skill, "canon", "ALPHA-001", mapOf("mode" to "fast")) is RemoteSessionOpResult.Success)
+        assertEquals(RunnerExecutionStatus.CONSOLE_OPENED, repo.activeRun.value?.status)
+        assertFalse(repo.activeRun.value?.status?.isTerminal == true)
+
+        val startedEvt = repo.applyStreamEvent(
+            WireStreamEvent(
+                seq = 1L,
+                topic = "terminal",
+                eventType = "skill.started",
+                timestampUtc = "2026-12-27T04:00:00Z",
+                entityId = "run-1289",
+                dataJson = """{"runId":"run-1289","sessionId":"sess-1289","skill":"spec-to-audit","status":"console-opened","agentStarted":false,"message":"Opened console for skill spec-to-audit (agent not started; run /sza:spec-to-audit ALPHA-001 manually)."}""",
+            ),
+        )
+        assertEquals(RunnerExecutionStatus.CONSOLE_OPENED, startedEvt?.status)
+
+        val closedEvt = repo.applyStreamEvent(
+            WireStreamEvent(
+                seq = 2L,
+                topic = "terminal",
+                eventType = "skill.completed",
+                timestampUtc = "2026-12-27T04:01:00Z",
+                entityId = "run-1289",
+                dataJson = """{"runId":"run-1289","sessionId":"sess-1289","status":"completed","exitCode":0,"message":"Console for skill spec-to-audit closed cleanly."}""",
+            ),
+        )
+        assertEquals(RunnerExecutionStatus.SUCCEEDED, closedEvt?.status)
+        assertEquals("Console for skill spec-to-audit closed cleanly.", closedEvt?.statusMessage)
+    }
 }

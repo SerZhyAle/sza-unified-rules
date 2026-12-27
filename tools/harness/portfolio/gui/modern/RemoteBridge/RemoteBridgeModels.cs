@@ -263,6 +263,8 @@ namespace PQShell.Modern.RemoteBridge
         public string BindAddress { get; set; } = DefaultBindAddress;
         public string PublicHost { get; set; } = "";
         public string LanAddress { get; set; } = "";
+        /// <summary>The LAN address the program itself filled in. Only a LanAddress equal to it is refreshed; a typed one is not.</summary>
+        public string DetectedLanAddress { get; set; } = "";
         public bool RequireTls { get; set; } = true;
         public RemoteAccessMode AccessMode { get; set; } = RemoteAccessMode.Personal;
         public List<EnrolledDeviceRecord> Devices { get; set; } = new List<EnrolledDeviceRecord>();
@@ -301,6 +303,7 @@ namespace PQShell.Modern.RemoteBridge
             if (BindAddress.Length == 0) BindAddress = DefaultBindAddress;
             PublicHost = CleanAddress(PublicHost, false);
             LanAddress = CleanAddress(LanAddress, false);
+            DetectedLanAddress = CleanAddress(DetectedLanAddress, false);
             if (Devices == null) Devices = new List<EnrolledDeviceRecord>();
             Devices.RemoveAll(d => d == null || string.IsNullOrWhiteSpace(d.DeviceId));
             foreach (EnrolledDeviceRecord device in Devices)
@@ -337,6 +340,7 @@ namespace PQShell.Modern.RemoteBridge
                 BindAddress = BindAddress,
                 PublicHost = PublicHost,
                 LanAddress = LanAddress,
+                DetectedLanAddress = DetectedLanAddress,
                 RequireTls = RequireTls,
                 AccessMode = AccessMode,
                 Devices = new List<EnrolledDeviceRecord>(),
@@ -637,7 +641,11 @@ namespace PQShell.Modern.RemoteBridge
                 if (present.Contains("listenPort")) current.ListenPort = imported.ListenPort;
                 if (present.Contains("bindAddress")) current.BindAddress = imported.BindAddress;
                 if (present.Contains("publicHost")) current.PublicHost = imported.PublicHost;
-                if (present.Contains("lanAddress")) current.LanAddress = imported.LanAddress;
+                if (present.Contains("lanAddress") && !string.Equals(current.LanAddress, imported.LanAddress, StringComparison.Ordinal))
+                {
+                    current.LanAddress = imported.LanAddress;
+                    current.DetectedLanAddress = "";
+                }
                 current.Normalize();
                 SaveUnlocked(current);
                 result.Config = current;

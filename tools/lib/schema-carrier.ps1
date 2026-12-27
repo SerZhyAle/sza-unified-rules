@@ -6,11 +6,15 @@ function Assert-SzaSchemaCarrier {
             $Document.GetType() -ne [System.Management.Automation.PSCustomObject])) {
         throw $message
     }
-    $present = if ($Document -is [System.Collections.IDictionary]) {
-        $Document.Contains($Key)
-    } else { $null -ne $Document.PSObject.Properties[$Key] }
-    if (-not $present) { return }
-    $value = $Document.$Key
+    # Read through the property object: a member access by a variable name costs about 10 ms on its first use.
+    if ($Document -is [System.Collections.IDictionary]) {
+        if (-not $Document.Contains($Key)) { return }
+        $value = $Document[$Key]
+    } else {
+        $property = $Document.PSObject.Properties[$Key]
+        if ($null -eq $property) { return }
+        $value = $property.Value
+    }
     if ($value -isnot [string] -or $value -cnotmatch '^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$') {
         throw $message
     }

@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.lab
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.lab.TestLabRepository
 import com.sza.pqcontrol.domain.sessions.HighRiskGrantStatus
 import com.sza.pqcontrol.reader.ImageZoomMath
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.update
  */
 class TestLabController(
     private val repository: TestLabRepository,
+    private val appText: AppText,
     private val isOnlineProvider: () -> Boolean,
 ) {
     private val _state = MutableStateFlow(TestLabPanelState())
@@ -68,7 +71,7 @@ class TestLabController(
                 current.copy(
                     isRefreshing = false,
                     feedback = LabOpFeedback(
-                        message = "Офлайн - показаны кэшированные цели лаборатории только для чтения.",
+                        message = appText.get(R.string.lab_msg_offline_cached),
                         tone = LabFeedbackTone.WARNING,
                     ),
                 )
@@ -114,7 +117,7 @@ class TestLabController(
                         isRefreshing = false,
                         feedback = LabOpFeedback(
                             message = result.detail?.takeIf { d -> d.isNotBlank() }
-                                ?: "Офлайн - кэшированные цели лаборатории сохранены только для чтения.",
+                                ?: appText.get(R.string.lab_msg_offline_kept),
                             tone = LabFeedbackTone.WARNING,
                         ),
                     )
@@ -148,12 +151,12 @@ class TestLabController(
         note: String = "",
     ) {
         if (!isOnlineProvider()) {
-            emitOfflineFeedback("изменить удержание владельца")
+            emitOfflineFeedback(appText.get(R.string.lab_msg_action_hold))
             return
         }
         if (_state.value.everydayGrantStatus == HighRiskGrantStatus.MISSING_GRANT) {
             val refusal = repository.lastGrantRefusal.value?.takeIf { it.requiredTier == LabGrantTier.EVERYDAY }
-                ?: LabAccessGateResolver.defaultRefusal("lab hold", LabGrantTier.EVERYDAY)
+                ?: LabAccessGateResolver.defaultRefusal("lab hold", LabGrantTier.EVERYDAY, appText)
             applyGrantRefusal(refusal)
             return
         }
@@ -177,7 +180,7 @@ class TestLabController(
 
                 is TestLabOpResult.GrantRequired -> applyGrantRefusal(result.refusal)
                 is TestLabOpResult.AuthRejected -> emitErrorFeedback(result.reason)
-                is TestLabOpResult.Offline -> emitOfflineFeedback("изменить удержание владельца")
+                is TestLabOpResult.Offline -> emitOfflineFeedback(appText.get(R.string.lab_msg_action_hold))
                 is TestLabOpResult.InvalidInput -> emitErrorFeedback(result.reason)
                 is TestLabOpResult.Failed -> emitErrorFeedback(result.reason)
             }
@@ -188,16 +191,16 @@ class TestLabController(
 
     suspend fun wakeStage(target: LabTargetItem) {
         if (!target.supportsWakeSleep) {
-            emitErrorFeedback("${target.displayName} не поддерживает удалённое пробуждение.")
+            emitErrorFeedback(appText.get(R.string.lab_msg_no_wake, target.displayName))
             return
         }
         if (!isOnlineProvider()) {
-            emitOfflineFeedback("разбудить ${target.displayName}")
+            emitOfflineFeedback(appText.get(R.string.lab_msg_action_wake, target.displayName))
             return
         }
         if (_state.value.highRiskGrantStatus == HighRiskGrantStatus.MISSING_GRANT) {
             val refusal = repository.lastGrantRefusal.value?.takeIf { it.requiredTier == LabGrantTier.HIGH_RISK }
-                ?: LabAccessGateResolver.defaultRefusal("stage wake", LabGrantTier.HIGH_RISK)
+                ?: LabAccessGateResolver.defaultRefusal("stage wake", LabGrantTier.HIGH_RISK, appText)
             applyGrantRefusal(refusal)
             return
         }
@@ -221,7 +224,7 @@ class TestLabController(
 
                 is TestLabOpResult.GrantRequired -> applyGrantRefusal(result.refusal)
                 is TestLabOpResult.AuthRejected -> emitErrorFeedback(result.reason)
-                is TestLabOpResult.Offline -> emitOfflineFeedback("разбудить ${target.displayName}")
+                is TestLabOpResult.Offline -> emitOfflineFeedback(appText.get(R.string.lab_msg_action_wake, target.displayName))
                 is TestLabOpResult.InvalidInput -> emitErrorFeedback(result.reason)
                 is TestLabOpResult.Failed -> emitErrorFeedback(result.reason)
             }
@@ -232,16 +235,16 @@ class TestLabController(
 
     suspend fun sleepStage(target: LabTargetItem) {
         if (!target.supportsWakeSleep) {
-            emitErrorFeedback("${target.displayName} не поддерживает удалённое усыпление.")
+            emitErrorFeedback(appText.get(R.string.lab_msg_no_sleep, target.displayName))
             return
         }
         if (!isOnlineProvider()) {
-            emitOfflineFeedback("усыпить ${target.displayName}")
+            emitOfflineFeedback(appText.get(R.string.lab_msg_action_sleep, target.displayName))
             return
         }
         if (_state.value.highRiskGrantStatus == HighRiskGrantStatus.MISSING_GRANT) {
             val refusal = repository.lastGrantRefusal.value?.takeIf { it.requiredTier == LabGrantTier.HIGH_RISK }
-                ?: LabAccessGateResolver.defaultRefusal("stage sleep", LabGrantTier.HIGH_RISK)
+                ?: LabAccessGateResolver.defaultRefusal("stage sleep", LabGrantTier.HIGH_RISK, appText)
             applyGrantRefusal(refusal)
             return
         }
@@ -265,7 +268,7 @@ class TestLabController(
 
                 is TestLabOpResult.GrantRequired -> applyGrantRefusal(result.refusal)
                 is TestLabOpResult.AuthRejected -> emitErrorFeedback(result.reason)
-                is TestLabOpResult.Offline -> emitOfflineFeedback("усыпить ${target.displayName}")
+                is TestLabOpResult.Offline -> emitOfflineFeedback(appText.get(R.string.lab_msg_action_sleep, target.displayName))
                 is TestLabOpResult.InvalidInput -> emitErrorFeedback(result.reason)
                 is TestLabOpResult.Failed -> emitErrorFeedback(result.reason)
             }
@@ -276,7 +279,7 @@ class TestLabController(
 
     suspend fun captureScreenshot(target: LabTargetItem) {
         if (!target.supportsScreenshot) {
-            emitErrorFeedback("${target.displayName} не поддерживает захват скриншотов.")
+            emitErrorFeedback(appText.get(R.string.lab_msg_no_screenshot, target.displayName))
             return
         }
         if (target.state.isSleeping) {
@@ -285,7 +288,7 @@ class TestLabController(
                     screenshotViewer = StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "Стенд ${target.displayName} спит. Захват скриншота никогда не будит спящие стенды автоматически.",
+                        message = appText.get(R.string.lab_msg_sleeping_capture, target.displayName),
                         canRetry = false,
                         isSleepingStage = true,
                         isOffline = false,
@@ -300,7 +303,7 @@ class TestLabController(
                     screenshotViewer = StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "Мост ПК не в сети. Переподключитесь, чтобы сделать свежий скриншот.",
+                        message = appText.get(R.string.lab_msg_capture_offline),
                         canRetry = true,
                         isSleepingStage = false,
                         isOffline = true,
@@ -348,7 +351,7 @@ class TestLabController(
                             targetId = target.targetId,
                             targetName = target.displayName,
                             message = result.detail?.takeIf { d -> d.isNotBlank() }
-                                ?: "Мост ПК отключился во время захвата скриншота.",
+                                ?: appText.get(R.string.lab_msg_capture_dropped),
                             canRetry = true,
                             isOffline = true,
                         ),
@@ -401,7 +404,7 @@ class TestLabController(
                     result.reason.equals("secure-window", ignoreCase = true) -> StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "Захват экрана заблокирован, так как ${target.displayName} показывает защищённое окно.",
+                        message = appText.get(R.string.lab_msg_secure_window, target.displayName),
                         canRetry = true,
                         isSleepingStage = false,
                         isOffline = false,
@@ -410,7 +413,7 @@ class TestLabController(
                     result.reason.equals("target-sleeping", ignoreCase = true) -> StageScreenshotViewerState.Error(
                         targetId = target.targetId,
                         targetName = target.displayName,
-                        message = "Стенд ${target.displayName} спит. Захват скриншота никогда не будит спящие стенды автоматически.",
+                        message = appText.get(R.string.lab_msg_sleeping_capture, target.displayName),
                         canRetry = false,
                         isSleepingStage = true,
                         isOffline = false,
@@ -534,7 +537,7 @@ class TestLabController(
         _state.update {
             it.copy(
                 feedback = LabOpFeedback(
-                    message = "Офлайн - переподключитесь к PQShell, чтобы $actionLabel.",
+                    message = appText.get(R.string.lab_msg_offline_action, actionLabel),
                     tone = LabFeedbackTone.WARNING,
                 ),
             )

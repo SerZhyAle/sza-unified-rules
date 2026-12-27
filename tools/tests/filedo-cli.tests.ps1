@@ -919,6 +919,8 @@ try {
         $script:seenArgs = @{}
         $script:mode = 'newer'
         function Test-SzaFileDoService { $false }
+        function Test-SzaFileDoMcpReady { $false }
+        function Get-SzaFileDoFast { $null }
         function Test-SzaFileDoCliOperation { param([string]$Name) if ($Name -eq 'query vm') { return ($script:mode -eq 'newer') }; return $true }
         function Test-SzaFileDoCliOption {
             param([string]$Operation, [string]$Option)

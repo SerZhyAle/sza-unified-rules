@@ -1,6 +1,8 @@
 ﻿[CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string] $Id
+    [Parameter(Mandatory)][string] $Id,
+    # CANONR-1180 - for update.ps1 -Check: skip the citations relocate-temp-evidence.ps1 would move before this gate.
+    [switch] $AssumeRelocated
 )
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
@@ -127,6 +129,17 @@ foreach ($target in $targets) {
         # verbatim `## ` subheadings inside the owner's request stay exempt (CANONR-0667).
         if ($inSectionZero -and $line -match '^##\s+(?:[1-9]\d*\.|(?:Last Audit|Blocked tickets)\b)') { $inSectionZero = $false }
         if ($inSectionZero) { continue }
+
+        if ($AssumeRelocated -and $line -match $scratchCitation) {
+            # The relocator's rule: an existing file of 64 KB or less moves; anything else stays cited.
+            $line = $citationToken.Replace($line, {
+                    param($m)
+                    $full = Join-Path $repoRoot ($m.Value.TrimEnd('.', ':') -replace '/', [IO.Path]::DirectorySeparatorChar)
+                    $file = [IO.FileInfo]::new($full)
+                    if ($file.Exists -and $file.Length -le 64KB) { return '' }
+                    return $m.Value
+                })
+        }
 
         if ($line -match $scratchCitation) {
             $rel = $target.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'

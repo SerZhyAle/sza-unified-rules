@@ -135,10 +135,11 @@ class LiveBridgeInteropTest {
         assertTrue("State file missing: $statePath", stateFile.isFile)
 
         var state = readState(stateFile)
+        val appText = XmlAppText("values-ru")
         val validPin = BridgeCertificatePin(certSha256 = state.certFp, spkiSha256 = state.spkiFp)
 
         // 1. Valid TLS 1.2/1.3 cert + SPKI pin succeeds; tampered cert or SPKI pins fail closed.
-        PinnedTlsSocketFactory.connectPinnedSocket(state.host, state.port, validPin, 4000, 5000).use { ssl ->
+        PinnedTlsSocketFactory.connectPinnedSocket(state.host, state.port, validPin, 4000, 5000, appText).use { ssl ->
             assertTrue("Expected TLSv1.2 or TLSv1.3, got ${ssl.session.protocol}", ssl.session.protocol in setOf("TLSv1.2", "TLSv1.3"))
         }
         try {
@@ -148,6 +149,7 @@ class LiveBridgeInteropTest {
                 BridgeCertificatePin(certSha256 = flipLastHexChar(state.certFp), spkiSha256 = state.spkiFp),
                 4000,
                 5000,
+                appText,
             ).close()
             fail("Expected PinMismatchException for tampered cert pin")
         } catch (_: PinMismatchException) {
@@ -160,6 +162,7 @@ class LiveBridgeInteropTest {
                 BridgeCertificatePin(certSha256 = state.certFp, spkiSha256 = flipLastHexChar(state.spkiFp)),
                 4000,
                 5000,
+                appText,
             ).close()
             fail("Expected PinMismatchException for tampered SPKI pin")
         } catch (_: PinMismatchException) {
@@ -167,16 +170,16 @@ class LiveBridgeInteropTest {
         }
 
         // 2. Personal mode pairing + /v1/health + /v1/command across NONE, GZIP, and DEFLATE framing.
-        val parsedPersonal = PairingPayloadParser.parseUri(state.pairingUri)
+        val parsedPersonal = PairingPayloadParser.parseUri(state.pairingUri, appText)
         assertTrue("Expected Valid pairing URI, got $parsedPersonal", parsedPersonal is PairingParseResult.Valid)
         val personalPayload = (parsedPersonal as PairingParseResult.Valid).payload
 
         val personalKeys = InMemoryEcdsaKeyProvider()
         val personalKeyInfo = personalKeys.ensureKeyPair()
         val personalDeviceId = "jvm-personal-${UUID.randomUUID().toString().take(8)}"
-        val transportNone = DirectTlsBridgeTransport(compression = WireCompression.NONE)
-        val transportGzip = DirectTlsBridgeTransport(compression = WireCompression.GZIP)
-        val transportDeflate = DirectTlsBridgeTransport(compression = WireCompression.DEFLATE)
+        val transportNone = DirectTlsBridgeTransport(appText = appText, compression = WireCompression.NONE)
+        val transportGzip = DirectTlsBridgeTransport(appText = appText, compression = WireCompression.GZIP)
+        val transportDeflate = DirectTlsBridgeTransport(appText = appText, compression = WireCompression.DEFLATE)
 
         val pairReply = transportNone.pair(
             state.host,
@@ -326,10 +329,11 @@ class LiveBridgeInteropTest {
             profileStore = revStore,
             keyProvider = personalKeys,
             transport = transportGzip,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(appText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
             snapshotCache = AtomicFilePortfolioSnapshotCache(revDir.resolve("snap.json")),
             captureQueue = AtomicFileOfflineCaptureQueueStore(revDir.resolve("queue.json")),
+            appText = appText,
             deviceIdFactory = { personalDeviceId },
         )
         revStore.save(
@@ -359,7 +363,7 @@ class LiveBridgeInteropTest {
         writeControl(state.controlDir, "new-pairing.cmd", "600")
         state = waitForNewPairingUri(stateFile, oldUri)
 
-        val strictPayload = (PairingPayloadParser.parseUri(state.pairingUri) as PairingParseResult.Valid).payload
+        val strictPayload = (PairingPayloadParser.parseUri(state.pairingUri, appText) as PairingParseResult.Valid).payload
         val strictKeys = InMemoryEcdsaKeyProvider()
         val strictDeviceId = "jvm-strict-${UUID.randomUUID().toString().take(8)}"
         val strictDir = tempFolder.newFolder("strict-mgr")
@@ -368,10 +372,11 @@ class LiveBridgeInteropTest {
             profileStore = strictStore,
             keyProvider = strictKeys,
             transport = transportGzip,
-            endpointSelector = EndpointSelector(EndpointReachabilityProbe { _, _, _ -> true }),
+            endpointSelector = EndpointSelector(appText, EndpointReachabilityProbe { _, _, _ -> true }),
             networkProvider = StaticNetwork(NetworkEnvironment.WIFI),
             snapshotCache = AtomicFilePortfolioSnapshotCache(strictDir.resolve("snap.json")),
             captureQueue = AtomicFileOfflineCaptureQueueStore(strictDir.resolve("queue.json")),
+            appText = appText,
             deviceIdFactory = { strictDeviceId },
         )
         val strictPair = strictMgr.pairWithPayload(strictPayload, "JVM Interop Strict")

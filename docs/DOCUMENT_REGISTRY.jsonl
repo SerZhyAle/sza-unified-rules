@@ -45,6 +45,7 @@
 {"path": "rules/RELEASE_AND_DISTRIBUTION.md", "topic": "Release & Distribution - the shipping runbook", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/REPOSITORY_LAYOUT.md", "topic": "Repository Layout - the universal core", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/SECURITY_AND_PRIVACY.md", "topic": "Security & Privacy - secrets, permissions, and the promise to the user", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "rules/SHARED_LIBRARIES.md", "topic": "Shared libraries - one home, one version, proven compatibility", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/SITE_CONFIGURATION.md", "topic": "Site Configuration - hosting, domains, and deploy mechanics", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/SPREAD_BACK_PROMPT.md", "topic": "Spread-back prompt - superseded", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "rules/SUPPORT_AND_FEEDBACK.md", "topic": "Support & Feedback - the loop back from users", "area": "rules", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

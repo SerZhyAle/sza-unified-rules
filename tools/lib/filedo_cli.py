@@ -32,6 +32,7 @@ _CACHE: dict[str, Any] | None = None
 _FALLBACK_REASON = ""
 _DEFAULT_MAX_BYTES = 1_048_576
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+_HAS_CONSOLE: bool | None = None
 _WIN_EXTS = ("filedo.exe", "filedo.com", "filedo.cmd", "filedo.bat")
 _DISABLED_VALUES = frozenset({"0", "off", "none", "false"})
 
@@ -179,12 +180,38 @@ def _find_exe() -> str | None:
     return None
 
 
+def _has_console() -> bool:
+    """Return True when attached to a Windows console (visible or hidden CREATE_NO_WINDOW).
+
+    Uses GetConsoleProcessList instead of GetConsoleWindow because GetConsoleWindow returns 0
+    for a CREATE_NO_WINDOW console even though a child inherits it without a new conhost.exe.
+    """
+    global _HAS_CONSOLE
+    if os.name != "nt":
+        return True
+    if _HAS_CONSOLE is None:
+        try:
+            import ctypes
+
+            buf = (ctypes.c_uint * 1)()
+            _HAS_CONSOLE = int(ctypes.windll.kernel32.GetConsoleProcessList(buf, 1)) > 0
+        except Exception:
+            _HAS_CONSOLE = False
+    return _HAS_CONSOLE
+
+
+def _creation_flags() -> int:
+    if os.name != "nt" or _has_console():
+        return 0
+    return _CREATE_NO_WINDOW
+
+
 def _run_raw(exe: str, argv: list[str], input_bytes: bytes | None = None) -> tuple[int, str, str]:
     proc = subprocess.run(
         [exe, *argv],
         input=input_bytes,
         capture_output=True,
-        creationflags=_CREATE_NO_WINDOW,
+        creationflags=_creation_flags(),
         check=False,
     )
     out = (proc.stdout or b"").decode("utf-8", errors="replace")
@@ -357,6 +384,63 @@ def _full(path: str | os.PathLike[str]) -> str:
     return os.path.abspath(os.fspath(path))
 
 
+_BROKEN_ZERO_COUNT_KEYS = frozenset({
+    "invalidUtf8Count",
+    "replacementCount",
+    "strayBomCount",
+    "loneSurrogateCount",
+    "c1Count",
+    "nulCount",
+})
+_BROKEN_EMPTY_LINE_KEYS = frozenset({
+    "invalidUtf8Lines",
+    "replacementLines",
+    "strayBomLines",
+    "loneSurrogateLines",
+    "c1Lines",
+    "nulLines",
+})
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_control_chars_only(data: dict[str, Any]) -> bool:
+    enc = data.get("encoding")
+    if not isinstance(enc, dict):
+        return False
+    enc_name = str(enc.get("name") or "").lower()
+    if enc_name not in ("utf-8", "ascii"):
+        return False
+    broken = data.get("broken")
+    if not isinstance(broken, dict) or not broken:
+        return False
+    has_ctrl = False
+    ctrl_count = 0.0
+    for key, val in broken.items():
+        if key == "controlCharCount":
+            if not _is_number(val):
+                return False
+            ctrl_count = float(val)
+            has_ctrl = True
+        elif key == "controlCharLines":
+            if val is not None and not isinstance(val, list):
+                return False
+        elif key in _BROKEN_ZERO_COUNT_KEYS:
+            if val is not None and (not _is_number(val) or float(val) != 0.0):
+                return False
+        elif key in _BROKEN_EMPTY_LINE_KEYS:
+            if val is not None and (not isinstance(val, list) or len(val) != 0):
+                return False
+        elif key == "oddUtf16Bytes":
+            if val is not None and (not isinstance(val, bool) or val):
+                return False
+        else:
+            return False
+    return has_ctrl and ctrl_count > 0.0
+
+
 def _reconstruct_text(
     data: dict[str, Any],
     encoding: str,
@@ -370,7 +454,7 @@ def _reconstruct_text(
         has_bom = bool(enc.get("bom"))
     if enc_name and enc_name not in ("utf-8", "ascii"):
         return False, "", "encoding-fallback"
-    if data.get("hasBroken"):
+    if data.get("hasBroken") and not _is_control_chars_only(data):
         return False, "", "utf8-broken"
     text = str(data.get("text") or "")
     trail = str(data.get("trailingNewline") or "none").lower()
@@ -447,7 +531,8 @@ def read_text(
                         enc = data.get("encoding")
                         enc_name = str(enc.get("name") or "").lower() if isinstance(enc, dict) else ""
                         has_bom = bool(enc.get("bom")) if isinstance(enc, dict) else False
-                        if (not enc_name or enc_name in ("utf-8", "ascii")) and not data.get("hasBroken"):
+                        broken_ok = not data.get("hasBroken") or _is_control_chars_only(data)
+                        if (not enc_name or enc_name in ("utf-8", "ascii")) and broken_ok:
                             text = str(data.get("text") or "")
                             if encoding.lower() == "utf-8" and has_bom:
                                 text = "\ufeff" + text
@@ -592,7 +677,8 @@ def read_text_lines(
                     enc = data.get("encoding")
                     enc_name = str(enc.get("name") or "").lower() if isinstance(enc, dict) else ""
                     has_bom = bool(enc.get("bom")) if isinstance(enc, dict) else False
-                    if (not enc_name or enc_name in ("utf-8", "ascii")) and not data.get("hasBroken"):
+                    broken_ok = not data.get("hasBroken") or _is_control_chars_only(data)
+                    if (not enc_name or enc_name in ("utf-8", "ascii")) and broken_ok:
                         way = "filedo"
                         lines = [str(x) for x in data["lines"]]
                         if encoding.lower() == "utf-8" and has_bom and lines:

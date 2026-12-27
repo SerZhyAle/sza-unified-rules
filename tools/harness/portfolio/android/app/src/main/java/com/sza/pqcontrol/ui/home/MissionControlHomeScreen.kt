@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.sza.pqcontrol.ui.home
 
 import com.sza.pqcontrol.ui.text.rememberAppText
@@ -252,7 +254,7 @@ fun MissionControlHomeScreen(
                     state.queuedItems.take(5).forEach { item ->
                         val projectTag = item.manifest.project ?: stringResource(R.string.home_queue_project_auto)
                         val summary = item.manifest.text ?: stringResource(R.string.home_queue_voice_attachment)
-                        val stateLabel = CaptureDeliveryStatusLabels.labelFor(item.deliveryState)
+                        val stateLabel = CaptureDeliveryStatusLabels.labelFor(item.deliveryState, appText)
                         val ticketTag = if (item.assignedTicketIds.isNotEmpty()) {
                             " (${item.assignedTicketIds.joinToString(", ")})"
                         } else {
@@ -323,10 +325,11 @@ private fun PortfolioStatusBannerCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
+            // FlowRow: on a narrow screen the Refresh button moves to its own line instead of being squeezed.
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -334,7 +337,7 @@ private fun PortfolioStatusBannerCard(
                 ) {
                     Icon(
                         imageVector = icon,
-                        contentDescription = banner.cueLabel,
+                        contentDescription = null,
                         tint = accentColor,
                         modifier = Modifier.size(24.dp),
                     )
@@ -356,11 +359,14 @@ private fun PortfolioStatusBannerCard(
                     )
                 }
             }
-            Text(
-                text = banner.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.textPrimary,
-            )
+            // The pill above already says the state; a title equal to it would repeat the word.
+            if (banner.title != banner.cueLabel) {
+                Text(
+                    text = banner.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                )
+            }
             if (!banner.detail.isNullOrBlank()) {
                 Text(
                     text = banner.detail,

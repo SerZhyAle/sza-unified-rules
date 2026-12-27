@@ -30,6 +30,7 @@ $savedDisable = $env:FILEDO_CLI_DISABLE
 $savedStats = $env:FILEDO_CLI_STATS_LOG
 $savedMcp = $env:FILEDO_CLI_MCP
 $savedMcpAfter = $env:FILEDO_CLI_MCP_AFTER
+$savedEngineServe = $env:FILEDO_CLI_ENGINE_SERVE
 $savedStateDir = $env:FILEDO_STATE_DIR
 $stateDir = Join-Path $scratch 'fd-state'
 [void][IO.Directory]::CreateDirectory($stateDir)
@@ -220,8 +221,10 @@ try {
         ($outreachSrc -match 'DelayMs -ge 1000\) \{ Wait-SzaFileDoDuration')
     )
 
-    # 7. CANONR-1111: query processes routes through resident `filedo mcp` when listed
-    if (Test-SzaFileDoCliOperation 'mcp') {
+    # 7. CANONR-1111 / CANONR-1210: query processes routes through resident `engine serve` (or `filedo mcp`) when declared
+    if ((Test-SzaFileDoCliOperation 'engine serve') -or (Test-SzaFileDoCliOperation 'mcp')) {
+        Remove-Item Env:FILEDO_CLI_ENGINE_SERVE -ErrorAction SilentlyContinue
+        $wantRes = if (Test-SzaFileDoCliOperation 'engine serve') { 'engine' } else { 'mcp' }
         $env:FILEDO_CLI_MCP = '0'
         Reset-SzaFileDoCliCache
         $cliSelf = @(Get-SzaFileDoProcesses -ProcessId $PID -Details)
@@ -242,7 +245,7 @@ try {
         $procClient = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')
         $procListed = $null -ne $procClient -and (Test-SzaFileDoMcpToolListed -Client $procClient -Name 'processes')
 
-        Check '7a. MCP Get-SzaFileDoProcesses self matches CLI baseline' (
+        Check '7a. Resident Get-SzaFileDoProcesses self matches CLI baseline' (
             $mcpSelf.Count -eq 1 -and $cliSelf.Count -eq 1 -and
             $mcpSelf[0].ProcessId -eq $cliSelf[0].ProcessId -and
             $mcpSelf[0].Name -ceq $cliSelf[0].Name -and
@@ -250,25 +253,25 @@ try {
             $mcpSelf[0].ExactStartTime -eq $cliSelf[0].ExactStartTime -and
             $mcpSelf[0].StartTicks -eq $cliSelf[0].StartTicks -and
             [long]$mcpSelf[0].WorkingSetBytes -gt 0
-        ) "cli=$($cliSelf.Count) mcp=$($mcpSelf.Count)"
-        Check '7b. MCP absent PID, running/absent flags, and wildcard pwsh* match CLI' (
+        ) "cli=$($cliSelf.Count) res=$($mcpSelf.Count)"
+        Check '7b. Resident absent PID, running/absent flags, and wildcard pwsh* match CLI' (
             $cliAbsent.Count -eq 0 -and $mcpAbsent.Count -eq 0 -and
             $cliPwshRun -eq $true -and $mcpPwshRun -eq $true -and
             $cliNoRun -eq $false -and $mcpNoRun -eq $false -and
             $mcpWild.Count -ge 1 -and (@($mcpWild | Where-Object { $_.Name -notlike 'pwsh*' }).Count -eq 0)
-        ) "cliAbs=$($cliAbsent.Count) mcpAbs=$($mcpAbsent.Count) wild=$($mcpWild.Count)"
+        ) "cliAbs=$($cliAbsent.Count) resAbs=$($mcpAbsent.Count) wild=$($mcpWild.Count)"
 
         $procRows = if ([IO.File]::Exists($procLog)) {
             @([IO.File]::ReadAllLines($procLog) | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.operation -eq 'query processes' })
         } else { @() }
         if ($procListed) {
-            $procMcpRows = @($procRows | Where-Object { $_.way -eq 'filedo' -and $_.reason -eq 'mcp' })
-            Check '7c. All 5 query processes calls logged with way=filedo reason=mcp and client stays alive' (
-                $procRows.Count -eq 5 -and $procMcpRows.Count -eq 5 -and
+            $procResRows = @($procRows | Where-Object { $_.way -eq 'filedo' -and $_.reason -eq $wantRes })
+            Check "7c. All 5 query processes calls logged with way=filedo reason=$wantRes and client stays alive" (
+                $procRows.Count -eq 5 -and $procResRows.Count -eq 5 -and
                 $null -ne $procClient -and -not $procClient.Process.HasExited
-            ) "total=$($procRows.Count) mcp=$($procMcpRows.Count)"
+            ) "total=$($procRows.Count) res=$($procResRows.Count) want=$wantRes"
         } else {
-            Check '7c. No MCP rows when server omits processes' ((@($procRows | Where-Object { $_.reason -eq 'mcp' }).Count) -eq 0)
+            Check '7c. No resident rows when server omits processes' ((@($procRows | Where-Object { $_.reason -in @('engine', 'mcp') }).Count) -eq 0)
         }
 
         $procOffLog = Join-Path $scratch 'proc-off-stats.jsonl'
@@ -285,7 +288,7 @@ try {
         ) "rows=$($offRows.Count)"
         Remove-Item Env:FILEDO_CLI_MCP -ErrorAction SilentlyContinue
         Remove-Item Env:FILEDO_CLI_MCP_AFTER -ErrorAction SilentlyContinue
-        Write-Host "filedo-wave3-process: processes listed by the server: $procListed"
+        Write-Host "filedo-wave3-process: resident route=$wantRes processes listed=$procListed"
     }
 } finally {
     foreach ($p in $started) {
@@ -296,6 +299,7 @@ try {
     if ($null -ne $savedStats) { $env:FILEDO_CLI_STATS_LOG = $savedStats } else { Remove-Item Env:FILEDO_CLI_STATS_LOG -ErrorAction SilentlyContinue }
     if ($null -ne $savedMcp) { $env:FILEDO_CLI_MCP = $savedMcp } else { Remove-Item Env:FILEDO_CLI_MCP -ErrorAction SilentlyContinue }
     if ($null -ne $savedMcpAfter) { $env:FILEDO_CLI_MCP_AFTER = $savedMcpAfter } else { Remove-Item Env:FILEDO_CLI_MCP_AFTER -ErrorAction SilentlyContinue }
+    if ($null -ne $savedEngineServe) { $env:FILEDO_CLI_ENGINE_SERVE = $savedEngineServe } else { Remove-Item Env:FILEDO_CLI_ENGINE_SERVE -ErrorAction SilentlyContinue }
     if ($null -ne $savedStateDir) { $env:FILEDO_STATE_DIR = $savedStateDir } else { Remove-Item Env:FILEDO_STATE_DIR -ErrorAction SilentlyContinue }
     Reset-SzaFileDoCliCache
     if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

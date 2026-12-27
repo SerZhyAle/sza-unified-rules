@@ -17,6 +17,10 @@ pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
 
 ## Standard device-run lifecycle
 
+**Start an emulator only when the device step starts, with `boot -Avd <name> -Json`** (never `emulator.exe` or a custom
+runner): it claims `avd:<name>` (robots obey the emulator slot cap and wait `-WaitSec`, default 600 s; exit `3`), starts
+on the AVD's port and returns the serial for `-DeviceId`.
+
 1. **Pre-flight & device selection:** run `ready -Json` (pass `-ClaimFree` or `-DeviceId <serial>`). Physical devices
    are preferred before emulators; mutating verbs claim a machine-wide lease via [device-lease](../device-lease/SKILL.md)
    and exit `3` naming the live holder if another session holds the target.
@@ -30,10 +34,10 @@ pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
    - Pass `-FixedPauseMs <ms>` (or configure `screens.<name>.fixedPauseMs`) **only** when a screen never rests
      (for example during video playback or live sensors).
    - Use `-NoIdle` (or `screens.<name>.noIdle: true`) on screens with ticking readouts where `uiautomator` refuses idle.
-4. **Close and restore:** run `state-check` (alias `restore`) on both pass and failure paths. It restores density, size,
-   font scale, rotation, locales, night mode, and DataStore files, removes test files created via `push`, and releases
-   the run-owned lease; an emulator is shut down first, to free this PC's memory (`-KeepLease` keeps both). An emulator
-   you claimed yourself goes down with `device-lease.ps1 -Verb Release`. Never leave one running after the work.
+4. **Close and restore:** run `state-check` (`restore`) on pass and failure paths. It restores density, size, font scale,
+   rotation, locales, night mode, DataStore files, removes `push` files, and releases the run-owned lease (shutting down
+   the emulator first; `-KeepLease` keeps both). Release the lease right after the device step with
+   `device-lease.ps1 -Verb Release` (which shuts the emulator down), then go on.
 
 ## Rules that stay in force
 
@@ -47,6 +51,7 @@ pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
 
 | Verb | Purpose |
 | --- | --- |
+| `boot` | Start a leased AVD (or find it running) and return its serial |
 | `devices`, `ready` | List online targets and verify readiness / package / lease |
 | `state-begin`, `state-check` / `restore` | Snapshot before run, restore all drifted state + pushed files after |
 | `install`, `start` / `launch`, `stop` | Install APK (`-Module`, `-Flavor`, `-Apk`) and launch/stop activity (`-Screen`) |

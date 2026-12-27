@@ -86,7 +86,7 @@ try {
     }
     Run-Case '6. the picker, the plan-file marker and the back-link writer are wired to it' {
         $pre = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\spec-next-preflight.ps1') -Raw
-        $lib = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\_lib.ps1') -Raw
+        $lib = (Get-Content -LiteralPath (Join-Path $root 'spec_catalog\_lib-write.ps1') -Raw)
         $links = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\block-links.ps1') -Raw
         $runner = Get-Content -LiteralPath (Join-Path $root 'batch\run-spec-queue.ps1') -Raw
         Assert-That ($pre -match 'Test-IdleRunHeld -Id \(\[string\]\$cand\.id\) -SpecPath \$idleSpecPath') 'the picker does not ask Test-IdleRunHeld'
@@ -200,7 +200,7 @@ try {
         Assert-That ($wroteCx -and [IO.File]::GetLastWriteTimeUtc($spec12) -eq $fixedUtc) 'Set-PqSpecComplexity must preserve LastWriteTimeUtc'
 
         $updText = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\update.ps1') -Raw
-        $libText = Get-Content -LiteralPath (Join-Path $root 'spec_catalog\_lib.ps1') -Raw
+        $libText = (Get-Content -LiteralPath (Join-Path $root 'spec_catalog\_lib-write.ps1') -Raw)
         Assert-That ($updText -match '-PreserveMtime:\(-not \$statusChanged\)' -and $libText -match '\[switch\] \$PreserveMtime') 'update.ps1 and _lib.ps1 must preserve mtime when status is unchanged'
     }
     Run-Case '13. two progressed rows read as moved and do not hold; two unmoved rows still do' {

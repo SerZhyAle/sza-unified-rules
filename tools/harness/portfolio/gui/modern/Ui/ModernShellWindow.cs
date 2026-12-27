@@ -61,6 +61,8 @@ namespace PQShell.Modern.Ui
         private int _cachedRepoCount;
         private IReadOnlyList<PortfolioWorkerItem> _cachedWorkers = Array.Empty<PortfolioWorkerItem>();
         private PortfolioStopState _cachedStopState = new PortfolioStopState();
+        private readonly PanelFreshnessResult _panelFreshness;
+        private bool _staleBuildWarned;
 
         public ModernShellWindow(
             PqKitHost host,
@@ -165,6 +167,14 @@ namespace PQShell.Modern.Ui
             catch
             {
                 // Startup passive lab badge read must never fail opening the shell or wake stages.
+            }
+            try
+            {
+                _panelFreshness = AboutDialogModel.EvaluatePanelFreshness();
+            }
+            catch
+            {
+                _panelFreshness = new PanelFreshnessResult();
             }
 
             Dialogs = new OperationalDialogCoordinator(Host, DataService, _voiceProvider);
@@ -1203,6 +1213,11 @@ namespace PQShell.Modern.Ui
             Registry.HealthHubModule?.Coordinator.Start();
             KitWindow window = KitApp.OpenWindow(mainSpec, ownerHandle);
             MainWindow = window;
+            if (_panelFreshness.IsStale && !_staleBuildWarned)
+            {
+                _staleBuildWarned = true;
+                window.Session.Notify(_panelFreshness.WarningText, Tone.Warning);
+            }
             window.PreviewKeyDown += OnWindowPreviewKeyDown;
             window.Closed += (_, _) =>
             {
@@ -1380,14 +1395,14 @@ namespace PQShell.Modern.Ui
             Tone releaseTone = ToKitReleaseBadgeTone(releaseBadge.VisualTone);
             Tone combinedTone = (healthTone == Tone.Danger || releaseTone == Tone.Danger)
                 ? Tone.Danger
-                : ((healthTone == Tone.Warning || releaseTone == Tone.Warning || labTone == Tone.Warning) && baseTone != Tone.Danger
+                : ((healthTone == Tone.Warning || releaseTone == Tone.Warning || labTone == Tone.Warning || _panelFreshness.IsStale) && baseTone != Tone.Danger
                     ? Tone.Warning
                     : baseTone);
 
             return new StatusLine
             {
                 Tone = combinedTone,
-                Text = $"{banner.Text} | {healthBadge.StatusSegmentText} | {releaseBadge.StatusSegmentText} | {labBadge.StatusSegmentText} | Repos: {_cachedRepoCount} | External control: {_remoteBridge.FormatShellStatusBadge()} | Theme: {theme} | Density: {Host.DensityMode}",
+                Text = $"{banner.Text} | {healthBadge.StatusSegmentText} | {releaseBadge.StatusSegmentText} | {labBadge.StatusSegmentText} | Repos: {_cachedRepoCount} | External control: {_remoteBridge.FormatShellStatusBadge()} | {_panelFreshness.StatusSegmentText} | Theme: {theme} | Density: {Host.DensityMode}",
                 Command = new KitCommand(
                     "shell.health-hub.badge",
                     healthBadge.CommandCaption,
@@ -1493,7 +1508,7 @@ namespace PQShell.Modern.Ui
         {
             try
             {
-                PortfolioSnapshot snapshot = await DataService.GetSnapshotAsync(recentPassLimit: 1).ConfigureAwait(false);
+                PortfolioSnapshot snapshot = await DataService.GetSnapshotAsync(recentPassLimit: 1).ConfigureAwait(true);
                 _cachedRepoCount = snapshot.Repositories.Count;
                 _cachedWorkers = snapshot.Workers;
                 _cachedStopState = snapshot.StopState;
@@ -1550,9 +1565,9 @@ namespace PQShell.Modern.Ui
                     "Pause",
                     async ctx =>
                     {
-                        await _coordinator.PauseAsync().ConfigureAwait(false);
-                        await RefreshStatusSnapshotAsync().ConfigureAwait(false);
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await _coordinator.PauseAsync().ConfigureAwait(true);
+                        await RefreshStatusSnapshotAsync().ConfigureAwait(true);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     })
                 {
                     Glyph = "action.pause",
@@ -1564,9 +1579,9 @@ namespace PQShell.Modern.Ui
                     "Resume",
                     async ctx =>
                     {
-                        await _coordinator.ResumeAsync().ConfigureAwait(false);
-                        await RefreshStatusSnapshotAsync().ConfigureAwait(false);
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await _coordinator.ResumeAsync().ConfigureAwait(true);
+                        await RefreshStatusSnapshotAsync().ConfigureAwait(true);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     })
                 {
                     Glyph = "action.play",
@@ -1601,8 +1616,8 @@ namespace PQShell.Modern.Ui
                     "Refresh",
                     async ctx =>
                     {
-                        await RefreshStatusSnapshotAsync().ConfigureAwait(false);
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await RefreshStatusSnapshotAsync().ConfigureAwait(true);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     })
                 {
                     Glyph = "action.refresh",

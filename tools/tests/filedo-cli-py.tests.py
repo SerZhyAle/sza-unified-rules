@@ -235,5 +235,120 @@ class Wave2WrapperTests(unittest.TestCase):
             inv.assert_not_called()
 
 
+class ConsoleFlagsTests(unittest.TestCase):
+    def test_creation_flags_follow_console_attachment(self) -> None:
+        with mock.patch.object(filedo_cli, "_has_console", return_value=True):
+            self.assertEqual(filedo_cli._creation_flags(), 0)
+        with mock.patch.object(filedo_cli, "_has_console", return_value=False):
+            want = filedo_cli._CREATE_NO_WINDOW if os.name == "nt" else 0
+            self.assertEqual(filedo_cli._creation_flags(), want)
+
+    def test_run_raw_uses_creation_flags(self) -> None:
+        fake_proc = mock.Mock(returncode=0, stdout=b"{}", stderr=b"")
+        with mock.patch.object(filedo_cli, "_creation_flags", return_value=0), \
+                mock.patch.object(filedo_cli.subprocess, "run", return_value=fake_proc) as run:
+            filedo_cli._run_raw("filedo", ["version", "--json"])
+            self.assertEqual(run.call_args.kwargs["creationflags"], 0)
+        with mock.patch.object(filedo_cli, "_creation_flags", return_value=123), \
+                mock.patch.object(filedo_cli.subprocess, "run", return_value=fake_proc) as run:
+            filedo_cli._run_raw("filedo", ["version", "--json"])
+            self.assertEqual(run.call_args.kwargs["creationflags"], 123)
+
+
+class ControlCharsOnlyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {"FILEDO_CLI_STATS_LOG": "0", "FILEDO_CLI_FRICTION_LOG": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("FILEDO_CLI_DISABLE", None)
+        filedo_cli.reset_cache()
+        self.addCleanup(filedo_cli.reset_cache)
+
+    def _cli(self, opts: set[str]) -> dict:
+        return {"exe": "filedo", "ops": {"read-text"}, "no_hist_ops": set(), "options": {"read-text": opts}}
+
+    def test_predicate_accepts_control_chars_only(self) -> None:
+        self.assertTrue(filedo_cli._is_control_chars_only({
+            "encoding": {"name": "utf-8"},
+            "broken": {
+                "controlCharCount": 2,
+                "controlCharLines": [1, 3],
+                "invalidUtf8Count": 0,
+                "replacementCount": 0,
+                "strayBomCount": 0,
+                "loneSurrogateCount": 0,
+                "c1Count": 0,
+                "nulCount": 0,
+                "invalidUtf8Lines": [],
+                "replacementLines": [],
+                "strayBomLines": [],
+                "loneSurrogateLines": [],
+                "c1Lines": [],
+                "nulLines": [],
+                "oddUtf16Bytes": False,
+            },
+        }))
+        self.assertTrue(filedo_cli._is_control_chars_only({
+            "encoding": {"name": "ASCII"},
+            "broken": {"controlCharCount": 1},
+        }))
+
+    def test_predicate_rejects_non_control_or_ambiguous_cases(self) -> None:
+        cases = [
+            {"encoding": {"name": ""}, "broken": {"controlCharCount": 1}},
+            {"encoding": {"name": "windows-1251"}, "broken": {"controlCharCount": 1}},
+            {"broken": {"controlCharCount": 1}},
+            {"encoding": {"name": "utf-8"}},
+            {"encoding": {"name": "utf-8"}, "broken": {}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 0}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": True}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharLines": [1]}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "controlCharLines": "1"}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "replacementCount": 1}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "nulCount": 1}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "c1Count": 1}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "strayBomCount": 1}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "loneSurrogateCount": 1}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "invalidUtf8Lines": [1]}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "oddUtf16Bytes": True}},
+            {"encoding": {"name": "utf-8"}, "broken": {"controlCharCount": 1, "unknownField": 0}},
+        ]
+        for payload in cases:
+            with self.subTest(payload=payload):
+                self.assertFalse(filedo_cli._is_control_chars_only(payload))
+
+    def test_readers_use_predicate(self) -> None:
+        f = self.dir / "ctrl.txt"
+        f.write_bytes(b"fallback\n")
+        ctrl_data = {
+            "text": "from-filedo\x0c",
+            "lines": ["from-filedo\x0c"],
+            "hasBroken": True,
+            "encoding": {"name": "utf-8", "bom": False},
+            "broken": {"controlCharCount": 1, "controlCharLines": [1]},
+            "lineEndings": "none",
+            "trailingNewline": "none",
+        }
+        bad_data = dict(ctrl_data, broken={"controlCharCount": 1, "replacementCount": 1})
+        keep_cli = self._cli({"--only", "--keep-eol"})
+        old_cli = self._cli(set())
+        for cli in (keep_cli, old_cli):
+            with mock.patch.object(filedo_cli, "resolve", return_value=cli), \
+                    mock.patch.object(filedo_cli, "invoke_json", return_value={"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "data": ctrl_data}}):
+                self.assertEqual(filedo_cli.read_text(f, preserve_eol=True), "from-filedo\x0c")
+            with mock.patch.object(filedo_cli, "resolve", return_value=cli), \
+                    mock.patch.object(filedo_cli, "invoke_json", return_value={"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "data": bad_data}}):
+                self.assertEqual(filedo_cli.read_text(f, preserve_eol=True), "fallback\n")
+        with mock.patch.object(filedo_cli, "resolve", return_value=old_cli), \
+                mock.patch.object(filedo_cli, "invoke_json", return_value={"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "data": ctrl_data}}):
+            self.assertEqual(filedo_cli.read_text_lines(f), ["from-filedo\x0c"])
+        with mock.patch.object(filedo_cli, "resolve", return_value=old_cli), \
+                mock.patch.object(filedo_cli, "invoke_json", return_value={"available": True, "ok": True, "exit_code": 0, "json": {"exitCode": 0, "data": bad_data}}):
+            self.assertEqual(filedo_cli.read_text_lines(f), ["fallback"])
+
+
 if __name__ == "__main__":
     unittest.main()

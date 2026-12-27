@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.data.lab
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.lab.LabAccessGateResolver
 import com.sza.pqcontrol.domain.lab.LabGrantRefusalInfo
 import com.sza.pqcontrol.domain.lab.LabGrantTier
@@ -29,6 +31,7 @@ import java.time.Instant
  */
 class TestLabRepository(
     private val transport: TestLabTransport,
+    private val appText: AppText,
     private val clockUtc: () -> String = { Instant.now().toString() },
 ) {
     private val _snapshot = MutableStateFlow(LabSnapshot())
@@ -55,10 +58,10 @@ class TestLabRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    return TestLabOpResult.Failed("failed", 1, "Мост вернул пустой снимок лаборатории.")
+                    return TestLabOpResult.Failed("failed", 1, appText.get(R.string.lab_msg_empty_snapshot))
                 }
-                val parsed = TestLabWireParser.parseLabList(raw)
-                    ?: return TestLabOpResult.Failed("failed", 1, "Не удалось разобрать ответ со списком целей лаборатории.")
+                val parsed = TestLabWireParser.parseLabList(raw, appText)
+                    ?: return TestLabOpResult.Failed("failed", 1, appText.get(R.string.lab_msg_bad_list))
                 val stamped = if (parsed.capturedAtUtc.isBlank()) {
                     parsed.copy(capturedAtUtc = clockUtc())
                 } else {
@@ -78,7 +81,7 @@ class TestLabRepository(
         note: String = "",
     ): TestLabOpResult<LabHoldAck> {
         val cleanTarget = targetId.trim()
-        LabTargetValidator.validateTarget(cleanTarget)?.let { error ->
+        LabTargetValidator.validateTarget(cleanTarget, appText)?.let { error ->
             return TestLabOpResult.InvalidInput(error)
         }
         val cleanNote = note.trim()
@@ -93,7 +96,7 @@ class TestLabRepository(
                 if (_lastGrantRefusal.value?.requiredTier == LabGrantTier.EVERYDAY) {
                     _lastGrantRefusal.value = null
                 }
-                val ack = TestLabWireParser.parseLabHoldAck(outcome.dataJson, cleanTarget, holdOn, cleanNote)
+                val ack = TestLabWireParser.parseLabHoldAck(outcome.dataJson, cleanTarget, holdOn, cleanNote, appText)
                 updateTargetInSnapshot(ack.targetId) { current ->
                     current.copy(
                         isOwnerHeld = ack.isOwnerHeld,
@@ -122,14 +125,14 @@ class TestLabRepository(
 
     suspend fun wakeStage(stageName: String): TestLabOpResult<StagePowerAck> {
         val cleanStage = stageName.trim()
-        LabTargetValidator.validateTarget(cleanStage)?.let { error ->
+        LabTargetValidator.validateTarget(cleanStage, appText)?.let { error ->
             return TestLabOpResult.InvalidInput(error)
         }
         val args = mapOf("stage" to cleanStage)
         return when (val outcome = transport.sendCommand(VERB_STAGE_WAKE, args)) {
             is BridgeCommandOutcome.Done -> {
                 markHighRiskGranted()
-                val ack = TestLabWireParser.parseStagePowerAck(outcome.dataJson, cleanStage, isWake = true)
+                val ack = TestLabWireParser.parseStagePowerAck(outcome.dataJson, cleanStage, isWake = true, appText = appText)
                 if (!ack.skippedOwnerHold) {
                     updateTargetInSnapshot(cleanStage) { it.copy(state = ack.resultingState) }
                 }
@@ -142,14 +145,14 @@ class TestLabRepository(
 
     suspend fun sleepStage(stageName: String): TestLabOpResult<StagePowerAck> {
         val cleanStage = stageName.trim()
-        LabTargetValidator.validateTarget(cleanStage)?.let { error ->
+        LabTargetValidator.validateTarget(cleanStage, appText)?.let { error ->
             return TestLabOpResult.InvalidInput(error)
         }
         val args = mapOf("stage" to cleanStage)
         return when (val outcome = transport.sendCommand(VERB_STAGE_SLEEP, args)) {
             is BridgeCommandOutcome.Done -> {
                 markHighRiskGranted()
-                val ack = TestLabWireParser.parseStagePowerAck(outcome.dataJson, cleanStage, isWake = false)
+                val ack = TestLabWireParser.parseStagePowerAck(outcome.dataJson, cleanStage, isWake = false, appText = appText)
                 if (!ack.skippedOwnerHold) {
                     updateTargetInSnapshot(cleanStage) { it.copy(state = LabPowerState.SLEEPING) }
                 }
@@ -162,25 +165,25 @@ class TestLabRepository(
 
     suspend fun captureScreenshot(target: LabTargetItem): TestLabOpResult<StageScreenshotCapture> {
         val cleanTarget = target.targetId.trim()
-        LabTargetValidator.validateTarget(cleanTarget)?.let { error ->
+        LabTargetValidator.validateTarget(cleanTarget, appText)?.let { error ->
             return TestLabOpResult.InvalidInput(error)
         }
         if (!target.supportsScreenshot) {
-            return TestLabOpResult.InvalidInput("${target.displayName} не поддерживает захват скриншотов.")
+            return TestLabOpResult.InvalidInput(appText.get(R.string.lab_msg_no_screenshot, target.displayName))
         }
         // Strictly non-waking: never send stage wake or capture against a sleeping VM.
         if (target.state.isSleeping) {
             return TestLabOpResult.Failed(
                 outcome = "refused",
                 exitCode = 16,
-                reason = "Стенд ${target.displayName} спит. Разбудите его явно перед захватом скриншота.",
+                reason = appText.get(R.string.lab_msg_wake_first, target.displayName),
             )
         }
         if (target.state.isOfflineOrUnreachable) {
             return TestLabOpResult.Failed(
                 outcome = "busy",
                 exitCode = 11,
-                reason = "${target.displayName} офлайн или недоступен. Переподключите его и повторите попытку.",
+                reason = appText.get(R.string.lab_msg_target_offline, target.displayName),
             )
         }
 
@@ -189,7 +192,7 @@ class TestLabRepository(
             is BridgeCommandOutcome.Done -> {
                 val raw = outcome.dataJson
                 if (raw.isNullOrBlank()) {
-                    return TestLabOpResult.Failed("failed", 1, "Мост вернул пустой ответ со скриншотом.")
+                    return TestLabOpResult.Failed("failed", 1, appText.get(R.string.lab_msg_empty_screenshot_reply))
                 }
                 when (
                     val parsed = TestLabWireParser.parseScreenshotPayload(
@@ -197,6 +200,7 @@ class TestLabRepository(
                         targetId = cleanTarget,
                         targetName = target.displayName,
                         fallbackUtc = clockUtc(),
+                        appText = appText,
                     )
                 ) {
                     is ScreenshotParseResult.Ok -> TestLabOpResult.Success(parsed.capture, outcome.requestId)
@@ -245,6 +249,7 @@ class TestLabRepository(
             val refusal = LabAccessGateResolver.defaultRefusal(
                 verb = verb,
                 requiredTier = tier,
+                appText = appText,
                 reason = outcome.reason,
             )
             _lastGrantRefusal.value = refusal
@@ -271,7 +276,7 @@ class TestLabRepository(
         }
 
         is BridgeCommandOutcome.Done -> {
-            TestLabOpResult.Failed("failed", 1, "Неожиданное состояние ответа.")
+            TestLabOpResult.Failed("failed", 1, appText.get(R.string.lab_msg_unexpected_reply))
         }
     }
 

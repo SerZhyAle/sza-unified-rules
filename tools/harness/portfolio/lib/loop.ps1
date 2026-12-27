@@ -47,6 +47,10 @@ $script:PqCodeRetryCooldownSeconds = 30
 . (Join-Path $PSScriptRoot 'rank-cache.ps1')
 # Domain claims of concurrent workers and their conflicts (TASK-FLOW 0.89 section 64).
 . (Join-Path $PSScriptRoot 'domain-admission.ps1')
+# The re-pick hold of a device-wait pass (TASK-FLOW 0.91 section 66 item D).
+. (Join-Path $PSScriptRoot 'device-wait.ps1')
+# Background pre-rating of the next ungraded tickets (CANONR-1261).
+. (Join-Path $PSScriptRoot 'pre-rate.ps1')
 
 # Drain pending dirty-spool markers from the dispatcher loop (TASK-FLOW 0.88 section 63 item F).
 function Invoke-PqLoopDirtyDrain {
@@ -175,6 +179,12 @@ function Get-PqNextRank {
     if ((Test-SzaFunction Invoke-PqDirtyFlush) -and [IO.File]::Exists($qp)) { # native-guard: < 1 ms dirty spool check before rank
         try { $null = Invoke-PqDirtyFlush -Path $qp -Registry $Registry -HarnessRoot $HarnessRoot -Immediate } catch { }
     }
+    # CANONR-1187: repository paths and blockers' phase counters are read once per rank. Global, because the status
+    # readers run inside their own modules; dropped when this rank ends, on an error too.
+    $global:SzaRankMemo = @{}
+    trap { $global:SzaRankMemo = $null; break }
+    # Every repository's ledger and state files in one set read, before the queue read asks for them one by one.
+    if (Test-SzaFunction Add-PqRepoStateCache) { Add-PqRepoStateCache $Registry }
     # A named start reads the queue file for its hold lines only and never walks its rows, so the per-row ledger
     # lookup (one child process per repository) is not paid.
     $queueArgs = @{ Path = $qp; KnownRepos = (Get-PqKnownKeys $Registry) }
@@ -270,6 +280,7 @@ function Get-PqNextRank {
     }
     else { $result = Get-PqRank @rankArgs }
     $result['thrashHeld'] = $thrashHeld
+    $global:SzaRankMemo = $null
     return $result
 }
 
@@ -496,6 +507,18 @@ function Test-PqResourceWaitEventDue {
     }
     $State[$TicketKey] = $sig
     return $true
+}
+
+# CANONR-1331: one dispatch.skip (disk-low), resource.wait (disk) and console line per wait episode. The free GB is not
+# part of the episode's signature: it moves while the drive stays full.
+function Send-PqDiskHold {
+    param([Parameter(Mandatory)][hashtable]$State, $Log, [string]$RunId, [int]$Slot, [string]$RepoKey, [string]$TicketId, [string]$Verify, [Parameter(Mandatory)]$Hold)
+    $tk = "$RepoKey`:$TicketId"
+    $cap = [int]$Hold.stopGb
+    if (-not (Test-PqResourceWaitEventDue -State $State -TicketKey $tk -Why 'disk-low' -Resource 'disk' -Verify $Verify -Held 0 -Cap $cap)) { return }
+    $null = Write-PqEvent -Log $Log -Ev 'dispatch.skip' -Run $RunId -Repo $RepoKey -Id $TicketId -Worker $Slot -D ([ordered]@{ why = 'disk-low' })
+    $null = Write-PqEvent -Log $Log -Ev 'resource.wait' -Run $RunId -Repo $RepoKey -Id $TicketId -Worker $Slot -D ([ordered]@{ resource = 'disk'; verify = $Verify; held = [int][Math]::Floor($Hold.freeGb); cap = $cap })
+    Write-Host "ticket $tk waits - $(Format-PqDiskHold $Hold) - the next ticket is taken"
 }
 
 function Read-PqState([string]$Path) {
@@ -1108,7 +1131,10 @@ function Invoke-PqPassChild {
         [int]$CrossAuditBounce = -1,
         [int]$Concurrent = -1,
         # TASK-FLOW 0.89 section 64 item E: concrete allowed code domains for concurrent disjoint passes.
-        [string[]]$AllowedDomains = @()
+        [string[]]$AllowedDomains = @(),
+        # TASK-FLOW 0.91 section 66: the identity under which with-build-permit.ps1 claims a `build` token inside the pass.
+        [string]$PermitRepo = '',
+        [string]$PermitPass = ''
     )
     # A registry record may spell the drive letter in lower case; the agent CLI would then see an untrusted workspace.
     $RepoPath = ConvertTo-PqFullPath $RepoPath
@@ -1159,6 +1185,17 @@ function Invoke-PqPassChild {
     # the agent's own ledger and lease calls run the copy this worker and its runner run. Set for the pass child only,
     # never in the user environment: a folder without a profile would then resolve this tree as its project root.
     $psi.Environment['SZA_HARNESS_ROOT'] = (Get-PqHarnessRoot '')
+    # The owner is this dispatcher, so its end-of-pass cleanup removes the token of a killed pass. Without a repository
+    # key the variables are dropped: an inherited identity must never name another pass.
+    if ($PermitRepo) {
+        $psi.Environment['SZA_PQ_PERMIT_OWNER_PID'] = [string]$PID
+        $psi.Environment['SZA_PQ_PERMIT_REPO'] = $PermitRepo
+        $psi.Environment['SZA_PQ_PERMIT_ID'] = $TicketId
+        $psi.Environment['SZA_PQ_PERMIT_PASS'] = $PermitPass
+    }
+    else {
+        foreach ($permitVar in @('SZA_PQ_PERMIT_OWNER_PID', 'SZA_PQ_PERMIT_REPO', 'SZA_PQ_PERMIT_ID', 'SZA_PQ_PERMIT_PASS')) { [void]$psi.Environment.Remove($permitVar) }
+    }
     if ($Compact) { $psi.Environment['SZA_PQ_COMPACT'] = '1' } else { [void]$psi.Environment.Remove('SZA_PQ_COMPACT') }
     [void]$psi.Environment.Remove('SZA_PROFILE_PATH')
     Remove-PqAgentSessionEnv $psi.Environment
@@ -1250,6 +1287,7 @@ function Invoke-PqPassChild {
             if ($elapsedNow -ge $dirtyAt) {
                 $dirtyAt = $elapsedNow + 1
                 $null = Step-PqPassDirtyDrain -State $dirtyState -Slot $Slot
+                if (Test-SzaFunction Start-PqPreRaterIfNeeded) { $null = Start-PqPreRaterIfNeeded -Throttle }
             }
             if ($OnTick -and $elapsedNow -ge $tickAt) {
                 $tickAt = $elapsedNow + 3
@@ -1341,6 +1379,7 @@ function Read-PqPassOutcome {
     }
     elseif ($outcome -ceq 'self-yield') { $outcome = 'self-yield' }
     elseif ($outcome -ceq 'drift-requeue') { $outcome = 'drift-requeue' }
+    elseif ($outcome -ceq 'device-wait') { $outcome = 'device-wait' }
     elseif ($outcome -ceq 'cross-audit-pass') { $outcome = 'cross-audit-pass' }
     elseif ($outcome -ceq 'cross-audit-bounce') { $outcome = 'cross-audit-bounce' }
     elseif ($outcome -ceq 'readOnlyViolation') { $outcome = 'readOnlyViolation' }
@@ -1782,6 +1821,7 @@ function ConvertTo-PqPassEndOutcome([string]$Outcome) {
         'idle-stall' { 'idleStall' }
         'self-yield' { 'selfYield' }
         'drift-requeue' { 'driftRequeue' }
+        'device-wait' { 'deviceWait' }
         'cross-audit-pass' { 'crossAuditPass' }
         'cross-audit-bounce' { 'crossAuditBounce' }
         'readOnlyViolation' { 'readOnlyViolation' }
@@ -2733,6 +2773,10 @@ function Start-PqLoop {
                     }
                     if ($due) { $transient.Remove($mk); $transientSaid.Remove($mk) }
                 }
+                # A device-wait ticket stays out while no emulator slot is free, whichever worker saw the wait.
+                $deviceHeld = @(Get-PqDeviceWaitHeld)
+                foreach ($mk in @($transient.Keys)) { if ([string]$transient[$mk].why -ceq 'deviceWait' -and $deviceHeld -cnotcontains $mk) { $transient.Remove($mk); $transientSaid.Remove($mk) } }
+                foreach ($mk in $deviceHeld) { $transient[$mk] = @{ until = $nowUtc.AddSeconds(60); why = 'deviceWait' } }
 
                 # A repository that is `concurrent` takes at most its maxWorkers workers (rule 60); one that is not is held
                 # by the repository lock, above. With fill `breadth` a repository that already has a worker waits for the
@@ -2890,8 +2934,12 @@ function Start-PqLoop {
                             return ($null -eq (Test-PqDomainAvailable -Repo $byKeyForDomains[$cKey] -TicketId ([string](Get-PqValue $c 'id' '')) -Busy $busyDomains -Snapshots $xrepoSnaps -Memo $domainMemo))
                         }
                     }
+                    $diskConfig = $null
+                    $diskCache = @{}
+                    $diskHolds = @{}
+                    if (Test-SzaFunction Get-PqDiskBuildHold) { $diskConfig = Get-PqSafetyNetConfig $root }
                     $availFilter = $null
-                    if ($null -ne $availResSnap -or $null -ne $availProvSnap -or $busyDomains.Count -gt 0) {
+                    if ($null -ne $diskConfig -or $null -ne $availResSnap -or $null -ne $availProvSnap -or $busyDomains.Count -gt 0) {
                         $byKeyForFilter = $byKey
                         $availRoot = $root
                         $availRaterTried = $raterTried
@@ -2903,10 +2951,23 @@ function Start-PqLoop {
                             $rPath = [string]$rRec.path
                             $domainRow = Test-PqDomainAvailable -Repo $rRec -TicketId $i -Busy $busyDomains -Snapshots $xrepoSnaps -Memo $domainMemo
                             if ($null -ne $domainRow) { return $domainRow }
+                            if ($null -ne $diskConfig) {
+                                try {
+                                    $diskHold = Get-PqDiskBuildHold $rPath $diskConfig $diskCache
+                                    if ($null -ne $diskHold) {
+                                        $diskVer = [string](Get-PqTicketVerify -RepoPath $rPath -TicketId $i -Snapshots $xrepoSnaps -RepoKey $k)
+                                        if (Test-PqBuildPass -Verify $diskVer -RepoPath $rPath) {
+                                            $diskHolds["$k`:$i"] = $diskHold
+                                            return @{ kind = 'resource'; resource = 'disk'; held = [int][Math]::Floor($diskHold.freeGb); cap = [int]$diskHold.stopGb; verify = $diskVer; busyAgents = [string[]]@(); why = 'disk-low' }
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
                             if ($null -ne $availResSnap -and (Test-SzaFunction Get-PqTicketVerify) -and (Test-SzaFunction Test-PqResourceAvailable)) {
                                 try {
                                     $ver = Get-PqTicketVerify -RepoPath $rPath -TicketId $i -Snapshots $xrepoSnaps -RepoKey $k
-                                    $resCheck = Test-PqResourceAvailable -Snapshot $availResSnap -Verify $ver
+                                    $resCheck = Test-PqResourceAvailable -Snapshot $availResSnap -Verify (Get-PqLaunchVerify $ver)
                                     if (-not $resCheck.ok) {
                                         return @{
                                             kind       = 'resource'
@@ -3149,6 +3210,13 @@ function Start-PqLoop {
                     $arVer = [string](Get-PqValue $ar 'verify' '')
                     $arHeld = [int](Get-PqValue $ar 'held' 0)
                     $arCap = [int](Get-PqValue $ar 'cap' 0)
+                    if ($arWhy -ceq 'disk-low') {
+                        $arHold = if ($diskHolds.ContainsKey($arTk)) { $diskHolds[$arTk] } else { Get-PqValue $ar 'hold' $null }
+                        if ($null -ne $arHold) {
+                            Send-PqDiskHold -State $resourceWaitState -Log $log -RunId $runId -Slot $slot -RepoKey $arRepo -TicketId $arId -Verify $arVer -Hold $arHold
+                        }
+                        continue
+                    }
                     $emitResWait = Test-PqResourceWaitEventDue -State $resourceWaitState -TicketKey $arTk -Why $arWhy -Resource $arRes -Verify $arVer -Held $arHeld -Cap $arCap
                     if ($emitResWait) {
                         $null = Write-PqEvent -Log $log -Ev 'dispatch.skip' -Run $runId -Repo $arRepo -Id $arId -Worker $slot -D ([ordered]@{ why = $arWhy })
@@ -3256,6 +3324,7 @@ function Start-PqLoop {
                         $waiting = $true
                         $waitSaid = $consoleWaitLine
                     }
+                    if (Test-SzaFunction Start-PqPreRaterIfNeeded) { $null = Start-PqPreRaterIfNeeded -Registry $Registry -HarnessRoot $harness -Throttle }
                     $waitSw = [Diagnostics.Stopwatch]::StartNew()
                     $trigger = 'heartbeat'
                     while ($true) {
@@ -3455,9 +3524,15 @@ function Start-PqLoop {
                     $pick = $caCand.pick
                 }
                 else {
-                    if (Test-PqRaterDue -Registry $Registry -Info $levelInfo -Key "$repoKey`:$ticketId" -Tried $raterTried) {
+                    # CANONR-1261: a background grade whose spec the owner changed since is rated again.
+                    $staleHash = ''
+                    if ((Test-SzaFunction Get-PqStaleRatingHash) -and @(Get-PqRaters $Registry).Count -gt 0 -and -not $levelInfo.pinned -and -not $raterTried.ContainsKey("$repoKey`:$ticketId")) {
+                        $staleHash = Get-PqStaleRatingHash -Key "$repoKey`:$ticketId" -SpecPath $levelInfo.spec
+                    }
+                    if ($staleHash -or (Test-PqRaterDue -Registry $Registry -Info $levelInfo -Key "$repoKey`:$ticketId" -Tried $raterTried)) {
                         if ($compactConsole) { Write-PqPickupLine 'pickup' "rating $repoKey`:$ticketId (ungraded).." 'DarkCyan' }
-                        $rateRes = Invoke-PqTicketRating -Registry $Registry -Info $levelInfo -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Worker $slot
+                        $rateRes = Invoke-PqTicketRating -Registry $Registry -Info $levelInfo -RepoKey $repoKey -TicketId $ticketId -Log $log -Run $runId -Worker $slot -StaleHash $staleHash
+                        if ($staleHash -and $rateRes.ok) { Set-PqPreRate -Key "$repoKey`:$ticketId" -Hash (Get-PqSpecOwnerHash -SpecPath $levelInfo.spec) }
                         $raterTried["$repoKey`:$ticketId"] = $true
                         if ($rateRes.ok) { $ticketRated = $true }
                         # Read again whatever the answer: another worker may have graded the ticket meanwhile.
@@ -3678,12 +3753,28 @@ function Start-PqLoop {
                 $effectiveDomainClaim = $domainExport.claim
                 [string[]]$passAllowedDomains = @($domainExport.allowedDomains)
 
-                # Rule 62: the machine-wide tokens the ticket's own **Verify:** level takes (build, emulator); a ticket that
-                # cannot get them is passed over for a minute and the next candidate is taken; a device ticket takes none (0.21).
-                # Read-only cross-audit passes take 'edit' (no build/emulator token contention).
+                # Rules 62 and 66: only the `stage` token is taken at launch; a stage ticket that cannot get it is passed over
+                # for a minute and the next candidate is taken. `build` is held per command (with-build-permit.ps1) and the
+                # emulator slot is checked at the device claim, so neither delays a launch.
                 $verify = if ($isCrossAuditPass) { 'edit' } else { Get-PqTicketVerify -RepoPath $repoPath -TicketId $ticketId }
                 $passIdNext = "$runId.$($passCount + 1)"
-                $resReq = Request-PqResources -Registry $Registry -RepoKey $repoKey -TicketId $ticketId -Verify $verify -PassId $passIdNext
+                # CANONR-1331: the launch check also covers a candidate taken from the rank cache.
+                $diskHold = $null
+                if ((Test-SzaFunction Get-PqDiskBuildHold) -and (Test-PqBuildPass -Verify $verify -RepoPath $repoPath -CrossAudit:$isCrossAuditPass)) {
+                    try { $diskHold = Get-PqDiskBuildHold $repoPath (Get-PqSafetyNetConfig $root) } catch { $diskHold = $null }
+                }
+                if ($null -ne $diskHold) {
+                    if ($null -ne $activeCacheClaim) {
+                        try { $null = Clear-PqRankCache -TicketKey "$repoKey`:$ticketId" } catch { }
+                        $activeCacheClaim = $null
+                    }
+                    Set-PqWorkerState -Slot $slot
+                    $transient["$repoKey`:$ticketId"] = @{ until = [DateTime]::UtcNow.AddSeconds([double]$script:PqResourceWaitRecheckSeconds); why = 'resource' }
+                    Send-PqDiskHold -State $resourceWaitState -Log $log -RunId $runId -Slot $slot -RepoKey $repoKey -TicketId $ticketId -Verify $verify -Hold $diskHold
+                    $rerankAfterSkip = $true
+                    continue
+                }
+                $resReq = Request-PqResources -Registry $Registry -RepoKey $repoKey -TicketId $ticketId -Verify (Get-PqLaunchVerify $verify) -PassId $passIdNext
                 foreach ($sk in @($resReq.stale)) { $null = Write-PqEvent -Log $log -Ev 'resource.release' -Run $runId -Worker $slot -D (Get-PqResourceEventData $resReq ($sk -split '/')[0] $verify $sk) }
                 if (-not $resReq.ok) {
                     if ($null -ne $activeCacheClaim) {
@@ -3712,10 +3803,11 @@ function Start-PqLoop {
                 }
                 $resourceWaitState.Remove("$repoKey`:$ticketId")
                 $turnPickerCache.Clear()
+                # Set even when nothing was taken at launch: the cleanup also removes the `build` token a killed pass left.
+                $heldResources = @($resReq.held)
+                $heldResourcesRepo = $repoKey
+                $heldResourcesId = $ticketId
                 if (@($resReq.held).Count -gt 0) {
-                    $heldResources = @($resReq.held)
-                    $heldResourcesRepo = $repoKey
-                    $heldResourcesId = $ticketId
                     foreach ($ht in $heldResources) {
                         $null = Write-PqEvent -Log $log -Ev 'resource.acquire' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passIdNext -Worker $slot -D (Get-PqResourceEventData $resReq $ht $verify)
                     }
@@ -3898,7 +3990,7 @@ function Start-PqLoop {
                 } else { @{} }
                 if (@($passAllowedDomains).Count -gt 0) { $caChildArgs.AllowedDomains = [string[]]@($passAllowedDomains) }
                 if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -LogPath $followLogPath -Compact:$compactConsole -StatusBefore $statusBefore -Slot $slot -PassNum $passNum -Agent $agentName -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
+                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -LogPath $followLogPath -Compact:$compactConsole -StatusBefore $statusBefore -Slot $slot -PassNum $passNum -Agent $agentName -PermitRepo $repoKey -PermitPass $passId -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
                 $passSw.Stop()
                 $elapsedSec = [Math]::Round($passSw.ElapsedMilliseconds / 1000, 1)
                 Add-PqPassSessions -Ids @($pqPassSessions)
@@ -4204,7 +4296,7 @@ function Start-PqLoop {
                 if ($isCrossAuditPass -and $null -ne $caPost -and [string]$caPost.action -ceq 'deferred' -and -not $Drain -and -not $agentHeldNow) {
                     $caBackoff["$repoKey`:$ticketId"] = [DateTime]::UtcNow.AddSeconds(60)
                 }
-                if (-not $isCrossAuditPass -and -not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error', 'self-yield') -and $outcomeRes.outcome -cnotin @('cross-audit-pass', 'cross-audit-bounce', 'drift-requeue') -and (-not $advanced -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
+                if (-not $isCrossAuditPass -and -not $retryingLaunchFail -and -not $agentHeldNow -and $outcomeRes.outcome -cnotin @('limit-hit', 'provider-error', 'self-yield') -and $outcomeRes.outcome -cnotin @('cross-audit-pass', 'cross-audit-bounce', 'drift-requeue') -and $outcomeRes.outcome -cne 'device-wait' -and (-not $advanced -or $outcomeRes.outcome -cnotin @('ok', 'context-handoff'))) {
                     $exclude.Add("$repoKey`:$ticketId")
                     $mark = Get-PqDropMark -RepoPath $repoPath -TicketId $ticketId
                     if ($null -ne $mark) { $drops["$repoKey`:$ticketId"] = @{ repo = $repoKey; id = $ticketId; mark = $mark } }
@@ -4214,6 +4306,11 @@ function Start-PqLoop {
                         specMtime = Get-PqValue $mark 'specMtime'
                         after = $passCount + 1
                     })
+                }
+
+                if ($outcomeRes.outcome -ceq 'device-wait') {
+                    Set-PqDeviceWaitHold -Repo $repoKey -Id $ticketId
+                    Write-Host "ticket $repoKey`:$ticketId device-wait: no emulator slot was free - not offered again until one is"
                 }
 
                 if ($outcomeRes.outcome -eq 'provider-error') {
@@ -4256,6 +4353,7 @@ function Start-PqLoop {
                         'ok'                 { if ($statusAfterNow -in @('Verified', 'Implemented')) { 'DONE' } elseif ($statusAfterNow -like 'Block*') { 'BLOCKED' } elseif ($outcomeRes.moved) { 'MOVED' } elseif ($outcomeRes.progressed) { 'PROGRESSED' } else { 'OK' } }
                         'self-yield'         { 'SELF-YIELD' }
                         'drift-requeue'      { 'DRIFT REQUEUE' }
+                        'device-wait'        { 'DEVICE WAIT' }
                         'cross-audit-pass'   { 'AUDIT PASS' }
                         'cross-audit-bounce' { 'AUDIT BOUNCE' }
                         'context-handoff'    { 'HANDOFF' }
@@ -4277,6 +4375,7 @@ function Start-PqLoop {
                         'OK'           { 'Green' }
                         'SELF-YIELD'   { 'Cyan' }
                         'DRIFT REQUEUE' { 'Cyan' }
+                        'DEVICE WAIT'  { 'Cyan' }
                         'AUDIT PASS'   { 'Cyan' }
                         'AUDIT BOUNCE' { 'Cyan' }
                         'HANDOFF'      { 'Cyan' }

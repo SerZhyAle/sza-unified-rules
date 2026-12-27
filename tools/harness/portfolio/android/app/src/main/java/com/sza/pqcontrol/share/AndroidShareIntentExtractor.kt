@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.IntentCompat
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.triage.TriageDecisionPolicy
 import java.io.ByteArrayOutputStream
 
@@ -24,6 +26,7 @@ object AndroidShareIntentExtractor {
     fun extract(
         intent: Intent,
         contentResolver: ContentResolver,
+        appText: AppText,
     ): RawShareIntentData {
         val action = intent.action
         val mimeType = intent.type
@@ -62,7 +65,7 @@ object AndroidShareIntentExtractor {
                 sourceUri = uri.toString(),
                 suggestedName = displayName,
                 declaredMimeType = declaredMime,
-                readBytes = { maxBytes -> readBoundedStream(contentResolver, uri, maxBytes) },
+                readBytes = { maxBytes -> readBoundedStream(contentResolver, uri, maxBytes, appText) },
             )
         }
 
@@ -78,10 +81,11 @@ object AndroidShareIntentExtractor {
     fun readPickedPhoto(
         uri: Uri,
         contentResolver: ContentResolver,
+        appText: AppText,
         maxRawBytes: Long = ShareIntentConstants.MAX_SHARED_IMAGE_BYTES,
     ): Pair<String?, SharedStreamReadResult> {
         val displayName = queryDisplayName(contentResolver, uri)
-        val result = readBoundedStream(contentResolver, uri, maxRawBytes)
+        val result = readBoundedStream(contentResolver, uri, maxRawBytes, appText)
         return displayName to result
     }
 
@@ -136,10 +140,11 @@ object AndroidShareIntentExtractor {
         contentResolver: ContentResolver,
         uri: Uri,
         maxBytes: Long,
+        appText: AppText,
     ): SharedStreamReadResult {
         return try {
             val input = contentResolver.openInputStream(uri)
-                ?: return SharedStreamReadResult.Unreadable("Не удалось открыть переданный файл.")
+                ?: return SharedStreamReadResult.Unreadable(appText.get(R.string.share_file_open_failed))
             input.use { stream ->
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(16 * 1024)
@@ -156,9 +161,9 @@ object AndroidShareIntentExtractor {
                 SharedStreamReadResult.Ok(out.toByteArray())
             }
         } catch (e: SecurityException) {
-            SharedStreamReadResult.Unreadable("Доступ к переданному файлу запрещён.")
+            SharedStreamReadResult.Unreadable(appText.get(R.string.share_file_access_denied))
         } catch (e: Exception) {
-            SharedStreamReadResult.Unreadable(e.message ?: "Не удалось прочитать переданный файл.")
+            SharedStreamReadResult.Unreadable(e.message ?: appText.get(R.string.share_file_read_failed))
         }
     }
 

@@ -8,6 +8,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.voice.SpeechTranscriptionEngine
 import com.sza.pqcontrol.domain.voice.VoiceLanguage
 
@@ -34,13 +35,13 @@ class AndroidSpeechRecognizerEngine(
     ) {
         mainHandler.post {
             if (!isAvailable) {
-                onError("распознаватель речи недоступен")
+                onError(context.getString(R.string.voice_stt_unavailable))
                 return@post
             }
             destroyInternal()
             val instance = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }
                 .getOrElse {
-                    onError("не удалось запустить распознаватель речи")
+                    onError(context.getString(R.string.voice_stt_create_failed))
                     return@post
                 }
             recognizer = instance
@@ -80,7 +81,7 @@ class AndroidSpeechRecognizerEngine(
                 language.bcp47Tag?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
             }
             runCatching { instance.startListening(intent) }.onFailure {
-                onError("не удалось начать распознавание речи")
+                onError(context.getString(R.string.voice_stt_listen_failed))
             }
         }
     }
@@ -106,13 +107,13 @@ class AndroidSpeechRecognizerEngine(
     }
 
     private fun mapErrorCode(code: Int): String = when (code) {
-        SpeechRecognizer.ERROR_AUDIO -> "ошибка аудиозаписи"
-        SpeechRecognizer.ERROR_NETWORK -> "сеть недоступна"
-        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "превышено время ожидания сети"
-        SpeechRecognizer.ERROR_NO_MATCH -> "речь не распознана"
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "распознаватель занят"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "требуется разрешение на микрофон"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "речь не обнаружена"
-        else -> "ошибка распознавания (код $code)"
+        SpeechRecognizer.ERROR_AUDIO -> context.getString(R.string.voice_stt_error_audio)
+        SpeechRecognizer.ERROR_NETWORK -> context.getString(R.string.voice_stt_error_network)
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> context.getString(R.string.voice_stt_error_network_timeout)
+        SpeechRecognizer.ERROR_NO_MATCH -> context.getString(R.string.voice_stt_error_no_match)
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> context.getString(R.string.voice_stt_error_busy)
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> context.getString(R.string.voice_stt_error_permission)
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> context.getString(R.string.voice_stt_error_speech_timeout)
+        else -> context.getString(R.string.voice_stt_error_code, code)
     }
 }

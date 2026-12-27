@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.reader
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import com.sza.pqcontrol.reader.VoicePlaybackEngine
@@ -11,6 +13,7 @@ import java.io.FileOutputStream
  * Uses zero recording APIs.
  */
 class AndroidMediaPlayerVoiceEngine(
+    private val appText: AppText,
     private val cacheDir: File,
 ) : VoicePlaybackEngine {
     private var mediaPlayer: MediaPlayer? = null
@@ -53,7 +56,7 @@ class AndroidMediaPlayerVoiceEngine(
     }
 
     override fun play(): Result<Unit> = runCatching {
-        val player = mediaPlayer ?: throw IllegalStateException("Голосовая запись не подготовлена.")
+        val player = mediaPlayer ?: throw IllegalStateException(appText.get(R.string.rd_voice_not_prepared))
         if (!player.isPlaying) {
             player.start()
         }
@@ -67,7 +70,7 @@ class AndroidMediaPlayerVoiceEngine(
     }
 
     override fun seekTo(positionMs: Long): Result<Long> = runCatching {
-        val player = mediaPlayer ?: throw IllegalStateException("Голосовая запись не подготовлена.")
+        val player = mediaPlayer ?: throw IllegalStateException(appText.get(R.string.rd_voice_not_prepared))
         val duration = player.duration.coerceAtLeast(0).toLong()
         val clamped = positionMs.coerceIn(0L, duration)
         player.seekTo(clamped.toInt())

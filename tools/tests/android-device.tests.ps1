@@ -29,7 +29,7 @@ $stateRoot = Join-Path $scratch 'device-state'
 New-Item -ItemType Directory -Path $portfolioRoot, $profileHome, $projDir, $stubDir, $stubStateDir, $stateRoot | Out-Null
 
 $savedEnv = @{}
-foreach ($k in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_AGENT_ID', 'SZA_PASS_LEASE', 'SZA_ANDROID_ADB', 'SZA_ANDROID_CLI', 'SZA_ANDROID_SKIP_START_SERVER', 'SZA_DEVICE_STATE_ROOT', 'SZA_PROTECTED_DEVICE_SERIALS', 'SZA_STUB_ADB_STATE', 'SZA_STUB_PNG', 'SZA_ANDROID_ADB_TIMEOUT_MS', 'USERPROFILE') {
+foreach ($k in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_AGENT_ID', 'SZA_PASS_LEASE', 'SZA_TICKET_SOURCE','SZA_ANDROID_ADB', 'SZA_ANDROID_EMULATOR', 'SZA_ANDROID_CLI', 'SZA_ANDROID_SKIP_START_SERVER', 'SZA_DEVICE_STATE_ROOT', 'SZA_PROTECTED_DEVICE_SERIALS', 'SZA_STUB_ADB_STATE', 'SZA_STUB_PNG', 'SZA_ANDROID_ADB_TIMEOUT_MS', 'USERPROFILE') {
     $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k)
 }
 
@@ -66,12 +66,14 @@ try {
     $env:USERPROFILE = $profileHome
     $env:SZA_ANDROID_ADB = 'function:Invoke-StubAdb'
     $env:SZA_ANDROID_CLI = 'off'
+    $env:SZA_ANDROID_EMULATOR = 'function:Invoke-StubEmulator'
     $env:SZA_ANDROID_SKIP_START_SERVER = '1'
     $env:SZA_DEVICE_STATE_ROOT = $stateRoot
     $env:SZA_STUB_ADB_STATE = $stubStateDir
     $env:SZA_STUB_PNG = $pngPath
     $env:SZA_AGENT_ID = 'sess-runner'
     $env:SZA_PASS_LEASE = $null
+    $env:SZA_TICKET_SOURCE = $null
 
     $sharedIss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     $sharedRs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($sharedIss)
@@ -90,6 +92,8 @@ function global:Invoke-StubAdb {
         Write-Output 'List of devices attached'
         Write-Output "PHONESER1`tdevice"
         Write-Output "emulator-5554`tdevice"
+        $booted = Join-Path $stateDir 'booted.txt'
+        if ([IO.File]::Exists($booted)) { foreach ($s in [IO.File]::ReadAllLines($booted)) { Write-Output "$s`tdevice" } }
         return
     }
 
@@ -157,6 +161,7 @@ function global:Invoke-StubAdb {
     }
     if ($rest.Count -ge 2 -and $rest[0] -eq 'shell') {
         $cmd = ($rest | Select-Object -Skip 1) -join ' '
+        if ($cmd -eq 'getprop sys.boot_completed') { Write-Output $st['bootCompleted']; return }
         if ($cmd -eq 'getprop ro.build.characteristics') { Write-Output $st['characteristics']; return }
         if ($cmd -eq 'getprop ro.serialno' -or $cmd -eq 'getprop ro.boot.serialno') { Write-Output $st['hwSerial']; return }
         if ($cmd -like 'pm list packages*') { foreach ($p in ($st['packages'] -split ',')) { Write-Output ("package:" + $p.Trim()) }; return }
@@ -227,6 +232,17 @@ function global:Invoke-StubAdb {
         if ($cmd -like 'ps -A *') { Write-Output '1234 com.example.app.debug'; return }
     }
 }
+function global:Invoke-StubEmulator {
+    param([Parameter(ValueFromRemainingArguments)][string[]]$EmuArgs)
+    $stateDir = $env:SZA_STUB_ADB_STATE
+    $avd = $EmuArgs[[Array]::IndexOf($EmuArgs, '-avd') + 1]
+    $serial = 'emulator-' + $EmuArgs[[Array]::IndexOf($EmuArgs, '-port') + 1]
+    $held = @(Get-DeviceLeases | Where-Object { $_.id -eq "avd:$avd" -and $_.mine }).Count
+    [IO.File]::AppendAllText((Join-Path $stateDir 'emulator.log'), "$avd $serial leases=$held`n")
+    $done = if ($avd -like 'Hang*') { '0' } else { '1' }
+    [IO.File]::WriteAllLines((Join-Path $stateDir "dev_$serial.kv"), [string[]]@("avdName=$avd", "bootCompleted=$done"))
+    [IO.File]::AppendAllText((Join-Path $stateDir 'booted.txt'), "$serial`n")
+}
 '@
 
     $preloadScript = @"
@@ -235,6 +251,7 @@ function global:Invoke-StubAdb {
 . '$($devicesDir.Replace("'", "''"))/_android-core.ps1'
 . '$($devicesDir.Replace("'", "''"))/_android-ui.ps1'
 . '$($devicesDir.Replace("'", "''"))/_android-state.ps1'
+. '$($devicesDir.Replace("'", "''"))/_android-boot.ps1'
 "@
     $initPs = [PowerShell]::Create()
     $initPs.Runspace = $sharedRs
@@ -440,6 +457,33 @@ function global:Invoke-StubAdb {
             return [pscustomobject]@{ ok = ($prot -and $sw.y1 -gt $sw.y2 -and $sw.x1 -eq 540 -and $vOff.kind -eq 'OFF-GLASS' -and -not $bad1 -and -not $bad2 -and $good) }
         })[-1]
         Assert-That $chk.ok 'safety guard checks failed'
+    }
+
+    Run-Case '9. boot: lease before start, own port per AVD, running AVD reused, held AVD exit 3, hung boot ends by limit' {
+        $boot = { param($name, $limit) (Invoke-InSharedRs $cliRunner @($cliPath, @('boot', '-Avd', $name, '-BootTimeoutSec', $limit, '-Json')))[-1] }
+        $a = & $boot 'Boot_A' 10
+        $b = & $boot 'Boot_B' 10
+        $again = & $boot 'Boot_A' 10
+        Assert-That ($a.Exit -eq 0 -and $b.Exit -eq 0 -and $again.Exit -eq 0) "boot failed: $($a.Output) $($b.Output) $($again.Output)"
+        $ja = ($a.Output | ConvertFrom-Json).data; $jb = ($b.Output | ConvertFrom-Json).data; $jr = ($again.Output | ConvertFrom-Json).data
+        Assert-That ($ja.serial -ne $jb.serial -and $ja.serial -ne 'emulator-5554' -and $jb.serial -ne 'emulator-5554') 'AVDs must get different, free ports'
+        Assert-That ($jr.serial -eq $ja.serial -and -not $jr.started) 'a running AVD must be returned, not started again'
+        $log = @([IO.File]::ReadAllLines((Join-Path $stubStateDir 'emulator.log')))
+        Assert-That ($log.Count -eq 2 -and @($log | Where-Object { $_ -match 'emulator-\d+ leases=1$' }).Count -eq 2) "lease must precede the start and -port be passed: $($log -join '; ')"
+
+        $begin = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-begin', '-DeviceId', $ja.serial, '-Json')))[-1]
+        Assert-That ($begin.Exit -eq 0) "state-begin after boot failed: $($begin.Output)"
+        $journal = Get-Content -Raw -LiteralPath ($begin.Output | ConvertFrom-Json).data.journal | ConvertFrom-Json
+        Assert-That (@($journal.leaseKeysOwned) -contains 'avd:Boot_A') 'the lease boot took must belong to the state run'
+
+        $null = Invoke-InSharedRs { $env:SZA_AGENT_ID = 'sess-holder'; [void](Invoke-DeviceLease -Verb Claim -Id 'avd:Boot_C' -Reason 'foreign-walk'); $env:SZA_AGENT_ID = 'sess-runner' }
+        $c = & $boot 'Boot_C' 10
+        Assert-That ($c.Exit -eq 3 -and $c.Output -match 'foreign-walk') "held AVD must exit 3: $($c.Output)"
+
+        $h = & $boot 'Hang_D' 1
+        Assert-That ($h.Exit -eq 7 -and $h.Output -match 'did not complete') "hung boot must name the limit: $($h.Output)"
+        $keys = @((Invoke-InSharedRs { Get-DeviceLeases | ForEach-Object id }))
+        Assert-That ($keys -contains 'avd:Boot_A' -and $keys -notcontains 'avd:Hang_D') "lease held after boot, given back after a failure: $($keys -join ', ')"
     }
 
     Run-Case '8. A hung adb executable ends the verb within its limit: exit 7 naming command and limit' {

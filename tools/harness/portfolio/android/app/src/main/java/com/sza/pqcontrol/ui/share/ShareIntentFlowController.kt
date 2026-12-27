@@ -1,8 +1,10 @@
 package com.sza.pqcontrol.ui.share
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.queue.OfflineCaptureQueueStore
 import com.sza.pqcontrol.data.queue.QueuePayloadAttachment
 import com.sza.pqcontrol.domain.model.InboxFileRole
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.share.IncomingSharePayload
 import com.sza.pqcontrol.share.RawShareIntentData
 import com.sza.pqcontrol.share.ShareChooserMode
@@ -26,6 +28,7 @@ class ShareIntentFlowController(
     private val captureQueue: OfflineCaptureQueueStore,
     private val shareStorageDir: File,
     private val deviceDisplayName: String,
+    private val appText: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val packetIdProvider: () -> String = {
         "pkt-${clockMs()}-${UUID.randomUUID().toString().take(8)}"
@@ -48,6 +51,7 @@ class ShareIntentFlowController(
         val result = ShareIntentParser.parseAndCopy(
             raw = raw,
             destinationDir = shareStorageDir,
+            appText = appText,
             clockMs = clockMs,
         )
         when (result) {
@@ -124,7 +128,7 @@ class ShareIntentFlowController(
         val cleanProject = current.taskProjectKey.trim().lowercase().takeIf { it.isNotEmpty() }
         if (!ShareIntentParser.isValidOptionalProjectKey(cleanProject)) {
             _state.value = current.copy(
-                validationError = "Ключ проекта должен начинаться с латинской буквы и содержать только строчные буквы, цифры или дефис.",
+                validationError = appText.get(R.string.share_project_key_invalid),
             )
             return false
         }
@@ -132,7 +136,7 @@ class ShareIntentFlowController(
         val cleanText = current.taskText.trim()
         if (cleanText.isEmpty()) {
             _state.value = current.copy(
-                validationError = "Введите краткое описание задачи перед постановкой в очередь.",
+                validationError = appText.get(R.string.share_task_text_required),
             )
             return false
         }
@@ -169,7 +173,7 @@ class ShareIntentFlowController(
             onFailure = { error ->
                 _state.value = _state.value.copy(
                     isSubmitting = false,
-                    validationError = error.message ?: "Не удалось поставить задачу в очередь.",
+                    validationError = error.message ?: appText.get(R.string.share_enqueue_failed),
                 )
                 false
             },

@@ -94,18 +94,6 @@ function Test-PqXrepoPublished([string]$Root, [string]$Id, [hashtable]$Cache = $
 }
 
 # The ledger record and the absolute spec path of one ticket, or $null.
-# The spec files of one ledger snapshot, read with one FileDO call before the walk opens them one by one (CANONR-0818).
-function Add-PqSnapshotSpecCache($Snapshot) {
-    if ($null -eq $Snapshot -or -not $Snapshot.complete -or -not (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache')) { return }
-    $files = @(foreach ($t in $Snapshot.tickets.Values) {
-            # A closed ticket is rarely opened by the walk, and an archive holds thousands of them.
-            if ($t.file -and [string]$t.status -cnotin @('Verified', 'Archived')) {
-                try { Resolve-PqRepoPathValue $Snapshot.root ([string]$t.file) } catch { }
-            }
-        })
-    Add-SzaFileDoTextCache -Path $files
-}
-
 function Get-PqXrepoTicket($Repo, [string]$Id, [hashtable]$Snapshots) {
     $key = [string]$Repo.key
     $archiveKey = "archive|$key"
@@ -116,7 +104,6 @@ function Get-PqXrepoTicket($Repo, [string]$Id, [hashtable]$Snapshots) {
             $Snapshots[$archiveKey] = $paths.Archive
         }
         catch { $Snapshots[$key] = $null }
-        Add-PqSnapshotSpecCache $Snapshots[$key]
     }
     $snap = $Snapshots[$key]
     if ($null -eq $snap -or -not $snap.complete) { return $null }

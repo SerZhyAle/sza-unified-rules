@@ -1,5 +1,8 @@
 package com.sza.pqcontrol.triage
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
+
 enum class TriageActionKind {
     APPROVAL_APPROVE,
     APPROVAL_REQUEST_CHANGES,
@@ -62,21 +65,23 @@ object TriageDecisionPolicy {
         -> false
     }
 
-    fun evaluate(action: TriageActionKind, isOnline: Boolean): TriagePolicyVerdict {
+    fun evaluate(
+        appText: AppText,
+        action: TriageActionKind, isOnline: Boolean): TriagePolicyVerdict {
         if (isOnline) return TriagePolicyVerdict.AllowOnline
         if (isAllowedOffline(action)) return TriagePolicyVerdict.AllowOfflineQueue
         val label = when (action) {
             TriageActionKind.APPROVAL_APPROVE,
             TriageActionKind.APPROVAL_REQUEST_CHANGES,
             TriageActionKind.APPROVAL_REJECT,
-            -> "Для одобрения спецификаций требуется подключение к сети, чтобы не утвердить устаревшую версию."
+            -> appText.get(R.string.tr_offline_approval)
 
             TriageActionKind.QUIZ_ANSWER ->
-                "Для ответов на вопросы требуется подключение к сети, чтобы не закрыть ожидающие вопросы офлайн."
+                appText.get(R.string.tr_offline_quiz)
 
             TriageActionKind.OWNER_ACTION_DONE,
             TriageActionKind.OWNER_ACTION_DEFER,
-            -> "Для действий владельца требуется подключение к сети, чтобы записать решение на ПК."
+            -> appText.get(R.string.tr_offline_owner)
 
             TriageActionKind.DEVICE_TEST_PASS,
             TriageActionKind.DEVICE_TEST_FAIL,
@@ -130,6 +135,7 @@ object TriageDecisionPolicy {
     }
 
     fun validateApprovalRequest(
+        appText: AppText,
         approvalTarget: String,
         decision: ApprovalDecisionKind,
         feedback: String? = null,
@@ -140,12 +146,12 @@ object TriageDecisionPolicy {
         val action = actionKindFor(decision)
         val cleanTarget = approvalTarget.trim()
         if (cleanTarget.isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите тикет для одобрения.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, appText.get(R.string.tr_need_approval_target))
         }
         if (TriageDeckNormalizer.isBatchApprovalTarget(cleanTarget)) {
             return TriagePolicyVerdict.RefusedInvalidInput(
                 action,
-                "Массовое одобрение спецификаций запрещено. Проверяйте и утверждайте по одной спецификации.",
+                appText.get(R.string.tr_no_batch_approval),
             )
         }
         when (decision) {
@@ -154,7 +160,7 @@ object TriageDecisionPolicy {
                 if (effective.isEmpty()) {
                     return TriagePolicyVerdict.RefusedInvalidInput(
                         action,
-                        "Укажите комментарий при запросе правок.",
+                        appText.get(R.string.tr_need_changes_comment),
                     )
                 }
             }
@@ -164,32 +170,34 @@ object TriageDecisionPolicy {
                 if (effective.isEmpty()) {
                     return TriagePolicyVerdict.RefusedInvalidInput(
                         action,
-                        "Укажите причину отклонения.",
+                        appText.get(R.string.tr_need_reject_reason),
                     )
                 }
             }
 
             ApprovalDecisionKind.APPROVE -> Unit
         }
-        return evaluate(action, isOnline)
+        return evaluate(appText, action, isOnline)
     }
 
     fun validateQuizAnswer(
+        appText: AppText,
         questionTarget: String,
         answer: String,
         isOnline: Boolean,
     ): TriagePolicyVerdict {
         val action = TriageActionKind.QUIZ_ANSWER
         if (questionTarget.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите ключ вопроса или тикет.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, appText.get(R.string.tr_need_question_key))
         }
         if (answer.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите текст ответа.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, appText.get(R.string.tr_need_answer))
         }
-        return evaluate(action, isOnline)
+        return evaluate(appText, action, isOnline)
     }
 
     fun validateOwnerAction(
+        appText: AppText,
         target: String,
         decision: OwnerActionDecisionKind,
         observed: String? = null,
@@ -197,18 +205,19 @@ object TriageDecisionPolicy {
     ): TriagePolicyVerdict {
         val action = actionKindFor(decision)
         if (target.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите тикет для действия владельца.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, appText.get(R.string.tr_need_owner_target))
         }
         if (decision == OwnerActionDecisionKind.DONE && observed?.trim().isNullOrEmpty()) {
             return TriagePolicyVerdict.RefusedInvalidInput(
                 action,
-                "Укажите наблюдаемый результат, чтобы отметить действие выполненным.",
+                appText.get(R.string.tr_need_observed),
             )
         }
-        return evaluate(action, isOnline)
+        return evaluate(appText, action, isOnline)
     }
 
     fun validateDeviceTest(
+        appText: AppText,
         project: String,
         id: String,
         decision: DeviceTestDecisionKind,
@@ -218,26 +227,26 @@ object TriageDecisionPolicy {
     ): TriagePolicyVerdict {
         val action = actionKindFor(decision)
         if (project.trim().isEmpty() || id.trim().isEmpty()) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Укажите проект и идентификатор тикета.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, appText.get(R.string.tr_need_project_ticket))
         }
         if (!screenshotName.isNullOrBlank() && !isSafeSingleFileName(screenshotName)) {
-            return TriagePolicyVerdict.RefusedInvalidInput(action, "Недопустимое имя файла скриншота.")
+            return TriagePolicyVerdict.RefusedInvalidInput(action, appText.get(R.string.tr_bad_screenshot_name))
         }
         if (screenshotBytes != null) {
             if (screenshotBytes.isEmpty() || screenshotBytes.size > MAX_SCREENSHOT_BYTES) {
                 return TriagePolicyVerdict.RefusedInvalidInput(
                     action,
-                    "Размер скриншота должен быть от 1 до $MAX_SCREENSHOT_BYTES байт.",
+                    appText.get(R.string.tr_screenshot_size, MAX_SCREENSHOT_BYTES),
                 )
             }
             if (detectSupportedImageExtension(screenshotBytes) == null) {
                 return TriagePolicyVerdict.RefusedInvalidInput(
                     action,
-                    "Скриншот должен быть корректным изображением PNG, JPEG или WebP.",
+                    appText.get(R.string.tr_screenshot_invalid),
                 )
             }
         }
-        return evaluate(action, isOnline)
+        return evaluate(appText, action, isOnline)
     }
 
     private fun startsWith(data: ByteArray, prefix: ByteArray): Boolean {

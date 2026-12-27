@@ -1,10 +1,12 @@
 package com.sza.pqcontrol.domain.notifications
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.bridge.WireStreamEvent
 import com.sza.pqcontrol.domain.build.BuildReadyEvent
 import com.sza.pqcontrol.domain.model.NightlyHealthStatus
 import com.sza.pqcontrol.domain.model.PortfolioSnapshot
 import com.sza.pqcontrol.domain.model.ProviderPoolStatus
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -25,17 +27,19 @@ object AlertClassifier {
         previous: PortfolioSnapshot?,
         current: PortfolioSnapshot,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> = buildList {
-        addAll(classifyRedNightly(previous, current, nowEpochMs))
-        addAll(classifyStalledWorkers(previous, current, nowEpochMs))
-        addAll(classifyProviderLimits(previous, current, nowEpochMs))
-        addAll(classifyOwnerQuestionsAndApprovals(previous, current, nowEpochMs))
+        addAll(classifyRedNightly(previous, current, nowEpochMs, appText))
+        addAll(classifyStalledWorkers(previous, current, nowEpochMs, appText))
+        addAll(classifyProviderLimits(previous, current, nowEpochMs, appText))
+        addAll(classifyOwnerQuestionsAndApprovals(previous, current, nowEpochMs, appText))
     }
 
     fun classifyRedNightly(
         previous: PortfolioSnapshot?,
         current: PortfolioSnapshot,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val prevByRepo = previous?.nightlyHealth?.associateBy { it.projectKey.lowercase() }.orEmpty()
         return current.nightlyHealth.mapNotNull { dot ->
@@ -45,12 +49,16 @@ object AlertClassifier {
             if (!turnedRed) return@mapNotNull null
             val runStamp = dot.lastRunAtEpochMs ?: 0L
             val dedupKey = "red_nightly:${dot.projectKey.lowercase()}:$runStamp:${dot.failureCount}"
-            val failureText = if (dot.failureCount > 0) " (ошибок: ${dot.failureCount})" else ""
+            val body = if (dot.failureCount > 0) {
+                appText.get(R.string.alert_red_nightly_body_count, dot.projectKey, dot.failureCount)
+            } else {
+                appText.get(R.string.alert_red_nightly_body, dot.projectKey)
+            }
             AlertCandidate(
                 channel = AlertChannel.RED_NIGHTLY,
                 dedupKey = dedupKey,
-                title = "Красный ночной прогон: ${dot.projectKey}",
-                body = "Ночной прогон ${dot.projectKey} завершился с ошибкой$failureText.",
+                title = appText.get(R.string.alert_red_nightly_title, dot.projectKey),
+                body = body,
                 deepLink = AlertDeepLink.NightlyHealth(projectKey = dot.projectKey),
                 createdAtEpochMs = nowEpochMs,
                 notificationId = stableNotificationId(AlertChannel.RED_NIGHTLY, dedupKey),
@@ -62,6 +70,7 @@ object AlertClassifier {
         previous: PortfolioSnapshot?,
         current: PortfolioSnapshot,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val prevBySlot = previous?.workers?.associateBy { it.slotId }.orEmpty()
         return current.workers.mapNotNull { worker ->
@@ -71,11 +80,11 @@ object AlertClassifier {
             if (!newlyStalled) return@mapNotNull null
             val dedupKey = "stalled_worker:${worker.slotId}:${worker.ticketId.lowercase()}"
             val detail = worker.lastStepLine.takeIf { it.isNotBlank() }
-                ?: "${worker.projectKey} ${worker.ticketId} требует внимания."
+                ?: appText.get(R.string.alert_stalled_worker_body_default, worker.projectKey, worker.ticketId)
             AlertCandidate(
                 channel = AlertChannel.STALLED_WORKERS,
                 dedupKey = dedupKey,
-                title = "Воркер застрял: слот ${worker.slotId}",
+                title = appText.get(R.string.alert_stalled_worker_title, worker.slotId),
                 body = detail,
                 deepLink = AlertDeepLink.LiveWorkers(
                     slotId = worker.slotId,
@@ -90,6 +99,7 @@ object AlertClassifier {
     fun classifyStalledWorkersFromStreamEvent(
         event: WireStreamEvent,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         if (!event.eventType.trim().equals("alerts.updated", ignoreCase = true)) {
             return emptyList()
@@ -112,19 +122,19 @@ object AlertClassifier {
                 ?: change.stringField("projectKey")
                 ?: event.projectKey
             val ticketId = change.stringField("ticketId").orEmpty()
-            val levelRu = when (level) {
-                "danger", "thrash" -> "ошибка"
-                "warning", "quiet", "stalled" -> "затих"
-                else -> "предупреждение"
+            val levelLabel = when (level) {
+                "danger", "thrash" -> appText.get(R.string.alert_worker_level_danger)
+                "warning", "quiet", "stalled" -> appText.get(R.string.alert_worker_level_quiet)
+                else -> appText.get(R.string.alert_worker_level_warning)
             }
             val reason = change.stringField("reason")
                 ?: change.stringField("alertReason")
-                ?: "Уровень тревоги воркера: $levelRu."
+                ?: appText.get(R.string.alert_worker_stream_body_default, levelLabel)
             val dedupKey = "stalled_worker_evt:$slotId:${ticketId.lowercase()}:$level"
             AlertCandidate(
                 channel = AlertChannel.STALLED_WORKERS,
                 dedupKey = dedupKey,
-                title = "Воркер ($levelRu): слот $slotId",
+                title = appText.get(R.string.alert_worker_stream_title, levelLabel, slotId),
                 body = reason,
                 deepLink = AlertDeepLink.LiveWorkers(
                     slotId = slotId,
@@ -140,6 +150,7 @@ object AlertClassifier {
         previous: PortfolioSnapshot?,
         current: PortfolioSnapshot,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val prevByPool = previous?.providerLimits
             ?.associateBy { "${it.provider.lowercase()}|${it.pool.lowercase()}" }
@@ -153,11 +164,11 @@ object AlertClassifier {
             val resetToken = hold.resetAtEpochMs ?: 0L
             val dedupKey = "provider_limit:$poolKey:$resetToken"
             val body = hold.reason?.takeIf { it.isNotBlank() }
-                ?: "Пул ${hold.pool} временно удерживается лимитом."
+                ?: appText.get(R.string.alert_provider_limit_body_default, hold.pool)
             AlertCandidate(
                 channel = AlertChannel.PROVIDER_LIMITS,
                 dedupKey = dedupKey,
-                title = "Лимит провайдера: ${hold.provider}",
+                title = appText.get(R.string.alert_provider_limit_title, hold.provider),
                 body = body,
                 deepLink = AlertDeepLink.ProviderLimits(
                     provider = hold.provider,
@@ -176,6 +187,7 @@ object AlertClassifier {
     fun classifyStoreCrashAlerts(
         dailyWatchJson: String,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val obj = parseObject(dailyWatchJson) ?: return emptyList()
         val categories = obj["categories"] as? JsonArray ?: return emptyList()
@@ -208,13 +220,20 @@ object AlertClassifier {
                 val rawDedup = alertObj.stringField("dedupKey")?.trim()?.takeIf { it.isNotEmpty() }
                     ?: "${repo.orEmpty()}:$title:$severity"
                 val dedupKey = "store_crash:${rawDedup.lowercase()}"
-                val severityRu = if (severity == "critical") "критическое" else "важное"
+                val severityLabel = appText.get(
+                    if (severity == "critical") {
+                        R.string.alert_store_severity_critical
+                    } else {
+                        R.string.alert_store_severity_warning
+                    },
+                )
+                val targetLabel = repo ?: appText.get(R.string.alert_store_portfolio_fallback)
                 candidates.add(
                     AlertCandidate(
                         channel = AlertChannel.STORE_CRASH_ALERTS,
                         dedupKey = dedupKey,
-                        title = if (title.isNotEmpty()) title else "Оповещение магазина: ${repo ?: "Портфолио"}",
-                        body = detail.ifEmpty { "Ежедневный обзор обнаружил $severityRu оповещение магазина." },
+                        title = if (title.isNotEmpty()) title else appText.get(R.string.alert_store_title_default, targetLabel),
+                        body = detail.ifEmpty { appText.get(R.string.alert_store_body_default, severityLabel) },
                         deepLink = AlertDeepLink.StoreCrashReport(
                             projectKey = repo,
                             dedupKey = rawDedup,
@@ -231,6 +250,7 @@ object AlertClassifier {
     fun classifyStoreCrashStreamEvent(
         event: WireStreamEvent,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val type = event.eventType.trim().lowercase()
         if (type != "daily-watch.alert" && type != "store.crash" && type != "alerts.store-crash") {
@@ -242,11 +262,18 @@ object AlertClassifier {
         val repo = (obj.stringField("repo") ?: obj.stringField("projectKey") ?: event.projectKey)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-        val severityRu = if (severity == "critical") "критической" else "важной"
+        val severityLabel = appText.get(
+            if (severity == "critical") {
+                R.string.alert_store_severity_critical_gen
+            } else {
+                R.string.alert_store_severity_warning_gen
+            },
+        )
+        val targetLabel = repo ?: appText.get(R.string.alert_store_portfolio_fallback)
         val title = obj.stringField("title")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "Сбой в магазине: ${repo ?: "Портфолио"}"
+            ?: appText.get(R.string.alert_store_stream_title_default, targetLabel)
         val detail = obj.stringField("detail")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "Ежедневный обзор сообщил о $severityRu проблеме."
+            ?: appText.get(R.string.alert_store_stream_body_default, severityLabel)
         val rawDedup = obj.stringField("dedupKey")?.trim()?.takeIf { it.isNotEmpty() }
             ?: event.entityId?.takeIf { it.isNotBlank() }
             ?: "${repo.orEmpty()}:$title"
@@ -267,13 +294,16 @@ object AlertClassifier {
         )
     }
 
-    fun classifyBuildReady(event: BuildReadyEvent): AlertCandidate {
+    fun classifyBuildReady(
+        event: BuildReadyEvent,
+        appText: AppText,
+    ): AlertCandidate {
         val dedupKey = "build_ready:${event.projectKey.lowercase()}:${event.buildId}:${event.verifiedSha256.take(12)}"
         return AlertCandidate(
             channel = AlertChannel.BUILD_READY,
             dedupKey = dedupKey,
-            title = "Сборка готова: ${event.projectName}",
-            body = "Версия ${event.version} проверена (SHA-256). Нажмите, чтобы открыть установку сборки.",
+            title = appText.get(R.string.alert_build_ready_title, event.projectName),
+            body = appText.get(R.string.alert_build_ready_body, event.version),
             deepLink = AlertDeepLink.InstallBuildSheet(
                 projectKey = event.projectKey,
                 buildId = event.buildId,
@@ -286,6 +316,7 @@ object AlertClassifier {
     fun classifySessionWaitingReply(
         event: WireStreamEvent,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val type = event.eventType.trim().lowercase()
         if (type != "terminal.state" && type != "session.waiting" && type != "sessions.delta") {
@@ -310,12 +341,17 @@ object AlertClassifier {
             ?.takeIf { it.isNotEmpty() }
         val seq = obj.stringField("sequence") ?: event.seq.toString()
         val dedupKey = "session_waiting:$sessionId:$seq"
+        val title = if (projectKey != null) {
+            appText.get(R.string.alert_session_waiting_title_project, projectKey)
+        } else {
+            appText.get(R.string.alert_session_waiting_title)
+        }
         return listOf(
             AlertCandidate(
                 channel = AlertChannel.SESSION_WAITING_REPLY,
                 dedupKey = dedupKey,
-                title = "Сессия ждёт ответа${projectKey?.let { ": $it" }.orEmpty()}",
-                body = reason.ifEmpty { "Интерактивная сессия $sessionId ждёт вашего ответа." },
+                title = title,
+                body = reason.ifEmpty { appText.get(R.string.alert_session_waiting_body_interactive, sessionId) },
                 deepLink = AlertDeepLink.RemoteSessionWaiting(
                     sessionId = sessionId,
                     projectKey = projectKey,
@@ -329,6 +365,7 @@ object AlertClassifier {
     fun classifySessionWaitingFromListJson(
         sessionsJson: String,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val obj = parseObject(sessionsJson) ?: return emptyList()
         val sessions = (obj["sessions"] ?: obj["items"]) as? JsonArray ?: return emptyList()
@@ -345,15 +382,20 @@ object AlertClassifier {
                 ?.takeIf { it.isNotEmpty() }
             val label = sessionObj.stringField("title")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: sessionObj.stringField("promptPreview")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: "Сессия $sessionId ждёт вашего ответа."
+                ?: appText.get(R.string.alert_session_waiting_body_list, sessionId)
             val seqToken = sessionObj.stringField("latestSequence")
                 ?: sessionObj.intField("latestSequence")?.toString()
                 ?: "0"
             val dedupKey = "session_waiting:$sessionId:$seqToken"
+            val title = if (projectKey != null) {
+                appText.get(R.string.alert_session_waiting_title_project, projectKey)
+            } else {
+                appText.get(R.string.alert_session_waiting_title)
+            }
             AlertCandidate(
                 channel = AlertChannel.SESSION_WAITING_REPLY,
                 dedupKey = dedupKey,
-                title = "Сессия ждёт ответа${projectKey?.let { ": $it" }.orEmpty()}",
+                title = title,
                 body = label,
                 deepLink = AlertDeepLink.RemoteSessionWaiting(
                     sessionId = sessionId,
@@ -369,6 +411,7 @@ object AlertClassifier {
         previous: PortfolioSnapshot?,
         current: PortfolioSnapshot,
         nowEpochMs: Long,
+        appText: AppText,
     ): List<AlertCandidate> {
         val prev = previous?.inboxSummary
         val curr = current.inboxSummary
@@ -379,9 +422,9 @@ object AlertClassifier {
             return emptyList()
         }
         val parts = buildList {
-            if (approvalsDelta > 0) add("одобрений: ${curr.pendingApprovals}")
-            if (questionsDelta > 0) add("вопросов: ${curr.pendingQuestions}")
-            if (actionsDelta > 0) add("действий владельца: ${curr.pendingOwnerActions}")
+            if (approvalsDelta > 0) add(appText.get(R.string.alert_owner_part_approvals, curr.pendingApprovals))
+            if (questionsDelta > 0) add(appText.get(R.string.alert_owner_part_questions, curr.pendingQuestions))
+            if (actionsDelta > 0) add(appText.get(R.string.alert_owner_part_actions, curr.pendingOwnerActions))
         }
         val tabKind = when {
             approvalsDelta > 0 -> "APPROVALS"
@@ -393,8 +436,8 @@ object AlertClassifier {
             AlertCandidate(
                 channel = AlertChannel.OWNER_QUESTIONS_APPROVALS,
                 dedupKey = dedupKey,
-                title = "Новые задачи ждут решения",
-                body = "Ожидают проверки: ${parts.joinToString(", ")}.",
+                title = appText.get(R.string.alert_owner_title),
+                body = appText.get(R.string.alert_owner_body, parts.joinToString(", ")),
                 deepLink = AlertDeepLink.OwnerTriageInbox(tabKind = tabKind),
                 createdAtEpochMs = nowEpochMs,
                 notificationId = stableNotificationId(AlertChannel.OWNER_QUESTIONS_APPROVALS, dedupKey),

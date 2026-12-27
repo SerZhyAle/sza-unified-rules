@@ -129,7 +129,7 @@ function Get-PqRunStats($Runs) {
     $neutral = @($rows | Where-Object {
         $o = [string](Get-PqValue $_ 'outcome' '')
         $pk = [string](Get-PqValue $_ 'passKind' '')
-        ($o -ceq 'self-yield') -or ($o -ceq 'drift-requeue') -or ($o -cin @('cross-audit-pass', 'cross-audit-bounce')) -or ($pk -ceq 'cross-audit')
+        ($o -ceq 'self-yield') -or ($o -cin @('drift-requeue', 'device-wait')) -or ($o -cin @('cross-audit-pass', 'cross-audit-bounce')) -or ($pk -ceq 'cross-audit')
     }).Count
     $judged = $rows.Count - $neutral
     $mins = @($rows | ForEach-Object { [double](Get-PqValue $_ 'minutes' 0) })

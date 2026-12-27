@@ -428,6 +428,10 @@ namespace PQShell.Modern.Lab
                 {
                     groupRaw = groupVal.Trim();
                 }
+                else if (args.TryGetValue("kind", out string? kindVal) && !string.IsNullOrWhiteSpace(kindVal))
+                {
+                    groupRaw = kindVal.Trim();
+                }
             }
 
             LabInventorySnapshot snapshot = cached ? _feed.LatestSnapshot : _feed.RefreshNow();

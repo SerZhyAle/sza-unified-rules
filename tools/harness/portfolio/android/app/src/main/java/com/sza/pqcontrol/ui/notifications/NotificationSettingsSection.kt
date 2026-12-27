@@ -30,6 +30,7 @@ import com.sza.pqcontrol.domain.notifications.QuietHoursEvaluator
 import com.sza.pqcontrol.domain.notifications.SyncBackoffState
 import com.sza.pqcontrol.ui.components.ButtonRank
 import com.sza.pqcontrol.ui.components.PqActionButton
+import com.sza.pqcontrol.ui.text.rememberAppText
 import com.sza.pqcontrol.ui.theme.LocalPqMetrics
 import com.sza.pqcontrol.ui.theme.LocalPqPalette
 
@@ -50,6 +51,7 @@ fun NotificationSettingsSection(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
 
     Column(verticalArrangement = Arrangement.spacedBy(metrics.groupGap)) {
         AlertCard(title = stringResource(R.string.notif_section_title)) {
@@ -79,7 +81,7 @@ fun NotificationSettingsSection(
             if (!hasNotificationPermission) {
                 Spacer(modifier = Modifier.height(6.dp))
                 val guidance = permissionDeniedGuidance
-                    ?: NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = false)
+                    ?: NotificationPermissionPolicy.deniedGuidance(permanentlyDenied = false, appText = appText)
                 Text(
                     text = if (permissionDeniedGuidance != null) guidance else stringResource(R.string.notif_permission_prompt_note),
                     style = MaterialTheme.typography.bodySmall,
@@ -239,6 +241,7 @@ private fun QuietTimeAdjustRow(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = "$label: ${QuietHoursEvaluator.formatMinuteOfDay(minuteOfDay)}",
@@ -249,10 +252,10 @@ private fun QuietTimeAdjustRow(
             horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
             verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
         ) {
-            PqActionButton(label = "-1ч", onClick = { onAdjust(-60) })
-            PqActionButton(label = "-30м", onClick = { onAdjust(-30) })
-            PqActionButton(label = "+30м", onClick = { onAdjust(30) })
-            PqActionButton(label = "+1ч", onClick = { onAdjust(60) })
+            PqActionButton(label = stringResource(R.string.notif_adjust_minus_1h), onClick = { onAdjust(-60) })
+            PqActionButton(label = stringResource(R.string.notif_adjust_minus_30m), onClick = { onAdjust(-30) })
+            PqActionButton(label = stringResource(R.string.notif_adjust_plus_30m), onClick = { onAdjust(30) })
+            PqActionButton(label = stringResource(R.string.notif_adjust_plus_1h), onClick = { onAdjust(60) })
         }
     }
 }
@@ -264,6 +267,7 @@ private fun AlertCard(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = palette.surfaceRaised,
@@ -288,23 +292,7 @@ private fun shiftMinuteOfDay(minuteOfDay: Int, deltaMinutes: Int): Int =
     ((minuteOfDay + deltaMinutes) % 1440 + 1440) % 1440
 
 @Composable
-private fun channelDisplayLabel(channel: AlertChannel): String = when (channel) {
-    AlertChannel.RED_NIGHTLY -> stringResource(R.string.notif_channel_red_nightly)
-    AlertChannel.STALLED_WORKERS -> stringResource(R.string.notif_channel_stalled_workers)
-    AlertChannel.PROVIDER_LIMITS -> stringResource(R.string.notif_channel_provider_limits)
-    AlertChannel.STORE_CRASH_ALERTS -> stringResource(R.string.notif_channel_store_crash)
-    AlertChannel.BUILD_READY -> stringResource(R.string.notif_channel_build_ready)
-    AlertChannel.SESSION_WAITING_REPLY -> stringResource(R.string.notif_channel_session_waiting)
-    AlertChannel.OWNER_QUESTIONS_APPROVALS -> stringResource(R.string.notif_channel_owner_questions)
-}
+private fun channelDisplayLabel(channel: AlertChannel): String = stringResource(channel.displayNameRes)
 
 @Composable
-private fun channelDescriptionLabel(channel: AlertChannel): String = when (channel) {
-    AlertChannel.RED_NIGHTLY -> stringResource(R.string.notif_channel_red_nightly_desc)
-    AlertChannel.STALLED_WORKERS -> stringResource(R.string.notif_channel_stalled_workers_desc)
-    AlertChannel.PROVIDER_LIMITS -> stringResource(R.string.notif_channel_provider_limits_desc)
-    AlertChannel.STORE_CRASH_ALERTS -> stringResource(R.string.notif_channel_store_crash_desc)
-    AlertChannel.BUILD_READY -> stringResource(R.string.notif_channel_build_ready_desc)
-    AlertChannel.SESSION_WAITING_REPLY -> stringResource(R.string.notif_channel_session_waiting_desc)
-    AlertChannel.OWNER_QUESTIONS_APPROVALS -> stringResource(R.string.notif_channel_owner_questions_desc)
-}
+private fun channelDescriptionLabel(channel: AlertChannel): String = stringResource(channel.descriptionRes)

@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.data.bridge
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -42,6 +44,7 @@ interface BridgeTransport {
  * Direct TLS 1.2/1.3 transport over pinned sockets matching CANONR-0943 RemoteBridgeServer.
  */
 class DirectTlsBridgeTransport(
+    private val appText: AppText,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val requestReadTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val streamReadTimeoutMs: Int = DEFAULT_STREAM_TIMEOUT_MS,
@@ -117,6 +120,7 @@ class DirectTlsBridgeTransport(
             pin = pin,
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = streamReadTimeoutMs,
+            appText = appText,
         )
         val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
             runCatching { socket.close() }
@@ -170,13 +174,14 @@ class DirectTlsBridgeTransport(
             pin = pin,
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = requestReadTimeoutMs,
+            appText = appText,
         )
         socket.use { ssl ->
             val reqBytes = wireJson.encodeToString(WireRequest.serializer(), wireRequest)
                 .toByteArray(Charsets.UTF_8)
             BridgeWireFraming.writeFrame(ssl.outputStream, reqBytes, useCompression)
             val reply = BridgeWireFraming.readFrame(ssl.inputStream)
-                ?: throw IOException("Сервер закрыл TLS-соединение без ответа.")
+                ?: throw IOException(appText.get(R.string.bridge_tls_closed_without_reply))
             wireJson.decodeFromString(WireResponse.serializer(), String(reply.first, Charsets.UTF_8))
         }
     }

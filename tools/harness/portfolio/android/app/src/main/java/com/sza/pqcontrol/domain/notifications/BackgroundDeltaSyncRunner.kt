@@ -4,6 +4,7 @@ import com.sza.pqcontrol.data.bridge.BridgeDeltaReducer
 import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
 import com.sza.pqcontrol.data.storage.AtomicJsonFileSupport
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
+import com.sza.pqcontrol.domain.text.AppText
 import java.io.File
 
 interface BackgroundSyncGateway {
@@ -76,6 +77,7 @@ class BackgroundDeltaSyncRunner(
     private val snapshotCache: PortfolioSnapshotCache,
     private val backoffStore: SyncBackoffStore,
     private val dispatcher: SmartNotificationDispatcher,
+    private val appText: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     suspend fun runOnce(
@@ -162,7 +164,7 @@ class BackgroundDeltaSyncRunner(
         if (workingSnapshot != null) {
             snapshotCache.save(workingSnapshot)
             candidates.addAll(
-                AlertClassifier.classifySnapshotTransition(previousSnapshot, workingSnapshot, nowMs),
+                AlertClassifier.classifySnapshotTransition(previousSnapshot, workingSnapshot, nowMs, appText),
             )
         }
 
@@ -172,7 +174,7 @@ class BackgroundDeltaSyncRunner(
         }
         if (dailyWatchOutcome is BridgeCommandOutcome.Done && !dailyWatchOutcome.dataJson.isNullOrBlank()) {
             candidates.addAll(
-                AlertClassifier.classifyStoreCrashAlerts(dailyWatchOutcome.dataJson, nowMs),
+                AlertClassifier.classifyStoreCrashAlerts(dailyWatchOutcome.dataJson, nowMs, appText),
             )
         }
 
@@ -182,7 +184,7 @@ class BackgroundDeltaSyncRunner(
         }
         if (sessionsOutcome is BridgeCommandOutcome.Done && !sessionsOutcome.dataJson.isNullOrBlank()) {
             candidates.addAll(
-                AlertClassifier.classifySessionWaitingFromListJson(sessionsOutcome.dataJson, nowMs),
+                AlertClassifier.classifySessionWaitingFromListJson(sessionsOutcome.dataJson, nowMs, appText),
             )
         }
 

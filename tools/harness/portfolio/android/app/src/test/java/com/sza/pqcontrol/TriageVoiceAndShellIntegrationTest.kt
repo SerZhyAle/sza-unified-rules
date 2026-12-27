@@ -155,8 +155,8 @@ class TriageVoiceAndShellIntegrationTest {
     fun verifiesWireShapeCompatibilityAcrossAllCanon1059PayloadsAndStaleConflicts() = runTest {
         val transport = IntegrationFakeTriageTransport()
         val cache = AtomicFileTriageAndReaderCacheStore(File(tempFolder.root, "cache.json"))
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "dt_queue.json"))
-        val repo = TriageBridgeRepository(transport, cache, dtQueue, clockMs = { 5_000L })
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "dt_queue.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, dtQueue, clockMs = { 5_000L })
 
         val triageListJson = """
             {
@@ -218,7 +218,7 @@ class TriageVoiceAndShellIntegrationTest {
                             data = staleDetailJson,
                         ),
                     )
-                    BridgeAuthClassifier.toCommandOutcome(verb, wire)
+                    BridgeAuthClassifier.toCommandOutcome(verb, wire, XmlAppText("values-ru"))
                 }
                 "quiz answer" -> {
                     val wire = WireResponse(
@@ -230,7 +230,7 @@ class TriageVoiceAndShellIntegrationTest {
                             data = partialQuizJson,
                         ),
                     )
-                    BridgeAuthClassifier.toCommandOutcome(verb, wire)
+                    BridgeAuthClassifier.toCommandOutcome(verb, wire, XmlAppText("values-ru"))
                 }
                 "owner-action decide" -> BridgeCommandOutcome.Done("r7", ownerDoneJson, "ok")
                 "device-test decide" -> BridgeCommandOutcome.Done("r8", dtDecideJson, "ok")
@@ -270,10 +270,11 @@ class TriageVoiceAndShellIntegrationTest {
         val clipsDir = File(tempFolder.root, "inline_clips")
         val captureQueue = AtomicFileOfflineCaptureQueueStore(File(tempFolder.root, "capture_queue.json"))
         val voiceController = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = IntegrationFakeRecorder(),
             stt = IntegrationFakeStt(isAvailable = true, transcriptToEmit = "Please tighten contrast."),
             clipsDirectory = clipsDir,
-            deliveryCoordinator = VoiceTaskDeliveryCoordinator(queueStore = captureQueue),
+            deliveryCoordinator = VoiceTaskDeliveryCoordinator(appText = XmlAppText("values-ru"), queueStore = captureQueue),
             packetIdFactory = { "inline-tmp" },
         )
         val seam = object : InlineVoiceDictationSeam {
@@ -298,15 +299,16 @@ class TriageVoiceAndShellIntegrationTest {
             }
         }
 
-        val repo = TriageBridgeRepository(
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"),
             transport = IntegrationFakeTriageTransport(),
             cacheStore = AtomicFileTriageAndReaderCacheStore(File(tempFolder.root, "cache.json")),
-            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "dt.json")),
+            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "dt.json")),
         )
-        val deckCtrl = TriageDeckController(repository = repo, voiceDictationSeam = seam, initialOnline = true)
+        val deckCtrl = TriageDeckController(XmlAppText("values-ru"), repository = repo, voiceDictationSeam = seam, initialOnline = true)
         val dtCtrl = DeviceTestSignOffController(
+            appText = XmlAppText("values-ru"),
             repository = repo,
-            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "dt2.json")),
+            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "dt2.json")),
             voiceDictationSeam = seam,
             initialOnline = true,
         )
@@ -358,10 +360,11 @@ class TriageVoiceAndShellIntegrationTest {
     fun inlineVoiceDictationDegradesCleanlyWhenMicPermissionDenied() = runTest {
         val captureQueue = AtomicFileOfflineCaptureQueueStore(File(tempFolder.root, "capture_queue.json"))
         val voiceController = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = IntegrationFakeRecorder(),
             stt = IntegrationFakeStt(isAvailable = true, transcriptToEmit = "unused"),
             clipsDirectory = File(tempFolder.root, "clips"),
-            deliveryCoordinator = VoiceTaskDeliveryCoordinator(queueStore = captureQueue),
+            deliveryCoordinator = VoiceTaskDeliveryCoordinator(appText = XmlAppText("values-ru"), queueStore = captureQueue),
         )
         val seam = object : InlineVoiceDictationSeam {
             override val isAvailable: Boolean = true
@@ -384,15 +387,16 @@ class TriageVoiceAndShellIntegrationTest {
                 )
             }
         }
-        val repo = TriageBridgeRepository(
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"),
             transport = IntegrationFakeTriageTransport(),
             cacheStore = AtomicFileTriageAndReaderCacheStore(File(tempFolder.root, "cache.json")),
-            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "dt.json")),
+            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "dt.json")),
         )
-        val deckCtrl = TriageDeckController(repository = repo, voiceDictationSeam = seam, initialOnline = true)
+        val deckCtrl = TriageDeckController(XmlAppText("values-ru"), repository = repo, voiceDictationSeam = seam, initialOnline = true)
         val dtCtrl = DeviceTestSignOffController(
+            appText = XmlAppText("values-ru"),
             repository = repo,
-            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "dt2.json")),
+            deviceTestQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "dt2.json")),
             voiceDictationSeam = seam,
             initialOnline = true,
         )
@@ -434,14 +438,14 @@ class TriageVoiceAndShellIntegrationTest {
                 BridgeCommandOutcome.BridgeError("failed", 1, "unexpected")
             }
         }
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "dt_queue.json"))
-        val repo = TriageBridgeRepository(
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "dt_queue.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"),
             transport = transport,
             cacheStore = AtomicFileTriageAndReaderCacheStore(File(tempFolder.root, "cache.json")),
             deviceTestQueue = dtQueue,
             clockMs = { 10_000L },
         )
-        val dtCtrl = DeviceTestSignOffController(repo, dtQueue, initialOnline = false)
+        val dtCtrl = DeviceTestSignOffController(repo, dtQueue, appText = XmlAppText("values-ru"), initialOnline = false)
         val flushJob = repo.observeReconnectAndFlush(this)
 
         dtCtrl.openSignOffSheet(
@@ -494,11 +498,11 @@ class TriageVoiceAndShellIntegrationTest {
             }
         }
         val cache = AtomicFileTriageAndReaderCacheStore(File(tempFolder.root, "cache.json"))
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "dt.json"))
-        val repo = TriageBridgeRepository(transport, cache, dtQueue)
-        val deckCtrl = TriageDeckController(repo, initialOnline = true)
-        val specCtrl = SpecReaderController(repo, initialOnline = true)
-        val reportCtrl = MobileReportReaderController(repo, initialOnline = true)
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "dt.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, dtQueue)
+        val deckCtrl = TriageDeckController(XmlAppText("values-ru"), repo, initialOnline = true)
+        val specCtrl = SpecReaderController(XmlAppText("values-ru"), repo, initialOnline = true)
+        val reportCtrl = MobileReportReaderController(XmlAppText("values-ru"), repo, initialOnline = true)
 
         deckCtrl.refresh()
         assertEquals(1, deckCtrl.state.value.filteredSnapshot.approvals.size)
@@ -544,10 +548,10 @@ class TriageVoiceAndShellIntegrationTest {
     fun triageDeckCacheHydratesFromRawBridgeSnapshotWithoutRefetch() = runTest {
         val transport = IntegrationFakeTriageTransport()
         val cache = AtomicFileTriageAndReaderCacheStore(File(tempFolder.root, "hydrate_cache.json"))
-        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(File(tempFolder.root, "hydrate_dt.json"))
-        val repo = TriageBridgeRepository(transport, cache, dtQueue, clockMs = { 9_000L })
-        val deckCtrl = TriageDeckController(repo, initialOnline = true)
-        val dtCtrl = DeviceTestSignOffController(repo, dtQueue, initialOnline = true)
+        val dtQueue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(tempFolder.root, "hydrate_dt.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, dtQueue, clockMs = { 9_000L })
+        val deckCtrl = TriageDeckController(XmlAppText("values-ru"), repo, initialOnline = true)
+        val dtCtrl = DeviceTestSignOffController(repo, dtQueue, appText = XmlAppText("values-ru"), initialOnline = true)
 
         val rawTriageJson = """
             {

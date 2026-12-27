@@ -195,6 +195,117 @@ function Format-PqHarnessLine([string]$Own, [string]$Session) {
     return "NOTE harness - robots run $ownFull; attended sessions run $sessionFull; $($diff.differ) of $($diff.total) scripts differ (a robot pass is given the first copy)"
 }
 
+function Get-PqShellNewestSource {
+    param(
+        [Parameter(Mandatory)][string]$SourceDir,
+        [Parameter(Mandatory)][string[]]$Extensions
+    )
+    if (-not [IO.Directory]::Exists($SourceDir)) { return $null } # native-guard: directory scan over source tree
+    $rootFull = [IO.Path]::GetFullPath($SourceDir).TrimEnd('\', '/')
+    $skipDirs = [Collections.Generic.HashSet[string]]::new([string[]]@('bin', 'obj', 'tmp', 'packages'), [StringComparer]::OrdinalIgnoreCase)
+    $extSet = [Collections.Generic.HashSet[string]]::new($Extensions, [StringComparer]::OrdinalIgnoreCase)
+    $newestUtc = [datetime]::MinValue
+    $newestRel = ''
+    $stack = [Collections.Generic.Stack[string]]::new()
+    $stack.Push($rootFull)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        try {
+            foreach ($sub in [IO.Directory]::EnumerateDirectories($dir)) { # native-guard: directory scan over source tree
+                $leaf = [IO.Path]::GetFileName($sub)
+                if (-not $skipDirs.Contains($leaf)) { $stack.Push($sub) }
+            }
+            foreach ($file in [IO.Directory]::EnumerateFiles($dir)) { # native-guard: directory scan over source tree
+                $ext = [IO.Path]::GetExtension($file)
+                if (-not $extSet.Contains($ext)) { continue }
+                $utc = [IO.File]::GetLastWriteTimeUtc($file)
+                if ($utc -gt $newestUtc) {
+                    $newestUtc = $utc
+                    $newestRel = $file.Substring($rootFull.Length + 1).Replace('\', '/')
+                }
+            }
+        }
+        catch { }
+    }
+    if ($newestUtc -eq [datetime]::MinValue) { return $null }
+    return [pscustomobject]@{
+        utc  = $newestUtc
+        text = $newestUtc.ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        rel  = $newestRel
+    }
+}
+
+function Get-PqShellFreshness {
+    param(
+        [Parameter(Mandatory)][string]$HarnessRoot,
+        [Parameter(Mandatory)][string]$DeliveryRoot
+    )
+    $guiRoot = Join-Path ([IO.Path]::GetFullPath($HarnessRoot)) 'portfolio\gui'
+    $specs = @(
+        [ordered]@{
+            name        = 'PQShellModern.exe'
+            sourceDir   = (Join-Path $guiRoot 'modern')
+            extensions  = [string[]]@('.cs', '.csproj', '.manifest')
+            publishHint = 'modern/build.ps1 publish -Configuration Release'
+        },
+        [ordered]@{
+            name        = 'PQShell.exe'
+            sourceDir   = (Join-Path $guiRoot 'src')
+            extensions  = [string[]]@('.vb', '.vbproj')
+            publishHint = 'build.ps1 publish -Configuration Release'
+        }
+    )
+    $results = [Collections.Generic.List[object]]::new()
+    foreach ($spec in $specs) {
+        $exePath = Join-Path $DeliveryRoot $spec.name
+        $installed = [IO.File]::Exists($exePath) # native-guard: single-file probe in doctor
+        $exeUtc = $null
+        $exeText = ''
+        $src = $null
+        $stale = $false
+        if ($installed) {
+            $exeUtc = [IO.File]::GetLastWriteTimeUtc($exePath)
+            $exeText = $exeUtc.ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+            $src = Get-PqShellNewestSource -SourceDir $spec.sourceDir -Extensions $spec.extensions
+            if ($null -ne $src -and $src.utc -gt $exeUtc) { $stale = $true }
+        }
+        $results.Add([pscustomobject]@{
+            name            = $spec.name
+            exePath         = $exePath
+            installed       = $installed
+            exeTimeUtc      = $exeUtc
+            exeTimeText     = $exeText
+            sourceTimeUtc   = if ($null -ne $src) { $src.utc } else { $null }
+            sourceTimeText  = if ($null -ne $src) { $src.text } else { '' }
+            newestSourceRel = if ($null -ne $src) { $src.rel } else { '' }
+            stale           = $stale
+            publishHint     = $spec.publishHint
+        })
+    }
+    return @($results)
+}
+
+function Format-PqShellFreshnessLine {
+    param(
+        [Parameter(Mandatory)][string]$HarnessRoot,
+        [Parameter(Mandatory)][string]$DeliveryRoot
+    )
+    $items = @(Get-PqShellFreshness -HarnessRoot $HarnessRoot -DeliveryRoot $DeliveryRoot)
+    $installed = @($items | Where-Object { $_.installed })
+    if ($installed.Count -eq 0) {
+        return "NOTE pqshell - no installed PQShellModern.exe or PQShell.exe in $DeliveryRoot"
+    }
+    $stale = @($installed | Where-Object { $_.stale })
+    if ($stale.Count -gt 0) {
+        $parts = @(foreach ($s in $stale) {
+            "$($s.name) ($($s.exeTimeText)) is older than source ($($s.sourceTimeText), $($s.newestSourceRel)) - run $($s.publishHint)"
+        })
+        return "WARN pqshell - $($parts -join '; ')"
+    }
+    $freshParts = @(foreach ($i in $installed) { "$($i.name) ($($i.exeTimeText))" })
+    return "PASS pqshell - $($freshParts -join ', ') up to date with source"
+}
+
 function ConvertTo-PqTrustKey([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path).Replace('\', '/').TrimEnd('/')
     if ($full.Length -ge 2 -and $full[1] -eq ':') { $full = $full.Substring(0, 1).ToUpperInvariant() + $full.Substring(1) }

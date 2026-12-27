@@ -13,6 +13,50 @@ import org.junit.Test
 
 class RemoteSessionParserTest {
     @Test
+    fun redrawsPowerShellInputOnceAtEveryChunkBoundary() {
+        val csi = "\u001B["
+        val redraw = "PS P${csi}4;1HPS P> echo m${csi}6Decho marker123"
+        val expected = "PS P> echo marker123"
+        for (split in 0..redraw.length) {
+            val parser = SessionOutputStreamParser()
+            parser.appendChunk(1L, "", redraw.take(split))
+            val partial = parser.appendChunk(2L, "", redraw.drop(split) + "\r")
+            assertEquals(expected, partial.rawTerminal.partialLinePlainText)
+            assertEquals(expected, partial.chatItems.filterIsInstance<SessionChatItem.AgentMessage>.single().text)
+
+            val done = parser.appendChunk(3L, "", "\nmarker123\r\n")
+            assertEquals(listOf(expected, "marker123"), done.rawTerminal.lines.map { it.plainText })
+            assertEquals("$expected\nmarker123", done.chatItems.filterIsInstance<SessionChatItem.AgentMessage>.single().text)
+        }
+    }
+
+    @Test
+    fun editsStyledCellsAndErasesStalePromptAcrossChunks() {
+        val parser = SessionOutputStreamParser()
+        val csi = "\u001B["
+        parser.appendChunk(1L, "", "${csi}1ma${csi}31mZ${csi}0mc${csi}2G")
+        val edited = parser.appendChunk(2L, "", "b${csi}CX\b!")
+        assertEquals("abc!", edited.rawTerminal.partialLinePlainText)
+        assertFalse(edited.rawTerminal.partialLineSpans.any { it.color == TerminalSemanticColor.DANGER })
+        assertEquals("a", edited.rawTerminal.partialLineSpans.first().text)
+        assertTrue(edited.rawTerminal.partialLineSpans.first().bold)
+
+        val prompt = parser.appendChunk(3L, "", "\rApply? [Y/n] ")
+        assertEquals(listOf("y", "n"), prompt.quickPromptChips.map { it.inputText })
+        val cleared = parser.appendChunk(4L, "", "${csi}GOK${csi}K")
+        assertEquals("OK", cleared.chatItems.filterIsInstance<SessionChatItem.AgentMessage>.single().text)
+        assertTrue(cleared.quickPromptChips.isEmpty())
+        assertFalse(cleared.waitingForInputHint)
+
+        val blank = parser.appendChunk(5L, "", "${csi}2K")
+        assertEquals("", blank.rawTerminal.partialLinePlainText)
+        val moved = parser.appendChunk(6L, "", "${csi}3Gx${csi}99D!${csi}999999999C?")
+        assertEquals("!?x", moved.rawTerminal.partialLinePlainText)
+        parser.reset()
+        assertEquals("new", parser.appendChunk(7L, "", "new").rawTerminal.partialLinePlainText)
+    }
+
+    @Test
     fun parsesAgentMessagesCollapsibleToolCallPillsAndHighlightedErrorBlocks() {
         val parser = SessionOutputStreamParser()
         val chunk = buildString {

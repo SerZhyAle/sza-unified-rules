@@ -643,11 +643,18 @@ namespace PQShell.Modern.RemoteBridge
                 ? JsonSerializer.Serialize(validatedParams, RemoteJson.Options)
                 : "";
 
+            string suggestedCommand = ticketParam.Length > 0
+                ? "/sza:" + resolvedSkillId + " " + ticketParam
+                : "/sza:" + resolvedSkillId;
+            string openMessage = "Opened console for skill " + resolvedSkillId +
+                " (agent not started; run " + suggestedCommand + " manually).";
+
             var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["SZA_REMOTE_RUN_ID"] = runId,
                 ["SZA_REMOTE_SKILL"] = resolvedSkillId,
                 ["SZA_REMOTE_PROJECT"] = resolvedProject,
+                ["SZA_REMOTE_SKILL_COMMAND"] = suggestedCommand,
             };
             if (paramsJson.Length > 0)
             {
@@ -658,15 +665,15 @@ namespace PQShell.Modern.RemoteBridge
                 env["SZA_REMOTE_TICKET"] = ticketParam;
             }
 
-            string command = "pwsh -NoLogo -NoProfile -NoExit -Command \"Write-Host ('Remote skill: ' + $env:SZA_REMOTE_SKILL) -ForegroundColor Cyan\"";
+            string command = BuildSkillConsoleCommand();
             TerminalSession session;
             try
             {
                 session = _sessionManager.CreateAndStartSession(new TerminalSessionStartRequest
                 {
                     ProjectKey = resolvedProject,
-                    SessionType = TerminalSessionType.Agent,
-                    Title = "Skill - " + resolvedSkillId,
+                    SessionType = TerminalSessionType.Shell,
+                    Title = "Skill console - " + resolvedSkillId,
                     WorkingDirectory = workDir,
                     Command = command,
                     EnvironmentVariables = env,
@@ -681,11 +688,11 @@ namespace PQShell.Modern.RemoteBridge
             _terminalMirror.UpdateSessionMetadata(
                 session.SessionId,
                 ticketId: ticketParam,
-                runtime: "claude",
+                runtime: "console",
                 preset: resolvedSkillId,
                 waiting: false);
 
-            RegisterAndPublishRunStart(runId, "skill", resolvedSkillId, resolvedProject, session.SessionId);
+            RegisterAndPublishRunStart(runId, "skill", resolvedSkillId, resolvedProject, session.SessionId, suggestedCommand, openMessage);
 
             var payload = new
             {
@@ -694,8 +701,11 @@ namespace PQShell.Modern.RemoteBridge
                 skill = resolvedSkillId,
                 sessionId = session.SessionId,
                 project = resolvedProject,
-                status = "running",
-                message = "Started skill " + resolvedSkillId + ".",
+                status = "console-opened",
+                agentStarted = false,
+                executionMode = "console-only",
+                suggestedCommand,
+                message = openMessage,
             };
             return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(payload, RemoteJson.Options));
         }
@@ -853,7 +863,9 @@ namespace PQShell.Modern.RemoteBridge
             string kindPrefix,
             string targetId,
             string projectKey,
-            string sessionId)
+            string sessionId,
+            string? suggestedCommand = null,
+            string? statusMessage = null)
         {
             var record = new TrackedRunnerSession
             {
@@ -870,6 +882,10 @@ namespace PQShell.Modern.RemoteBridge
 
             if (_streamHub != null)
             {
+                string resolvedSuggested = string.IsNullOrEmpty(suggestedCommand) ? "/sza:" + targetId : suggestedCommand;
+                string resolvedSkillMessage = string.IsNullOrEmpty(statusMessage)
+                    ? "Opened console for skill " + targetId + " (agent not started; run " + resolvedSuggested + " manually)."
+                    : statusMessage;
                 object startPayload = string.Equals(kindPrefix, "skill", StringComparison.Ordinal)
                     ? new
                     {
@@ -878,8 +894,11 @@ namespace PQShell.Modern.RemoteBridge
                         skill = targetId,
                         sessionId,
                         project = projectKey,
-                        status = "running",
-                        message = "Started skill " + targetId + ".",
+                        status = "console-opened",
+                        agentStarted = false,
+                        executionMode = "console-only",
+                        suggestedCommand = resolvedSuggested,
+                        message = resolvedSkillMessage,
                     }
                     : (object)new
                     {
@@ -931,12 +950,18 @@ namespace PQShell.Modern.RemoteBridge
             }
 
             bool ok = e.CurrentState == TerminalSessionState.Exited && (!e.ExitCode.HasValue || e.ExitCode.Value == 0);
+            bool isSkill = string.Equals(tracked.KindPrefix, "skill", StringComparison.Ordinal);
             string eventType = tracked.KindPrefix + (ok ? ".completed" : ".failed");
             string status = ok ? "completed" : "failed";
             string message = ok
-                ? (tracked.TargetId + " finished cleanly.")
-                : (tracked.TargetId + " ended with state " + e.CurrentState.ToString().ToLowerInvariant() +
-                   (e.ExitCode.HasValue ? " (exit " + e.ExitCode.Value.ToString(CultureInfo.InvariantCulture) + ")." : "."));
+                ? (isSkill
+                    ? "Console for skill " + tracked.TargetId + " closed cleanly."
+                    : tracked.TargetId + " finished cleanly.")
+                : (isSkill
+                    ? "Console for skill " + tracked.TargetId + " ended with state " + e.CurrentState.ToString().ToLowerInvariant() +
+                      (e.ExitCode.HasValue ? " (exit " + e.ExitCode.Value.ToString(CultureInfo.InvariantCulture) + ")." : ".")
+                    : tracked.TargetId + " ended with state " + e.CurrentState.ToString().ToLowerInvariant() +
+                      (e.ExitCode.HasValue ? " (exit " + e.ExitCode.Value.ToString(CultureInfo.InvariantCulture) + ")." : "."));
 
             var payload = new
             {
@@ -1369,6 +1394,17 @@ namespace PQShell.Modern.RemoteBridge
             {
                 return null;
             }
+        }
+
+        private static string BuildSkillConsoleCommand()
+        {
+            return "pwsh -NoLogo -NoProfile -NoExit -Command \"" +
+                   "Write-Host ('Console opened for skill ' + $env:SZA_REMOTE_SKILL + ' (no agent started; no provider quota used).') -ForegroundColor Yellow; " +
+                   "Write-Host ('Project: ' + $env:SZA_REMOTE_PROJECT) -ForegroundColor Cyan; " +
+                   "if ($env:SZA_REMOTE_TICKET) { Write-Host ('Ticket: ' + $env:SZA_REMOTE_TICKET) }; " +
+                   "if ($env:SZA_REMOTE_PARAMS_JSON) { Write-Host ('Params: ' + $env:SZA_REMOTE_PARAMS_JSON) }; " +
+                   "Write-Host ('Run manually in an agent session: ' + $env:SZA_REMOTE_SKILL_COMMAND) -ForegroundColor Cyan" +
+                   "\"";
         }
 
         private static string BuildRuntimeLaunchCommand(string runtime, string ticket)

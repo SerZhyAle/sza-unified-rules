@@ -57,6 +57,7 @@ enum class RunnerFilter(val label: String) {
 enum class RunnerExecutionStatus(val label: String) {
     QUEUED("В очереди"),
     AWAITING_PC_CONFIRM("Ожидает подтверждения на ПК"),
+    CONSOLE_OPENED("Консоль открыта"),
     RUNNING("Выполняется"),
     SUCCEEDED("Успешно"),
     FAILED("Ошибка"),

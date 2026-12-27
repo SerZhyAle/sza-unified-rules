@@ -528,7 +528,29 @@ try {
     Invoke-Case 'guard: stage -Command Get-WinEvent allowed' 'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"Get-WinEvent -FilterHashtable @{LogName=''Application'';ProviderName=''.NET Runtime''} -MaxEvents 1"')) 0 -MustBeSilent
     Invoke-Case 'guard: stage -Command CIM and list allowed' 'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"Get-CimInstance Win32_Process; Get-ChildItem state -Recurse -File"')) 0 -MustBeSilent
     Invoke-Case 'guard: command after stage run refused'  'nudge-own-programs.ps1' (Bash-Payload ($stageRun + '"x"; Get-ChildItem PLAN -Recurse -Filter y')) 2 -MustContain 'filedo'
+    Ensure-SmokeDir (Join-Path $guardSmokeRoot 'reads')
+    $readProfile = Join-Path $guardSmokeRoot 'reads/.sza-profile.json'
+    Write-SmokeUtf8 $readProfile '{"ownProgramsGuard":true,"ownProgramsGuardPilot":true}'
     $env:SZA_OWN_PROGRAMS_GUARD = $null
+    function ReadPayload([string]$c) { @{ tool_name = 'PowerShell'; cwd = (Join-Path $guardSmokeRoot 'reads'); tool_input = @{ command = $c } } | ConvertTo-Json -Compress }
+    foreach ($c in @(
+        'Get-Content -Raw "temp/a/preamble.txt"; "====="; Get-Content -Raw PLAN/a.md',
+        '(Get-Content cmd/a.go)[780..1230] -join "`n"',
+        '$h=Get-Content cmd/a.go; $h[0..460] -join "`n"',
+        'gc -TotalCount 6 a.md',
+        'Get-Content a.log | Select-Object -Last 20')) {
+        Invoke-Case "guard: read refused: $c" 'nudge-own-programs.ps1' (ReadPayload $c) 2 -MustContain 'filedo read-text'
+    }
+    foreach ($c in @(
+        'Get-Content $path -Raw',
+        'Get-Content a.json | ConvertFrom-Json',
+        '$h = Get-Content a.txt; $h.Count',
+        'Get-Content a.bin -AsByteStream',
+        'Get-Content a.log # filedo: refused locked')) {
+        Invoke-Case "guard: read allowed: $c" 'nudge-own-programs.ps1' (ReadPayload $c) 0
+    }
+    Write-SmokeUtf8 $readProfile '{"ownProgramsGuard":true}'
+    Invoke-Case 'guard: read outside pilot only reminds' 'nudge-own-programs.ps1' (ReadPayload 'Get-Content a.md') 0 -MustContain 'filedo read-text'
     $pilotPayload =(@{ tool_name = 'Bash'; cwd = (Join-Path $guardSmokeRoot 'pilot'); tool_input = @{ command = 'du -sh .' } } | ConvertTo-Json -Compress)
     Invoke-Case 'guard: pilot profile refused (exit 2)'   'nudge-own-programs.ps1' $pilotPayload 2 -MustContain 'filedo sizes <dir> --json'
     $env:PATH = $guardSmokeEmpty

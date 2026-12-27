@@ -53,7 +53,7 @@ $script:IdleRunCeilingOutcome = 'ceiling-hit'
 # a drift-requeue handoff (TASK-FLOW 0.89 section 64 item E).
 # Not configurable on purpose: the walk tests this list BEFORE the project's own, so a profile that
 # still names one of them in runner.idleOutcomes cannot change what the word means.
-$script:IdleRunNeutralOutcomes = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce', 'drift-requeue')
+$script:IdleRunNeutralOutcomes = @('limit-hit', 'claim-lost-before-launch', 'launch-failed', 'idle-stall', 'self-yield', 'cross-audit-pass', 'cross-audit-bounce', 'drift-requeue', 'device-wait')
 
 # The lift (TASK-FLOW rule 24). A held ticket whose spec file was written after its newest counted
 # run ended has been edited since, and is offered once more. finishedAt is cut to whole seconds, so

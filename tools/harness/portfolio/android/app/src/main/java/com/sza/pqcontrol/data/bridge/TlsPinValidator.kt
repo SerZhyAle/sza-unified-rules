@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.data.bridge
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -63,39 +65,45 @@ object TlsPinValidator {
         certDer: ByteArray,
         spkiDer: ByteArray,
         pin: BridgeCertificatePin,
+        appText: AppText,
     ): PinVerificationResult {
         val hasCertPin = pin.certSha256.isNotBlank()
         val hasSpkiPin = pin.spkiSha256.isNotBlank()
         if (!hasCertPin && !hasSpkiPin) {
-            return PinVerificationResult.Mismatch("Отпечаток сертификата не настроен.")
+            return PinVerificationResult.Mismatch(appText.get(R.string.bridge_pin_not_configured))
         }
 
         if (hasCertPin) {
             val expectedCert = normalizeSha256Hex(pin.certSha256)
-                ?: return PinVerificationResult.Mismatch("Настроенный отпечаток сертификата некорректен.")
+                ?: return PinVerificationResult.Mismatch(appText.get(R.string.bridge_pin_cert_invalid))
             val actualCert = sha256Hex(certDer)
             if (!constantTimeEqualsAscii(actualCert, expectedCert)) {
-                return PinVerificationResult.Mismatch("Отпечаток сертификата сервера не совпадает с привязанным.")
+                return PinVerificationResult.Mismatch(appText.get(R.string.bridge_pin_cert_mismatch))
             }
         }
 
         if (hasSpkiPin) {
             val expectedSpki = normalizeSha256Hex(pin.spkiSha256)
-                ?: return PinVerificationResult.Mismatch("Настроенный отпечаток SPKI некорректен.")
+                ?: return PinVerificationResult.Mismatch(appText.get(R.string.bridge_pin_spki_invalid))
             val actualSpki = sha256Hex(spkiDer)
             if (!constantTimeEqualsAscii(actualSpki, expectedSpki)) {
-                return PinVerificationResult.Mismatch("Отпечаток открытого ключа сервера не совпадает с привязанным.")
+                return PinVerificationResult.Mismatch(appText.get(R.string.bridge_pin_spki_mismatch))
             }
         }
 
         return PinVerificationResult.Matched
     }
 
-    fun verifyX509Certificate(cert: X509Certificate, pin: BridgeCertificatePin): PinVerificationResult {
+    fun verifyX509Certificate(
+        cert: X509Certificate,
+        pin: BridgeCertificatePin,
+        appText: AppText,
+    ): PinVerificationResult {
         return verifyCertificateDer(
             certDer = cert.encoded,
             spkiDer = cert.publicKey.encoded,
             pin = pin,
+            appText = appText,
         )
     }
 
@@ -120,17 +128,18 @@ object TlsPinValidator {
 
 class PinnedBridgeTrustManager(
     private val pin: BridgeCertificatePin,
+    private val appText: AppText,
 ) : X509TrustManager {
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-        throw CertificateException("Проверка клиентского сертификата не поддерживается.")
+        throw CertificateException(appText.get(R.string.bridge_tls_client_cert_unsupported))
     }
 
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
         if (chain.isNullOrEmpty()) {
-            throw PinMismatchException("Сервер не предъявил TLS-сертификат.")
+            throw PinMismatchException(appText.get(R.string.bridge_tls_server_no_cert))
         }
         val leaf = chain[0]
-        when (val verdict = TlsPinValidator.verifyX509Certificate(leaf, pin)) {
+        when (val verdict = TlsPinValidator.verifyX509Certificate(leaf, pin, appText)) {
             PinVerificationResult.Matched -> Unit
             is PinVerificationResult.Mismatch -> throw PinMismatchException(verdict.reason)
         }
@@ -146,9 +155,10 @@ object PinnedTlsSocketFactory {
         pin: BridgeCertificatePin,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
+        appText: AppText,
     ): SSLSocket {
         val sslContext = SSLContext.getInstance("TLS")
-        val trustManager = PinnedBridgeTrustManager(pin)
+        val trustManager = PinnedBridgeTrustManager(pin, appText)
         sslContext.init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
 
         val rawSocket = Socket()
@@ -161,7 +171,7 @@ object PinnedTlsSocketFactory {
             val protocols = TlsPinValidator.filterAllowedTlsProtocols(sslSocket.supportedProtocols)
             if (protocols.isEmpty()) {
                 sslSocket.close()
-                throw SSLHandshakeException("На этом устройстве не поддерживаются ни TLSv1.3, ни TLSv1.2.")
+                throw SSLHandshakeException(appText.get(R.string.bridge_tls_no_supported_protocols))
             }
             sslSocket.enabledProtocols = protocols
             sslSocket.soTimeout = readTimeoutMs
@@ -170,9 +180,9 @@ object PinnedTlsSocketFactory {
             val peerCerts = sslSocket.session.peerCertificates
             if (peerCerts.isEmpty() || peerCerts[0] !is X509Certificate) {
                 sslSocket.close()
-                throw PinMismatchException("TLS-сессия не вернула X.509-сертификат сервера.")
+                throw PinMismatchException(appText.get(R.string.bridge_tls_no_x509_cert))
             }
-            val verdict = TlsPinValidator.verifyX509Certificate(peerCerts[0] as X509Certificate, pin)
+            val verdict = TlsPinValidator.verifyX509Certificate(peerCerts[0] as X509Certificate, pin, appText)
             if (verdict is PinVerificationResult.Mismatch) {
                 sslSocket.close()
                 throw PinMismatchException(verdict.reason)

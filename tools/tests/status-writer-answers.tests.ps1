@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     CANONR-0675: the status writer answers once - the -Note alias, all refusals together, the added question
-    line, and a bare scratch folder with and without an evidence word.
+    line, and a bare scratch folder with and without an evidence word. CANONR-1180: the -Check run.
 
 .DESCRIPTION
     One throwaway repository with a minimal profile and spec catalog.
@@ -66,6 +66,24 @@ try {
         foreach ($gate in 'check-block-note.ps1', 'check-audit-recorded.ps1') {
             Assert-That ($res.output -match [regex]::Escape("($gate)")) "missing $gate in: $($res.output)"
         }
+    }
+
+    Run-Case '-Check lists every refusing gate, writes nothing, and allows a movable scratch file' {
+        New-Item -ItemType Directory -Path (Join-Path $repo 'temp\S1006') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $repo 'temp\S1006\o.txt'), 'x', $utf8)
+        Write-CaseSpec 'S1006' "## 2. Plan`n`n- Output: temp/S1006/o.txt`n- Run log: temp/S1006/missing.log"
+        $path = Join-Path $repo 'PLAN\S1006_t.md'
+        $catalogPath = Join-Path $repo 'PLAN\spec-catalog.jsonl'
+        $before = [IO.File]::ReadAllText($path) + [IO.File]::ReadAllText($catalogPath)
+        $out = & (Join-Path $catalog 'update.ps1') -Id 'S1006' -Status Implemented -Check *>&1 | Out-String
+        Assert-That ($LASTEXITCODE -eq 1) "expected exit 1, got ${LASTEXITCODE}: $out"
+        foreach ($gate in 'check-evidence-durable.ps1', 'check-audit-recorded.ps1') {
+            Assert-That ($out -match [regex]::Escape("($gate)")) "missing $gate in: $out"
+        }
+        Assert-That ($out -match '- Run log:' -and $out -notmatch '- Output:') $out
+        $after = [IO.File]::ReadAllText($path) + [IO.File]::ReadAllText($catalogPath)
+        Assert-That ($before -ceq $after) 'the check wrote the spec or the catalog'
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $repo 'PLAN\S1006_t'))) 'the check moved evidence'
     }
 
     Run-Case 'the writer appends the missing - Q: line to the open block' {

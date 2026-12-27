@@ -25,6 +25,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -192,8 +193,8 @@ Run-Case '4. .m4a AAC recorder, STT verbatim fallback, amplitude meter, timer, 4
     foreach ($tok in @('ACTION_RECOGNIZE_SPEECH', 'EXTRA_PARTIAL_RESULTS', 'EXTRA_PREFER_OFFLINE', 'isRecognitionAvailable')) {
         Assert-That ($stt.Contains($tok)) "AndroidSpeechRecognizerEngine missing $tok"
     }
-    $models = Get-Content -LiteralPath (Join-Path $domainVoiceDir 'VoiceCaptureModels.kt') -Raw
-    foreach ($lang in @('AUTO("Авто"', 'RUSSIAN("Русский"', 'UKRAINIAN("Украинский"', 'ENGLISH("Английский"')) {
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $domainVoiceDir 'VoiceCaptureModels.kt') -Raw)
+    foreach ($lang in @('AUTO(R.string.voice_language_auto "Авто"', 'RUSSIAN(R.string.voice_language_russian "Русский"', 'UKRAINIAN(R.string.voice_language_ukrainian "Украинский"', 'ENGLISH(R.string.voice_language_english "Английский"')) {
         Assert-That ($models.Contains($lang)) "VoiceLanguage missing $lang"
     }
     $sheet = Get-Content -LiteralPath (Join-Path $uiVoiceDir 'VoiceCaptureSheet.kt') -Raw
@@ -230,7 +231,7 @@ Run-Case '5. smart routing hints, draftOnly release guardrail (+ negative fixtur
 }
 
 Run-Case '6. dual-transport delivery, WorkManager zero WAKE_LOCK, done result reader, vector byte conformance' {
-    $models = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\model\InboxPacketModels.kt') -Raw
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\model\InboxPacketModels.kt') -Raw)
     foreach ($tok in @('RECORDED,', 'QUEUED,', 'SENT,', 'FILED,', 'RUNNING,', '"Оформлен тикет"', '"В работе"')) {
         Assert-That ($models.Contains($tok)) "InboxPacketModels.kt missing $tok"
     }

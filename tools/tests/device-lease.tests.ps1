@@ -21,7 +21,11 @@
     Status shows the label and the heartbeat is the holder's own; 19 a lease file without the field is unlabeled and the
     forced release takes every holder; 20 SZA_DEVICE_HOLDER is the default, -Holder wins, an invalid label exits 1
     (bad-holder) and writes nothing, the CLI forwards -Holder; 21 the CLI release shuts the emulator down and saves the
-    stage VM it owns, leaves both with -KeepRunning, and Rest skips a held target.
+    stage VM it owns, leaves both with -KeepRunning, and Rest skips a held target; 22 in a robot pass, emulator claims
+    are refused at the registry cap (exit 3, 'emulator slot'), non-emulator and already-mine claims still pass, owner
+    sessions are exempt, and a robot succeeds after release or when the cap permits; 23 a second robot emulator needs
+    free memory (one allowed, two max); 24 the CLI resolves running emulator-<port> serials to avd:<name> across Claim,
+    Release, Status, List, Rest, -Any, all-or-nothing, -NodeMap, legacy serial leases, robot slots, and adb-miss fallback.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -46,7 +50,7 @@ $transcripts = Join-Path $profileDir '.claude\projects\p'
 New-Item -ItemType Directory -Path $portfolio, $projA, $projB, $transcripts | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $saved = @{}
-foreach ($name in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_DEVICE_HOLDER', 'SZA_STAGE_HYPERV', 'SZA_STAGE_CONFIG', 'SZA_ANDROID_ADB') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+foreach ($name in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_AGENT_ID', 'USERPROFILE', 'SZA_DEVICE_HOLDER', 'SZA_STAGE_HYPERV', 'SZA_STAGE_CONFIG', 'SZA_ANDROID_ADB', 'SZA_TICKET_SOURCE') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 
 function Use-Session([string] $Session, [string] $Project) {
     $env:SZA_AGENT_ID = $Session
@@ -79,6 +83,8 @@ try {
     $env:SZA_PORTFOLIO_ROOT = $portfolio
     $env:USERPROFILE = $profileDir
     $env:SZA_DEVICE_HOLDER = $null
+    # A robot pass would put every emulator claim under the slot cap; case 22 sets it itself.
+    $env:SZA_TICKET_SOURCE = $null
     Use-Session 'sess-A' $projA
     . (Join-Path $harness 'devices\_device-lease.ps1')
     Assert-That ((Get-AgentSessionId) -ceq 'sess-A') 'the identity chain must answer the SZA_AGENT_ID variable first'
@@ -416,6 +422,215 @@ try {
         finally {
             Remove-Item function:global:Invoke-RestStubAdb
             Remove-Variable -Scope Global -Name SzaRestLog, SzaRestEmulators
+        }
+    }
+    Run-Case '22. robot emulator claims obey registry cap, owner is exempt, already-mine and post-release succeed' {
+        $regPath = Join-Path $portfolio 'repos.json'
+        $prevSource = $env:SZA_TICKET_SOURCE
+        $prevFree = $env:SZA_DEVICE_FREE_MEMORY_GB
+        try {
+            $env:SZA_DEVICE_FREE_MEMORY_GB = '64'
+            $devDir = Join-Path $portfolio 'devices'
+            if (Test-Path -LiteralPath $devDir) { Get-ChildItem -LiteralPath $devDir -Filter '*.json' | Remove-Item -Force }
+            Seed-Lease 'avd:Slot_Holder' 'sess-slot-1' 1 1 $true
+            [IO.File]::WriteAllText($regPath, '{"resources":{"emulator":1}}', $utf8)
+            $env:SZA_TICKET_SOURCE = 'robot'
+            Use-Session 'sess-robot' $projA
+            foreach ($emuKey in 'avd:Slot_New', 'emulator-5560') {
+                $r = Invoke-DeviceLease -Verb Claim -Id $emuKey -Reason 'robot emu'
+                Assert-That ($r.Exit -eq 3 -and $r.Outcome -ceq 'emulator-slot' -and $r.Text -like '*emulator slot*' -and $r.Data.heldCount -eq 1 -and $r.Data.cap -eq 1) "robot $emuKey must be refused at cap 1: $($r.Exit) $($r.Outcome) $($r.Text)"
+                Assert-That (-not (Test-Path -LiteralPath (Get-LeaseFile $emuKey))) "refused robot claim must write nothing for $emuKey"
+            }
+            $rNonEmu = Invoke-DeviceLease -Verb Claim -Id 'PHONE_SLOT,node:SLOT_PC'
+            Assert-That ($rNonEmu.Exit -eq 0 -and $rNonEmu.Outcome -ceq 'claimed') "non-emulator claims must pass at emu cap: $($rNonEmu.Exit) $($rNonEmu.Text)"
+            $rAny = Invoke-DeviceLease -Verb Claim -Id 'avd:Slot_New,PHONE_ANY' -Any
+            Assert-That ($rAny.Exit -eq 0 -and $rAny.Data.id -ceq 'PHONE_ANY') "-Any must skip blocked emulator and claim phone: $($rAny.Exit) $($rAny.Text)"
+            $rAllOrNone = Invoke-DeviceLease -Verb Claim -Id 'ROLLBACK_PHONE,avd:Slot_New'
+            Assert-That ($rAllOrNone.Exit -eq 3 -and $rAllOrNone.Outcome -ceq 'emulator-slot' -and -not (Test-Path -LiteralPath (Get-LeaseFile 'ROLLBACK_PHONE'))) "all-or-nothing must roll back phone on emulator-slot: $($rAllOrNone.Exit) $($rAllOrNone.Text)"
+            $rSelfSame = Invoke-DeviceLease -Verb Claim -Id 'avd:Slot_Holder'
+            Assert-That ($rSelfSame.Exit -eq 3 -and $rSelfSame.Outcome -ceq 'emulator-slot' -and $rSelfSame.Text -like '*emulator slot*' -and $rSelfSame.Text -like '*seeded*') "robot claim of held AVD at cap 1 must report emulator slot and holder: $($rSelfSame.Exit) $($rSelfSame.Outcome) $($rSelfSame.Text)"
+
+            $env:SZA_TICKET_SOURCE = $null
+            Use-Session 'sess-owner' $projB
+            $rOwner = Invoke-DeviceLease -Verb Claim -Id 'avd:Owner_OK' -Reason 'owner session'
+            Assert-That ($rOwner.Exit -eq 0 -and $rOwner.Outcome -ceq 'claimed') "owner session must bypass cap: $($rOwner.Exit) $($rOwner.Text)"
+
+            $env:SZA_TICKET_SOURCE = 'robot'
+            Use-Session 'sess-owner' $projB
+            $rIdemp = Invoke-DeviceLease -Verb Claim -Id 'avd:Owner_OK'
+            Assert-That ($rIdemp.Exit -eq 0 -and $rIdemp.Outcome -ceq 'already-mine') "already-mine emulator claim must stay idempotent even while another session holds a slot: $($rIdemp.Exit) $($rIdemp.Outcome) $($rIdemp.Text)"
+            $null = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-slot-1'
+            $rSubagent = Invoke-DeviceLease -Verb Claim -Id 'avd:Sub_B' -Holder 'agent-b'
+            Assert-That ($rSubagent.Exit -eq 3 -and $rSubagent.Outcome -ceq 'emulator-slot' -and @($rSubagent.Data.slotHolders) -contains 'avd:Owner_OK') "a different holder in the same session must count as another slot holder: $($rSubagent.Exit) $($rSubagent.Outcome) $($rSubagent.Text)"
+
+            $null = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-owner'
+            Use-Session 'sess-robot' $projA
+            $rAfter = Invoke-DeviceLease -Verb Claim -Id 'avd:Slot_New' -Reason 'after release'
+            Assert-That ($rAfter.Exit -eq 0 -and $rAfter.Outcome -ceq 'claimed') "robot must succeed after release: $($rAfter.Exit) $($rAfter.Text)"
+            $null = Invoke-DeviceLease -Verb Release -Id 'avd:Slot_New'
+
+            # Missing repos.json defaults to cap 1; resources.emulator=2 allows 1/2 and refuses 2/2.
+            Remove-Item -LiteralPath $regPath -Force
+            Seed-Lease 'avd:Cap2_A' 'sess-cap2-1' 1 1 $true
+            $rDefaultCap = Invoke-DeviceLease -Verb Claim -Id 'avd:Cap2_B'
+            Assert-That ($rDefaultCap.Exit -eq 3 -and $rDefaultCap.Outcome -ceq 'emulator-slot' -and $rDefaultCap.Data.cap -eq 1) "missing repos.json must default to cap 1: $($rDefaultCap.Exit) $($rDefaultCap.Outcome)"
+            [IO.File]::WriteAllText($regPath, '{"resources":{"emulator":2}}', $utf8)
+            $rCap2Ok = Invoke-DeviceLease -Verb Claim -Id 'avd:Cap2_B'
+            Assert-That ($rCap2Ok.Exit -eq 0 -and $rCap2Ok.Outcome -ceq 'claimed') "robot must succeed at 1/2: $($rCap2Ok.Exit) $($rCap2Ok.Text)"
+            $null = Invoke-DeviceLease -Verb Release -Id 'avd:Cap2_B'
+            Seed-Lease 'avd:Cap2_C' 'sess-cap2-2' 1 1 $true
+            $rCap2Full = Invoke-DeviceLease -Verb Claim -Id 'avd:Cap2_D'
+            Assert-That ($rCap2Full.Exit -eq 3 -and $rCap2Full.Outcome -ceq 'emulator-slot' -and $rCap2Full.Data.heldCount -eq 2 -and $rCap2Full.Data.cap -eq 2) "robot must be refused at 2/2: $($rCap2Full.Exit) $($rCap2Full.Outcome) $($rCap2Full.Text)"
+            $null = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-cap2-1'
+            $null = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-cap2-2'
+            $null = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-robot'
+        }
+        finally {
+            $env:SZA_TICKET_SOURCE = $prevSource
+            $env:SZA_DEVICE_FREE_MEMORY_GB = $prevFree
+            if (Test-Path -LiteralPath $regPath) { Remove-Item -LiteralPath $regPath -Force }
+        }
+    }
+    Run-Case '23. a second robot emulator needs free memory; one is always allowed and two is the most' {
+        $regPath = Join-Path $portfolio 'repos.json'
+        $prevSource = $env:SZA_TICKET_SOURCE
+        $prevFree = $env:SZA_DEVICE_FREE_MEMORY_GB
+        try {
+            $devDir = Join-Path $portfolio 'devices'
+            if (Test-Path -LiteralPath $devDir) { Get-ChildItem -LiteralPath $devDir -Filter '*.json' | Remove-Item -Force }
+            $env:SZA_TICKET_SOURCE = 'robot'
+            Use-Session 'sess-mem' $projA
+            [IO.File]::WriteAllText($regPath, '{"resources":{"emulator":3}}', $utf8)
+            $env:SZA_DEVICE_FREE_MEMORY_GB = '1'
+            $first = Invoke-DeviceLease -Verb Claim -Id 'avd:Mem_First'
+            Assert-That ($first.Exit -eq 0) "the first emulator must not depend on memory: $($first.Exit) $($first.Text)"
+            $null = Invoke-DeviceLease -Verb Release -Id 'avd:Mem_First'
+            Seed-Lease 'avd:Mem_A' 'sess-mem-1' 1 1 $true
+            foreach ($case in @(@('12', 0), @('11.9', 3), @('unreadable', 3))) {
+                $env:SZA_DEVICE_FREE_MEMORY_GB = $case[0]
+                $r = Invoke-DeviceLease -Verb Claim -Id 'avd:Mem_B'
+                Assert-That ($r.Exit -eq $case[1] -and ($r.Exit -eq 0 -or $r.Data.cap -eq 1)) "free '$($case[0])' GB at default 12: $($r.Exit) $($r.Text)"
+                $null = Invoke-DeviceLease -Verb Release -Id 'avd:Mem_B'
+            }
+            [IO.File]::WriteAllText($regPath, '{"resources":{"emulator":3,"emulatorSecondMinFreeGb":20}}', $utf8)
+            $env:SZA_DEVICE_FREE_MEMORY_GB = '19'
+            $low = Invoke-DeviceLease -Verb Claim -Id 'avd:Mem_B'
+            Assert-That ($low.Exit -eq 3 -and $low.Outcome -ceq 'emulator-slot') "19 GB under a 20 GB limit must be refused: $($low.Exit) $($low.Text)"
+            $env:SZA_DEVICE_FREE_MEMORY_GB = '64'
+            $ok = Invoke-DeviceLease -Verb Claim -Id 'avd:Mem_B'
+            Assert-That ($ok.Exit -eq 0) "64 GB must allow the second: $($ok.Exit) $($ok.Text)"
+            $null = Invoke-DeviceLease -Verb Release -Id 'avd:Mem_B'
+            Seed-Lease 'avd:Mem_C' 'sess-mem-2' 1 1 $true
+            $third = Invoke-DeviceLease -Verb Claim -Id 'avd:Mem_D'
+            Assert-That ($third.Exit -eq 3 -and $third.Data.cap -eq 2) "a third emulator must be refused: $($third.Exit) $($third.Text)"
+            $env:SZA_DEVICE_FREE_MEMORY_GB = $null
+            $live = Get-DeviceFreeMemoryGb
+            Assert-That ($live -gt 0) "the live reading must return a number: '$live'"
+        }
+        finally {
+            $env:SZA_TICKET_SOURCE = $prevSource
+            $env:SZA_DEVICE_FREE_MEMORY_GB = $prevFree
+            if (Test-Path -LiteralPath $devDir) { Get-ChildItem -LiteralPath $devDir -Filter '*.json' | Remove-Item -Force }
+            if (Test-Path -LiteralPath $regPath) { Remove-Item -LiteralPath $regPath -Force }
+        }
+    }
+    Run-Case '24. CLI resolves running emulator serials to avd:<name> and honours AVD and legacy leases' {
+        $regPath = Join-Path $portfolio 'repos.json'
+        $nodeMapPath = Join-Path $scratch 'emu-nodes.json'
+        $prevAdb = $env:SZA_ANDROID_ADB
+        $prevSource = $env:SZA_TICKET_SOURCE
+        $prevFree = $env:SZA_DEVICE_FREE_MEMORY_GB
+        $cli = Join-Path $harness 'devices\device-lease.ps1'
+        $global:SzaAliasLog = [Collections.Generic.List[string]]::new()
+        $global:SzaAliasEmus = [Collections.Generic.List[string]]::new()
+        function global:Invoke-AliasStubAdb {
+            $global:LASTEXITCODE = 0
+            if ($args[0] -eq 'devices') { 'List of devices attached'; foreach ($e in $global:SzaAliasEmus) { "$e`tdevice" }; return }
+            if ("$args" -match '^-s (\S+) emu avd name$') {
+                if ($Matches[1] -eq 'emulator-5560') { 'Wear_OS_Large_Round'; 'OK'; return }
+                $global:LASTEXITCODE = 1
+                "error: device '$($Matches[1])' not found"
+                return
+            }
+            if ("$args" -match '^-s (\S+) emu kill$') { $global:SzaAliasLog.Add("kill $($Matches[1])"); [void]$global:SzaAliasEmus.Remove($Matches[1]); return }
+        }
+        try {
+            $devDir = Join-Path $portfolio 'devices'
+            if (Test-Path -LiteralPath $devDir) { Get-ChildItem -LiteralPath $devDir -Filter '*.json' | Remove-Item -Force }
+            $env:SZA_ANDROID_ADB = 'function:Invoke-AliasStubAdb'
+            $env:SZA_TICKET_SOURCE = $null
+            $env:SZA_DEVICE_FREE_MEMORY_GB = '64'
+            $global:SzaAliasEmus.Add('emulator-5560')
+            [IO.File]::WriteAllText($nodeMapPath, '{"nodes":[{"id":"watch-emu","kind":"android-emulator","adbSerial":"emulator-5560"}]}', $utf8)
+
+            # Live foreign AVD lease blocks Claim by serial (text, JSON, -NodeMap, all-or-nothing, -Any, Rest, Release).
+            Seed-Lease 'avd:Wear_OS_Large_Round' 'sess-avd-holder' 1 1 $true
+            Use-Session 'sess-caller' $projB
+            $json = & $cli -Verb Claim -Id 'emulator-5560' -Json
+            $code = $LASTEXITCODE
+            $obj = ($json -join '') | ConvertFrom-Json
+            Assert-That ($code -eq 3 -and $obj.outcome -ceq 'claim-lost' -and $obj.id -ceq 'avd:Wear_OS_Large_Round' -and $obj.heldBy -ceq 'sess-avd-holder') "serial claim must lose to AVD lease: $code $($json -join '')"
+            Assert-That (-not (Test-Path -LiteralPath (Get-LeaseFile 'emulator-5560'))) 'lost serial claim must write no serial lease file'
+
+            $text = @(& $cli -Verb Claim -Id 'emulator-5560') -join "`n"
+            Assert-That ($LASTEXITCODE -eq 3 -and $text -like '*avd:Wear_OS_Large_Round*' -and $text -like '*seeded*') "claim text must name AVD and holder: $LASTEXITCODE $text"
+
+            $env:SZA_TICKET_SOURCE = 'robot'
+            [IO.File]::WriteAllText($regPath, '{"resources":{"emulator":1}}', $utf8)
+            $rRobot = (@(& $cli -Verb Claim -Id 'emulator-5560' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 3 -and $rRobot.outcome -ceq 'emulator-slot' -and @($rRobot.slotHolders) -contains 'avd:Wear_OS_Large_Round') "robot serial claim must report emulator-slot on AVD: $LASTEXITCODE $($rRobot | ConvertTo-Json -Compress)"
+            $env:SZA_TICKET_SOURCE = $null
+
+            $rNode = (@(& $cli -Verb Claim -NodeMap $nodeMapPath -Node 'watch-emu' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 3 -and $rNode.id -ceq 'avd:Wear_OS_Large_Round') "-NodeMap adbSerial must resolve to AVD: $LASTEXITCODE $($rNode | ConvertTo-Json -Compress)"
+
+            $null = & $cli -Verb Claim -Id 'emulator-5560,PHONE_ROLL' -Json
+            Assert-That ($LASTEXITCODE -eq 3 -and -not (Test-Path -LiteralPath (Get-LeaseFile 'PHONE_ROLL'))) 'all-or-nothing must roll back phone on AVD collision'
+
+            $rAny = (@(& $cli -Verb Claim -Id 'emulator-5560,PHONE_ANY' -Any -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0 -and $rAny.id -ceq 'PHONE_ANY') "-Any must skip held emulator serial: $LASTEXITCODE $($rAny | ConvertTo-Json -Compress)"
+            $null = & $cli -Verb Release -Id 'PHONE_ANY'
+
+            $st = (@(& $cli -Verb Status -Id 'emulator-5560' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0 -and @($st).Count -eq 1 -and @($st)[0].id -ceq 'avd:Wear_OS_Large_Round') "Status -Id serial must match AVD: $LASTEXITCODE $($st | ConvertTo-Json -Compress)"
+            $ls = @(& $cli -Verb List -Id 'emulator-5560')
+            Assert-That ($LASTEXITCODE -eq 0 -and $ls -contains 'avd:Wear_OS_Large_Round') "List -Id serial must match AVD: $LASTEXITCODE $($ls -join ',')"
+
+            $restOut = @(& $cli -Verb Rest -Id 'emulator-5560') -join "`n"
+            Assert-That ($LASTEXITCODE -eq 0 -and $restOut -like '*avd:Wear_OS_Large_Round is in use*' -and $global:SzaAliasLog.Count -eq 0) "Rest -Id serial must leave held AVD running: $restOut"
+
+            $null = & $cli -Verb Release -Id 'emulator-5560'
+            Assert-That ($LASTEXITCODE -eq 4 -and (Test-Path -LiteralPath (Get-LeaseFile 'avd:Wear_OS_Large_Round'))) 'foreign Release -Id serial must exit 4'
+
+            # Free AVD: Claim by serial takes avd:<name>, re-claim is already-mine, Release by serial shuts it down and frees it.
+            $null = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-avd-holder'
+            $rClaim = (@(& $cli -Verb Claim -Id 'emulator-5560' -Reason 'own run' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0 -and $rClaim.id -ceq 'avd:Wear_OS_Large_Round' -and (Test-Path -LiteralPath (Get-LeaseFile 'avd:Wear_OS_Large_Round')) -and -not (Test-Path -LiteralPath (Get-LeaseFile 'emulator-5560'))) "free serial claim must store AVD lease: $LASTEXITCODE $($rClaim | ConvertTo-Json -Compress)"
+            $rReclaim = (@(& $cli -Verb Claim -Id 'emulator-5560' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0 -and $rReclaim.outcome -ceq 'already-mine' -and $rReclaim.id -ceq 'avd:Wear_OS_Large_Round') 're-claim by serial must be already-mine'
+            $null = & $cli -Verb Release -Id 'emulator-5560'
+            Assert-That ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath (Get-LeaseFile 'avd:Wear_OS_Large_Round')) -and ($global:SzaAliasLog -join ',') -ceq 'kill emulator-5560') "Release by serial must rest and drop AVD lease: $($global:SzaAliasLog -join ',')"
+
+            # Legacy serial lease held by a foreign session still blocks Claim by serial.
+            Seed-Lease 'emulator-5560' 'sess-legacy' 1 1 $true
+            $rLegacy = (@(& $cli -Verb Claim -Id 'emulator-5560' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 3 -and $rLegacy.outcome -ceq 'claim-lost' -and $rLegacy.id -ceq 'emulator-5560' -and $rLegacy.heldBy -ceq 'sess-legacy') "legacy serial lease must still block claim: $LASTEXITCODE $($rLegacy | ConvertTo-Json -Compress)"
+            Assert-That (-not (Test-Path -LiteralPath (Get-LeaseFile 'avd:Wear_OS_Large_Round'))) 'legacy collision must write no AVD lease'
+            $null = Invoke-DeviceLease -Verb Release -All -OwnerSessionId 'sess-legacy'
+
+            # Unresolvable serial falls back to literal serial key.
+            $rMiss = (@(& $cli -Verb Claim -Id 'emulator-5562' -Json) -join '') | ConvertFrom-Json
+            Assert-That ($LASTEXITCODE -eq 0 -and $rMiss.id -ceq 'emulator-5562' -and (Test-Path -LiteralPath (Get-LeaseFile 'emulator-5562'))) "adb-miss must fall back to literal serial: $LASTEXITCODE $($rMiss | ConvertTo-Json -Compress)"
+            $null = & $cli -Verb Release -Id 'emulator-5562' -KeepRunning
+        }
+        finally {
+            $env:SZA_ANDROID_ADB = $prevAdb
+            $env:SZA_TICKET_SOURCE = $prevSource
+            $env:SZA_DEVICE_FREE_MEMORY_GB = $prevFree
+            if (Test-Path -LiteralPath $regPath) { Remove-Item -LiteralPath $regPath -Force }
+            if (Test-Path -LiteralPath $devDir) { Get-ChildItem -LiteralPath $devDir -Filter '*.json' | Remove-Item -Force }
+            Remove-Item function:global:Invoke-AliasStubAdb -ErrorAction SilentlyContinue
+            Remove-Variable -Scope Global -Name SzaAliasLog, SzaAliasEmus -ErrorAction SilentlyContinue
         }
     }
 }

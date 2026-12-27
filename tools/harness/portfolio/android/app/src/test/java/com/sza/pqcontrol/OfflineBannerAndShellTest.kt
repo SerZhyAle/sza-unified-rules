@@ -94,9 +94,15 @@ class OfflineBannerAndShellTest {
         assertEquals(NavigationChrome.NAVIGATION_RAIL, expanded.chrome)
         assertTrue(expanded.isTwoPaneProjectsEnabled)
 
+        val ruText = XmlAppText("values-ru")
+        val enText = XmlAppText()
         assertEquals(
             listOf("Главная", "Проекты", "Воркеры", "Лимиты", "Настройки"),
-            PqDestination.entries.map { it.label },
+            PqDestination.entries.map { ruText.get(it.labelRes) },
+        )
+        assertEquals(
+            listOf("Home", "Projects", "Workers", "Limits", "Settings"),
+            PqDestination.entries.map { enText.get(it.labelRes) },
         )
     }
 }

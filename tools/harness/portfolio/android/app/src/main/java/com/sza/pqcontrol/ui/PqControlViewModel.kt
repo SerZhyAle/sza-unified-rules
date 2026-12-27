@@ -150,6 +150,7 @@ import com.sza.pqcontrol.ui.shell.PqDestination
 import com.sza.pqcontrol.ui.shell.PqExtensionSeams
 import com.sza.pqcontrol.ui.shell.TriageSuiteUiState
 import com.sza.pqcontrol.ui.shell.VoiceCaptureSeam
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -158,6 +159,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -234,6 +236,7 @@ class PqControlViewModel(
 
     private val voiceDeliveryCoordinator: VoiceTaskDeliveryCoordinator = VoiceTaskDeliveryCoordinator(
         queueStore = captureQueue,
+        appText = appText,
         directTransport = bridgeManager,
         onEnqueueBackgroundFlush = onVoiceQueueFlushRequested,
     )
@@ -242,6 +245,7 @@ class PqControlViewModel(
         VoiceCaptureController(
             recorder = voiceAudioRecorder,
             stt = speechTranscriptionEngine,
+            appText = appText,
             clipsDirectory = voiceClipsDir ?: File(System.getProperty("java.io.tmpdir") ?: ".", "pqcontrol_voice_clips"),
             deliveryCoordinator = voiceDeliveryCoordinator,
             registryProvider = {
@@ -274,7 +278,9 @@ class PqControlViewModel(
             }
             val controller = voiceCaptureController
             if (controller == null) {
-                UnavailableInlineVoiceDictationSeam.startDictation(request, onResult)
+                onResult(
+                    com.sza.pqcontrol.triage.InlineDictationResult.Unavailable(appText.get(R.string.tr_dictation_unavailable)),
+                )
                 return
             }
             controller.openInlineDictation(
@@ -313,7 +319,7 @@ class PqControlViewModel(
             onTranscript: (String) -> Unit,
         ) {
             voiceCaptureController?.openInlineDictation(
-                fieldLabel = "Запрос сессии",
+                fieldLabel = appText.get(R.string.session_prompt_field_label),
                 existingText = existingText,
                 projectKey = projectKey,
                 ticketId = ticketId,
@@ -335,7 +341,7 @@ class PqControlViewModel(
 
     private val combinedBuildReadyListener = BuildReadyEventListener { event ->
         buildReadyListener?.onBuildReady(event)
-        val candidate = AlertClassifier.classifyBuildReady(event)
+        val candidate = AlertClassifier.classifyBuildReady(event, appText)
         alertDispatcher.dispatch(
             candidates = listOf(candidate),
             settings = latestNotificationSettings,
@@ -349,15 +355,16 @@ class PqControlViewModel(
     } ?: RemoteBuildCommandGateway { _, _ ->
         com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
             reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-            detail = "Свяжите PQShell перед запуском удалённых сборок.",
+            detail = appText.get(R.string.vm_pair_before_builds),
         )
     }
 
     private val remoteBuildController: RemoteBuildController = RemoteBuildController(
         gateway = remoteBuildGateway,
-        downloader = BridgeChunkedApkDownloader(remoteBuildGateway),
+        downloader = BridgeChunkedApkDownloader(remoteBuildGateway, appText),
         cacheRootDir = remoteBuildCacheRoot ?: File(System.getProperty("java.io.tmpdir") ?: ".", "pqcontrol_builds"),
         buildReadyListener = combinedBuildReadyListener,
+        appText = appText,
     )
 
     val buildReadyEvents: SharedFlow<BuildReadyEvent> = remoteBuildController.buildReadyEvents
@@ -394,7 +401,7 @@ class PqControlViewModel(
         } ?: SteeringCommandGateway { _, _ ->
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Свяжите PQShell перед отправкой команд управления.",
+                detail = appText.get(R.string.vm_pair_before_steering),
             )
         },
         snapshotCache = snapshotCache,
@@ -422,7 +429,7 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Свяжите PQShell перед запуском или подключением к удалённым сессиям.",
+                detail = appText.get(R.string.vm_pair_before_sessions),
             )
     }
 
@@ -455,7 +462,7 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Свяжите PQShell перед запуском навыков или скриптов.",
+                detail = appText.get(R.string.vm_pair_before_runner),
             )
     }
 
@@ -480,16 +487,18 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Свяжите PQShell перед открытием Тест-лаборатории.",
+                detail = appText.get(R.string.vm_pair_before_test_lab),
             )
     }
 
     val testLabRepository: TestLabRepository = TestLabRepository(
         transport = testLabTransport,
+        appText = appText,
     )
 
     private val testLabController: TestLabController = TestLabController(
         repository = testLabRepository,
+        appText = appText,
         isOnlineProvider = { connectionStateFlow.value is ConnectionState.Connected },
     )
 
@@ -500,7 +509,7 @@ class PqControlViewModel(
         ?: AtomicFileTriageAndReaderCacheStore(File(resolvedTriageCacheRoot, "triage_reader_cache.json"))
 
     private val resolvedDeviceTestQueue: OfflineDeviceTestQueueStore = deviceTestQueueStore
-        ?: AtomicFileOfflineDeviceTestQueueStore(File(resolvedTriageCacheRoot, "device_test_queue.json"))
+        ?: AtomicFileOfflineDeviceTestQueueStore(appText, File(resolvedTriageCacheRoot, "device_test_queue.json"))
 
     private val resolvedShareStorageDir: File = shareStorageDir
         ?: File(resolvedTriageCacheRoot, "shared_inbox")
@@ -517,29 +526,29 @@ class PqControlViewModel(
         ): com.sza.pqcontrol.domain.model.BridgeCommandOutcome =
             com.sza.pqcontrol.domain.model.BridgeCommandOutcome.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.UNPAIRED,
-                detail = "Свяжите PQShell для отправки решений онлайн. Вердикты тестов на устройстве ставятся в офлайн-очередь.",
+                detail = appText.get(R.string.vm_pair_before_triage),
             )
     }
 
-    val triageRepository: TriageBridgeRepository = TriageBridgeRepository(
+    val triageRepository: TriageBridgeRepository = TriageBridgeRepository(appText,
         transport = triageTransport,
         cacheStore = resolvedTriageCache,
         deviceTestQueue = resolvedDeviceTestQueue,
     )
 
-    val triageDeckController: TriageDeckController = TriageDeckController(
+    val triageDeckController: TriageDeckController = TriageDeckController(appText,
         repository = triageRepository,
         voiceDictationSeam = appInlineVoiceDictationSeam,
         initialOnline = connectionStateFlow.value is ConnectionState.Connected,
     )
 
-    val specReaderController: SpecReaderController = SpecReaderController(
+    val specReaderController: SpecReaderController = SpecReaderController(appText,
         repository = triageRepository,
         voiceEngine = readerVoiceEngine,
         initialOnline = connectionStateFlow.value is ConnectionState.Connected,
     )
 
-    val mobileReportReaderController: MobileReportReaderController = MobileReportReaderController(
+    val mobileReportReaderController: MobileReportReaderController = MobileReportReaderController(appText,
         repository = triageRepository,
         initialOnline = connectionStateFlow.value is ConnectionState.Connected,
     )
@@ -551,6 +560,7 @@ class PqControlViewModel(
     val deviceTestSignOffController: DeviceTestSignOffController = DeviceTestSignOffController(
         repository = triageRepository,
         deviceTestQueue = resolvedDeviceTestQueue,
+        appText = appText,
         voiceDictationSeam = appInlineVoiceDictationSeam,
         screenshotCompressor = screenshotCompressor,
         initialOnline = connectionStateFlow.value is ConnectionState.Connected,
@@ -560,11 +570,12 @@ class PqControlViewModel(
         captureQueue = captureQueue,
         shareStorageDir = resolvedShareStorageDir,
         deviceDisplayName = deviceDisplayName,
+        appText = appText,
         onNewTaskEnqueued = { packetId, imageCount ->
             val fallbackMsg = if (imageCount > 0) {
-                "Общая задача поставлена в офлайн-очередь ($packetId, изображений: $imageCount)."
+                appText.get(R.string.vm_share_queued_with_images, packetId, imageCount)
             } else {
-                "Общая задача поставлена в офлайн-очередь ($packetId)."
+                appText.get(R.string.vm_share_queued, packetId)
             }
             captureMessageFlow.value = fallbackMsg
             val manager = bridgeManager
@@ -1031,7 +1042,7 @@ class PqControlViewModel(
                 }
                 val previous = lastObservedSnapshotForAlerts
                 if (current != null && previous != null && current !== previous) {
-                    val candidates = AlertClassifier.classifySnapshotTransition(previous, current, nowMs)
+                    val candidates = AlertClassifier.classifySnapshotTransition(previous, current, nowMs, appText)
                     alertDispatcher.dispatch(
                         candidates = candidates,
                         settings = latestNotificationSettings,
@@ -1069,11 +1080,13 @@ class PqControlViewModel(
                             stopAfterPassSlotsFlow.value = stopAfterPassSlotsFlow.value.intersect(liveSlots)
                         }
                     }
-                    remoteBuildController.applyStreamEvent(event)
+                    withContext(Dispatchers.IO) {
+                        remoteBuildController.applyStreamEvent(event)
+                    }
                     val streamAlerts = buildList {
-                        addAll(AlertClassifier.classifyStalledWorkersFromStreamEvent(event, nowMs))
-                        addAll(AlertClassifier.classifyStoreCrashStreamEvent(event, nowMs))
-                        addAll(AlertClassifier.classifySessionWaitingReply(event, nowMs))
+                        addAll(AlertClassifier.classifyStalledWorkersFromStreamEvent(event, nowMs, appText))
+                        addAll(AlertClassifier.classifyStoreCrashStreamEvent(event, nowMs, appText))
+                        addAll(AlertClassifier.classifySessionWaitingReply(event, nowMs, appText))
                     }
                     if (streamAlerts.isNotEmpty()) {
                         alertDispatcher.dispatch(
@@ -1222,7 +1235,7 @@ class PqControlViewModel(
     }
 
     fun notifyTriageUnavailable() {
-        homeSteeringNoticeFlow.value = "Входящие разбора пока не подключены в этой сборке." to false
+        homeSteeringNoticeFlow.value = appText.get(R.string.vm_triage_not_wired) to false
     }
 
     fun onWorkerScrolledUp(slotId: String) {
@@ -1243,9 +1256,9 @@ class PqControlViewModel(
         if (controller == null) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = slotId,
-                actionLabel = "Остановить после прохода",
+                actionLabel = appText.get(R.string.worker_action_stop_after_pass),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Офлайн - подключитесь к сети, чтобы запросить остановку после прохода для слота $slotId.",
+                message = appText.get(R.string.worker_stop_offline_slot, slotId),
                 isOffline = true,
             )
             return
@@ -1269,9 +1282,9 @@ class PqControlViewModel(
         if (connectionStateFlow.value !is ConnectionState.Connected) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = slotId,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Офлайн - принудительное завершение недоступно без подключения.",
+                message = appText.get(R.string.worker_kill_offline),
                 isOffline = true,
             )
             return
@@ -1311,9 +1324,9 @@ class PqControlViewModel(
         if (error != null || proof == null) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = current.slotId,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Шаг подтверждения заблокирован ($error). Подождите немного и подтвердите ещё раз.",
+                message = appText.get(R.string.vm_force_kill_confirm_blocked, error.orEmpty()),
             )
             return
         }
@@ -1321,9 +1334,9 @@ class PqControlViewModel(
         if (controller == null) {
             workerSteeringFeedbackFlow.value = WorkerSteeringFeedback(
                 slotId = current.slotId,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Офлайн - принудительное завершение недоступно без подключения.",
+                message = appText.get(R.string.worker_kill_offline),
                 isOffline = true,
             )
             return
@@ -1361,7 +1374,7 @@ class PqControlViewModel(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Офлайн - сброс лимита недоступен без подключения.",
+                message = appText.get(R.string.limit_clear_offline),
                 isOffline = true,
             )
             return
@@ -1399,7 +1412,9 @@ class PqControlViewModel(
         val isOnline = connectionStateFlow.value is ConnectionState.Connected
         openBuildDeliverSheet(projectKey)
         viewModelScope.launch {
-            remoteBuildController.startBuildAndDeliver(project = project, isOnline = isOnline)
+            withContext(Dispatchers.IO) {
+                remoteBuildController.startBuildAndDeliver(project = project, isOnline = isOnline)
+            }
         }
     }
 
@@ -1431,7 +1446,7 @@ class PqControlViewModel(
         if (!granted) {
             remoteBuildController.recordInstallFailure(
                 projectKey = projectKey,
-                reason = "Разрешение на установку неизвестных приложений всё ещё выключено. Включите его для установки этой проверенной сборки.",
+                reason = appText.get(R.string.vm_unknown_sources_still_off),
             )
             return
         }
@@ -1457,7 +1472,7 @@ class PqControlViewModel(
 
     fun submitPairingPayload(payload: PairingPayload) {
         val manager = bridgeManager ?: run {
-            pairingErrorFlow.value = "Менеджер удалённого моста не настроен."
+            pairingErrorFlow.value = appText.get(R.string.vm_bridge_manager_missing)
             return
         }
         if (pairingInProgressFlow.value) return
@@ -1469,7 +1484,7 @@ class PqControlViewModel(
             when (result) {
                 is PairingFlowResult.Paired -> {
                     showPairingDialogFlow.value = false
-                    captureMessageFlow.value = "Привязка выполнена через ${result.endpointKind.name}."
+                    captureMessageFlow.value = appText.get(R.string.vm_paired_via, result.endpointKind.name)
                 }
 
                 is PairingFlowResult.Failed -> {
@@ -1487,7 +1502,7 @@ class PqControlViewModel(
         val manager = bridgeManager ?: return
         viewModelScope.launch {
             manager.unpair()
-            captureMessageFlow.value = "Устройство отвязано от PQShell."
+            captureMessageFlow.value = appText.get(R.string.vm_unpaired_from_pqshell)
         }
     }
 
@@ -1503,7 +1518,7 @@ class PqControlViewModel(
                     project = projectKey,
                 )
             }.onSuccess {
-                val fallbackMsg = "Поставлено в офлайн-очередь: $packetId"
+                val fallbackMsg = appText.get(R.string.vm_queued_offline_id, packetId)
                 val manager = bridgeManager
                 if (manager != null && connectionStateFlow.value is ConnectionState.Connected) {
                     manager.flushPendingCapturesNow()
@@ -1513,7 +1528,7 @@ class PqControlViewModel(
                     manager?.triggerReconnect()
                 }
             }.onFailure { error ->
-                captureMessageFlow.value = error.message ?: "Не удалось поставить задачу в очередь."
+                captureMessageFlow.value = error.message ?: appText.get(R.string.vm_queue_task_failed)
             }
         }
     }
@@ -1524,12 +1539,12 @@ class PqControlViewModel(
             com.sza.pqcontrol.domain.model.CaptureDeliveryState.FILED,
             com.sza.pqcontrol.domain.model.CaptureDeliveryState.RUNNING,
             -> if (item.assignedTicketIds.isNotEmpty()) {
-                "Создан тикет ${item.assignedTicketIds.joinToString(", ")}"
+                appText.get(R.string.voice_ticket_created, item.assignedTicketIds.joinToString(", "))
             } else {
-                "Отправлено в PQShell ($packetId)"
+                appText.get(R.string.vm_sent_to_pqshell, packetId)
             }
 
-            com.sza.pqcontrol.domain.model.CaptureDeliveryState.SENT -> "Отправлено в PQShell ($packetId)"
+            com.sza.pqcontrol.domain.model.CaptureDeliveryState.SENT -> appText.get(R.string.vm_sent_to_pqshell, packetId)
             else -> fallbackMsg
         }
     }
@@ -1617,7 +1632,7 @@ class PqControlViewModel(
             notificationPermissionDeniedGuidanceFlow.value = null
             updateNotificationSettings { it.copy(alertsEnabled = true) }
         } else {
-            notificationPermissionDeniedGuidanceFlow.value = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied)
+            notificationPermissionDeniedGuidanceFlow.value = NotificationPermissionPolicy.deniedGuidance(permanentlyDenied, appText)
             updateNotificationSettings { it.copy(alertsEnabled = false) }
         }
     }
@@ -1658,30 +1673,30 @@ class PqControlViewModel(
             is AlertDeepLink.NightlyHealth -> {
                 if (seams.triage?.isAvailable == true) {
                     seams.triage.openReportReader(MobileReportKind.NIGHTLY)
-                    lastAlertRouteNoticeFlow.value = "Открыт ночной отчёт для ${deepLink.projectKey}."
+                    lastAlertRouteNoticeFlow.value = appText.get(R.string.vm_alert_opened_nightly_report, deepLink.projectKey)
                 } else {
                     selectDestination(PqDestination.HOME)
-                    lastAlertRouteNoticeFlow.value = "Открыт статус ночных прогонов для ${deepLink.projectKey}."
+                    lastAlertRouteNoticeFlow.value = appText.get(R.string.vm_alert_opened_nightly_status, deepLink.projectKey)
                 }
             }
 
             is AlertDeepLink.LiveWorkers -> {
                 selectDestination(PqDestination.WORKERS)
-                lastAlertRouteNoticeFlow.value = deepLink.slotId?.let { "Открыт слот воркера $it." }
+                lastAlertRouteNoticeFlow.value = deepLink.slotId?.let { appText.get(R.string.vm_alert_opened_worker_slot, it) }
             }
 
             is AlertDeepLink.ProviderLimits -> {
                 selectDestination(PqDestination.LIMITS)
-                lastAlertRouteNoticeFlow.value = deepLink.provider?.let { "Открыты лимиты провайдера $it." }
+                lastAlertRouteNoticeFlow.value = deepLink.provider?.let { appText.get(R.string.vm_alert_opened_provider_limits, it) }
             }
 
             is AlertDeepLink.StoreCrashReport -> {
                 if (seams.triage?.isAvailable == true) {
                     seams.triage.openReportReader(MobileReportKind.DAILY_WATCH)
-                    lastAlertRouteNoticeFlow.value = "Открыт отчёт Ежедневного обзора."
+                    lastAlertRouteNoticeFlow.value = appText.get(R.string.vm_alert_opened_daily_watch)
                 } else {
                     selectDestination(PqDestination.HOME)
-                    lastAlertRouteNoticeFlow.value = "Открыт обзор уведомлений Ежедневного обзора."
+                    lastAlertRouteNoticeFlow.value = appText.get(R.string.vm_alert_opened_daily_watch_overview)
                 }
             }
 
@@ -1697,7 +1712,7 @@ class PqControlViewModel(
                     seams.remoteSessions.attachToSession(deepLink.sessionId, targetProject)
                 } else {
                     selectDestination(PqDestination.WORKERS)
-                    lastAlertRouteNoticeFlow.value = "Сессия ${deepLink.sessionId} ждёт ответа (экран удалённых сессий ещё не подключён)."
+                    lastAlertRouteNoticeFlow.value = appText.get(R.string.vm_alert_session_waiting_unwired, deepLink.sessionId)
                 }
             }
 
@@ -1712,7 +1727,7 @@ class PqControlViewModel(
                     seams.triage.openTriageTab(tab, deepLink.ticketRef)
                 } else {
                     selectDestination(PqDestination.HOME)
-                    lastAlertRouteNoticeFlow.value = "Ожидающие задачи владельца готовы к проверке (экран разбора ещё не подключён)."
+                    lastAlertRouteNoticeFlow.value = appText.get(R.string.vm_alert_owner_items_unwired)
                 }
             }
         }
@@ -2529,6 +2544,7 @@ class PqControlViewModel(
                     ?: VoiceDeliveryConfirmationPresenter.fromOutcome(
                         outcome = outcome,
                         projectKey = projectKeyBeforeSubmit,
+                        appText = appText,
                         createdAtEpochMs = System.currentTimeMillis(),
                     )
                 voiceDeliveryConfirmationFlow.value = confirmation
@@ -2590,7 +2606,7 @@ class PqControlViewModel(
 
     fun undoPendingVoiceSend() {
         voiceCaptureController?.undoPendingSend()
-        captureMessageFlow.value = "Голосовая задача отменена."
+        captureMessageFlow.value = appText.get(R.string.voice_task_cancelled)
     }
 
     fun editPendingVoiceSend() {
@@ -2626,9 +2642,9 @@ class PqControlViewModel(
                     selectProject(targetProject, openDetail = true)
                 }
                 captureMessageFlow.value = if (!targetProject.isNullOrBlank()) {
-                    "Открыт ${targetProject}:${target.ticketId}"
+                    appText.get(R.string.vm_opened_ticket_project, targetProject, target.ticketId)
                 } else {
-                    "Открыт ${target.ticketId}"
+                    appText.get(R.string.vm_opened_ticket, target.ticketId)
                 }
             }
 

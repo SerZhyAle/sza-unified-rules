@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    CANONR-0915, CANONR-1195: the compiled hot path of filedo-cli.ps1 answers as the script does.
+    CANONR-0915, CANONR-1195, CANONR-1293: the compiled hot path of filedo-cli.ps1 answers as the script does.
 
 .DESCRIPTION
     Runs every read, write, move and exists case twice, with filedo-fast.cs and with FILEDO_CLI_FAST=0, and compares the
@@ -33,10 +33,11 @@ if ($env:OS -ne 'Windows_NT' -or $null -eq (Resolve-SzaFileDoCli)) {
     exit 0
 }
 Check 'the compiled path loads' ($null -ne (Get-SzaFileDoFast))
+Check 'HasConsole returns a boolean' ((Get-SzaFileDoFast)::HasConsole() -is [bool])
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ('sza-filedo-fast-' + [guid]::NewGuid().ToString('N'))
 $saved = @{}
-foreach ($n in 'FILEDO_CLI_STATS_LOG', 'FILEDO_CLI_FAST', 'FILEDO_CLI_MCP_AFTER', 'FILEDO_CLI_PROBE_CACHE') { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+foreach ($n in 'FILEDO_CLI_STATS_LOG', 'FILEDO_CLI_FAST', 'FILEDO_CLI_MCP_AFTER', 'FILEDO_CLI_ENGINE_SERVE', 'FILEDO_CLI_PROBE_CACHE') { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
 $utf8 = [Text.UTF8Encoding]::new($false)
 $cyr = -join [char[]](0x43F, 0x440, 0x438, 0x432, 0x435, 0x442)
 
@@ -58,8 +59,10 @@ function Invoke-Cases([string]$Dir) {
     [IO.File]::WriteAllText("$Dir\utf16.txt", "wide`r`n", [Text.Encoding]::Unicode)
     [IO.File]::WriteAllBytes("$Dir\bin.dat", [byte[]](0, 1, 2, 0, 255, 0, 7))
     [IO.File]::WriteAllText("$Dir\json.txt", '{"a":"b\u0001"}', $utf8)
+    [IO.File]::WriteAllText("$Dir\ctrl.txt", "before`fafter`r`n", $utf8)
+    [IO.File]::WriteAllText("$Dir\ctrl-bad.txt", "before`fafter$([char]0xFFFD)`r`n", $utf8)
     $cases = [ordered]@{}
-    foreach ($f in 'lf.txt', "crlf $cyr.txt", 'mixed.txt', 'empty.txt', 'bom.txt', 'broken.txt', 'utf16.txt', 'bin.dat', 'json.txt', 'absent.txt') {
+    foreach ($f in 'lf.txt', "crlf $cyr.txt", 'mixed.txt', 'empty.txt', 'bom.txt', 'broken.txt', 'utf16.txt', 'bin.dat', 'json.txt', 'ctrl.txt', 'ctrl-bad.txt', 'absent.txt') {
         $cases["read $f"] = { Get-SzaFileDoText "$Dir\$arg" }
         $cases["exact $f"] = { Get-SzaFileDoText "$Dir\$arg" -PreserveEol }
     }
@@ -140,14 +143,49 @@ try {
         Check "answer $i" ($answers['1'][$i] -ceq $answers['0'][$i]) "`n  fast:   $($answers['1'][$i])`n  script: $($answers['0'][$i])"
     }
 
+    # Control-char-only UTF-8 is accepted without fallback; control char plus U+FFFD still falls back (CANONR-1216).
+    $ctrlLog = Join-Path $root 'ctrl.jsonl'
+    $env:FILEDO_CLI_STATS_LOG = $ctrlLog
+    foreach ($mode in '1', '0') {
+        if ([IO.File]::Exists($ctrlLog)) { [IO.File]::Delete($ctrlLog) }
+        Set-FastMode $mode
+        $okText = Get-SzaFileDoText "$root\run1\ctrl.txt" -PreserveEol
+        $badText = Get-SzaFileDoText "$root\run1\ctrl-bad.txt" -PreserveEol
+        $rows = @([IO.File]::ReadAllLines($ctrlLog) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object step -EQ 'read-text-exact')
+        Check "control-char-only accepted (fast=$mode)" ($okText -ceq "before`fafter`r`n" -and $rows.Count -eq 2 -and $rows[0].way -eq 'filedo' -and $rows[0].reason -eq '') ($rows | ConvertTo-Json -Compress)
+        Check "control-char plus U+FFFD falls back (fast=$mode)" ($badText -ceq "before`fafter$([char]0xFFFD)`r`n" -and $rows.Count -eq 2 -and $rows[1].way -eq 'fallback' -and $rows[1].reason -eq 'utf8-broken') ($rows | ConvertTo-Json -Compress)
+    }
+
+    # Several files in one read (CANONR-1293): the texts of single reads, false for an absent file, and no answer at all
+    # when a part fails for another reason.
+    Set-FastMode '1'
+    $fast = Get-SzaFileDoFast
+    $cli = Resolve-SzaFileDoCli
+    $d = "$root\run1"
+    $set = $fast::ReadTexts($cli, [string[]]@("$d\crlf $cyr.txt", "$d\absent.txt", "$d\bom.txt", "$d\empty.txt"))
+    Check 'a set answers' $set.Ok $set.Raw
+    Check 'a set gives the texts of single reads' ($set.Answers[0] -ceq (Get-SzaFileDoText "$d\crlf $cyr.txt") -and
+        $set.Answers[2] -ceq (Get-SzaFileDoText "$d\bom.txt") -and $set.Answers[3] -ceq '')
+    Check 'an absent file of a set is false' ($set.Answers[1] -is [bool] -and -not $set.Answers[1])
+    $none = $fast::ReadTexts($cli, [string[]]@("$d\absent.txt", "$d\no\x.txt"))
+    Check 'a set of absent files answers' ($none.Ok -and @($none.Answers -eq $false).Count -eq 2) $none.Raw
+    foreach ($bad in "$d\sub dir", "$d\bin.dat") {
+        Check "no answer with $([IO.Path]::GetFileName($bad)) in the set" (-not $fast::ReadTexts($cli, [string[]]@("$d\bom.txt", $bad)).Ok)
+    }
+    $hold = [IO.File]::Open("$d\bom.txt", 'Open', 'Read', 'None')
+    try { Check 'no answer with a held file in the set' (-not $fast::ReadTexts($cli, [string[]]@("$d\absent.txt", "$d\bom.txt")).Ok) } finally { $hold.Dispose() }
+    Check 'a path the command line would change is not asked' ($null -eq $fast::ReadTexts($cli, [string[]]@("$d\bom.txt", "$d\a`"b")))
+
     # A plain read of the fast path counts towards the resident server and yields to it when that is due.
+    Remove-Item Env:FILEDO_CLI_ENGINE_SERVE -ErrorAction SilentlyContinue
+    $wantRes = if (Test-SzaFileDoCliOperation 'engine serve') { 'engine' } else { 'mcp' }
     $env:FILEDO_CLI_MCP_AFTER = '3'
     $log = Join-Path $root 'mcp.jsonl'
     $env:FILEDO_CLI_STATS_LOG = $log
     Set-FastMode '1'
     foreach ($i in 1..4) { $null = Get-SzaFileDoText "$root\run1\bom.txt" }
     $reasons = @([IO.File]::ReadAllLines($log) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object step -EQ 'read-text-raw' | ForEach-Object reason) -join ','
-    Check 'reads 3 and 4 go to the resident server' ($reasons -eq ',,mcp,mcp') $reasons
+    Check 'reads 3 and 4 go to the resident server' ($reasons -eq ",,$wantRes,$wantRes") $reasons
     Reset-SzaFileDoCliCache
 
     # So does an `exists` call.
@@ -155,7 +193,7 @@ try {
     Reset-SzaFileDoCliCache
     foreach ($i in 1..4) { $null = Test-SzaFileDoPath "$root\run1\bom.txt" }
     $reasons = @([IO.File]::ReadAllLines($log) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object step -EQ 'exists' | ForEach-Object reason) -join ','
-    Check 'exists calls 3 and 4 go to the resident server' ($reasons -eq ',,mcp,mcp') $reasons
+    Check 'exists calls 3 and 4 go to the resident server' ($reasons -eq ",,$wantRes,$wantRes") $reasons
     Reset-SzaFileDoCliCache
 
     # A child script inherits the functions but has a script scope of its own, where strict mode refuses unset names.

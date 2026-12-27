@@ -197,14 +197,14 @@ namespace PQShell.Modern.Ui
                 {
                     ProviderOrderItem? item = ctx.SelectedRows?.OfType<ProviderOrderItem>().FirstOrDefault();
                     if (item == null) return;
-                    PortfolioCliResult res = await _dataService.RunPqCommandAsync(ProvidersController.BuildReleaseHoldArgs(item.Id)).ConfigureAwait(false);
+                    PortfolioCliResult res = await _dataService.RunPqCommandAsync(ProvidersController.BuildReleaseHoldArgs(item.Id)).ConfigureAwait(true);
                     if (res.Success)
                     {
                         string msg = $"Cleared usage limit hold for {item.Label}.";
                         SetStatus(msg, Tone.Ok);
                         ProvidersSaved?.Invoke(this, msg);
                         _loaded = false;
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     }
                     else
                     {
@@ -267,7 +267,7 @@ namespace PQShell.Modern.Ui
                         ctx.Session.Notify(_statusMessage, Tone.Danger);
                         return;
                     }
-                    PortfolioCliResult res = await _dataService.RunPqCommandAsync(args).ConfigureAwait(false);
+                    PortfolioCliResult res = await _dataService.RunPqCommandAsync(args).ConfigureAwait(true);
                     if (res.Success)
                     {
                         string msg = $"Provider order: {args[2].Replace(",", " > ")}. A running worker uses it from its next ticket.";
@@ -290,7 +290,7 @@ namespace PQShell.Modern.Ui
                 new KitCommand("providers.refresh", "Refresh", async ctx =>
                 {
                     _loaded = false;
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.refresh",
@@ -616,8 +616,8 @@ namespace PQShell.Modern.Ui
                 new KitCommand("routes.refresh", "Refresh", async ctx =>
                 {
                     _loaded = false;
-                    await EnsureLoadedAsync(ctx.Session.Cancel).ConfigureAwait(false);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                    await EnsureLoadedAsync(ctx.Session.Cancel).ConfigureAwait(true);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.refresh",
@@ -626,7 +626,7 @@ namespace PQShell.Modern.Ui
                 },
                 new KitCommand("routes.apply", "Apply", async ctx =>
                 {
-                    await ApplySettingsAsync(ctx.Session).ConfigureAwait(false);
+                    await ApplySettingsAsync(ctx.Session).ConfigureAwait(true);
                 })
                 {
                     Glyph = "status.ok",
@@ -644,7 +644,7 @@ namespace PQShell.Modern.Ui
             {
                 new KitCommand("routes.add", "Add route..", async ctx =>
                 {
-                    await EditRouteAsync(ctx.Session, existing: null).ConfigureAwait(false);
+                    await EditRouteAsync(ctx.Session, existing: null).ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.add",
@@ -655,7 +655,7 @@ namespace PQShell.Modern.Ui
                     ProviderRouteRow? row = ctx.SelectedRows?.OfType<ProviderRouteRow>().FirstOrDefault();
                     if (row != null)
                     {
-                        await EditRouteAsync(ctx.Session, row).ConfigureAwait(false);
+                        await EditRouteAsync(ctx.Session, row).ConfigureAwait(true);
                     }
                 })
                 {
@@ -670,7 +670,7 @@ namespace PQShell.Modern.Ui
                     if (row != null)
                     {
                         _doc.Routes.RemoveAll(r => string.Equals(r.Id, row.Id, StringComparison.Ordinal));
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     }
                 })
                 {
@@ -688,7 +688,7 @@ namespace PQShell.Modern.Ui
             {
                 new KitCommand("raters.add", "Add rater..", async ctx =>
                 {
-                    await EditRaterAsync(ctx.Session, existing: null).ConfigureAwait(false);
+                    await EditRaterAsync(ctx.Session, existing: null).ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.add",
@@ -699,7 +699,7 @@ namespace PQShell.Modern.Ui
                     RaterRow? row = ctx.SelectedRows?.OfType<RaterRow>().FirstOrDefault();
                     if (row != null)
                     {
-                        await EditRaterAsync(ctx.Session, row).ConfigureAwait(false);
+                        await EditRaterAsync(ctx.Session, row).ConfigureAwait(true);
                     }
                 })
                 {
@@ -714,7 +714,7 @@ namespace PQShell.Modern.Ui
                     if (row != null)
                     {
                         _doc.Raters.RemoveAll(r => string.Equals(r.Id, row.Id, StringComparison.Ordinal));
-                        await ctx.Session.RefreshAsync().ConfigureAwait(false);
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
                     }
                 })
                 {
@@ -816,10 +816,10 @@ namespace PQShell.Modern.Ui
                 HelpSurface = OperationalDialogIds.HelpRoutes
             };
 
-            DialogOutcome outcome = await session.ShowAsync(dialog).ConfigureAwait(false);
+            DialogOutcome outcome = await session.ShowAsync(dialog).ConfigureAwait(true);
             if (outcome.IsAffirmative)
             {
-                await session.RefreshAsync().ConfigureAwait(false);
+                await session.RefreshAsync().ConfigureAwait(true);
             }
         }
 
@@ -895,10 +895,10 @@ namespace PQShell.Modern.Ui
                 HelpSurface = OperationalDialogIds.HelpRoutes
             };
 
-            DialogOutcome outcome = await session.ShowAsync(dialog).ConfigureAwait(false);
+            DialogOutcome outcome = await session.ShowAsync(dialog).ConfigureAwait(true);
             if (outcome.IsAffirmative)
             {
-                await session.RefreshAsync().ConfigureAwait(false);
+                await session.RefreshAsync().ConfigureAwait(true);
             }
         }
 
@@ -948,7 +948,7 @@ namespace PQShell.Modern.Ui
             {
                 string json = ProviderRoutesController.BuildSettingsJson(_doc);
                 File.WriteAllText(tempFile, json, new System.Text.UTF8Encoding(false));
-                PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "agents", "-Apply", tempFile }).ConfigureAwait(false);
+                PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "agents", "-Apply", tempFile }).ConfigureAwait(true);
                 if (res.Success)
                 {
                     string msg = "Grade routes, raters and escalate by written. A running worker uses them from its next ticket.";

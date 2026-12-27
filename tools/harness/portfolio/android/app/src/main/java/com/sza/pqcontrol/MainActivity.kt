@@ -1,5 +1,6 @@
 package com.sza.pqcontrol
 
+import com.sza.pqcontrol.R
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
         val (displayName, readResult) = AndroidShareIntentExtractor.readPickedPhoto(
             uri = uri,
             contentResolver = contentResolver,
+            appText = AndroidAppText(applicationContext),
             maxRawBytes = ShareIntentConstants.MAX_SHARED_IMAGE_BYTES,
         )
         when (readResult) {
@@ -99,7 +101,7 @@ class MainActivity : ComponentActivity() {
 
             is SharedStreamReadResult.TooLarge -> {
                 viewModel.onDeviceTestScreenshotError(
-                    "Выбранное изображение превышает максимально допустимый размер.",
+                    getString(R.string.share_image_too_large),
                 )
             }
 
@@ -154,7 +156,7 @@ class MainActivity : ComponentActivity() {
         val snapshotCache = AtomicFilePortfolioSnapshotCache(File(offlineCacheDir, "portfolio_snapshot.json"))
         val captureQueue = AtomicFileOfflineCaptureQueueStore(File(offlineCacheDir, "capture_queue.json"))
         val triageCacheStore = AtomicFileTriageAndReaderCacheStore(File(offlineCacheDir, "triage_reader_cache.json"))
-        val deviceTestQueueStore = AtomicFileOfflineDeviceTestQueueStore(File(offlineCacheDir, "device_test_queue.json"))
+        val deviceTestQueueStore = AtomicFileOfflineDeviceTestQueueStore(AndroidAppText(applicationContext), File(offlineCacheDir, "device_test_queue.json"))
         val prefsStore = DataStoreAppPreferencesStore(applicationContext)
         val profileStore = EncryptedFileBridgeProfileStore(
             file = File(offlineCacheDir, "bridge_profile.enc"),
@@ -196,14 +198,16 @@ class MainActivity : ComponentActivity() {
         } else {
             null
         }
+        val appText = AndroidAppText(applicationContext)
         val bridgeManager = BridgeConnectionManager(
             profileStore = profileStore,
             keyProvider = keyProvider,
-            transport = DirectTlsBridgeTransport(),
-            endpointSelector = EndpointSelector(),
+            transport = DirectTlsBridgeTransport(appText = appText),
+            endpointSelector = EndpointSelector(appText = appText),
             networkProvider = AndroidNetworkMonitor(applicationContext),
             snapshotCache = snapshotCache,
             captureQueue = captureQueue,
+            appText = appText,
             preprovisionedProfile = preprovisionedProfile,
         )
         val alertDedupStore = AtomicFileAlertDeduplicationStore(File(offlineCacheDir, "alert_dedup.json"))
@@ -214,7 +218,7 @@ class MainActivity : ComponentActivity() {
             captureQueue = captureQueue,
             preferencesStore = prefsStore,
             deviceDisplayName = deviceName,
-            appText = AndroidAppText(applicationContext),
+            appText = appText,
             bridgeManager = bridgeManager,
             remoteBuildCacheRoot = cacheDir,
             alertDeduplicationStore = alertDedupStore,
@@ -243,7 +247,7 @@ class MainActivity : ComponentActivity() {
             onVoiceQueueFlushRequested = {
                 VoiceQueueFlushScheduler.enqueueFlush(applicationContext)
             },
-            readerVoiceEngine = AndroidMediaPlayerVoiceEngine(cacheDir),
+            readerVoiceEngine = AndroidMediaPlayerVoiceEngine(AndroidAppText(applicationContext), cacheDir),
             onVoiceDeliveryConfirmed = { confirmation ->
                 VoiceDeliveryNotificationPoster(applicationContext).post(confirmation)
                 VoiceTaskWidgetProvider.updateAllWidgets(applicationContext, confirmation.headline)
@@ -427,7 +431,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     AndroidShareIntentExtractor.isShareIntent(pending) -> {
-                        val raw = AndroidShareIntentExtractor.extract(pending, contentResolver)
+                        val raw = AndroidShareIntentExtractor.extract(pending, contentResolver, AndroidAppText(applicationContext))
                         viewModel.handleIncomingShareIntent(raw)
                         latestIntent = null
                     }

@@ -42,6 +42,28 @@ function Read-SessionText([string]$Path) {
     return (Get-Content -LiteralPath $Path -Raw -Encoding utf8)
 }
 
+# Several files in one compiled call (CANONR-1304): single reads in a row would load lazy modules and start the
+# resident FileDO server. A path with no text here is left to Read-SessionText.
+function Read-SessionTexts([string[]]$Path) {
+    $map = @{}
+    if ($script:HasFileDoCli -and $null -ne ($cli = Resolve-SzaFileDoCli) -and $null -ne ($fast = Get-SzaFileDoFast)) {
+        $run = $fast::ReadTexts($cli, [string[]]@($Path | ForEach-Object { ConvertTo-SzaFileDoFullPath $_ }))
+        if ($null -ne $run -and $run.Ok) {
+            for ($i = 0; $i -lt $Path.Count; $i++) { if ($run.Answers[$i] -is [string]) { $map[$Path[$i]] = $run.Answers[$i] } }
+        }
+    }
+    return $map
+}
+
+function Get-SessionDirectories([string]$Path, [switch]$IncludeHidden) {
+    if ($null -ne ($cli = Resolve-SzaFileDoCli) -and $null -ne ($fast = Get-SzaFileDoFast)) {
+        $run = $fast::ChildDirectories($cli, (ConvertTo-SzaFileDoFullPath $Path), [bool]$IncludeHidden)
+        if ($null -ne $run -and $run.Ok) { return $run.Answers }
+    }
+    $WarningPreference = 'SilentlyContinue'
+    return (Get-SzaFileDoChildDirectories -Path $Path -IncludeHidden:$IncludeHidden)
+}
+
 try {
     $raw = [Console]::In.ReadToEnd()
     $cwd = $null
@@ -137,13 +159,14 @@ try {
     }
     if (-not (Test-SzaFileDoPath -Path $invariants)) { exit 0 }
 
-    $text = Read-SessionText $invariants
+    $texts = Read-SessionTexts @($invariants, $stamp)
+    $text = if ($texts.ContainsKey($invariants)) { $texts[$invariants] } else { Read-SessionText $invariants }
 
     $overlay = ''
     $model = ''
     $parsed = $null
     try {
-        $parsed = (Read-SessionText $stamp) | ConvertFrom-Json
+        $parsed = $(if ($texts.ContainsKey($stamp)) { $texts[$stamp] } else { Read-SessionText $stamp }) | ConvertFrom-Json
         if ($parsed.overlay) { $overlay = " Overlay $($parsed.overlay -join ',')." }
         if ($parsed.canon -and $parsed.canon.model) { $model = " Consumption model: $($parsed.canon.model)." }
     }
@@ -161,13 +184,14 @@ try {
         if ($parsed -and (Test-SzaFileDoPath -Path $typesDir)) {
             $have = @{ overlay = @($parsed.overlay); channels = @($parsed.channels); site = @($parsed.site.kind); role = @($parsed.role) }
             $typeDirs = if ($script:HasFileDoCli) {
-                $WarningPreference = 'SilentlyContinue'
-                @(Get-SzaFileDoChildDirectories -Path $typesDir | Sort-Object { [IO.Path]::GetFileName($_) })
+                @(Get-SessionDirectories -Path $typesDir | Sort-Object { [IO.Path]::GetFileName($_) })
             } else {
                 @(Get-ChildItem -LiteralPath $typesDir -Directory | Sort-Object Name | ForEach-Object FullName)
             }
             $files = @(foreach ($t in $typeDirs) { Join-Path $t 'type.json'; Join-Path $t 'MEMORY.md' })
             $there = @(if ($files.Count) { Test-SzaFileDoPaths -Path $files })
+            $present = @(for ($i = 0; $i -lt $files.Count; $i++) { if ($there[$i]) { $files[$i] } })
+            $texts = if ($present.Count -gt 1) { Read-SessionTexts $present } else { @{} }
             $at = -2
             foreach ($tPath in $typeDirs) {
                 $at += 2
@@ -176,7 +200,7 @@ try {
                     $spec = Join-Path $tPath 'type.json'
                     $index = Join-Path $tPath 'MEMORY.md'
                     if (-not $there[$at] -or -not $there[$at + 1]) { continue }
-                    $def = (Read-SessionText $spec) | ConvertFrom-Json
+                    $def = $(if ($texts.ContainsKey($spec)) { $texts[$spec] } else { Read-SessionText $spec }) | ConvertFrom-Json
                     $hit = $false
                     foreach ($key in 'overlay', 'channels', 'site', 'role') {
                         # An absent key reads as $null on both sides, and @($null) contains $null.
@@ -184,7 +208,7 @@ try {
                         if($want.Count -and @($want | Where-Object { $have[$key] -contains $_ }).Count) { $hit = $true }
                     }
                     if (-not $hit) { continue }
-                    $lines = (Read-SessionText $index).TrimEnd()
+                    $lines = $(if ($texts.ContainsKey($index)) { $texts[$index] } else { Read-SessionText $index }).TrimEnd()
                     if (-not $lines) { continue }
                     $typeMemory += "`n## Type memory: $tName - $($def.title)`nFiles in ``$tPath``; read one before acting on its line.`n$lines`n"
                     $typeNames += "`n## Type memory: $tName - $($def.title)`nFiles in ``$tPath``; index ``$index``.`n"
@@ -209,8 +233,7 @@ The lines below are the hard invariants; everything else lives in the reference 
         if ([version]::TryParse((Split-Path $pluginRoot -Leaf), [ref]$running)) {
             $newest = $running
             $siblings = if ($script:HasFileDoCli) {
-                $WarningPreference = 'SilentlyContinue'
-                @(Get-SzaFileDoChildDirectories -Path (Split-Path $pluginRoot -Parent) -IncludeHidden)
+                @(Get-SessionDirectories -Path (Split-Path $pluginRoot -Parent) -IncludeHidden)
             } else {
                 @([IO.Directory]::GetDirectories((Split-Path $pluginRoot -Parent)))
             }

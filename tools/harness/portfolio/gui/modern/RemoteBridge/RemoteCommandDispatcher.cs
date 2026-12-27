@@ -673,11 +673,15 @@ namespace PQShell.Modern.RemoteBridge
                 : 0;
             var projectReleases = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
             var projectBlocked = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var projectOverlay = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            var projectAndroidBuild = new Dictionary<string, bool?>(StringComparer.OrdinalIgnoreCase);
             foreach (PortfolioRepoItem r in snap.Repositories)
             {
                 int heldCount = snap.Queue.Held.Count(h => string.Equals(h.Repo, r.Key, StringComparison.OrdinalIgnoreCase));
                 int blockedCount = heldCount;
                 int? currentRelease = null;
+                string? overlay = null;
+                bool? supportsAndroidBuild = null;
                 if (!string.IsNullOrWhiteSpace(r.Path) && Directory.Exists(r.Path))
                 {
                     RepoQueueCatalogMeta meta = ReadRepoQueueCatalogMeta(r.Path);
@@ -685,9 +689,12 @@ namespace PQShell.Modern.RemoteBridge
                     int waitingCatalog = meta.CatalogById.Values.Count(c =>
                         c.Status.StartsWith("Block", StringComparison.OrdinalIgnoreCase));
                     blockedCount = Math.Max(heldCount, waitingCatalog);
+                    (overlay, supportsAndroidBuild) = ReadRepoPlatformEligibility(r.Path);
                 }
                 projectReleases[r.Key] = currentRelease;
                 projectBlocked[r.Key] = blockedCount;
+                projectOverlay[r.Key] = overlay;
+                projectAndroidBuild[r.Key] = supportsAndroidBuild;
             }
             var projects = snap.Repositories
                 .Select(r => new
@@ -698,6 +705,8 @@ namespace PQShell.Modern.RemoteBridge
                     isHeld = r.IsHeld,
                     runnableCount = r.RunnableRows,
                     blockedCount = projectBlocked.TryGetValue(r.Key, out int blk) ? blk : 0,
+                    platformOverlay = projectOverlay.TryGetValue(r.Key, out string? ov) ? ov : null,
+                    supportsAndroidBuild = projectAndroidBuild.TryGetValue(r.Key, out bool? ab) ? ab : null,
                 })
                 .ToList();
             var payload = new
@@ -2168,6 +2177,107 @@ namespace PQShell.Modern.RemoteBridge
             }
 
             return meta;
+        }
+
+        private static (string? PlatformOverlay, bool? SupportsAndroidBuild) ReadRepoPlatformEligibility(string repoPath)
+        {
+            string? platformOverlay = null;
+            bool? supportsAndroidBuild = null;
+
+            string profilePath = Path.Combine(repoPath, ".sza-profile.json");
+            if (File.Exists(profilePath))
+            {
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(RemoteFileIo.ReadAllTextShared(profilePath));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        doc.RootElement.TryGetProperty("android", out JsonElement androidEl) &&
+                        androidEl.ValueKind == JsonValueKind.Object)
+                    {
+                        supportsAndroidBuild = true;
+                        platformOverlay = "android";
+                    }
+                }
+                catch
+                {
+                    // Fail-soft on unreadable .sza-profile.json.
+                }
+            }
+
+            string canonPath = Path.Combine(repoPath, ".sza-canon.json");
+            if (File.Exists(canonPath))
+            {
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(RemoteFileIo.ReadAllTextShared(canonPath));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        string role = doc.RootElement.TryGetProperty("role", out JsonElement roleEl) && roleEl.ValueKind == JsonValueKind.String
+                            ? (roleEl.GetString() ?? "").Trim().ToLowerInvariant()
+                            : "";
+                        var overlays = new List<string>();
+                        if (doc.RootElement.TryGetProperty("overlay", out JsonElement ovEl))
+                        {
+                            if (ovEl.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (JsonElement item in ovEl.EnumerateArray())
+                                {
+                                    if (item.ValueKind == JsonValueKind.String)
+                                    {
+                                        string v = (item.GetString() ?? "").Trim().ToLowerInvariant();
+                                        if (v.Length > 0) overlays.Add(v);
+                                    }
+                                }
+                            }
+                            else if (ovEl.ValueKind == JsonValueKind.String)
+                            {
+                                string v = (ovEl.GetString() ?? "").Trim().ToLowerInvariant();
+                                if (v.Length > 0) overlays.Add(v);
+                            }
+                        }
+
+                        bool hasAndroid = overlays.Any(o =>
+                            o == "a" || o == "android" || o == "android-app" || o == "android-companion" || o == "wear" || o == "wear-os");
+                        if (hasAndroid)
+                        {
+                            supportsAndroidBuild = true;
+                            if (platformOverlay == null)
+                            {
+                                platformOverlay = overlays.Any(o => o == "wear" || o == "wear-os") ? "wear-os" : "android";
+                            }
+                        }
+                        else if (supportsAndroidBuild == null)
+                        {
+                            if (role == "canon-home")
+                            {
+                                platformOverlay = "canon-home";
+                                supportsAndroidBuild = false;
+                            }
+                            else if (overlays.Any(o => o == "w" || o == "windows" || o == "windows-desktop" || o == "windows-store"))
+                            {
+                                platformOverlay = "windows-desktop";
+                                supportsAndroidBuild = false;
+                            }
+                            else if (overlays.Any(o => o == "s" || o == "web" || o == "web-site"))
+                            {
+                                platformOverlay = "web-site";
+                                supportsAndroidBuild = false;
+                            }
+                            else if (overlays.Any(o => o == "e" || o == "browser-extension"))
+                            {
+                                platformOverlay = "browser-extension";
+                                supportsAndroidBuild = false;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fail-soft on unreadable .sza-canon.json.
+                }
+            }
+
+            return (platformOverlay, supportsAndroidBuild);
         }
     }
 }

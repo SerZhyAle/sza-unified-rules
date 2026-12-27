@@ -24,6 +24,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -204,7 +205,7 @@ Run-Case '3. widget/shortcut/tile XML resources and runtime API guards (+ negati
 }
 
 Run-Case '4. undo-window state machine, clip delete on Undo, review preservation on Edit (+ negative fixture)' {
-    $quickModels = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\voice\VoiceQuickEntryModels.kt') -Raw
+    $quickModels = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\voice\VoiceQuickEntryModels.kt') -Raw)
     $controller = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\voice\VoiceCaptureController.kt') -Raw
     $issues = @(Test-UndoStateMachine $quickModels $controller)
     Assert-That ($issues.Count -eq 0) ("undo state machine violations: " + ($issues -join '; '))
@@ -215,8 +216,8 @@ Run-Case '4. undo-window state machine, clip delete on Undo, review preservation
 }
 
 Run-Case '5. delivery confirmation copy, dedicated channel, chip, status sheet, tap target contract' {
-    $quickModels = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\voice\VoiceQuickEntryModels.kt') -Raw
-    foreach ($tok in @('Создан тикет $qualified', 'В офлайн-очереди - доставится автоматически', 'OpenTicket', 'OpenDeliveryStatusList', 'ACTION_OPEN_VOICE_DELIVERY')) {
+    $quickModels = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\voice\VoiceQuickEntryModels.kt') -Raw)
+    foreach ($tok in @('Создан тикет %1$s', 'В офлайн-очереди - доставится автоматически', 'OpenTicket', 'OpenDeliveryStatusList', 'ACTION_OPEN_VOICE_DELIVERY')) {
         Assert-That ($quickModels.Contains($tok)) "VoiceQuickEntryModels missing $tok"
     }
     $poster = Get-Content -LiteralPath (Join-Path $srcRoot 'voice\VoiceDeliveryNotificationPoster.kt') -Raw

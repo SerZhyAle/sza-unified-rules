@@ -2227,6 +2227,25 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
         }
     }
 
+    # `$v = Get-Content <literal>` followed by a printed slice of $v is the same read (CANONR-1211).
+    foreach ($fam in $families) {
+        if ($execPsClauses.Count -lt 2 -or $null -eq $fam.PSObject.Properties['guardRules']) { continue }
+        foreach ($rule in @($fam.guardRules)) {
+            if ($null -eq $rule.PSObject.Properties['assignRegex']) { continue }
+            for ($ai = 0; $ai -lt $execPsClauses.Count - 1; $ai++) {
+                if ([string]$execPsClauses[$ai].text -notmatch [string]$rule.assignRegex) { continue }
+                $sliceRx = '^\s*\$' + $Matches[1] + '\['
+                if (-not ($execPsClauses | Select-Object -Skip ($ai + 1) | Where-Object { $_.text -match $sliceRx })) { continue }
+                if (Test-GuardStageActive ([string]$rule.guardStage) $pilotActive) {
+                    Add-GuardHit ([string]$fam.program) 'get-content' ([string]$rule.guardHint) ([string]$rule.mcpHint) $execPsClauses[$ai].covered
+                } else {
+                    Add-FamilyHit $fam $execPsClauses[$ai].covered
+                }
+                break
+            }
+        }
+    }
+
     $rrwMatches = [System.Collections.Generic.List[object]]::new()
     foreach ($pm in $pyInlineMatches) { $rrwMatches.Add($pm) }
     if ($execPsClauses.Count -gt 0) {

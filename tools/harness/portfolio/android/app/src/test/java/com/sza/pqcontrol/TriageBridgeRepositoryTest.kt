@@ -67,8 +67,8 @@ class TriageBridgeRepositoryTest {
     private fun createRepo(transport: FakeTriageTransport): Triple<TriageBridgeRepository, AtomicFileTriageAndReaderCacheStore, AtomicFileOfflineDeviceTestQueueStore> {
         val dir = tempFolder.newFolder("repo")
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "cache.json"))
-        val queue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "dt_queue.json"))
-        val repo = TriageBridgeRepository(transport, cache, queue, clockMs = { 10_000L })
+        val queue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "dt_queue.json"))
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, queue, clockMs = { 10_000L })
         return Triple(repo, cache, queue)
     }
 

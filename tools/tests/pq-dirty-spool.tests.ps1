@@ -197,6 +197,13 @@ try {
         Assert-Throws {
             Write-SzaDirtySpoolEntry -Path $spoolPath -Repo 'proj-a' -BlockLinks @(@{ id = 'S0001'; op = 'invalid' })
         } 'SzaDirtyBlockLinkInvalid' 'invalid blockLink op rejected'
+
+        # CANONR-1228: a wrapped list is unrolled; an empty one queues no link.
+        $wrapPath = Join-Path $pqRoot 'run\dirty\proj-wrap.json'
+        $e1 = Write-SzaDirtySpoolEntry -Path $wrapPath -Repo 'proj-wrap' -BlockLinks ([object[]](, @()))
+        Assert-Equal $e1.blockLinks.Count 0 'empty wrapped list queues no link'
+        $e2 = Write-SzaDirtySpoolEntry -Path $wrapPath -Repo 'proj-wrap' -BlockLinks ([object[]](, @(@{ id = 'S0002'; op = 'release' })))
+        Assert-Equal $e2.blockLinks.Count 1 'wrapped link accepted'
     }
 
     Run-Case 'Get-SzaDirtySpoolEntries fast path, sorting, tmp ignore, schema>1 and corrupt quarantine' {

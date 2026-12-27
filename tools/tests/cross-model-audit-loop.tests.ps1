@@ -526,7 +526,8 @@ exit 0
                 [scriptblock]$OnStarted, [string[]]$AgentArgs = @(), [scriptblock]$OnTick, [scriptblock]$StopWatcher, [scriptblock]$OnBeat,
                 [string]$Follow = '', [string]$Agent = '', [int]$RouteMax = -1, [int]$AgentCeiling = -1, [int]$TicketGrade = -1,
                 [switch]$CrossAudit, [string]$ImplAgent = '', [string]$ImplModel = '', [string]$CrossAuditTrigger = '',
-                [int]$CrossAuditBounce = -1, [int]$Concurrent = -1
+                [int]$CrossAuditBounce = -1, [int]$Concurrent = -1, [string]$PermitRepo = '', [string]$PermitPass = '',
+                [string]$LogPath = '', [switch]$Compact, [string]$StatusBefore = '', [int]$Slot = 0, [int]$PassNum = 0, [string[]]$AllowedDomains = @()
             )
             $script:loopPhase++
             $n = $script:loopPhase

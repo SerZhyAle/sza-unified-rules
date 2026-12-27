@@ -37,8 +37,9 @@ namespace PQShell.Modern
             }
 
             string? startupShowPage = ModernShellWindow.TryParseStartupShowPage(args);
-            using PqKitHost host = new PqKitHost();
             IPortfolioDataService dataService = new FilePortfolioDataService();
+            using PqTraceLogListener traceListener = PqTraceLogListener.Install(dataService.PortfolioRoot);
+            using PqKitHost host = new PqKitHost();
             PqModuleRegistry registry = PqModuleRegistry.CreateDefault(host, dataService);
             using ModernShellWindow shell = new ModernShellWindow(host, dataService, registry);
 
@@ -86,6 +87,7 @@ namespace PQShell.Modern
             }
 
             var dataService = new FilePortfolioDataService();
+            using PqTraceLogListener traceListener = PqTraceLogListener.Install(dataService.PortfolioRoot);
             var triageAndReader = RemoteBridge.RemoteTriageAndReaderService.CreateDefault(
                 dataService.PortfolioRoot,
                 dataService: dataService);

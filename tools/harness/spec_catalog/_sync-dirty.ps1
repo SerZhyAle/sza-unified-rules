@@ -447,8 +447,16 @@ function Write-SzaDirtySpoolEntry {
     )
     $validatedIncoming = [Collections.Generic.List[object]]::new()
     if ($null -ne $BlockLinks) {
-        foreach ($item in @($BlockLinks)) {
+        # CANONR-1228: a list wrapped in a list is unrolled, so an empty inner one means "no link".
+        $queue = [Collections.Generic.Queue[object]]::new()
+        foreach ($item in $BlockLinks) { $queue.Enqueue($item) }
+        while ($queue.Count -gt 0) {
+            $item = $queue.Dequeue()
             if ($null -eq $item) { continue }
+            if ($item -is [array]) {
+                foreach ($inner in $item) { $queue.Enqueue($inner) }
+                continue
+            }
             $validatedIncoming.Add((ConvertTo-SzaNormalizedBlockLink -Item $item -Strict))
         }
     }

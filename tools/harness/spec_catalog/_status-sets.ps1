@@ -92,15 +92,23 @@ function Get-TacticalPhaseCounter {
     $folder = $path -replace '\.md$', ''
     if ($folder -eq $path) { return $null }
     $index = Join-Path $folder 'INDEX.md'
-    if (-not (Test-SzaFileDoPath -Path $index)) { return $null }
+    # CANONR-1187: one portfolio rank asks about the same blocker hundreds of times. The memo lives only while that rank
+    # runs (Get-PqNextRank); without it every call reads the disk.
+    $memo = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaRankMemo')
+    $memoKey = "phases|$index"
+    if ($null -ne $memo -and $memo.ContainsKey($memoKey)) { return $memo[$memoKey] }
 
-    $text = try { Get-SzaFileDoText -Path $index } catch { '' }
-    if (-not $text) { return $null }
-
-    $m = [regex]::Match($text, '(?m)^\*\*Phases:\*\*\s*(\d+)\s*/\s*(\d+)\s*done')
-    if (-not $m.Success) { return $null }
-
-    return "$($m.Groups[1].Value)/$($m.Groups[2].Value)"
+    $counter = $null
+    # The probe stays on FileDO (CANONR-1187); the memo above keeps it to one call per blocker per rank.
+    if (Test-SzaFileDoPath -Path $index) {
+        $text = try { Get-SzaFileDoText -Path $index } catch { '' }
+        if ($text) {
+            $m = [regex]::Match($text, '(?m)^\*\*Phases:\*\*\s*(\d+)\s*/\s*(\d+)\s*done')
+            if ($m.Success) { $counter = "$($m.Groups[1].Value)/$($m.Groups[2].Value)" }
+        }
+    }
+    if ($null -ne $memo) { $memo[$memoKey] = $counter }
+    return $counter
 }
 
 function Test-BlockerPlanComplete {

@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.triage
 
+import androidx.compose.ui.platform.LocalContext
+import com.sza.pqcontrol.data.text.AndroidAppText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -132,9 +134,9 @@ fun TriageDeckScreen(
         ) {
             state.tabBadges.forEach { badge ->
                 val selected = badge.tab == state.selectedTab
-                val labelText = tabLabel(badge.tab, badge.label)
+                val labelText = tabLabel(badge.tab)
                 val cdText = if (badge.tab == TriageTabKind.QUESTIONS && badge.secondaryCount > badge.count) {
-                    "$labelText, групп: ${badge.count}, тикетов: ${badge.secondaryCount}"
+                    stringResource(R.string.tr_tab_cd_groups, labelText, badge.count, badge.secondaryCount)
                 } else {
                     "$labelText, ${badge.count}"
                 }
@@ -1048,7 +1050,7 @@ private fun DeviceTestsPreviewPane(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${card.ticketRef} - ${card.formattedPlatformLabel()}",
+                            text = "${card.ticketRef} - ${card.formattedPlatformLabel(AndroidAppText(LocalContext.current))}",
                             style = MaterialTheme.typography.labelLarge,
                             color = palette.accent,
                         )
@@ -1354,9 +1356,9 @@ private fun TriageEmptyState(message: String) {
 }
 
 @Composable
-private fun tabLabel(tab: TriageTabKind, fallback: String): String = when (tab) {
+private fun tabLabel(tab: TriageTabKind): String = when (tab) {
     TriageTabKind.APPROVALS -> stringResource(R.string.triage_tab_approvals)
     TriageTabKind.QUESTIONS -> stringResource(R.string.triage_tab_questions)
     TriageTabKind.OWNER_ACTIONS -> stringResource(R.string.triage_tab_owner_actions)
     TriageTabKind.DEVICE_TESTS -> stringResource(R.string.triage_tab_device_tests)
-}.ifBlank { fallback }
+}

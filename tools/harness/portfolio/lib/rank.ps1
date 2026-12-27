@@ -153,6 +153,7 @@ function Get-PqNamedNotRunReason {
     if ($null -ne $tr -and $tr.ContainsKey($tk)) {
         if ([string]$tr[$tk].why -ceq 'noAgent') { return 'no provider of the order may take it now' }
         if ([string]$tr[$tk].why -ceq 'domainConflict') { return 'another worker holds the code it would change' }
+        if ([string]$tr[$tk].why -ceq 'deviceWait') { return 'no emulator slot is free' }
         return 'it waits for a machine resource (build, emulator) that another pass holds'
     }
     $oc = Get-PqRankValue $Marks 'occupied'

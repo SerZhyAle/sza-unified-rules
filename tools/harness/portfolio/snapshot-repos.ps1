@@ -30,4 +30,20 @@ foreach ($repo in Get-PqSafetyNetRepos $read.registry $config) {
     elseif ($r.state -cne 'skipped') { $covered[$repo.key] = (Get-Date).ToString('s') }
 }
 Save-PqSafetyNetSeen $covered
+
+# Disk trim (CANONR-1332): after the snapshots, only when enabled and due; its failure never fails the snapshots.
+if (-not $Key) {
+    try {
+        $trim = Get-PqTrimSettings $config
+        $stamp = Join-Path (Get-PqRoot) 'disk-trim-last.json'
+        $disks = if ($trim.enabled) { @(Get-PqDiskStates -Paths @(Get-PqSafetyNetRepos $read.registry $config | ForEach-Object path) -Config $config) } else { @() }
+        if (Test-PqTrimDue $stamp $trim $disks) {
+            Set-SzaFileDoText -Path $stamp -Content (@{ at = (Get-Date).ToString('s') } | ConvertTo-Json) -Replace
+            & (Join-Path $PSScriptRoot 'trim-dev-caches.ps1') -Apply
+        }
+    }
+    catch {
+        Add-SzaFileDoText -Path $log -Content (('{0:yyyy-MM-dd HH:mm:ss} disk-trim failed: {1}' -f (Get-Date), $_.Exception.Message) + [Environment]::NewLine) -NoBom
+    }
+}
 exit $(if ($failed) { 1 } else { 0 })

@@ -1644,6 +1644,7 @@ function Resolve-RunOutcome {
         [switch] $Progressed,
         [switch] $SelfYield,
         [switch] $DriftRequeue,
+        [switch] $DeviceWait,
         [switch] $CrossAudit,
         [bool] $CrossAuditPass = $false,
         [bool] $CrossAuditBounce = $false,
@@ -1694,6 +1695,9 @@ function Resolve-RunOutcome {
             if ($LimitHit -or -not ($moved -and $StatusAfter -in @('Implemented', 'Verified'))) {
                 $resolved = 'child-failed'
             }
+        } elseif ($DeviceWait -and -not $moved -and -not [string]::IsNullOrWhiteSpace($StatusAfter)) {
+            # The emulator slot wait ran out (TASK-FLOW 0.91 section 66 item D): neutral, never 'no-progress'.
+            $resolved = 'device-wait'
         } elseif ($SelfYield -and $null -ne $ExitCode -and [int]$ExitCode -eq 0 -and $StatusAfter -in @('Partial', 'Broken')) {
             $resolved = 'self-yield'
         } elseif ($DriftRequeue -and $null -ne $ExitCode -and [int]$ExitCode -eq 0 -and $StatusAfter -in @('In Progress', 'Partial')) {
@@ -1737,6 +1741,24 @@ function Read-ContextHandoff {
     if ($markedAt -lt $Since) { return $null }
     if ($null -eq $data) { $data = [pscustomobject]@{ id = $Id } }
     return $data
+}
+
+function Read-DeviceWait {
+    <#
+        True when the pass left `<tempDir>/<Id>/device-wait.json` (TASK-FLOW 0.91 section 66 item D): the emulator slot
+        wait of `android-device.ps1 boot` ran out. Consumed like the context-handoff marker: only a marker written after
+        this child started counts, and it is moved into the run dir so it can never be read twice.
+    #>
+    param(
+        [Parameter(Mandatory)][string] $Id,
+        [Parameter(Mandatory)][datetime] $Since
+    )
+    $marker = Join-Path (Join-Path $tempDir $Id) 'device-wait.json'
+    if (-not (Test-SzaFileDoPath -Path $marker)) { return $false }
+    $markedAt = (Get-SzaFileDoLastWriteTimeUtc -Path $marker).ToLocalTime()
+    $consumed = Join-Path $runDir ("{0}-device-wait-{1}.json" -f $Id, (Get-Date).ToString('yyyyMMdd-HHmmss'))
+    try { Move-SzaFileDoReplace -Source $marker -Destination $consumed } catch { Remove-SzaFileDoItem -Path $marker -Permanent -NoUndo -IgnoreErrors }
+    return ($markedAt -ge $Since)
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -2063,6 +2085,7 @@ while ($true) {
     $identitySessionId = ''
     $proc = $null
     $passJob = $null
+    $adbWatch = $null
     $canRelease = $true
     $exitCode = $null
     $outcome = 'ok'
@@ -2106,7 +2129,7 @@ while ($true) {
         }
         $managedSkill = Get-ManagedPassSkill -Prompt $PromptTemplate
         if ($managedSkill -and $reservation) {
-            $pass = Initialize-PassBookkeeping -Id $id -Root $RepoRoot -TempDir $tempDir -SpecPath $specPath
+            $pass = Initialize-PassBookkeeping -Id $id -Root $RepoRoot -TempDir $tempDir -SpecPath $specPath -NonClaude:(-not $isClaudeChild)
             $prompt = Add-PassBookkeepingPrompt -Prompt $prompt -Skill $managedSkill -Pass $pass
         }
         $identitySessionId = if ($reservation -and $reservation.session_id) { [string]$reservation.session_id } else { [string]$plannedSessionId }
@@ -2293,6 +2316,10 @@ while ($true) {
             $compileLockAsk = "Disjoint pass compile lock: wrap commands.compileCheck with agent-lock $compileLockWhich so concurrent passes do not collide."
             $tailAsk = @($tailAsk, $compileLockAsk).Where({ $_ }) -join ' '
         }
+        if ($env:SZA_PQ_PERMIT_ID) {
+            $permitAsk = 'Build permit: run every build and compile command, the compile gate included, as `pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/portfolio/with-build-permit.ps1" -- <command> <args>` (PowerShell); exit 3 means the permit stayed busy, which is a wait and not a blocker.'
+            $tailAsk = @($tailAsk, $permitAsk).Where({ $_ }) -join ' '
+        }
         if ($optIn -or $tailAsk) {
             # A template that names the flag says the CLI takes it; otherwise the CLI's own --help does.
             if (@($childArgs -cmatch '^--append-system-prompt(=|$)').Count -gt 0 -or (Test-ChildHelpLists '--append-system-prompt')) {
@@ -2316,8 +2343,7 @@ while ($true) {
         # aborted with "no argument" after a minute of Opus. .NET's ArgumentList escapes each element.
         # Measured 2026-08-25, three tickets in a row lost this way.
         $psi = [System.Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = $claude
-        foreach ($a in $childArgs) { $psi.ArgumentList.Add([string]$a) }
+        Set-PassChildCommand -StartInfo $psi -Path $claude -ChildArgs $childArgs
         $psi.WorkingDirectory = $RepoRoot
         $psi.UseShellExecute = $false
         # A provider that is reached through another CLI's environment (z.ai through Claude Code: base URL and token)
@@ -2418,6 +2444,8 @@ while ($true) {
         try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
         # CANONR-0874: the job is made before the launch and takes the child at once, so everything the child
         # starts is a member - capped, and swept when the pass ends.
+        # CANONR-1268: before the launch, so the adb server is never a member of this pass's job.
+        $adbWatch = Start-SzaPassAdbServer -RepoPath $RepoRoot -Ticket $id
         try { $passJob = New-SzaPassJob }
         catch { Write-Host ("  processes      : no job for this pass ({0}); nothing is capped or swept" -f $_.Exception.Message) -ForegroundColor Yellow }
         $proc = [System.Diagnostics.Process]::Start($psi)
@@ -2953,6 +2981,7 @@ while ($true) {
         # CANONR-0874: before the ticket lease goes, stop what the pass left running. A child that could not be
         # stopped keeps its job, which takes it down when this runner exits.
         if ($canRelease -and $passJob) { Complete-SzaPassJob -Job $passJob -Ticket $id }
+        if ($adbWatch) { Write-SzaPassAdbServerEnd -Watch $adbWatch -Ticket $id }
         if ($canRelease -and $proc -and (Test-SzaFileDoPath -Path $activeChildFile)) {
             Remove-SzaFileDoItem -Path $activeChildFile -Permanent -NoUndo -IgnoreErrors
         }
@@ -3011,6 +3040,7 @@ while ($true) {
     # Consume either marker so it cannot leak into the next launch. Only a successful child can
     # initiate a handoff through a marker. Supervisor handoffs use the observed ceiling.
     $handoff = Read-ContextHandoff -Id $id -Since $started
+    $deviceWait = Read-DeviceWait -Id $id -Since $started
     # A marker is a claim that the child's context is large. Without a token figure at or above the minimum
     # it is no handoff: the pass is judged like any other that ended with the status unchanged (an idle
     # outcome, dropped for the rest of this run), not relaunched. One ticket handed back five times in six
@@ -3122,6 +3152,7 @@ while ($true) {
             -Progressed:$progressed `
             -SelfYield:$selfYield `
             -DriftRequeue:$driftRequeue `
+            -DeviceWait:$deviceWait `
             -CrossAudit:$crossAudit `
             -CrossAuditPass:$crossAuditPass `
             -CrossAuditBounce:$crossAuditBounce `
@@ -3192,6 +3223,8 @@ while ($true) {
         # ranked again, it would start the same scope from nothing - the relaunch the ceiling exists to stop.
         # A self-yield ticket stays out of $processed so it can re-rank cleanly at its raised grade (TASK-FLOW 0.73).
         if ($outcome -ne 'self-yield' -and $outcome -notin @('cross-audit-pass', 'cross-audit-bounce') -and $outcome -ne 'drift-requeue' -and ((-not $moved -and -not $progressed) -or $outcome -in @('context-handoff', 'ceiling-hit'))) { $processed.Add($id) }
+        # Progressed or not, the same run does not take a device-wait ticket again.
+        elseif ($outcome -eq 'device-wait') { $processed.Add($id) }
     }
 
     $specHashAfter = ''
@@ -3215,7 +3248,7 @@ while ($true) {
     $series = Get-IdleRunSeries -Id $id -Refresh
     Add-Member -InputObject $runRecord -NotePropertyName 'idle' -NotePropertyValue $series.Count -Force
 
-    $colour = if ($outcome -in @('self-yield', 'drift-requeue', 'cross-audit-pass', 'cross-audit-bounce')) { 'Cyan' } elseif ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
+    $colour = if ($outcome -in @('self-yield', 'drift-requeue', 'device-wait', 'cross-audit-pass', 'cross-audit-bounce')) { 'Cyan' } elseif ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
     if (-not $compactMode) {
         Write-Host ''
         Write-Host ("  {0}{5}: {1} -> {2}   ({3}, {4} min)" -f $id, $statusBefore, $statusAfter, $outcome, $elapsed, $titleSuffix) -ForegroundColor $colour
@@ -3249,6 +3282,8 @@ while ($true) {
     } elseif ($outcome -eq 'drift-requeue') {
         $driftDetail = if ($null -ne $domainDriftRow -and @($domainDriftRow.touchedDomains).Count -gt 0) { (@($domainDriftRow.touchedDomains) -join ', ') } else { 'widened' }
         Write-Host ("  {0} drift-requeued (domains {1}, status {2}) - not dropped; ranked again at its widened **Domains:** header, neutral for idle/thrash/escalation." -f $id, $driftDetail, $statusAfter) -ForegroundColor Cyan
+    } elseif ($outcome -eq 'device-wait') {
+        Write-Host ("  {0} device-wait: no emulator slot was free (status {1}) - neutral for idle/thrash/escalation; offered again when a slot frees." -f $id, $statusAfter) -ForegroundColor Cyan
     } elseif ($outcome -eq 'cross-audit-pass') {
         Write-Host ("  {0} passed read-only cross-model audit ({1} -> {2}) - neutral for idle/thrash/escalation." -f $id, $statusBefore, $statusAfter) -ForegroundColor Cyan
     } elseif ($outcome -eq 'cross-audit-bounce') {

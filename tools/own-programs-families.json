@@ -841,6 +841,14 @@
       ],
       "guardRules": [
         {
+          "heads": ["get-content", "gc"],
+          "guardStage": "pilot",
+          "unitRegex": "(?i)^\\s*(?:(?:Get-Content|gc)(?:\\s+(?:-Raw\\b|-(?:TotalCount|Head|First|Tail|Last)\\s+\\d+|-Encoding\\s+utf8(?:NoBOM|BOM)?\\b|-(?:ErrorAction|EA)\\s+\\w+))*(?:\\s+-(?:Literal)?Path)?\\s+(?:\"[^\"$`*?\\[\\]\\r\\n]+\"|'[^'*?\\[\\]\\r\\n]+'|(?![-$@])[^\\s,;|<>()'\"`$*?{}\\[\\]]+)(?:\\s*,\\s*(?:\"[^\"$`*?\\[\\]\\r\\n]+\"|'[^'*?\\[\\]\\r\\n]+'|(?![-$@])[^\\s,;|<>()'\"`$*?{}\\[\\]]+))*(?:\\s+(?:-Raw\\b|-(?:TotalCount|Head|First|Tail|Last)\\s+\\d+|-Encoding\\s+utf8(?:NoBOM|BOM)?\\b|-(?:ErrorAction|EA)\\s+\\w+))*|\\(\\s*(?:Get-Content|gc)(?:\\s+(?:-Raw\\b|-(?:TotalCount|Head|First|Tail|Last)\\s+\\d+|-Encoding\\s+utf8(?:NoBOM|BOM)?\\b|-(?:ErrorAction|EA)\\s+\\w+))*(?:\\s+-(?:Literal)?Path)?\\s+(?:\"[^\"$`*?\\[\\]\\r\\n]+\"|'[^'*?\\[\\]\\r\\n]+'|(?![-$@])[^\\s,;|<>()'\"`$*?{}\\[\\]]+)(?:\\s*,\\s*(?:\"[^\"$`*?\\[\\]\\r\\n]+\"|'[^'*?\\[\\]\\r\\n]+'|(?![-$@])[^\\s,;|<>()'\"`$*?{}\\[\\]]+))*(?:\\s+(?:-Raw\\b|-(?:TotalCount|Head|First|Tail|Last)\\s+\\d+|-Encoding\\s+utf8(?:NoBOM|BOM)?\\b|-(?:ErrorAction|EA)\\s+\\w+))*\\s*\\)(?:\\[[\\d\\s.,-]+\\])?(?:\\s*-join\\s*(?:\"[^\"]*\"|'[^']*'))?)(?:\\s*\\|\\s*(?:Select-Object|select)(?:\\s+-(?:First|Last|Skip|SkipLast|Index)\\s+[\\d,]+)+)?(?:\\s+2>\\s*\\$null)?\\s*$",
+          "assignRegex": "(?i)^\\s*\\$(\\w+)\\s*=\\s*(?:Get-Content|gc)(?:\\s+(?:-Raw\\b|-(?:TotalCount|Head|First|Tail|Last)\\s+\\d+|-Encoding\\s+utf8(?:NoBOM|BOM)?\\b|-(?:ErrorAction|EA)\\s+\\w+))*(?:\\s+-(?:Literal)?Path)?\\s+(?:\"[^\"$`*?\\[\\]\\r\\n]+\"|'[^'*?\\[\\]\\r\\n]+'|(?![-$@])[^\\s,;|<>()'\"`$*?{}\\[\\]]+)(?:\\s*,\\s*(?:\"[^\"$`*?\\[\\]\\r\\n]+\"|'[^'*?\\[\\]\\r\\n]+'|(?![-$@])[^\\s,;|<>()'\"`$*?{}\\[\\]]+))*(?:\\s+(?:-Raw\\b|-(?:TotalCount|Head|First|Tail|Last)\\s+\\d+|-Encoding\\s+utf8(?:NoBOM|BOM)?\\b|-(?:ErrorAction|EA)\\s+\\w+))*\\s*$",
+          "guardHint": "filedo read-text <file>.. --json",
+          "mcpHint": "filedo MCP read_text(files=[{path,lines?}], head?, tail?)"
+        },
+        {
           "heads": ["sed"],
           "regex": "(?-i:^\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?(?i:sed(?:\\.exe)?)\\s+(?:-i|--in-place)(?:\\s+-e\\s+(?:'(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)'|\"(?:s/[^.*^$\\[\\]\\\\()+?{}|/\\r\\n]+/[^&\\\\/\\r\\n]+/g|s\\|[^.*^$\\[\\]\\\\()+?{}|\\r\\n]+\\|[^&\\\\|\\r\\n]+\\|g|s#[^.*^$\\[\\]\\\\()+?{}|#\\r\\n]+#[^&\\\\#\\r\\n]+#g)\")){2,}(?:\\s+(?!-)(?:\"[^\"]+\"|'[^']+'|\\S+))+\\s*$)",
           "guardHint": "filedo replace-text <file>.. --pairs <pairs.json> --json",
@@ -904,7 +912,7 @@
         "(?i)\\bset-content\\b[^;\\n]*(?:-replace|\\.replace\\s*\\()",
         "(?i)\\bwritealltext\\s*\\([^;\\n]*\\.replace\\s*\\("
       ],
-      "hookHint": "text replacement: 'filedo replace-text <file>.. --old-file <f> --new-file <f> --json' (keeps encoding/EOL; inspect with 'filedo text-info')"
+      "hookHint": "text read/replace: 'filedo read-text <file>.. --json', 'filedo replace-text <file>.. --old-file <f> --new-file <f> --json' (keeps encoding/EOL; inspect with 'filedo text-info')"
     },
     {
       "id": "wait_poll",

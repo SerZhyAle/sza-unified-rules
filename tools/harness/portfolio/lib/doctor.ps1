@@ -460,7 +460,11 @@ function Invoke-PqDoctor {
     }
     # S0134: the harness copy the workers run and the copy a repository's forwarder resolves for an attended session.
     # NOTE is neither counted nor a defect: two copies with differing scripts is the normal state before a deploy.
-    & $emit (Format-PqHarnessLine -Own (Get-PqHarnessRoot '') -Session (Get-PqSessionHarnessRoot))
+    $ownHarness = Get-PqHarnessRoot ''
+    & $emit (Format-PqHarnessLine -Own $ownHarness -Session (Get-PqSessionHarnessRoot))
+    # CANONR-1214: warn when an installed PQShell panel executable is older than its checkout source.
+    if (-not (Test-SzaFunction Get-PqDeliveryRoot)) { . (Join-Path $PSScriptRoot 'delivery.ps1') }
+    & $emit (Format-PqShellFreshnessLine -HarnessRoot $ownHarness -DeliveryRoot (Get-PqDeliveryRoot))
     # Computed once: the canon digest of the tree this harness ships in, and the trust map (S0044).
     $canonInfo = Get-PqCanonDigestInfo ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..')))
     $trust = Read-PqClaudeTrust $env:SZA_CLAUDE_CONFIG
@@ -480,7 +484,7 @@ function Invoke-PqDoctor {
     # CANONR-0682: age of the newest snapshot and whole backup of every registered repository.
     if ($null -ne $registry) {
         . (Join-Path $PSScriptRoot 'safety-net.ps1')
-        foreach ($line in Get-PqSafetyNetLines $registry) { & $emit $line }
+        foreach ($line in Get-PqDoctorSafetyLines $registry) { & $emit $line }
         foreach ($line in Get-PqDoctorBlockerLines $registry) { & $emit $line }
     }
     & $emit "pq doctor: $($repos.Count) repositories, $($counts.fails) FAIL, $($counts.warns) WARN"

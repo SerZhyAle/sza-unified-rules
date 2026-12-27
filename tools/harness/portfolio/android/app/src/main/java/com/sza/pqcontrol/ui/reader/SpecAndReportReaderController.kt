@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.reader
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.reader.ImageZoomMath
 import com.sza.pqcontrol.reader.ImageZoomState
 import com.sza.pqcontrol.reader.MarkdownSpecParser
@@ -48,21 +50,21 @@ sealed interface ImageLightboxState {
 }
 
 object PassTimelineFormatter {
-    fun formatDurationSeconds(seconds: Double): String {
-        if (!seconds.isFinite() || seconds <= 0.0) return "0 с"
+    fun formatDurationSeconds(appText: AppText, seconds: Double): String {
+        if (!seconds.isFinite() || seconds <= 0.0) return appText.get(R.string.rd_dur_seconds, "0")
         val total = seconds.toLong()
         val minutes = total / 60L
         val remSeconds = total % 60L
         return if (minutes >= 60L) {
             val hours = minutes / 60L
             val remMinutes = minutes % 60L
-            "${hours} ч ${remMinutes} мин"
+            appText.get(R.string.rd_dur_hours_minutes, hours, remMinutes)
         } else if (minutes > 0L) {
-            "${minutes} мин ${remSeconds} с"
+            appText.get(R.string.rd_dur_minutes_seconds, minutes, remSeconds)
         } else if (seconds < 10.0 && seconds != total.toDouble()) {
-            String.format(Locale.US, "%.1f с", seconds)
+            appText.get(R.string.rd_dur_seconds, String.format(Locale.US, "%.1f", seconds))
         } else {
-            "${total} с"
+            appText.get(R.string.rd_dur_seconds, total.toString())
         }
     }
 
@@ -87,14 +89,14 @@ object PassTimelineFormatter {
         }
     }
 
-    fun formatAgentModel(entry: TicketPassTimelineEntry): String {
+    fun formatAgentModel(appText: AppText, entry: TicketPassTimelineEntry): String {
         val provider = entry.provider.trim()
         val model = entry.model.trim()
         return when {
             provider.isNotEmpty() && model.isNotEmpty() -> "$provider / $model"
             model.isNotEmpty() -> model
             provider.isNotEmpty() -> provider
-            else -> "агент"
+            else -> appText.get(R.string.rd_agent)
         }
     }
 }
@@ -127,11 +129,12 @@ data class SpecReaderUiState(
  * playable voice attachment strip, and pass-history timeline.
  */
 class SpecReaderController(
+    private val appText: AppText,
     private val repository: TriageBridgeRepository,
     voiceEngine: VoicePlaybackEngine = NoOpVoicePlaybackEngine,
     initialOnline: Boolean = true,
 ) {
-    private val voicePlayer = VoiceAttachmentPlayerController(voiceEngine)
+    private val voicePlayer = VoiceAttachmentPlayerController(appText, voiceEngine)
     private val imageMemoryCache = linkedMapOf<String, TicketAttachmentBinary>()
 
     private val _state = MutableStateFlow(SpecReaderUiState(isOnline = initialOnline))
@@ -172,13 +175,13 @@ class SpecReaderController(
             is TriageFetchResult.CachedOffline -> applyDocument(
                 result.data,
                 isFromCache = true,
-                offlineNotice = result.reason.ifBlank { "Офлайн - показана кэшированная спецификация только для чтения." },
+                offlineNotice = result.reason.ifBlank { appText.get(R.string.rd_spec_offline_cached) },
             )
 
             is TriageFetchResult.Unavailable -> {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = result.reason.ifBlank { "Спецификация недоступна." },
+                    errorMessage = result.reason.ifBlank { appText.get(R.string.rd_spec_unavailable) },
                 )
             }
         }
@@ -202,7 +205,7 @@ class SpecReaderController(
             _state.value = current.copy(
                 lightbox = ImageLightboxState.UnavailableOffline(
                     descriptor = descriptor,
-                    reason = IMAGE_UNAVAILABLE_OFFLINE,
+                    reason = appText.get(R.string.rd_image_offline),
                 ),
             )
             return
@@ -240,12 +243,12 @@ class SpecReaderController(
                 val lightbox = if (!_state.value.isOnline) {
                     ImageLightboxState.UnavailableOffline(
                         descriptor = descriptor,
-                        reason = fetched.reason.ifBlank { IMAGE_UNAVAILABLE_OFFLINE },
+                        reason = fetched.reason.ifBlank { appText.get(R.string.rd_image_offline) },
                     )
                 } else {
                     ImageLightboxState.Error(
                         descriptor = descriptor,
-                        reason = fetched.reason.ifBlank { "Не удалось загрузить вложенное изображение." },
+                        reason = fetched.reason.ifBlank { appText.get(R.string.rd_image_load_failed) },
                     )
                 }
                 _state.value = _state.value.copy(lightbox = lightbox)
@@ -317,6 +320,7 @@ class SpecReaderController(
         offlineNotice: String?,
     ) {
         val parsed = MarkdownSpecParser.parse(
+            appText = appText,
             markdown = doc.content,
             fallbackTitle = doc.title,
             fallbackStatus = doc.status,
@@ -351,10 +355,6 @@ class SpecReaderController(
             errorMessage = null,
         )
     }
-
-    companion object {
-        const val IMAGE_UNAVAILABLE_OFFLINE = "Скриншот недоступен офлайн. Подключитесь к сети для просмотра."
-    }
 }
 
 data class MobileReportReaderUiState(
@@ -379,6 +379,7 @@ data class MobileReportReaderUiState(
  * and Release summaries.
  */
 class MobileReportReaderController(
+    private val appText: AppText,
     private val repository: TriageBridgeRepository,
     initialOnline: Boolean = true,
 ) {
@@ -413,7 +414,7 @@ class MobileReportReaderController(
         _state.value = _state.value.copy(isLoading = true, errorMessage = null)
         when (val result = repository.fetchReport(kind)) {
             is TriageFetchResult.Live -> {
-                val parsed = ReportSectionParser.parse(result.data)
+                val parsed = ReportSectionParser.parse(appText, result.data)
                 val current = _state.value
                 _state.value = current.copy(
                     parsedByKind = current.parsedByKind + (kind to parsed),
@@ -426,14 +427,14 @@ class MobileReportReaderController(
             }
 
             is TriageFetchResult.CachedOffline -> {
-                val parsed = ReportSectionParser.parse(result.data)
+                val parsed = ReportSectionParser.parse(appText, result.data)
                 val current = _state.value
                 _state.value = current.copy(
                     parsedByKind = current.parsedByKind + (kind to parsed),
                     documentsByKind = current.documentsByKind + (kind to result.data),
                     isFromCacheByKind = current.isFromCacheByKind + (kind to true),
                     isLoading = false,
-                    offlineNotice = result.reason.ifBlank { "Офлайн - показан кэшированный отчёт только для чтения." },
+                    offlineNotice = result.reason.ifBlank { appText.get(R.string.rd_report_offline_cached) },
                     errorMessage = null,
                 )
             }
@@ -441,7 +442,7 @@ class MobileReportReaderController(
             is TriageFetchResult.Unavailable -> {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = result.reason.ifBlank { "Отчёт недоступен." },
+                    errorMessage = result.reason.ifBlank { appText.get(R.string.rd_report_unavailable) },
                 )
             }
         }

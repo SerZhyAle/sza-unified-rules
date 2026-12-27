@@ -4,10 +4,12 @@
 # ordinary push never carries. Machine values come from <portfolio root>\safety-net.json, never from this file:
 #   { "backupDir": "<folder of the whole backups>", "maxAgeDays": 2, "keepDays": 7,
 #     "noBackup": ["<repo key>"], "forceInclude": { "<repo key>": ["<ignored folder to keep>"] },
-#     "afterPassOff": ["<repo folder name>"], "extraRepos": { "<key>": "<absolute path>" } }
+#     "afterPassOff": ["<repo folder name>"], "extraRepos": { "<key>": "<absolute path>" },
+#     "diskGuard": { "warnFreeGb": 20, "stopBuildFreeGb": 10, "extraPaths": [] } }
 
 $script:SzaSnapshotRefs = 'refs/backup/autosnap'
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+. (Join-Path $PSScriptRoot 'disk-guard.ps1')
 
 function Get-PqSafetyNetConfig([string]$Root) {
     if (-not $Root) { $Root = Get-PqRoot }
@@ -173,7 +175,9 @@ function Get-PqBackupState([string]$BackupDir, [string]$RepoPath) {
 
 # One line per repository with something wrong, as 'WARN <key> <check> - <text>'; a NOTE when backups are not set up.
 function Get-PqSafetyNetLines {
-    param($Registry, [string]$Root, [datetime]$Now = (Get-Date))
+    param($Registry, [string]$Root, [datetime]$Now = (Get-Date),
+        # Receives the state of every watched drive, for a caller that also reports the healthy case.
+        [System.Collections.Generic.List[object]]$DiskStates)
     $config = Get-PqSafetyNetConfig $Root
     if ($config['error']) { "WARN safety-net config - $($config['error'])"; return }
     $max = [double]$config['maxAgeDays']
@@ -183,7 +187,13 @@ function Get-PqSafetyNetLines {
     $seen = Get-PqSafetyNetSeen $Root
     $age = { param([datetime]$t) '{0:0.0} days old ({1:yyyy-MM-dd HH:mm})' -f ($Now - $t).TotalDays, $t }
 
-    foreach ($repo in Get-PqSafetyNetRepos $Registry $config) {
+    $repos = @(Get-PqSafetyNetRepos $Registry $config)
+    foreach ($disk in @(Get-PqDiskStates -Paths @($repos | ForEach-Object { $_.path }) -Config $config)) {
+        if ($null -ne $DiskStates) { $DiskStates.Add($disk) }
+        if ($disk.low) { Format-PqDiskWarning $disk }
+    }
+
+    foreach ($repo in $repos) {
         if (-not [IO.Directory]::Exists($repo.path)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         if ([IO.Directory]::Exists((Join-Path $repo.path '.git'))) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             $snap = Get-SzaSnapshotNewest $repo.path
@@ -200,4 +210,27 @@ function Get-PqSafetyNetLines {
         elseif (($Now - $b.whole).TotalDays -gt $max) { "WARN $($repo.key) backup - newest whole one is $(& $age $b.whole)" }
         if ($null -ne $b.unfinished) { "WARN $($repo.key) backup - unfinished file of $('{0:yyyy-MM-dd HH:mm}' -f $b.unfinished), no whole backup since" }
     }
+}
+
+# The lines of pq doctor: the safety net, then a PASS line when every watched drive is readable and healthy.
+function Get-PqDoctorSafetyLines {
+    param($Registry, [string]$Root)
+    $disks = [System.Collections.Generic.List[object]]::new()
+    Get-PqSafetyNetLines $Registry -Root $Root -DiskStates $disks
+    if (-not $disks.Count) { return }
+    $unread = @($disks | Where-Object { -not $_.readable })
+    foreach ($d in $unread) { "NOTE disk - free space of $($d.drive) cannot be read" }
+    if (-not $unread.Count -and -not @($disks | Where-Object { $_.low }).Count) {
+        [string]::Format([cultureinfo]::InvariantCulture, 'PASS disk - {0} drive(s) above {1:0.##} GB', $disks.Count, $disks[0].warnGb)
+    }
+}
+
+# The Safety net section of pq brief: warnings only, low disk first and named in the heading.
+function Get-PqBriefSafetyLines {
+    param($Registry, [string]$Root)
+    $warns = @(Get-PqSafetyNetLines $Registry -Root $Root | Where-Object { $_.StartsWith('WARN ') })
+    if (-not $warns.Count) { return }
+    $low = @($warns | Where-Object { $_ -cmatch '^WARN \S+ disk - ' })
+    "Safety net: $($warns.Count) warning(s)$(if ($low.Count) { " - LOW DISK SPACE on $($low.Count) drive(s)" })"
+    foreach ($line in @($low) + @($warns | Where-Object { $low -cnotcontains $_ })) { "  $($line.Substring(5))" }
 }

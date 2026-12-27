@@ -111,7 +111,7 @@ class ReaderMarkdownAndReportParserTest {
             ---
         """.trimIndent()
 
-        val parsed = MarkdownSpecParser.parse(md, fallbackTitle = "Fallback", isTruncated = true)
+        val parsed = MarkdownSpecParser.parse(appText = XmlAppText("values-ru"), md, fallbackTitle = "Fallback", isTruncated = true)
         assertEquals("ALP-0001 Sample Feature", parsed.title)
         assertTrue(parsed.metadataChips.any { it.kind == SpecChipKind.STATUS && it.value == "Approved" })
         assertTrue(parsed.metadataChips.any { it.kind == SpecChipKind.COMPLEXITY })
@@ -157,7 +157,7 @@ class ReaderMarkdownAndReportParserTest {
             | one | two | three | extra |
         """.trimIndent()
 
-        val parsed = MarkdownSpecParser.parse(md, fallbackTitle = "Table Spec")
+        val parsed = MarkdownSpecParser.parse(appText = XmlAppText("values-ru"), md, fallbackTitle = "Table Spec")
         val table = parsed.blocks.filterIsInstance<MarkdownBlock.Table>().single()
         assertEquals(listOf("Column A", "Column B", "Column C"), table.headers)
         assertEquals(
@@ -214,7 +214,7 @@ class ReaderMarkdownAndReportParserTest {
             ),
         )
 
-        val parsed = ReportSectionParser.parseDailyWatch(payload)
+        val parsed = ReportSectionParser.parseDailyWatch(XmlAppText("values-ru"), payload)
         assertTrue(parsed.isOverdueOrMissing)
         assertEquals(ReportBadgeTone.WARNING, parsed.freshnessTone)
         assertEquals("Crashes", parsed.sections.first().category)
@@ -244,7 +244,7 @@ class ReaderMarkdownAndReportParserTest {
             ),
         )
 
-        val parsed = ReportSectionParser.parseNightly(payload)
+        val parsed = ReportSectionParser.parseNightly(XmlAppText("values-ru"), payload)
         assertEquals(listOf("alpha", "beta", "gamma"), parsed.items.map { it.repo })
         assertTrue(parsed.items[0].isRed)
         assertEquals("1.2 д", parsed.items[0].streakLabel)
@@ -283,7 +283,7 @@ class ReaderMarkdownAndReportParserTest {
             ),
         )
 
-        val parsed = ReportSectionParser.parseReleases(payload)
+        val parsed = ReportSectionParser.parseReleases(XmlAppText("values-ru"), payload)
         assertEquals(listOf("Проект", "Текущая", "Посл. сборка", "desktop", "store"), parsed.table.columns.map { it.title })
         assertEquals("beta", parsed.table.rows[0][0].text)
         assertEquals(ReportBadgeTone.DANGER, parsed.table.rows[0][3].tone)
@@ -296,7 +296,7 @@ class ReaderMarkdownAndReportParserTest {
     fun specAndReportControllersLoadLiveFallbackOfflineAndStayReadOnly() = runTest {
         val dir = tempFolder.newFolder("reader_ctrl")
         val cache = AtomicFileTriageAndReaderCacheStore(File(dir, "cache.json"))
-        val queue = AtomicFileOfflineDeviceTestQueueStore(File(dir, "queue.json"))
+        val queue = AtomicFileOfflineDeviceTestQueueStore(XmlAppText("values-ru"), File(dir, "queue.json"))
         val transport = FakeReaderTransport(online = true)
         val doc = TicketReaderDocument(
             project = "alpha",
@@ -330,9 +330,9 @@ class ReaderMarkdownAndReportParserTest {
             }
         }
 
-        val repo = TriageBridgeRepository(transport, cache, queue, clockMs = { 9_000L })
-        val specController = SpecReaderController(repo, initialOnline = true)
-        val reportController = MobileReportReaderController(repo, initialOnline = true)
+        val repo = TriageBridgeRepository(XmlAppText("values-ru"), transport, cache, queue, clockMs = { 9_000L })
+        val specController = SpecReaderController(XmlAppText("values-ru"), repo, initialOnline = true)
+        val reportController = MobileReportReaderController(XmlAppText("values-ru"), repo, initialOnline = true)
 
         specController.openTicket("alpha", "ALP-0001")
         assertFalse(specController.state.value.isFromCache)

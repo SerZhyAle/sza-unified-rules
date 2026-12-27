@@ -10,12 +10,14 @@ import com.sza.pqcontrol.domain.model.EndpointKind
 import com.sza.pqcontrol.domain.model.OfflineReason
 import com.sza.pqcontrol.domain.sessions.DesktopSessionState
 import com.sza.pqcontrol.domain.sessions.HighRiskGrantStatus
+import com.sza.pqcontrol.domain.sessions.ReconnectBannerKind
 import com.sza.pqcontrol.domain.sessions.RemoteAgentRuntime
 import com.sza.pqcontrol.domain.sessions.RemoteSessionLaunchRequest
 import com.sza.pqcontrol.domain.sessions.RemoteSessionOpResult
 import com.sza.pqcontrol.domain.sessions.RemoteSessionSpecialKey
 import com.sza.pqcontrol.domain.sessions.RemoteSessionStopMode
 import com.sza.pqcontrol.domain.sessions.RequiredGrantTier
+import com.sza.pqcontrol.domain.sessions.SessionReconnectBannerResolver
 import com.sza.pqcontrol.domain.sessions.SessionSyncStatus
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,6 +128,38 @@ class RemoteSessionsRepositoryTest {
         assertTrue(launch is RemoteSessionOpResult.Success)
         assertEquals("s-new", repo.activeSessionId.value)
         assertEquals(HighRiskGrantStatus.GRANTED, repo.highRiskGrantStatus.value)
+    }
+
+    @Test
+    fun refusedAttachLeavesAttachingStateAndShowsTheReason() = runTest {
+        val transport = FakeRemoteSessionsTransport()
+        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-27T00:00:00Z" })
+        transport.handler = { verb, _ ->
+            when (verb) {
+                "session launch" -> BridgeCommandOutcome.Done(
+                    "req-launch",
+                    """{"id":"s-gone","project":"canon","runtime":"claude","state":"running"}""",
+                    "ok",
+                )
+                else -> BridgeCommandOutcome.BridgeError("busy", 11, "target-missing")
+            }
+        }
+        repo.launchSession(
+            RemoteSessionLaunchRequest(projectKey = "canon", runtime = RemoteAgentRuntime.CLAUDE),
+        )
+
+        assertTrue(repo.attachSession("s-gone") is RemoteSessionOpResult.Failed)
+
+        val attached = repo.attachedSessions.value.getValue("s-gone")
+        assertEquals(SessionSyncStatus.IDLE, attached.syncStatus)
+        val banner = SessionReconnectBannerResolver.resolve(
+            syncStatus = attached.syncStatus,
+            isCatchingUpOnResume = false,
+            connectionState = transport.connectionState.value,
+            lastErrorNotice = attached.lastErrorNotice,
+        )
+        assertEquals(ReconnectBannerKind.ATTACH_FAILED, banner.kind)
+        assertFalse(banner.isProgressIndeterminate)
     }
 
     @Test

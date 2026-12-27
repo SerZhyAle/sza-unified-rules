@@ -13,6 +13,7 @@ import com.sza.pqcontrol.data.bridge.EndpointSelector
 import com.sza.pqcontrol.data.cache.AtomicFilePortfolioSnapshotCache
 import com.sza.pqcontrol.data.prefs.DataStoreAppPreferencesStore
 import com.sza.pqcontrol.data.queue.AtomicFileOfflineCaptureQueueStore
+import com.sza.pqcontrol.data.text.AndroidAppText
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
 import com.sza.pqcontrol.domain.notifications.AtomicFileAlertDeduplicationStore
 import com.sza.pqcontrol.domain.notifications.AtomicFileSyncBackoffStore
@@ -49,14 +50,16 @@ class PortfolioDeltaSyncWorker(
         }
 
         val networkMonitor = AndroidNetworkMonitor(applicationContext)
+        val appText = AndroidAppText(applicationContext)
         val bridgeManager = BridgeConnectionManager(
             profileStore = profileStore,
             keyProvider = AndroidKeyStoreDeviceKeyProvider(),
-            transport = DirectTlsBridgeTransport(),
-            endpointSelector = EndpointSelector(),
+            transport = DirectTlsBridgeTransport(appText = appText),
+            endpointSelector = EndpointSelector(appText = appText),
             networkProvider = networkMonitor,
             snapshotCache = snapshotCache,
             captureQueue = captureQueue,
+            appText = appText,
         )
 
         val dedupStore = AtomicFileAlertDeduplicationStore(File(cacheDir, "alert_dedup.json"))
@@ -84,6 +87,7 @@ class PortfolioDeltaSyncWorker(
             snapshotCache = snapshotCache,
             backoffStore = backoffStore,
             dispatcher = dispatcher,
+            appText = appText,
         )
 
         val hasPermission = AndroidNotificationPoster.hasPostNotificationsPermission(applicationContext)

@@ -214,7 +214,7 @@ INFRA_OUTCOMES = {
     "orphaned",
 }
 # Ends that say nothing about the worker when the ticket status did not move (the queue rater treats them so too).
-NEUTRAL_OUTCOMES = INFRA_OUTCOMES | {"idle-stall", "self-yield", "cross-audit-pass", "cross-audit-bounce", "drift-requeue"}
+NEUTRAL_OUTCOMES = INFRA_OUTCOMES | {"idle-stall", "self-yield", "cross-audit-pass", "cross-audit-bounce", "drift-requeue", "device-wait"}
 # The process died unseen: the elapsed time of the row is how long it took to notice, not work.
 UNKNOWN_DURATION_OUTCOMES = {"orphaned"}
 DELIVERED_STATUSES = {"Implemented", "Verified", "Archived"}
@@ -1707,7 +1707,7 @@ table.data tbody tr:hover { background: var(--surface-2); }
     <label class="chk" title="Hide pq-sandbox and pq-sandbox2 test projects">
       <input type="checkbox" id="chkExclSandbox" checked /> Exclude sandbox
     </label>
-    <label class="chk" title="Hide runs that say nothing about the worker: limit-hit, launch-failed, killed, halted, orphaned, idle-stall, self-yield, drift-requeue (only when the status did not move)">
+    <label class="chk" title="Hide runs that say nothing about the worker: limit-hit, launch-failed, killed, halted, orphaned, idle-stall, self-yield, drift-requeue, device-wait (only when the status did not move)">
       <input type="checkbox" id="chkExclInfra" /> Exclude infra/neutral
     </label>
     <button type="button" id="btnReset">Reset</button>

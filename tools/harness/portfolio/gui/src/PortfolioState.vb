@@ -2055,7 +2055,7 @@ Public Class PortfolioState
     Private Shared ReadOnly IdleUnmovedSpellings As String() = {"no-progress", "no-progress-or-claim-lost"}
     ' A runner's stop of a child that worked the ticket (TASK-FLOW 0.56 item F): a set that names timeout counts ceiling-hit.
     Private Shared ReadOnly IdleCeilingKin As String() = {"timeout", "ceiling-hit"}
-    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "drift-requeue", "cross-audit-pass", "cross-audit-bounce"}
+    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "drift-requeue", "device-wait", "cross-audit-pass", "cross-audit-bounce"}
     Private Shared ReadOnly IdleParkedStatuses As String() = {"BlockQuestions", "BlockExternal", "BlockByOtherTask"}
     ' The lift (_idle-runs.ps1 Test-IdleRunLifted): a spec file written more than this long after the newest counted run
     ' ended was edited since, and its ticket is not held.
@@ -2401,7 +2401,7 @@ Public Class PortfolioState
         Dim s = If(outcome, "").ToLowerInvariant()
         If s = "self-yield" OrElse s = "drift-requeue" OrElse s = "cross-audit-pass" OrElse s = "cross-audit-bounce" Then Return "neutral"
         Select Case s
-        Case "limit-hit", "claim-lost-before-launch", "launch-failed" : Return "neutral"
+        Case "limit-hit", "claim-lost-before-launch", "launch-failed", "device-wait" : Return "neutral"
         Case "no-progress", "no-progress-or-claim-lost", "unmoved", "timeout", "ceiling-hit", "claim-lost", "halted" : Return "warning"
         Case "idle-stall" : Return "warning"
         End Select
@@ -2425,6 +2425,7 @@ Public Class PortfolioState
             Case "idle-stall" : Return "Stalled"
             Case "self-yield" : Return "Escalated"
             Case "drift-requeue" : Return "Requeued"
+            Case "device-wait" : Return "Device busy"
             Case "cross-audit-pass" : Return "Audit passed"
             Case "cross-audit-bounce" : Return "Audit findings"
             Case "error", "failed" : Return "Failed"
@@ -2450,6 +2451,7 @@ Public Class PortfolioState
             Case "idle-stall" : description = "The agent process became idle without producing output."
             Case "self-yield" : description = "The worker yielded the ticket for a stronger model tier."
             Case "drift-requeue" : description = "The pass met code outside its declared domains; the ticket was widened and queued again."
+            Case "device-wait" : description = "No emulator slot was free; the ticket is offered again when one is."
             Case "cross-audit-pass" : description = "An independent cross-model audit approved the change."
             Case "cross-audit-bounce" : description = "An independent cross-model audit returned findings to fix."
             Case "error", "failed" : description = "The pass ended with an error."

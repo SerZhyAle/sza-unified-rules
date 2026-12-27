@@ -28,6 +28,7 @@
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 if (-not (Test-SzaFunction Stop-SzaFileDoProcess)) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+. (Join-Path $PSScriptRoot 'rank-projection-cache.ps1')
 function Get-PqHarnessRoot([string]$HarnessRoot) {
     if ($HarnessRoot) { return $HarnessRoot }
     return [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -148,6 +149,17 @@ $script:PqPreflightModuleRoot = ''
 $script:PqPreflightEntryPaths = @(
     '_profile.ps1'
     'spec_catalog\_lib.ps1'
+    # CANONR-1294: _lib.ps1 loads these on a first call, which the dot-source walk cannot see. A worker loads them up front.
+    'spec_catalog\_lib-write.ps1'
+    'spec_catalog\_research-items.ps1'
+    'spec_catalog\_quiz-questions.ps1'
+    'spec_catalog\_status-sets.ps1'
+    'spec_catalog\_owner-gate.ps1'
+    'spec_catalog\_plan-ledger.ps1'
+    'spec_catalog\_archive-reason.ps1'
+    'spec_catalog\_spec-links.ps1'
+    'spec_catalog\_sync-dirty.ps1'
+    'lib\tool-failure-journal.ps1'
     'spec_catalog\_auto-skip.ps1'
     'batch\_idle-runs.ps1'
     'spec_catalog\_portfolio-order.ps1'
@@ -399,13 +411,19 @@ function Invoke-PqPreflightInProcess {
         if ($RankProjection) {
             try {
                 $hRoot = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $ScriptPath) '..'))
-                $mod = Get-PqPreflightModule -HarnessRoot $hRoot
-                $proj = & $mod {
-                    param($ex)
-                    Set-StrictMode -Off
-                    $ErrorActionPreference = 'Stop'
-                    Invoke-SpecNextRankProjection -Exclude $ex -CompleteScan
-                } $Exclude
+                # Asked before the library load: a run whose repositories all answer from the store never loads it.
+                $slot = Get-PqRankReuseSlot -RepoPath $root -HarnessRoot $hRoot -Exclude $Exclude
+                $proj = Read-PqRankReuse -Slot $slot
+                if ($null -eq $proj) {
+                    $mod = Get-PqPreflightModule -HarnessRoot $hRoot
+                    $proj = & $mod {
+                        param($ex)
+                        Set-StrictMode -Off
+                        $ErrorActionPreference = 'Stop'
+                        Invoke-SpecNextRankProjection -Exclude $ex -CompleteScan
+                    } $Exclude
+                    Write-PqRankReuse -Slot $slot -Projection $proj
+                }
                 return @{
                     code = 0
                     stdout = ''
@@ -717,8 +735,6 @@ function Get-PqLedgerStatuses {
                     if ($SkipArchive) { $RankSnapshots[$archiveKey] = $paths.Archive }
                     else { $RankSnapshots.Remove($archiveKey) }
                 }
-                # The blocker walk takes this snapshot over, so its spec files are read here (CANONR-0818).
-                if ($null -ne $paths -and (Test-SzaFunction Add-PqSnapshotSpecCache)) { Add-PqSnapshotSpecCache $snap }
                 $map = [hashtable]::new([StringComparer]::Ordinal)
                 foreach ($id in @($snap.tickets.Keys)) { $map[[string]$id] = [string]$snap.tickets[$id].status }
                 # TASK-FLOW 0.37: a queue row by an old id reads its ticket's status, not unknownTicket (CANONR-0195 G3).

@@ -10,12 +10,13 @@
 #       (ledger `type` equals `release`, ledger `tags` contains `release`, or spec first 40 lines carry `**Type:** release`).
 #       An explicit `**Verify:**` line always wins; an explicit value outside the table counts as `build`.
 #       When -Snapshots is supplied, reuses cached ledger metadata and spec text (xrepo `spec|<path>`, cached `verifyHead|<path>`,
-#       or Add-SzaFileDoTextCache populated by Add-PqSnapshotSpecCache) instead of re-reading disk per candidate.
+#       or a text held by Add-SzaFileDoTextCache) instead of re-reading disk per candidate.
 #   Get-PqLiveResourceSnapshot -Registry <reg> [-TimeoutSeconds 10]
 #       read-only live snapshot of build, emulator, and stage token counts (without -ClearStale and never taking Invoke-PqStateLock),
 #       dynamic caps (registry.resources and Get-PqStageKeys), and at most one Get-PqDeviceLeases call when <root>\devices has *.json.
 #   Test-PqResourceAvailable -Snapshot <snap> -Verify <level>
 #       checks Get-PqVerifyTokens against a Get-PqLiveResourceSnapshot result; edit and device always return ok=$true.
+#   Get-PqLaunchVerify -Verify <level>  -> 'stage' or 'edit', the level the dispatcher requests and filters at launch
 #   Get-PqVerifyTokens -Verify <level>
 #       the tokens that level takes: edit none, build `build`, emulator `build` and `emulator`; device none (the pass does the work and parks the ticket in BlockNeedUserTest), stage `stage`.
 #   Get-PqStageKeys
@@ -174,6 +175,13 @@ function Get-PqVerifyTokens([string]$Verify) {
         'stage' { return [string[]]@('stage') }
         default { return [string[]]@('build') }
     }
+}
+
+# TASK-FLOW 0.91 section 66: what the dispatcher takes before it launches a pass. `build` is held only while a command
+# runs and `emulator` from the device claim, so `stage` is the one level that still gates a launch.
+function Get-PqLaunchVerify([string]$Verify) {
+    if ($Verify -ceq 'stage') { return 'stage' }
+    return 'edit'
 }
 
 function Get-PqResourceTokenDir([string]$Token) { return (Join-Path (Get-PqPath -Kind resources) $Token) }

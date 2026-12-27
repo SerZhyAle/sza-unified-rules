@@ -478,11 +478,14 @@ class SkillScriptRunnerRepository(
         timestampUtc: String,
     ): Pair<List<RunnerOutputLine>, Long> {
         val cleaned = SkillScriptSafetyPolicy.stripAnsi(rawText)
+        if (cleaned.isBlank()) {
+            return existing to droppedSoFar
+        }
         val splitLines = cleaned.split('\n')
         val buffer = existing.toMutableList()
         var dropped = droppedSoFar
         for (line in splitLines) {
-            if (line.isEmpty() && splitLines.size > 1) continue
+            if (line.isEmpty()) continue
             buffer.add(
                 RunnerOutputLine(
                     lineNumber = nextLineNumber++,
@@ -523,6 +526,7 @@ class SkillScriptRunnerRepository(
         return when {
             raw == "queued" || raw == "pending" || eventTypeLower.endsWith(".queued") -> RunnerExecutionStatus.QUEUED
             raw.contains("awaiting") || raw == "ask-on-pc" -> RunnerExecutionStatus.AWAITING_PC_CONFIRM
+            raw == "console-opened" || raw == "console_opened" -> RunnerExecutionStatus.CONSOLE_OPENED
             raw == "succeeded" || raw == "done" || raw == "completed" || raw == "ok" || eventTypeLower.endsWith(".succeeded") || eventTypeLower.endsWith(".completed") ->
                 RunnerExecutionStatus.SUCCEEDED
 

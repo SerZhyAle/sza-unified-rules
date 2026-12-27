@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.data.lab
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.bridge.Base64Codec
 import com.sza.pqcontrol.data.storage.AtomicJsonFileSupport
 import com.sza.pqcontrol.domain.lab.LabHoldAck
@@ -39,7 +41,7 @@ sealed interface ScreenshotParseResult {
 object TestLabWireParser {
     private val allowedMimeTypes = setOf("image/png", "image/jpeg", "image/webp")
 
-    fun parseLabList(rawJson: String): LabSnapshot? {
+    fun parseLabList(rawJson: String, appText: AppText): LabSnapshot? {
         val root = runCatching {
             AtomicJsonFileSupport.json.parseToJsonElement(rawJson)
         }.getOrNull() as? JsonObject ?: return null
@@ -50,11 +52,11 @@ object TestLabWireParser {
             (element as? JsonObject)?.let(::parseTarget)
         }
 
-        val explicitPools = parseResourcePools(root.firstArray("resourceTokens", "pools", "tokens"))
+        val explicitPools = parseResourcePools(root.firstArray("resourceTokens", "pools", "tokens"), appText)
         val resolvedPools = if (explicitPools.isNotEmpty()) {
             explicitPools
         } else {
-            synthesizeResourcePools(targets)
+            synthesizeResourcePools(targets, appText)
         }
 
         return LabSnapshot(
@@ -69,6 +71,7 @@ object TestLabWireParser {
         fallbackTarget: String,
         fallbackHoldOn: Boolean,
         fallbackNote: String,
+        appText: AppText,
     ): LabHoldAck {
         val obj = rawJson?.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { AtomicJsonFileSupport.json.parseToJsonElement(raw) }.getOrNull() as? JsonObject
@@ -77,9 +80,9 @@ object TestLabWireParser {
         val held = obj?.firstBoolean("ownerHold", "isOwnerHold", "isOwnerHoldActive") ?: fallbackHoldOn
         val note = obj?.firstString("note", "reason")?.ifBlank { fallbackNote } ?: fallbackNote
         val defaultMessage = if (held) {
-            "Удержание владельца включено для $targetId."
+            appText.get(R.string.lab_msg_hold_on, targetId)
         } else {
-            "Удержание владельца снято с $targetId."
+            appText.get(R.string.lab_msg_hold_off, targetId)
         }
         val message = obj?.firstString("message")?.ifBlank { defaultMessage } ?: defaultMessage
         return LabHoldAck(
@@ -94,6 +97,7 @@ object TestLabWireParser {
         rawJson: String?,
         stageName: String,
         isWake: Boolean,
+        appText: AppText,
     ): StagePowerAck {
         val obj = rawJson?.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { AtomicJsonFileSupport.json.parseToJsonElement(raw) }.getOrNull() as? JsonObject
@@ -111,18 +115,18 @@ object TestLabWireParser {
         }
 
         val defaultMessage = when {
-            skippedOwnerHold -> "Пропущено для $stageName: активно удержание владельца."
-            isWake -> "Запрошено пробуждение стенда $stageName."
+            skippedOwnerHold -> appText.get(R.string.lab_msg_power_skipped, stageName)
+            isWake -> appText.get(R.string.lab_msg_wake_requested, stageName)
             reclaimedMb != null && reclaimedMb > 0 ->
-                "Стенд $stageName усыплён - освобождено $reclaimedMb МБ памяти ПК."
-            else -> "Стенд $stageName усыплён - память ПК освобождена."
+                appText.get(R.string.lab_msg_slept_mb, stageName, reclaimedMb)
+            else -> appText.get(R.string.lab_msg_slept, stageName)
         }
         val serverMsg = obj?.firstString("message").orEmpty()
         val message = when {
             serverMsg.isNotBlank() && !isWake &&
                 !serverMsg.contains("memory", ignoreCase = true) &&
                 !serverMsg.contains("памят", ignoreCase = true) ->
-                "$serverMsg (память ПК освобождена)"
+                appText.get(R.string.lab_msg_server_memory_freed, serverMsg)
             serverMsg.isNotBlank() -> serverMsg
             else -> defaultMessage
         }
@@ -143,16 +147,17 @@ object TestLabWireParser {
         targetId: String,
         targetName: String,
         fallbackUtc: String,
+        appText: AppText,
     ): ScreenshotParseResult {
         val obj = runCatching {
             AtomicJsonFileSupport.json.parseToJsonElement(rawJson)
         }.getOrNull() as? JsonObject
-            ?: return ScreenshotParseResult.Failure("Мост вернул некорректные данные скриншота.")
+            ?: return ScreenshotParseResult.Failure(appText.get(R.string.lab_msg_bad_screenshot))
 
         val secureWindow = obj.firstBoolean("secureWindow", "flagSecure") ?: false
         if (secureWindow) {
             return ScreenshotParseResult.Failure(
-                message = "Захват экрана заблокирован, так как $targetName показывает защищённое окно.",
+                message = appText.get(R.string.lab_msg_secure_window, targetName),
                 isSecureWindow = true,
                 canRetry = true,
             )
@@ -162,7 +167,7 @@ object TestLabWireParser {
         val base64 = obj.firstString("imageBase64", "dataBase64", "base64", "pngBase64", "contentBase64")
         if (base64.isBlank()) {
             val message = errorText.ifBlank {
-                obj.firstString("message").ifBlank { "Мост вернул пустое изображение скриншота." }
+                obj.firstString("message").ifBlank { appText.get(R.string.lab_msg_empty_image) }
             }
             return ScreenshotParseResult.Failure(message = message, canRetry = true)
         }
@@ -173,26 +178,26 @@ object TestLabWireParser {
             mimeRaw == "image/jpg" -> "image/jpeg"
             mimeRaw in allowedMimeTypes -> mimeRaw
             else -> return ScreenshotParseResult.Failure(
-                message = "Неподдерживаемый формат изображения скриншота: $mimeRaw",
+                message = appText.get(R.string.lab_msg_bad_image_format, mimeRaw),
                 canRetry = false,
             )
         }
 
         val decoded = runCatching { Base64Codec.decode(base64) }.getOrElse {
             return ScreenshotParseResult.Failure(
-                message = "Не удалось декодировать изображение скриншота.",
+                message = appText.get(R.string.lab_msg_decode_failed),
                 canRetry = true,
             )
         }
         if (decoded.isEmpty()) {
             return ScreenshotParseResult.Failure(
-                message = "После декодирования изображение скриншота оказалось пустым.",
+                message = appText.get(R.string.lab_msg_decoded_empty),
                 canRetry = true,
             )
         }
         if (decoded.size > MAX_SCREENSHOT_BYTES) {
             return ScreenshotParseResult.Failure(
-                message = "Скриншот превышает лимит ${MAX_SCREENSHOT_BYTES / (1024 * 1024)} МБ.",
+                message = appText.get(R.string.lab_msg_screenshot_too_big, MAX_SCREENSHOT_BYTES / (1024 * 1024)),
                 canRetry = false,
             )
         }
@@ -325,7 +330,7 @@ object TestLabWireParser {
         }
     }
 
-    private fun parseResourcePools(array: JsonArray): List<LabResourceUsage> {
+    private fun parseResourcePools(array: JsonArray, appText: AppText): List<LabResourceUsage> {
         val out = mutableListOf<LabResourceUsage>()
         for (element in array) {
             val obj = element as? JsonObject ?: continue
@@ -337,7 +342,7 @@ object TestLabWireParser {
             out.add(
                 LabResourceUsage(
                     poolName = poolName,
-                    displayName = formatPoolLabel(poolName),
+                    displayName = formatPoolLabel(poolName, appText),
                     used = used.coerceAtLeast(0),
                     capacity = capacity.coerceAtLeast(0),
                     staleCount = staleCount.coerceAtLeast(0),
@@ -347,7 +352,7 @@ object TestLabWireParser {
         return out
     }
 
-    private fun synthesizeResourcePools(targets: List<LabTargetItem>): List<LabResourceUsage> {
+    private fun synthesizeResourcePools(targets: List<LabTargetItem>, appText: AppText): List<LabResourceUsage> {
         val counts = linkedMapOf<String, Int>()
         for (target in targets) {
             for (tag in target.resourceTags) {
@@ -360,7 +365,7 @@ object TestLabWireParser {
         return counts.map { (pool, used) ->
             LabResourceUsage(
                 poolName = pool,
-                displayName = formatPoolLabel(pool),
+                displayName = formatPoolLabel(pool, appText),
                 used = used,
                 capacity = 0,
                 staleCount = 0,
@@ -368,12 +373,12 @@ object TestLabWireParser {
         }
     }
 
-    private fun formatPoolLabel(raw: String): String {
+    private fun formatPoolLabel(raw: String, appText: AppText): String {
         val trimmed = raw.trim().lowercase(Locale.US)
         return when (trimmed) {
-            "build" -> "Сборка"
-            "emulator" -> "Эмулятор"
-            "stage" -> "Стенд"
+            "build" -> appText.get(R.string.lab_pool_build)
+            "emulator" -> appText.get(R.string.lab_kind_emulator)
+            "stage" -> appText.get(R.string.lab_pool_stage)
             else -> trimmed.replaceFirstChar { ch ->
                 if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
             }

@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.data.bridge
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
 import com.sza.pqcontrol.data.queue.CaptureDeliveryResult
 import com.sza.pqcontrol.data.queue.CaptureTransport
@@ -14,6 +15,7 @@ import com.sza.pqcontrol.domain.model.EndpointKind
 import com.sza.pqcontrol.domain.model.OfflineCaptureQueueItem
 import com.sza.pqcontrol.domain.model.OfflineReason
 import com.sza.pqcontrol.domain.model.PairingPayload
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.voice.VoiceBridgeDeliveryMapper
 import com.sza.pqcontrol.domain.voice.VoiceBridgeTicketIdParser
 import com.sza.pqcontrol.domain.voice.VoiceLanguage
@@ -56,6 +58,7 @@ class BridgeConnectionManager(
     private val networkProvider: NetworkEnvironmentProvider,
     private val snapshotCache: PortfolioSnapshotCache,
     private val captureQueue: OfflineCaptureQueueStore,
+    private val appText: AppText,
     private val backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy(),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val deviceIdFactory: () -> String = { "android-${UUID.randomUUID().toString().take(12)}" },
@@ -136,11 +139,11 @@ class BridgeConnectionManager(
     ): PairingFlowResult {
         val nowSec = clockMs() / 1000L
         if (nowSec > payload.expiresAtEpochSec) {
-            return PairingFlowResult.Failed("Срок действия кода привязки истёк. Создайте новый QR-код в PQShell.")
+            return PairingFlowResult.Failed(appText.get(R.string.pairing_error_qr_expired))
         }
         val endpointConfig = payload.toEndpointConfig()
         if (!endpointConfig.isValid()) {
-            return PairingFlowResult.Failed("Некорректный хост или порт подключения.")
+            return PairingFlowResult.Failed(appText.get(R.string.bridge_error_invalid_endpoint))
         }
 
         _connectionState.value = ConnectionState.Connecting(null, cachedLastSyncedAt())
@@ -158,7 +161,9 @@ class BridgeConnectionManager(
         }
 
         val keyInfo = runCatching { keyProvider.ensureKeyPair() }.getOrElse { error ->
-            return PairingFlowResult.Failed("Не удалось создать ключ устройства в Android Keystore: ${error.message}")
+            return PairingFlowResult.Failed(
+                appText.get(R.string.bridge_error_keystore_key_failed, error.message.orEmpty()),
+            )
         }
         val deviceId = deviceIdFactory()
         val pin = BridgeCertificatePin(
@@ -175,31 +180,34 @@ class BridgeConnectionManager(
         val response = try {
             transport.pair(candidate.host, candidate.port, pin, request)
         } catch (pinError: PinMismatchException) {
+            val mismatchMessage = pinError.message ?: appText.get(R.string.bridge_error_cert_pin_mismatch)
             _connectionState.value = ConnectionState.AuthRejected(
                 kind = AuthRejectionKind.CERTIFICATE_PIN_MISMATCH,
-                reason = pinError.message ?: "Несовпадение отпечатка сертификата.",
+                reason = mismatchMessage,
                 lastUpdatedAtEpochMs = cachedLastSyncedAt(),
             )
-            return PairingFlowResult.Failed(pinError.message ?: "Несовпадение отпечатка сертификата.")
+            return PairingFlowResult.Failed(mismatchMessage)
         } catch (ioError: IOException) {
             _connectionState.value = ConnectionState.Offline(
                 lastUpdatedAtEpochMs = cachedLastSyncedAt(),
                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
                 detail = ioError.message,
             )
-            return PairingFlowResult.Failed("Не удалось подключиться к PQShell по TLS: ${ioError.message}")
+            return PairingFlowResult.Failed(
+                appText.get(R.string.bridge_error_tls_connect_failed, ioError.message.orEmpty()),
+            )
         }
 
         val pairResult = response.pairResult
         if (!response.ok || pairResult == null || !pairResult.succeeded) {
             val reason = pairResult?.reason ?: response.reason
             val message = when (reason) {
-                "pairing-token-expired" -> "Срок действия кода привязки истёк. Создайте новый код в PQShell."
-                "pairing-token-used" -> "Этот код привязки уже использован. Начните привязку заново в PQShell."
-                "pairing-token-invalid" -> "Код привязки не совпал. Проверьте код в PQShell."
-                "pairing-session-missing" -> "В PQShell нет активной сессии привязки. Сначала запустите привязку на ПК."
-                "listening-is-off" -> "Приём подключений External Control выключен в PQShell. Включите его на ПК."
-                else -> "Привязка отклонена: $reason"
+                "pairing-token-expired" -> appText.get(R.string.pairing_error_expired)
+                "pairing-token-used" -> appText.get(R.string.bridge_pair_token_used)
+                "pairing-token-invalid" -> appText.get(R.string.bridge_pair_token_invalid)
+                "pairing-session-missing" -> appText.get(R.string.bridge_pair_session_missing)
+                "listening-is-off" -> appText.get(R.string.bridge_pair_listening_off)
+                else -> appText.get(R.string.bridge_pair_rejected, reason)
             }
             return PairingFlowResult.Failed(message)
         }
@@ -239,18 +247,18 @@ class BridgeConnectionManager(
         if (BridgeRequestSigner.isForbiddenSetupVerb(verb)) {
             return BridgeCommandOutcome.MissingGrant(
                 verb = verb,
-                reason = "Настройку разрешений можно менять только непосредственно на ПК.",
+                reason = appText.get(R.string.bridge_auth_setup_local_only),
                 httpEquivalentCode = 403,
             )
         }
         val activeProfile = profileStore.profile.value ?: return BridgeCommandOutcome.Offline(
             reason = OfflineReason.UNPAIRED,
-            detail = "Свяжите PQShell перед отправкой команд.",
+            detail = appText.get(R.string.bridge_error_pair_before_commands),
         )
         if (activeProfile.revoked) {
             return BridgeCommandOutcome.AuthRejected(
                 kind = AuthRejectionKind.REVOKED_DEVICE,
-                reason = activeProfile.revokedReason ?: "Доступ этого устройства отозван на ПК.",
+                reason = activeProfile.revokedReason ?: appText.get(R.string.bridge_error_device_revoked),
                 httpEquivalentCode = 401,
             )
         }
@@ -279,7 +287,11 @@ class BridgeConnectionManager(
                 doubleConfirmation = doubleConfirmation,
             )
         } catch (sec: SecurityException) {
-            return BridgeCommandOutcome.MissingGrant(verb, sec.message ?: "Запрос отклонён локально.", 403)
+            return BridgeCommandOutcome.MissingGrant(
+                verb,
+                sec.message ?: appText.get(R.string.bridge_error_request_rejected_locally),
+                403,
+            )
         }
 
         val pin = BridgeCertificatePin(activeProfile.pinnedCertSha256, activeProfile.pinnedSpkiSha256)
@@ -287,14 +299,15 @@ class BridgeConnectionManager(
             transport.sendCommand(candidate.host, candidate.port, pin, signed)
         } catch (pinErr: PinMismatchException) {
             currentCandidate = null
+            val mismatchMessage = pinErr.message ?: appText.get(R.string.bridge_error_cert_pin_mismatch)
             _connectionState.value = ConnectionState.AuthRejected(
                 kind = AuthRejectionKind.CERTIFICATE_PIN_MISMATCH,
-                reason = pinErr.message ?: "Несовпадение отпечатка сертификата.",
+                reason = mismatchMessage,
                 lastUpdatedAtEpochMs = cachedLastSyncedAt(),
             )
             return BridgeCommandOutcome.AuthRejected(
                 kind = AuthRejectionKind.CERTIFICATE_PIN_MISMATCH,
-                reason = pinErr.message ?: "Несовпадение отпечатка сертификата.",
+                reason = mismatchMessage,
                 httpEquivalentCode = 401,
             )
         } catch (ioErr: IOException) {
@@ -307,7 +320,7 @@ class BridgeConnectionManager(
             return BridgeCommandOutcome.Offline(OfflineReason.BRIDGE_OFF_OR_UNREACHABLE, ioErr.message)
         }
 
-        val outcome = BridgeAuthClassifier.toCommandOutcome(verb, response)
+        val outcome = BridgeAuthClassifier.toCommandOutcome(verb, response, appText)
         if (outcome is BridgeCommandOutcome.AuthRejected) {
             profileStore.markRevoked(outcome.reason)
             currentCandidate = null
@@ -327,11 +340,11 @@ class BridgeConnectionManager(
             taskType = VoiceTaskType.values().firstOrNull { it.wireName == item.taskTypeWireName },
             language = VoiceLanguage.values().firstOrNull { it.bcp47Tag != null && it.bcp47Tag == item.languageTag },
         )
-            ?: return CaptureDeliveryResult.Failed("Поставлено в резервную очередь Drive inbox (с сохранением вложений).")
+            ?: return CaptureDeliveryResult.Failed(appText.get(R.string.bridge_voice_spooled_drive_attachments))
         return when (val outcome = sendCommand("voice task", mapped.args)) {
             is BridgeCommandOutcome.Done -> {
                 if (mapped.expectsAttachmentAck && !VoiceBridgeTicketIdParser.isAttachmentAcknowledged(outcome.dataJson)) {
-                    CaptureDeliveryResult.Failed("Поставлено в резервную очередь Drive inbox (с сохранением аудиовложения).")
+                    CaptureDeliveryResult.Failed(appText.get(R.string.bridge_voice_spooled_drive_audio))
                 } else {
                     val ticketIds = VoiceBridgeTicketIdParser.extractTicketIds(outcome.dataJson)
                     if (ticketIds.isNotEmpty()) {
@@ -343,7 +356,7 @@ class BridgeConnectionManager(
             }
             is BridgeCommandOutcome.AuthRejected -> CaptureDeliveryResult.Failed(outcome.reason)
             is BridgeCommandOutcome.MissingGrant -> CaptureDeliveryResult.Failed(outcome.reason)
-            is BridgeCommandOutcome.Offline -> CaptureDeliveryResult.Failed("Мост офлайн; оставлено в очереди.")
+            is BridgeCommandOutcome.Offline -> CaptureDeliveryResult.Failed(appText.get(R.string.bridge_voice_offline_kept_in_queue))
             is BridgeCommandOutcome.BridgeError -> CaptureDeliveryResult.Failed(outcome.reason)
         }
     }
@@ -357,7 +370,7 @@ class BridgeConnectionManager(
         if (activeProfile.revoked) {
             _connectionState.value = ConnectionState.AuthRejected(
                 kind = AuthRejectionKind.REVOKED_DEVICE,
-                reason = activeProfile.revokedReason ?: "Доступ этого устройства отозван на ПК.",
+                reason = activeProfile.revokedReason ?: appText.get(R.string.bridge_error_device_revoked),
                 lastUpdatedAtEpochMs = cachedLastSyncedAt(),
             )
             return false
@@ -456,7 +469,7 @@ class BridgeConnectionManager(
                         receivedTerminalFrame = true
                         val reason = frame.reason.orEmpty()
                         val outcome = frame.outcome?.takeIf { it.isNotBlank() } ?: "not-permitted"
-                        val classification = BridgeAuthClassifier.classify(outcome, reason)
+                        val classification = BridgeAuthClassifier.classify(outcome, reason, appText)
                         if (classification.mustMarkRevoked) {
                             profileStore.markRevoked(classification.userMessage)
                             currentCandidate = null
@@ -479,7 +492,9 @@ class BridgeConnectionManager(
                             _connectionState.value = ConnectionState.Offline(
                                 lastUpdatedAtEpochMs = cachedLastSyncedAt(),
                                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                                detail = classification.userMessage.ifBlank { reason.ifBlank { "Удалённый мост отключился." } },
+                                detail = classification.userMessage.ifBlank {
+                                    reason.ifBlank { appText.get(R.string.bridge_stream_remote_disconnected) }
+                                },
                             )
                         }
                     }
@@ -490,7 +505,7 @@ class BridgeConnectionManager(
                 _connectionState.value = ConnectionState.Offline(
                     lastUpdatedAtEpochMs = cachedLastSyncedAt(),
                     reason = OfflineReason.STREAM_DROPPED,
-                    detail = "Сервер закрыл поток событий.",
+                    detail = appText.get(R.string.bridge_stream_server_closed),
                 )
             }
         } catch (cancel: CancellationException) {
@@ -500,7 +515,7 @@ class BridgeConnectionManager(
             if (profileStore.profile.value != null) {
                 _connectionState.value = ConnectionState.AuthRejected(
                     kind = AuthRejectionKind.CERTIFICATE_PIN_MISMATCH,
-                    reason = pinErr.message ?: "Несовпадение отпечатка сертификата.",
+                    reason = pinErr.message ?: appText.get(R.string.bridge_error_cert_pin_mismatch),
                     lastUpdatedAtEpochMs = cachedLastSyncedAt(),
                 )
             }
@@ -628,6 +643,7 @@ class BridgeConnectionManager(
             "workers",
             "terminal",
             "alerts",
+            "builds",
         )
     }
 }

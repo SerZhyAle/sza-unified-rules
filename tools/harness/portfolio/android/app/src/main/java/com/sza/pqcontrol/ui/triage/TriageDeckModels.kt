@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.triage
 
+import com.sza.pqcontrol.domain.text.AppText
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.triage.DeviceTestCard
 import com.sza.pqcontrol.triage.OwnerActionCard
 import com.sza.pqcontrol.triage.OwnerActionDecisionKind
@@ -12,7 +14,6 @@ import com.sza.pqcontrol.triage.TriageTabKind
 
 data class TriageDeckTabBadge(
     val tab: TriageTabKind,
-    val label: String,
     val count: Int,
     val secondaryCount: Int = 0,
 )
@@ -65,17 +66,17 @@ data class TriageDeckUiState(
     val activeSheet: TriageSheetState = TriageSheetState.Hidden,
     val feedback: TriageDeckFeedback? = null,
 ) {
-    val offlineDisabledNotice: String?
-        get() = if (isOnline) null else OFFLINE_REQUIRED_LABEL
+    val offlineDisabledNoticeRes: Int?
+        get() = if (isOnline) null else OFFLINE_REQUIRED_LABEL_RES
 
     companion object {
-        const val OFFLINE_REQUIRED_LABEL = "Требуется подключение к сети"
+        val OFFLINE_REQUIRED_LABEL_RES = R.string.tr_offline_required
 
         fun defaultTabBadges(): List<TriageDeckTabBadge> = listOf(
-            TriageDeckTabBadge(TriageTabKind.APPROVALS, "Одобрения", 0),
-            TriageDeckTabBadge(TriageTabKind.QUESTIONS, "Вопросы", 0),
-            TriageDeckTabBadge(TriageTabKind.OWNER_ACTIONS, "Действия", 0),
-            TriageDeckTabBadge(TriageTabKind.DEVICE_TESTS, "Тесты на устройствах", 0),
+            TriageDeckTabBadge(TriageTabKind.APPROVALS, 0),
+            TriageDeckTabBadge(TriageTabKind.QUESTIONS, 0),
+            TriageDeckTabBadge(TriageTabKind.OWNER_ACTIONS, 0),
+            TriageDeckTabBadge(TriageTabKind.DEVICE_TESTS, 0),
         )
     }
 }
@@ -236,24 +237,20 @@ object TriageDeckUiReducer {
         return listOf(
             TriageDeckTabBadge(
                 tab = TriageTabKind.APPROVALS,
-                label = "Одобрения",
                 count = approvalCount,
             ),
             TriageDeckTabBadge(
                 tab = TriageTabKind.QUESTIONS,
-                label = "Вопросы",
                 count = questionGroupCount,
                 secondaryCount = questionTicketCount,
             ),
             TriageDeckTabBadge(
                 tab = TriageTabKind.OWNER_ACTIONS,
-                label = "Действия",
                 count = activeOwnerCount,
                 secondaryCount = deferredOwnerCount,
             ),
             TriageDeckTabBadge(
                 tab = TriageTabKind.DEVICE_TESTS,
-                label = "Тесты на устройствах",
                 count = deviceTestCount,
             ),
         )
@@ -285,10 +282,10 @@ object TriageDeckUiReducer {
     }
 }
 
-fun DeviceTestCard.formattedPlatformLabel(): String = when (platformKind) {
+fun DeviceTestCard.formattedPlatformLabel(appText: AppText): String = when (platformKind) {
     com.sza.pqcontrol.triage.ManualTestPlatformKind.ANDROID -> "Android"
     com.sza.pqcontrol.triage.ManualTestPlatformKind.WINDOWS -> "Windows"
-    com.sza.pqcontrol.triage.ManualTestPlatformKind.WEB -> "Веб"
-    com.sza.pqcontrol.triage.ManualTestPlatformKind.ALL -> "Все"
-    com.sza.pqcontrol.triage.ManualTestPlatformKind.OTHER -> "Другое"
+    com.sza.pqcontrol.triage.ManualTestPlatformKind.WEB -> appText.get(R.string.tr_platform_web)
+    com.sza.pqcontrol.triage.ManualTestPlatformKind.ALL -> appText.get(R.string.tr_platform_all)
+    com.sza.pqcontrol.triage.ManualTestPlatformKind.OTHER -> appText.get(R.string.tr_platform_other)
 }

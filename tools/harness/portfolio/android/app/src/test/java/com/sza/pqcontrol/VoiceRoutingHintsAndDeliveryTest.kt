@@ -123,6 +123,7 @@ class VoiceRoutingHintsAndDeliveryTest {
 
         val queue = AtomicFileOfflineCaptureQueueStore(File(tempFolder.root, "queue.json"))
         val onlineCoordinator = VoiceTaskDeliveryCoordinator(
+            appText = XmlAppText("values-ru"),
             queueStore = queue,
             directTransport = CaptureTransport { item ->
                 val mapped = VoiceBridgeDeliveryMapper.buildArgs(item)
@@ -149,6 +150,7 @@ class VoiceRoutingHintsAndDeliveryTest {
 
         val driveInbox = File(tempFolder.root, "drive_inbox")
         val fallbackCoordinator = VoiceTaskDeliveryCoordinator(
+            appText = XmlAppText("values-ru"),
             queueStore = queue,
             directTransport = CaptureTransport {
                 CaptureDeliveryResult.Failed("Queued for Drive inbox fallback (preserving audio attachment).")
@@ -186,6 +188,7 @@ class VoiceRoutingHintsAndDeliveryTest {
         val queue = AtomicFileOfflineCaptureQueueStore(queueFile)
         var seenArgs: Map<String, String>? = null
         val coordinator = VoiceTaskDeliveryCoordinator(
+            appText = XmlAppText("values-ru"),
             queueStore = queue,
             directTransport = CaptureTransport { item ->
                 val mapped = VoiceBridgeDeliveryMapper.buildArgs(

@@ -141,8 +141,9 @@ class VoiceEntryPointsAndUndoWindowTest {
         val stt = QuickEntryFakeStt()
         val queueFile = File(tempFolder.root, "queue.json")
         val queueStore = AtomicFileOfflineCaptureQueueStore(queueFile)
-        val coordinator = VoiceTaskDeliveryCoordinator(queueStore = queueStore)
+        val coordinator = VoiceTaskDeliveryCoordinator(appText = XmlAppText("values-ru"), queueStore = queueStore)
         val controller = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = recorder,
             stt = stt,
             clipsDirectory = File(tempFolder.root, "clips"),
@@ -183,6 +184,7 @@ class VoiceEntryPointsAndUndoWindowTest {
         val recorder = QuickEntryFakeRecorder()
         val stt = QuickEntryFakeStt()
         val controller = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = recorder,
             stt = stt,
             clipsDirectory = File(tempFolder.root, "clips"),
@@ -223,12 +225,14 @@ class VoiceEntryPointsAndUndoWindowTest {
                 CaptureDeliveryResult.Filed(listOf("FMSA-0421"))
         }
         val coordinator = VoiceTaskDeliveryCoordinator(
+            appText = XmlAppText("values-ru"),
             queueStore = queueStore,
             directTransport = transport,
             clockMs = { now },
             packetIdFactory = { "voice-sendnow-01" },
         )
         val controller = VoiceCaptureController(
+            appText = XmlAppText("values-ru"),
             recorder = recorder,
             stt = stt,
             clipsDirectory = File(tempFolder.root, "clips"),
@@ -300,6 +304,7 @@ class VoiceEntryPointsAndUndoWindowTest {
             exportedToDriveSpool = false,
         )
         val onlineConfirm = VoiceDeliveryConfirmationPresenter.fromOutcome(
+            appText = XmlAppText("values-ru"),
             outcome = onlineOutcome,
             projectKey = "fms-a",
             createdAtEpochMs = 100L,
@@ -327,6 +332,7 @@ class VoiceEntryPointsAndUndoWindowTest {
             exportedToDriveSpool = true,
         )
         val offlineConfirm = VoiceDeliveryConfirmationPresenter.fromOutcome(
+            appText = XmlAppText("values-ru"),
             outcome = offlineOutcome,
             projectKey = "fms-a",
             createdAtEpochMs = 200L,

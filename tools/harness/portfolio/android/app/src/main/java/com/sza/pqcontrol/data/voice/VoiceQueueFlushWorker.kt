@@ -14,6 +14,7 @@ import com.sza.pqcontrol.data.cache.AtomicFilePortfolioSnapshotCache
 import com.sza.pqcontrol.data.cache.SnapshotCacheReadResult
 import com.sza.pqcontrol.data.queue.AtomicFileOfflineCaptureQueueStore
 import com.sza.pqcontrol.data.queue.OfflineQueueFlusher
+import com.sza.pqcontrol.data.text.AndroidAppText
 import com.sza.pqcontrol.domain.voice.VoiceDeliveryReconciler
 import java.io.File
 
@@ -41,14 +42,16 @@ class VoiceQueueFlushWorker(
 
         var failedCount = 0
         if (profile != null && !profile.revoked) {
+            val appText = AndroidAppText(applicationContext)
             val bridgeManager = BridgeConnectionManager(
                 profileStore = profileStore,
                 keyProvider = AndroidKeyStoreDeviceKeyProvider(),
-                transport = DirectTlsBridgeTransport(),
-                endpointSelector = EndpointSelector(),
+                transport = DirectTlsBridgeTransport(appText = appText),
+                endpointSelector = EndpointSelector(appText = appText),
                 networkProvider = AndroidNetworkMonitor(applicationContext),
                 snapshotCache = snapshotCache,
                 captureQueue = captureQueue,
+                appText = appText,
             )
             val flusher = OfflineQueueFlusher(captureQueue, bridgeManager)
             val summary = flusher.flushPending()

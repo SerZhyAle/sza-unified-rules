@@ -120,7 +120,13 @@ try {
     if ($script:HasFileDoCli) {
         try {
             $WarningPreference = 'SilentlyContinue'
-            $lineCount = @(Get-SzaFileDoTextLines -Path $filePath -Head ($WindowLines + 1)).Count
+            # A file up to 1 MiB goes through the core's compiled read, which loads no lazy module (CANONR-1304).
+            if ([IO.FileInfo]::new((ConvertTo-SzaFileDoFullPath $filePath)).Length -le 1MB) {
+                $text = [string](Get-SzaFileDoText -Path $filePath)
+                $lineCount = if ($text) { $text.Split([char]10).Length } else { 0 }
+            } else {
+                $lineCount = @(Get-SzaFileDoTextLines -Path $filePath -Head ($WindowLines + 1)).Count
+            }
             $counted = $true
         }
         catch {

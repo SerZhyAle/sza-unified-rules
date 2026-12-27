@@ -1,6 +1,10 @@
 package com.sza.pqcontrol.ui.shell
 
+import com.sza.pqcontrol.ui.text.rememberAppText
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Memory
@@ -40,11 +46,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.prefs.ThemeMode
@@ -131,6 +139,7 @@ import com.sza.pqcontrol.triage.QuizOptionCard
 import com.sza.pqcontrol.triage.SharedQuizQuestionGroup
 import com.sza.pqcontrol.triage.SpecApprovalCard
 import com.sza.pqcontrol.triage.TriageTabKind
+import com.sza.pqcontrol.ui.reader.ImageLightboxState
 import com.sza.pqcontrol.ui.reader.MobileReportReaderScreen
 import com.sza.pqcontrol.ui.reader.MobileReportReaderUiState
 import com.sza.pqcontrol.ui.reader.SpecReaderScreen
@@ -435,6 +444,7 @@ fun PqControlShell(
     val palette = LocalPqPalette.current
     val layout = AdaptiveShellLayoutResolver.resolve(widthBucket)
     var showCaptureDialog by remember { mutableStateOf(false) }
+    var quickBarExpanded by rememberSaveable { mutableStateOf(false) }
     val sessionsOnline = state.connectionState is ConnectionState.Connected
     val sessionAccessGate = remember(
         state.connectionState,
@@ -465,7 +475,9 @@ fun PqControlShell(
     val waitingSessionsCount = remember(state.liveSessionsPanel.sessions) {
         LiveDesktopSessionsProjector.waitingCount(state.liveSessionsPanel.sessions)
     }
+    val appText = rememberAppText()
     val labAccessGate = remember(
+        appText,
         state.connectionState,
         state.testLabPanel.highRiskGrantStatus,
         state.testLabPanel.everydayGrantStatus,
@@ -476,6 +488,7 @@ fun PqControlShell(
             highRiskGrantStatus = state.testLabPanel.highRiskGrantStatus,
             everydayGrantStatus = state.testLabPanel.everydayGrantStatus,
             lastGrantRefusal = state.testLabPanel.lastGrantRefusal,
+            appText = appText,
         )
     }
 
@@ -515,10 +528,26 @@ fun PqControlShell(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        // On a narrow screen the open panel takes too much of every tab.
+                        val collapsible = widthBucket == WindowWidthBucket.COMPACT
+                        val showButtons = !collapsible || quickBarExpanded
+                        val toggleLabel = stringResource(
+                            if (quickBarExpanded) R.string.sessions_quick_bar_collapse else R.string.sessions_quick_bar_expand,
+                        )
                         Row(
+                            modifier = if (collapsible) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable(onClickLabel = toggleLabel, role = Role.Button) {
+                                        quickBarExpanded = !quickBarExpanded
+                                    }
+                            } else {
+                                Modifier
+                            },
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -526,15 +555,23 @@ fun PqControlShell(
                                 text = stringResource(R.string.sessions_quick_bar_label),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = palette.textPrimary,
+                                modifier = if (collapsible) Modifier.weight(1f) else Modifier,
                             )
                             if (waitingSessionsCount > 0) {
                                 WaitingAmberBadge(
                                     text = stringResource(R.string.sessions_waiting_count_pill, waitingSessionsCount),
-                                    contentDesc = "Ожидают ответа в сессиях на ПК: $waitingSessionsCount",
+                                    contentDesc = stringResource(R.string.sessions_waiting_count_a11y, waitingSessionsCount),
+                                )
+                            }
+                            if (collapsible) {
+                                Icon(
+                                    imageVector = if (quickBarExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    tint = palette.textMuted,
                                 )
                             }
                         }
-                        FlowRow(
+                        if (showButtons) FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(LocalPqMetrics.current.buttonGap),
                             verticalArrangement = Arrangement.spacedBy(LocalPqMetrics.current.buttonGap),
@@ -577,6 +614,14 @@ fun PqControlShell(
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (state.triageSuite.isSpecReaderOpen) {
+                    // System Back closes the overlay on screen instead of leaving the app.
+                    BackHandler {
+                        if (state.triageSuite.specReaderState.lightbox == ImageLightboxState.Hidden) {
+                            onCloseSpecReader()
+                        } else {
+                            onCloseSpecImageLightbox()
+                        }
+                    }
                     SpecReaderScreen(
                         state = state.triageSuite.specReaderState,
                         voiceState = state.triageSuite.specVoicePlaybackState,
@@ -593,6 +638,7 @@ fun PqControlShell(
                         onBack = onCloseSpecReader,
                     )
                 } else if (state.triageSuite.isReportReaderOpen) {
+                    BackHandler(onBack = onCloseReportReader)
                     MobileReportReaderScreen(
                         state = state.triageSuite.reportReaderState,
                         onSelectKind = onSelectReportKind,
@@ -601,6 +647,7 @@ fun PqControlShell(
                         onBack = onCloseReportReader,
                     )
                 } else if (state.triageSuite.isTriageDeckOpen) {
+                    BackHandler(onBack = onCloseTriageDeck)
                     TriageDeckScreen(
                         state = state.triageSuite.triageDeckState,
                         onSelectTab = onSelectTriageTab,
@@ -848,11 +895,12 @@ fun PqControlShell(
             bottomBar = {
                 NavigationBar(containerColor = palette.surfaceRaised) {
                     PqDestination.entries.forEach { dest ->
+                        val label = stringResource(dest.labelRes)
                         NavigationBarItem(
                             selected = state.destination == dest,
                             onClick = { onSelectDestination(dest) },
-                            icon = { Icon(destinationIcon(dest), contentDescription = dest.label) },
-                            label = { Text(dest.label) },
+                            icon = { Icon(destinationIcon(dest), contentDescription = label) },
+                            label = { PqNavLabel(label) },
                         )
                     }
                 }
@@ -865,11 +913,12 @@ fun PqControlShell(
             Row(modifier = Modifier.fillMaxSize()) {
                 NavigationRail(containerColor = palette.surfaceRaised) {
                     PqDestination.entries.forEach { dest ->
+                        val label = stringResource(dest.labelRes)
                         NavigationRailItem(
                             selected = state.destination == dest,
                             onClick = { onSelectDestination(dest) },
-                            icon = { Icon(destinationIcon(dest), contentDescription = dest.label) },
-                            label = { Text(dest.label) },
+                            icon = { Icon(destinationIcon(dest), contentDescription = label) },
+                            label = { PqNavLabel(label) },
                         )
                     }
                 }
@@ -1215,6 +1264,37 @@ private fun SettingsPane(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    var confirmUnpair by rememberSaveable { mutableStateOf(false) }
+
+    if (confirmUnpair) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpair = false },
+            containerColor = palette.surfaceRaised,
+            title = {
+                Text(text = stringResource(R.string.settings_unpair_confirm_title), color = palette.textPrimary)
+            },
+            text = {
+                Text(text = stringResource(R.string.settings_unpair_confirm_body), color = palette.textPrimary)
+            },
+            confirmButton = {
+                PqActionButton(
+                    label = stringResource(R.string.settings_bridge_unpair),
+                    rank = ButtonRank.DESTRUCTIVE,
+                    onClick = {
+                        confirmUnpair = false
+                        onUnpairBridge()
+                    },
+                )
+            },
+            dismissButton = {
+                PqActionButton(
+                    label = stringResource(R.string.action_cancel),
+                    rank = ButtonRank.SECONDARY,
+                    onClick = { confirmUnpair = false },
+                )
+            },
+        )
+    }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(metrics.groupGap)) {
         item {
@@ -1277,16 +1357,22 @@ private fun SettingsPane(
                     ConnectionState.Unpaired -> stringResource(R.string.settings_bridge_unpaired)
                     is ConnectionState.Connected -> {
                         val fp = pairedProfile?.pinnedCertSha256?.take(12).orEmpty()
-                        "Подключено через ${connectionState.endpointKind.name} (${connectionState.host}:${connectionState.port}) | Отпечаток $fp.."
+                        stringResource(
+                            R.string.settings_bridge_connected,
+                            connectionState.endpointKind.name,
+                            connectionState.host,
+                            connectionState.port,
+                            fp,
+                        )
                     }
 
                     is ConnectionState.Connecting -> {
                         val kind = connectionState.endpointKind?.name ?: "TLS"
-                        "Подключение через $kind.."
+                        stringResource(R.string.settings_bridge_connecting, kind)
                     }
 
                     is ConnectionState.Offline -> {
-                        connectionState.detail ?: "Офлайн - ожидание удалённого моста PQShell."
+                        connectionState.detail ?: stringResource(R.string.settings_bridge_offline_waiting)
                     }
 
                     is ConnectionState.AuthRejected -> {
@@ -1324,7 +1410,7 @@ private fun SettingsPane(
                         )
                         PqActionButton(
                             label = stringResource(R.string.settings_bridge_unpair),
-                            onClick = onUnpairBridge,
+                            onClick = { confirmUnpair = true },
                         )
                     }
                 }
@@ -1487,4 +1573,10 @@ private fun EmptyStateCard(text: String) {
             color = palette.textMuted,
         )
     }
+}
+
+/** A navigation label stays on one line: a long word must not break in the middle on a narrow phone. */
+@Composable
+private fun PqNavLabel(text: String) {
+    Text(text = text, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall)
 }

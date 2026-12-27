@@ -216,7 +216,13 @@ namespace PQShell.Modern.Terminal
                 {
                     StartupInfo = new ConPtyNative.STARTUPINFO
                     {
-                        cb = Marshal.SizeOf<ConPtyNative.STARTUPINFOEX>()
+                        cb = Marshal.SizeOf<ConPtyNative.STARTUPINFOEX>(),
+                        // Force null std handles so CreateProcessW binds the child to the pseudo-console
+                        // instead of copying redirected parent stdout/stderr pipes.
+                        dwFlags = ConPtyNative.STARTF_USESTDHANDLES,
+                        hStdInput = IntPtr.Zero,
+                        hStdOutput = IntPtr.Zero,
+                        hStdError = IntPtr.Zero
                     },
                     lpAttributeList = attributeList
                 };

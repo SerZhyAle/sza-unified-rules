@@ -1803,6 +1803,9 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
     $grpDict = [Collections.Generic.Dictionary[string, string]]::new()
     $grpDict['group'] = 'windows-stages'
     $listStages = ($hookAdapter.ListLabAsync($grpDict).GetAwaiter().GetResult().DataJson | ConvertFrom-Json)
+    $kindDict = [Collections.Generic.Dictionary[string, string]]::new()
+    $kindDict['kind'] = 'windows-stages'
+    $listKindStages = ($hookAdapter.ListLabAsync($kindDict).GetAwaiter().GetResult().DataJson | ConvertFrom-Json)
 
     $shotOk = $hookAdapter.CaptureScreenshotAsync('node:rmRun').GetAwaiter().GetResult()
     $shotObj = $shotOk.DataJson | ConvertFrom-Json
@@ -1819,7 +1822,7 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
     $c27Shot.Dispose()
     $c27Coord.Dispose()
     Assert-Check '27.2 LabRemoteHookAdapter ListLab, Wake, Sleep, Screenshot (base64/sleep/missing) & Hold guards' (
-        $listAll.Ok -and $listPassive -and $listJson.targets.Count -eq 3 -and $listStages.targets.Count -eq 3 -and
+        $listAll.Ok -and $listPassive -and $listJson.targets.Count -eq 3 -and $listStages.targets.Count -eq 3 -and $listKindStages.targets.Count -eq 3 -and
         $shotOk.Ok -and $shotObj.mimeType -ceq 'image/png' -and (-not [string]::IsNullOrWhiteSpace($shotObj.imageBase64)) -and $shotObj.width -eq 640 -and $shotObj.height -eq 360 -and
         (-not $shotSleep.Ok) -and $shotSleep.Reason -ceq 'target-sleeping' -and
         (-not $shotMiss.Ok) -and $shotMiss.Outcome -eq $OutcomeKind::Busy -and $shotMiss.Reason -ceq 'target-missing' -and

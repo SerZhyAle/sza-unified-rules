@@ -24,6 +24,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -155,19 +156,19 @@ Run-Case '2. Android eligibility, Invariant 4 release exclusion, and RemoteComma
         Assert-That ($safety.Contains($tok)) "AndroidBuildEligibilityAndSafety.kt missing: $tok"
     }
 
-    $models = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\model\PortfolioModels.kt') -Raw
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\model\PortfolioModels.kt') -Raw)
     foreach ($field in @('val platformOverlay: String? = null', 'val supportsAndroidBuild: Boolean? = null', 'val artifactExtensions: List<String> = emptyList()')) {
         Assert-That ($models.Contains($field)) "PortfolioModels.kt missing defaulted field: $field"
     }
 }
 
 Run-Case '3. 6-stage lifecycle, A7 BuildReadyEvent hook, chunked download, and MissingGrant' {
-    $models = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\build\RemoteBuildModels.kt') -Raw
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\build\RemoteBuildModels.kt') -Raw)
     foreach ($stage in @('"В очереди"', '"Ожидание токена сборки"', '"Сборка"', '"Доставка"', '"Готово"', '"Ошибка"', 'BuildReadyEvent', 'BuildReadyEventListener')) {
         Assert-That ($models.Contains($stage)) "RemoteBuildModels.kt missing: $stage"
     }
 
-    $controller = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\build\RemoteBuildController.kt') -Raw
+    $controller = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\build\RemoteBuildController.kt') -Raw)
     foreach ($tok in @('BridgeChunkedApkDownloader', 'Base64Codec.decode', 'buildReadyEvents', 'buildReadyListener?.onBuildReady', 'MISSING_HIGH_RISK_GRANT', 'High-Risk Control', 'ApkSha256Verifier.verifyAndEnforce', 'SHA256_MISMATCH', 'SHA256_MISSING')) {
         Assert-That ($controller.Contains($tok)) "RemoteBuildController.kt missing: $tok"
     }
