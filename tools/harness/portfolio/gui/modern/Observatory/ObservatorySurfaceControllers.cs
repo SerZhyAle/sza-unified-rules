@@ -353,7 +353,7 @@ namespace PQShell.Modern.Observatory
             {
                 "verified" => new ObservatoryTone("SuccessTint", "SuccessInk", "Success", "[VERIFIED]"),
                 "moved" or "implemented" or "done" or "ok" => new ObservatoryTone("SuccessTint", "SuccessInk", "Success", "[MOVED]"),
-                "partial" or "self-yield" or "yield" or "idle" => new ObservatoryTone("WarningTint", "WarningInk", "Warning", "[PARTIAL]"),
+                "partial" or "self-yield" or "drift-requeue" or "yield" or "idle" => new ObservatoryTone("WarningTint", "WarningInk", "Warning", "[PARTIAL]"),
                 "blocked" => new ObservatoryTone("WarningTint", "WarningInk", "Warning", "[BLOCKED]"),
                 "broken" or "failed" or "error" or "limit" or "crash" or "timeout" => new ObservatoryTone("DangerTint", "DangerInk", "DangerFrame", "[BROKEN]"),
                 "exited" or "" => new ObservatoryTone("Band", "TextMuted", "Hairline", "[EXITED]"),

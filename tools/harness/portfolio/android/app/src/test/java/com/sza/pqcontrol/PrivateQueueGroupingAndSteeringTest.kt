@@ -28,6 +28,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class PrivateQueueGroupingAndSteeringTest {
+    private val appText = XmlAppText("values-ru")
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -73,7 +75,7 @@ class PrivateQueueGroupingAndSteeringTest {
 
         val grouped = PrivateQueueGrouper.fromRawRows("canon", rows, existing)
         assertEquals(26, grouped.currentRelease)
-        assertEquals(listOf("Пакет 1", "Пакет 2", "Без пакета"), grouped.packages.map { it.label })
+        assertEquals(listOf("Package 1", "Package 2", "Unscheduled"), grouped.packages.map { it.label })
         assertEquals(listOf("CANONR-1027"), grouped.packages[0].tickets.map { it.id })
         assertEquals("Android private queues", grouped.packages[0].tickets.single().title)
         assertEquals(35, grouped.packages[0].tickets.single().complexity)
@@ -181,7 +183,7 @@ class PrivateQueueGroupingAndSteeringTest {
             }
         }
 
-        val controller = TicketSteeringController(dispatcher, cache, clockMs = { 20_000L })
+        val controller = TicketSteeringController(dispatcher, cache, appText, clockMs = { 20_000L })
 
         val pinFb = controller.execute("canon", "CANONR-1027", TicketSteeringAction.PIN, isOnline = true)
         assertEquals(SteeringFeedbackTone.SUCCESS, pinFb.tone)
@@ -256,6 +258,7 @@ class PrivateQueueGroupingAndSteeringTest {
         var dispatchCount = 0
         var nextOutcome: BridgeCommandOutcome = BridgeCommandOutcome.MissingGrant("ticket pin", "no-grant", 403)
         val controller = TicketSteeringController(
+            appText = appText,
             dispatcher = BridgeCommandDispatcher { _, _ ->
                 dispatchCount++
                 nextOutcome
@@ -317,7 +320,7 @@ class PrivateQueueGroupingAndSteeringTest {
         val snap1 = BridgeDeltaReducer.applyQueueList(base, "sandbox", initialJson, 2_000L)
         val q1 = snap1.privateQueues.getValue("sandbox")
         assertEquals(3, q1.currentRelease)
-        assertEquals(listOf("Пакет 1"), q1.packages.map { it.label })
+        assertEquals(listOf("Package 1"), q1.packages.map { it.label })
         assertTrue(q1.packages.single().tickets.first { it.id == "SBX-0001" }.isHeld)
         assertTrue(q1.packages.single().tickets.first { it.id == "SBX-0001" }.isPinned)
         assertEquals("Blocker: SBX-0001", q1.waiting.single().blockerSummary)
@@ -339,7 +342,7 @@ class PrivateQueueGroupingAndSteeringTest {
         """.trimIndent()
         val snap2 = BridgeDeltaReducer.applyQueueList(snap1, "sandbox", movedJson, 3_000L)
         val q2 = snap2.privateQueues.getValue("sandbox")
-        assertEquals(listOf("Пакет 1", "Пакет 2"), q2.packages.map { it.label })
+        assertEquals(listOf("Package 1", "Package 2"), q2.packages.map { it.label })
         assertFalse(q2.packages[0].tickets.single().isHeld)
         assertEquals(listOf("SBX-0002"), q2.packages[1].tickets.map { it.id })
         assertEquals(2, snap2.projects.single().runnableCount)

@@ -37,13 +37,19 @@ if (-not (Test-SzaTicketId $Id)) {
     exit 2
 }
 
-$record = $null
-foreach ($r in (Read-Catalog)) { if ($r.id -eq $Id) { $record = $r; break } }
+$chkCtx = Get-Variable -Name SzaSpecCheckContext -ValueOnly -ErrorAction Ignore
+$useCtx = ($null -ne $chkCtx -and $chkCtx.Id -ceq $Id)
+if ($useCtx) {
+    $record = $chkCtx.Record
+} else {
+    $record = $null
+    foreach ($r in (Read-Catalog)) { if ($r.id -eq $Id) { $record = $r; break } }
+}
 if (-not $record) { exit 0 }
 
 $repoRoot = (Get-SzaProjectRoot)
-$specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (-not (Test-SzaFileDoPath -Path $specPath)) { exit 0 }
+$specPath = if ($useCtx) { [string]$chkCtx.SpecPath } else { Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar) }
+if (-not $useCtx -and -not (Test-SzaFileDoPath -Path $specPath)) { exit 0 }
 
 $maxBytes = 64KB
 $tempRel = (Get-SzaPath 'tempDir' -Relative).TrimEnd('/')
@@ -57,8 +63,9 @@ $attachDirRel = "$specDirRel/attachments"
 $attachDir = Join-Path $repoRoot ($attachDirRel -replace '/', [IO.Path]::DirectorySeparatorChar)
 
 $targets = @($specPath)
-$specDir = Join-Path $repoRoot ($specDirRel -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (Test-SzaFileDoPath -Path $specDir) {
+$specDir = if ($useCtx) { [string]$chkCtx.SpecDir } else { Join-Path $repoRoot ($specDirRel -replace '/', [IO.Path]::DirectorySeparatorChar) }
+$specDirExists = if ($useCtx) { [bool]$chkCtx.SpecDirExists } else { Test-SzaFileDoPath -Path $specDir }
+if ($specDirExists) {
     foreach ($f in (Get-SzaFileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) { $targets += $f.FullName }
 }
 
@@ -88,9 +95,10 @@ function Get-AttachmentFor([string]$SourceFull) {
 }
 
 foreach ($target in $targets) {
-    $raw = Get-SzaFileDoText -Path $target -PreserveEol
+    $raw = if ($useCtx -and $target -ceq $specPath) { [string]$chkCtx.Text } else { Get-SzaFileDoText -Path $target -PreserveEol }
+    if ($raw.IndexOf("$tempRel/", [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
     $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $lines = $raw -split '\r?\n'
+    $lines = @($raw -split '\r?\n')
     $changed = $false
     $inSectionZero = $false
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -116,7 +124,14 @@ foreach ($target in $targets) {
         if ($rewritten -ne $line) { $lines[$i] = $rewritten; $changed = $true }
     }
     if ($changed) {
-        Set-SzaFileDoText -Path $target -Content ($lines -join $newline) -Replace
+        $newContent = $lines -join $newline
+        Set-SzaFileDoText -Path $target -Content $newContent -Replace
+        if ($useCtx -and $target -ceq $specPath) {
+            $chkCtx.Text = $newContent
+            $chkCtx.Lines = [string[]]@(ConvertTo-SzaFileDoLines $newContent)
+            $chkCtx.SpecDirExists = [IO.Directory]::Exists($specDir)
+            Set-SzaFileDoStoredText -Path $target -Text $newContent -HasBom $false
+        }
     }
 }
 

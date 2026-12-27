@@ -366,7 +366,7 @@ Public NotInheritable Class DaemonStateCache
     Private Shared ReadOnly IdleDefaultOutcomes As String() = {"ok", "timeout", "ceiling-hit", "claim-lost", "no-progress", "no-progress-or-claim-lost"}
     Private Shared ReadOnly IdleUnmovedSpellings As String() = {"no-progress", "no-progress-or-claim-lost"}
     Private Shared ReadOnly IdleCeilingKin As String() = {"timeout", "ceiling-hit"}
-    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "cross-audit-pass", "cross-audit-bounce"}
+    Private Shared ReadOnly IdleNeutralOutcomes As String() = {"limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "drift-requeue", "cross-audit-pass", "cross-audit-bounce"}
     Private Shared ReadOnly IdleParkedStatuses As String() = {"BlockQuestions", "BlockExternal", "BlockByOtherTask"}
     Private Const IdleLiftGraceSeconds As Double = 60.0
 

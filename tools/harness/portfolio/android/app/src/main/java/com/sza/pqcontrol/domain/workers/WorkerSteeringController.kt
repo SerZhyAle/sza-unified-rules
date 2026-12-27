@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.workers
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
 import com.sza.pqcontrol.domain.model.DoubleConfirmationProof
 import java.util.UUID
@@ -100,6 +102,7 @@ object ForceKillGuard {
 
 class WorkerSteeringController(
     private val dispatcher: WorkerBridgeCommandDispatcher,
+    private val appText: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
 ) {
@@ -121,9 +124,9 @@ class WorkerSteeringController(
         if (!isOnline) {
             return WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Остановить после прохода",
+                actionLabel = appText.get(R.string.worker_action_stop_after_pass),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Офлайн - подключитесь к сети, чтобы запросить остановку после прохода для слота $cleanSlot.",
+                message = appText.get(R.string.worker_stop_offline_slot, cleanSlot),
                 isOffline = true,
             )
         }
@@ -134,22 +137,22 @@ class WorkerSteeringController(
         return when (val outcome = dispatcher.send(ForceKillGuard.VERB_STOP_AFTER_PASS, args, null)) {
             is BridgeCommandOutcome.Done -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Остановить после прохода",
+                actionLabel = appText.get(R.string.worker_action_stop_after_pass),
                 tone = WorkerSteeringFeedbackTone.SUCCESS,
-                message = "Запрошена остановка после прохода для слота $cleanSlot. Текущий проход завершится штатно.",
+                message = appText.get(R.string.worker_stop_requested, cleanSlot),
             )
 
             is BridgeCommandOutcome.MissingGrant -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Остановить после прохода",
+                actionLabel = appText.get(R.string.worker_action_stop_after_pass),
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Для команды '${outcome.verb}' нет разрешения повседневного управления (Everyday Control). Свяжите телефон заново, переключите режим доступа на ПК на Личный или включите его в PQShell -> External Control на ПК.",
+                message = appText.get(R.string.grant_missing_everyday, outcome.verb),
                 isGrantDenied = true,
             )
 
             is BridgeCommandOutcome.AuthRejected -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Остановить после прохода",
+                actionLabel = appText.get(R.string.worker_action_stop_after_pass),
                 tone = WorkerSteeringFeedbackTone.ERROR,
                 message = outcome.reason,
                 isAuthRejected = true,
@@ -157,17 +160,17 @@ class WorkerSteeringController(
 
             is BridgeCommandOutcome.Offline -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Остановить после прохода",
+                actionLabel = appText.get(R.string.worker_action_stop_after_pass),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Офлайн - остановка после прохода недоступна.",
+                message = outcome.detail ?: appText.get(R.string.worker_stop_unavailable),
                 isOffline = true,
             )
 
             is BridgeCommandOutcome.BridgeError -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Остановить после прохода",
+                actionLabel = appText.get(R.string.worker_action_stop_after_pass),
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Не удалось остановить слот $cleanSlot после прохода: ${outcome.reason}",
+                message = appText.get(R.string.worker_stop_failed, cleanSlot, outcome.reason),
             )
         }
     }
@@ -181,9 +184,9 @@ class WorkerSteeringController(
         if (!isOnline) {
             return WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Офлайн - принудительное завершение недоступно без подключения.",
+                message = appText.get(R.string.worker_kill_offline),
                 isOffline = true,
             )
         }
@@ -191,9 +194,9 @@ class WorkerSteeringController(
         if (proofError != null || proof == null) {
             return WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Принудительное завершение заблокировано локально ($proofError). Выполните оба шага подтверждения для слота $cleanSlot.",
+                message = appText.get(R.string.worker_kill_blocked, proofError.toString(), cleanSlot),
             )
         }
 
@@ -205,22 +208,22 @@ class WorkerSteeringController(
         return when (val outcome = dispatcher.send(ForceKillGuard.VERB_FORCE_KILL, args, proof)) {
             is BridgeCommandOutcome.Done -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.SUCCESS,
-                message = "Команда принудительного завершения отправлена для слота $cleanSlot.",
+                message = appText.get(R.string.worker_kill_sent, cleanSlot),
             )
 
             is BridgeCommandOutcome.MissingGrant -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Для команды '${outcome.verb}' нет разрешения высокого риска (High-Risk Control). Свяжите телефон заново, переключите режим доступа на ПК на Личный или включите его в PQShell -> External Control на ПК.",
+                message = appText.get(R.string.grant_missing_high_risk, outcome.verb),
                 isGrantDenied = true,
             )
 
             is BridgeCommandOutcome.AuthRejected -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.ERROR,
                 message = outcome.reason,
                 isAuthRejected = true,
@@ -228,17 +231,17 @@ class WorkerSteeringController(
 
             is BridgeCommandOutcome.Offline -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Офлайн - принудительное завершение недоступно без подключения.",
+                message = outcome.detail ?: appText.get(R.string.worker_kill_offline),
                 isOffline = true,
             )
 
             is BridgeCommandOutcome.BridgeError -> WorkerSteeringFeedback(
                 slotId = cleanSlot,
-                actionLabel = "Принудительно завершить",
+                actionLabel = appText.get(R.string.worker_action_force_kill),
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Принудительное завершение отклонено для слота $cleanSlot: ${outcome.reason}",
+                message = appText.get(R.string.worker_kill_rejected, cleanSlot, outcome.reason),
             )
         }
     }

@@ -141,7 +141,7 @@ Run-Case '1. file layout, no *token*/*secret* names, API 24 guard, house style, 
     $sheetText = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\build\RemoteBuildDeliverSheet.kt') -Raw
     Assert-That ($sheetText -notmatch 'Color\(0x[0-9A-Fa-f]{6,8}\)') 'RemoteBuildDeliverSheet.kt must use LocalPqPalette, not hardcoded hex colors'
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -225,7 +225,7 @@ Run-Case '6. UI sheet, Projects gating, ViewModel, Shell, MainActivity, and stri
     }
     Assert-That (-not ($activity -match 'val\s+cacheDir\s*=\s*File\(\s*filesDir')) 'MainActivity.kt must not shadow Activity.getCacheDir() with filesDir'
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     foreach ($key in @('build_sheet_title', 'build_safety_note', 'build_action_install', 'build_sha256_verified', 'build_sha256_failed_notice', 'build_grant_missing_notice')) {
         Assert-That ($stringsXml.Contains("name=`"$key`"")) "strings.xml missing key: $key"
     }

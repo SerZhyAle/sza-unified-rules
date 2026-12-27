@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.ui
 
+import com.sza.pqcontrol.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -112,6 +113,7 @@ import com.sza.pqcontrol.domain.sessions.SessionChatItem
 import com.sza.pqcontrol.domain.sessions.SessionLauncherController
 import com.sza.pqcontrol.domain.sessions.SessionViewMode
 import com.sza.pqcontrol.domain.sessions.SessionWorkflowPreset
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.workers.ForceKillGuard
 import com.sza.pqcontrol.domain.workers.ForceKillStep
 import com.sza.pqcontrol.domain.workers.LiveWorkerFeedState
@@ -165,6 +167,7 @@ class PqControlViewModel(
     private val captureQueue: OfflineCaptureQueueStore,
     private val preferencesStore: AppPreferencesStore,
     private val deviceDisplayName: String,
+    private val appText: AppText,
     private val bridgeManager: BridgeConnectionManager? = null,
     remoteBuildCacheRoot: File? = null,
     buildReadyListener: BuildReadyEventListener? = null,
@@ -202,7 +205,7 @@ class PqControlViewModel(
     private val steeringBusyTicketFlow = MutableStateFlow<String?>(null)
     private val steeringFeedbackFlow = MutableStateFlow<TicketSteeringFeedback?>(null)
     private val homeSteeringNoticeFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
-    private val workerFeedStore = LiveWorkerFeedStore()
+    private val workerFeedStore = LiveWorkerFeedStore(appText)
     private val workerFeedStateFlow = MutableStateFlow(LiveWorkerFeedState())
     private val stopAfterPassSlotsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val forceKillStepFlow = MutableStateFlow<ForceKillStep>(ForceKillStep.Idle)
@@ -366,13 +369,14 @@ class PqControlViewModel(
     }
 
     private val workerSteeringController: WorkerSteeringController? = workerDispatcher?.let { dispatcher ->
-        WorkerSteeringController(dispatcher = dispatcher)
+        WorkerSteeringController(dispatcher = dispatcher, appText = appText)
     }
 
     private val limitsActionController: ProviderLimitsActionController? = workerDispatcher?.let { dispatcher ->
         ProviderLimitsActionController(
             dispatcher = dispatcher,
             snapshotCache = snapshotCache,
+            appText = appText,
         )
     }
 
@@ -380,6 +384,7 @@ class PqControlViewModel(
         TicketSteeringController(
             dispatcher = BridgeCommandDispatcher { verb, args -> manager.sendCommand(verb, args) },
             snapshotCache = snapshotCache,
+            appText = appText,
         )
     }
 
@@ -393,6 +398,7 @@ class PqControlViewModel(
             )
         },
         snapshotCache = snapshotCache,
+        appText = appText,
     )
 
     private val fallbackConnectionState = MutableStateFlow<ConnectionState>(ConnectionState.Unpaired)
@@ -859,6 +865,7 @@ class PqControlViewModel(
             connectionStatus = connState.toConnectionStatus(),
             lastSyncedAtEpochMs = lastSynced,
             queuedCaptureCount = queuedItems.size,
+            text = appText,
         )
         PqControlUiState(
             destination = destination,
@@ -917,6 +924,7 @@ class PqControlViewModel(
                 connectionStatus = ConnectionStatus.OFFLINE,
                 lastSyncedAtEpochMs = null,
                 queuedCaptureCount = 0,
+                text = appText,
             ),
         ),
     )
@@ -1148,7 +1156,7 @@ class PqControlViewModel(
                 ticketId = ticketId,
                 action = action,
                 tone = SteeringFeedbackTone.WARNING,
-                message = "Офлайн - кэшированная очередь открыта только для чтения. Подключитесь к сети, чтобы выполнить ${action.label} для $ticketId.",
+                message = appText.get(R.string.steer_offline_readonly_action, appText.get(action.labelRes), ticketId),
                 isOffline = true,
             )
             return
@@ -2686,6 +2694,7 @@ class PqControlViewModel(
         private val captureQueue: OfflineCaptureQueueStore,
         private val preferencesStore: AppPreferencesStore,
         private val deviceDisplayName: String,
+        private val appText: AppText,
         private val bridgeManager: BridgeConnectionManager? = null,
         private val remoteBuildCacheRoot: File? = null,
         private val buildReadyListener: BuildReadyEventListener? = null,
@@ -2719,6 +2728,7 @@ class PqControlViewModel(
                 captureQueue = captureQueue,
                 preferencesStore = preferencesStore,
                 deviceDisplayName = deviceDisplayName,
+                appText = appText,
                 bridgeManager = bridgeManager,
                 remoteBuildCacheRoot = remoteBuildCacheRoot,
                 buildReadyListener = buildReadyListener,

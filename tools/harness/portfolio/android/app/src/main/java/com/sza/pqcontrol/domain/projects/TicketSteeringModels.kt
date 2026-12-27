@@ -1,17 +1,20 @@
 package com.sza.pqcontrol.domain.projects
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.data.bridge.BridgeDeltaReducer
 import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
 
 enum class TicketSteeringAction(
-    val label: String,
+    @StringRes val labelRes: Int,
     val verb: String,
 ) {
-    PIN("Закрепить", "ticket pin"),
-    HOLD("Удержать", "ticket hold"),
-    RELEASE("Снять удержание", "ticket release"),
-    RUN_NOW("Запустить сейчас", "session launch"),
+    PIN(R.string.steer_action_pin, "ticket pin"),
+    HOLD(R.string.steer_action_hold, "ticket hold"),
+    RELEASE(R.string.steer_action_release, "ticket release"),
+    RUN_NOW(R.string.steer_action_run_now, "session launch"),
 }
 
 data class TicketSteeringCommand(
@@ -82,6 +85,7 @@ object TicketSteeringCommandBuilder {
 class TicketSteeringController(
     private val dispatcher: BridgeCommandDispatcher,
     private val snapshotCache: PortfolioSnapshotCache,
+    private val appText: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     suspend fun execute(
@@ -98,7 +102,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.WARNING,
-                message = "Офлайн - кэшированная очередь открыта только для чтения. Подключитесь к сети, чтобы выполнить ${action.label} для $cleanId.",
+                message = appText.get(R.string.steer_offline_readonly_action, appText.get(action.labelRes), cleanId),
                 isOffline = true,
             )
         }
@@ -126,10 +130,10 @@ class TicketSteeringController(
                 }
                 refreshProjectQueue(cleanProject)
                 val message = when (action) {
-                    TicketSteeringAction.PIN -> "Закреплён тикет ${command.targetLabel}."
-                    TicketSteeringAction.HOLD -> "Поставлен на удержание тикет ${command.targetLabel}."
-                    TicketSteeringAction.RELEASE -> "Снято удержание с тикета ${command.targetLabel}."
-                    TicketSteeringAction.RUN_NOW -> "Запрошен запуск сейчас для ${command.targetLabel}."
+                    TicketSteeringAction.PIN -> appText.get(R.string.steer_done_pin, command.targetLabel)
+                    TicketSteeringAction.HOLD -> appText.get(R.string.steer_done_hold, command.targetLabel)
+                    TicketSteeringAction.RELEASE -> appText.get(R.string.steer_done_release, command.targetLabel)
+                    TicketSteeringAction.RUN_NOW -> appText.get(R.string.steer_done_run_now, command.targetLabel)
                 }
                 TicketSteeringFeedback(
                     projectKey = cleanProject,
@@ -145,7 +149,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.ERROR,
-                message = "Нет разрешения для '${outcome.verb}'. Свяжите телефон заново, переключите режим доступа на ПК на Личный или включите его в PQShell External Control на ПК.",
+                message = appText.get(R.string.steer_grant_missing, outcome.verb),
                 isGrantDenied = true,
             )
 
@@ -163,7 +167,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Офлайн - кэшированная очередь открыта только для чтения.",
+                message = outcome.detail ?: appText.get(R.string.steer_offline_readonly),
                 isOffline = true,
             )
 
@@ -172,7 +176,7 @@ class TicketSteeringController(
                 ticketId = cleanId,
                 action = action,
                 tone = SteeringFeedbackTone.ERROR,
-                message = "Не удалось выполнить ${action.label} для ${command.targetLabel}: ${outcome.reason}",
+                message = appText.get(R.string.steer_failed, appText.get(action.labelRes), command.targetLabel, outcome.reason),
             )
         }
     }

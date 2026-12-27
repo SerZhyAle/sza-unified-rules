@@ -183,7 +183,7 @@ Run-Case '4. APP-STYLE/BUTTONS roles, WCAG AA contrast, sizing, house style, zer
 
     Assert-That ($themeKt.Contains('minTouchHeight = 48.dp') -and $themeKt.Contains('cornerRadius = 4.dp')) 'BUTTONS baseline 48dp/4dp missing'
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml violates house style (use .. not ...)'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 
@@ -221,7 +221,7 @@ Run-Case '6. domain models, snapshot cache, offline banner, INBOX-PACKET v2, and
         Assert-That ($portfolio.Contains($sym)) "PortfolioModels.kt missing $sym"
     }
     $banner = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\model\OfflineBannerState.kt') -Raw
-    Assert-That ($banner.Contains('Офлайн - последнее обновление: ')) 'OfflineBannerState missing honest Russian offline banner string'
+    Assert-That ($banner.Contains('R.string.banner_offline_cached')) 'OfflineBannerState missing honest offline banner string resource'
 
     $cache = Get-Content -LiteralPath (Join-Path $srcRoot 'data\cache\PortfolioSnapshotCache.kt') -Raw
     Assert-That ($cache.Contains('writeUtf8Atomic') -and $cache.Contains('SnapshotCacheReadResult.Corrupt')) `

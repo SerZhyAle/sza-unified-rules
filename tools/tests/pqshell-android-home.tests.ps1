@@ -21,6 +21,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -88,7 +89,7 @@ Run-Case '1. home file layout, no *token*/*secret* names, API 24 guard, house st
         Assert-That (-not $txt.Contains('...')) "$($f.Name) contains ... ellipsis"
         Assert-That (-not [regex]::IsMatch($txt, '[\u2013\u2014]')) "$($f.Name) contains em/en-dash"
     }
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -98,7 +99,7 @@ Run-Case '2. Home models and reducer contract (banners, countdown, offline gatin
     foreach ($tok in @('enum class HomeBannerKind', 'OFFLINE_CACHED', 'OFFLINE_EMPTY', 'StopConfirmationState', 'QuickCaptureTarget', 'quickCaptureEnabled', 'liveControlsDisabledReason')) {
         Assert-That ($models.Contains($tok)) "MissionControlHomeModels.kt missing $tok"
     }
-    $reducer = Get-Content -LiteralPath (Join-Path $homeDir 'MissionControlHomeReducer.kt') -Raw
+    $reducer = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $homeDir 'MissionControlHomeReducer.kt') -Raw)
     foreach ($tok in @(
         'object ProviderQuotaCountdownFormatter',
         'object HomeQuickCaptureRouter',

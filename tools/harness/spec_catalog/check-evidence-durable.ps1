@@ -42,10 +42,16 @@ if (-not (Test-SzaTicketId $Id)) {
     exit 2
 }
 
-$record = $null
-foreach ($r in (Read-Catalog)) { if ($r.id -eq $Id) { $record = $r; break } }
-if (-not $record) {
-    foreach ($r in (Read-JsonlFile -Path (Get-ArchivePath))) { if ($r.id -eq $Id) { $record = $r; break } }
+$chkCtx = Get-Variable -Name SzaSpecCheckContext -ValueOnly -ErrorAction Ignore
+$useCtx = ($null -ne $chkCtx -and $chkCtx.Id -ceq $Id)
+if ($useCtx) {
+    $record = $chkCtx.Record
+} else {
+    $record = $null
+    foreach ($r in (Read-Catalog)) { if ($r.id -eq $Id) { $record = $r; break } }
+    if (-not $record) {
+        foreach ($r in (Read-JsonlFile -Path (Get-ArchivePath))) { if ($r.id -eq $Id) { $record = $r; break } }
+    }
 }
 if (-not $record) {
     Write-Error "No record with id '$Id' in the spec catalog." -ErrorAction Continue
@@ -57,8 +63,8 @@ $repoRoot = (Get-SzaProjectRoot)
 # scratch root and ticket-id grammar so another project's names are judged the same way.
 $tempRel = (Get-SzaPath 'tempDir' -Relative).TrimEnd('/')
 $scratchCitation = [regex]::Escape($tempRel) + '/' + (Get-SzaTicketIdFragment) + '/'
-$specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (-not (Test-SzaFileDoPath -Path $specPath)) {
+$specPath = if ($useCtx) { [string]$chkCtx.SpecPath } else { Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar) }
+if (-not $useCtx -and -not (Test-SzaFileDoPath -Path $specPath)) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2
 }
@@ -66,8 +72,9 @@ if (-not (Test-SzaFileDoPath -Path $specPath)) {
 # The spec file plus its phase files: a tactical plan puts its evidence in the phase
 # that produced it, so scanning only the strategic file would miss most citations.
 $targets = @($specPath)
-$specDir = Join-Path (Split-Path -Parent $specPath) ([IO.Path]::GetFileNameWithoutExtension($specPath))
-if (Test-SzaFileDoPath -Path $specDir) {
+$specDir = if ($useCtx) { [string]$chkCtx.SpecDir } else { Join-Path (Split-Path -Parent $specPath) ([IO.Path]::GetFileNameWithoutExtension($specPath)) }
+$specDirExists = if ($useCtx) { [bool]$chkCtx.SpecDirExists } else { Test-SzaFileDoPath -Path $specDir }
+if ($specDirExists) {
     foreach ($f in (Get-SzaFileDoChildFiles -Path $specDir -Filter '*.md' -Recurse)) {
         $targets += $f.FullName
     }
@@ -108,7 +115,8 @@ foreach ($target in $targets) {
     # -Encoding UTF8: spec files are UTF-8 and carry Russian prose. Without it Windows
     # PowerShell decodes them as OEM and the offending line is echoed back as mojibake,
     # which defeats the point of naming the line the owner has to fix.
-    $lines = @(Get-SzaFileDoTextLines -Path $target)
+    $lines = if ($useCtx -and $target -ceq $specPath) { [string[]]@($chkCtx.Lines) } else { [string[]]@(Get-SzaFileDoTextLines -Path $target) }
+    $lines = @($lines)
     # §0 is verbatim captured material and is exempt (see header). Only the strategic
     # file carries a §0; phase files are scanned whole.
     $inSectionZero = $false

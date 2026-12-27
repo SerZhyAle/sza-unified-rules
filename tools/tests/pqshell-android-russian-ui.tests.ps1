@@ -3,9 +3,9 @@
 .SYNOPSIS
     Fast structural guard for Russian UI localization of PQ Control Android strings.xml (CANONR-1103).
 .DESCRIPTION
-    Validates default res/values/strings.xml XML integrity, completeness of all 474 baseline keys,
-    absence of a duplicate res/values-ru bucket, Cyrillic coverage with a narrow explicit allowlist,
-    canonical glossary spot-checks, format-specifier parity across all 52 parameterized entries,
+    Validates res/values-ru/strings.xml XML integrity, completeness of all 474 baseline keys,
+    Cyrillic coverage with a narrow explicit allowlist,
+    canonical glossary spot-checks, format-specifier parity across all 100 parameterized entries,
     house style (.., plain hyphen -, Russian yo), preservation of technical proper nouns, and
     provable-failable negative fixtures. Also guards CANONR-1105 Kotlin slices (Workers, Limits,
     Remote Build, Smart Notifications) against English leaks, missing Russian/protocol tokens,
@@ -18,9 +18,9 @@
     TLS error sources) plus a final whole-app Russian UI regression sweep across every Kotlin file
     under app/src/main/java/com/sza/pqcontrol/. Runs in-process with zero Gradle execution.
     Cases:
-      1  XML parse integrity, UTF-8 without BOM, no values-ru duplicate, and all 474 baseline keys
+      1  XML parse integrity, UTF-8 without BOM, and all 474 baseline keys
       2  Cyrillic coverage with narrow allowlist and canonical glossary spot-checks
-      3  format-specifier arity/type parity across all 52 entries and zero unescaped apostrophes
+      3  format-specifier arity/type parity across all 100 entries and zero unescaped apostrophes
       4  house style (no ..., em/en-dash, or e-for-yo regressions) and preserved proper nouns
       5  provable-failable negative fixtures (English leak, dropped format spec, house style, missing key, bad XML)
       6  CANONR-1105 Kotlin slice: Live Workers and Subscriptions & Limits
@@ -45,18 +45,19 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
 $resRoot = Join-Path $androidRoot 'app\src\main\res'
-$stringsPath = Join-Path $resRoot 'values\strings.xml'
+$stringsPath = Join-Path $resRoot 'values-ru\strings.xml'
 
 $run = 0; $passed = 0; $failed = 0
 $clock = [Diagnostics.Stopwatch]::StartNew()
 
 $script:ExpectedKeys = @(
     "app_name", "nav_home", "nav_projects", "nav_workers", "nav_limits", "nav_settings",
-    "banner_offline_cached", "banner_offline_empty", "banner_connecting", "banner_syncing_queue", "banner_queued_detail", "action_quick_task",
+    "banner_offline_cached", "banner_offline_empty", "banner_last_updated", "banner_connecting", "banner_syncing_queue", "banner_queued_detail", "action_quick_task",
     "action_voice_task", "action_queue_task", "action_cancel", "action_close", "action_open_triage", "action_open_sessions",
     "action_build_deliver", "action_start_session", "action_pair_bridge", "projects_search_hint", "projects_filter_all", "projects_filter_runnable",
     "projects_filter_stalled", "projects_filter_unbuilt", "projects_filter_nightly_red", "projects_sort_default", "projects_sort_name", "projects_sort_runnable",
@@ -137,8 +138,56 @@ $script:ExpectedKeys = @(
 )
 
 $script:ExpectedFormatSpecs = @{
+    duration_seconds = @('%1$d')
+    duration_minutes = @('%1$d')
+    duration_hours = @('%1$d')
+    worker_reason_repeated_errors = @('%1$d')
+    worker_reason_no_signal = @('%1$s', '%2$s')
+    worker_stop_offline_slot = @('%1$s')
+    worker_stop_requested = @('%1$s')
+    grant_missing_everyday = @('%1$s')
+    worker_stop_failed = @('%1$s', '%2$s')
+    worker_kill_blocked = @('%1$s', '%2$s')
+    worker_kill_sent = @('%1$s')
+    grant_missing_high_risk = @('%1$s')
+    worker_kill_rejected = @('%1$s', '%2$s')
+    limit_reset_in = @('%1$s')
+    limit_not_held = @('%1$s', '%2$s')
+    limit_cleared = @('%1$s', '%2$s')
+    limit_clear_failed = @('%1$s', '%2$s', '%3$s')
+    projects_badge_stalled = @('%1$d')
+    projects_badge_unbuilt = @('%1$d')
+    steer_offline_readonly_action = @('%1$s', '%2$s')
+    steer_done_pin = @('%1$s')
+    steer_done_hold = @('%1$s')
+    steer_done_release = @('%1$s')
+    steer_done_run_now = @('%1$s')
+    steer_grant_missing = @('%1$s')
+    steer_failed = @('%1$s', '%2$s', '%3$s')
+    home_grant_missing = @('%1$s')
+    home_command_failed = @('%1$s', '%2$s')
+    home_reset_hours = @('%1$d', '%2$d')
+    home_reset_minutes = @('%1$d')
+    home_reset_seconds = @('%1$d')
+    home_banner_offline_updated = @('%1$s')
+    home_online_via = @('%1$s')
+    home_workers_active = @('%1$d')
+    home_workers_stalled = @('%1$d')
+    home_quota_summary = @('%1$d', '%2$d')
+    home_quota_summary_off = @('%1$d')
+    home_inbox_approvals = @('%1$d')
+    home_inbox_questions = @('%1$d')
+    home_inbox_actions = @('%1$d')
+    home_inbox_tests = @('%1$d')
+    home_inbox_inbox = @('%1$d')
+    home_pending_a11y = @('%1$d')
+    home_quota_a11y = @('%1$s')
+    projects_ready_count = @('%1$d')
+    projects_queue_summary = @('%1$d', '%2$d', '%3$d')
+    projects_package_numbered = @('%1$d')
     "banner_offline_cached" = @('%1$s')
     "banner_syncing_queue" = @('%1$d')
+    "banner_last_updated" = @('%1$s')
     "banner_queued_detail" = @('%1$d')
     "projects_count_summary" = @('%1$d', '%2$d')
     "workers_slot_badge" = @('%1$s')
@@ -317,11 +366,10 @@ foreach ($n in @($parsedXml.resources.string)) {
     }
 }
 
-Run-Case '1. XML parse integrity, UTF-8 no BOM, no values-ru bucket, and all 474 baseline keys' {
+Run-Case '1. XML parse integrity, UTF-8 no BOM, and all 474 baseline keys' {
     $hasBom = ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)
     Assert-That (-not $hasBom) 'strings.xml must be UTF-8 without BOM'
     Assert-That (-not $rawXml.Contains("`r`n")) 'strings.xml must preserve LF line endings'
-    Assert-That (-not (Test-Path -LiteralPath (Join-Path $resRoot 'values-ru'))) 'res/values-ru must not exist (Russian lives in default res/values/strings.xml)'
     $nodes = @($parsedXml.resources.string)
     Assert-That ($nodes.Count -ge 474) "expected >= 474 string entries, got $($nodes.Count)"
     $issues = @(Test-RussianStringsXml $rawXml $script:ExpectedKeys $script:ExpectedFormatSpecs)
@@ -358,8 +406,8 @@ Run-Case '2. Cyrillic coverage, narrow allowlist, and canonical glossary spot-ch
     }
 }
 
-Run-Case '3. format-specifier parity across all 52 entries and zero unescaped apostrophes' {
-    Assert-That ($script:ExpectedFormatSpecs.Count -eq 52) "expected 52 format spec entries, got $($script:ExpectedFormatSpecs.Count)"
+Run-Case '3. format-specifier parity across all 100 entries and zero unescaped apostrophes' {
+    Assert-That ($script:ExpectedFormatSpecs.Count -eq 100) "expected 100 format spec entries, got $($script:ExpectedFormatSpecs.Count)"
     foreach ($kv in $script:ExpectedFormatSpecs.GetEnumerator()) {
         Assert-That ($entryMap.ContainsKey($kv.Key)) "missing format key: $($kv.Key)"
         $act = (@([regex]::Matches($entryMap[$kv.Key], '%(\d+\$)?[sdfoe]') | ForEach-Object { $_.Value }) -join ',')
@@ -470,7 +518,7 @@ Run-Case '6. CANONR-1105 Kotlin slice: Live Workers and Subscriptions & Limits' 
     )
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($c in $checks) {
-        $text = [IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false)))
         $issues = @(Test-RussianKotlinSlice $text $c.Rel $c.Req $c.Bad)
         foreach ($i in $issues) { $allIssues.Add($i) }
     }
@@ -532,7 +580,7 @@ Run-Case '7. CANONR-1105 Kotlin slice: Remote Build, APK Installer, and Smart No
     )
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($c in $checks) {
-        $text = [IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false)))
         $issues = @(Test-RussianKotlinSlice $text $c.Rel $c.Req $c.Bad)
         foreach ($i in $issues) { $allIssues.Add($i) }
     }
@@ -621,7 +669,7 @@ Run-Case '9. CANONR-1106 Kotlin slice: Triage Deck, Policies, Device-Test Sign-O
     )
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($c in $checks) {
-        $text = [IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false)))
         $issues = @(Test-RussianKotlinSlice $text $c.Rel $c.Req $c.Bad)
         foreach ($i in $issues) { $allIssues.Add($i) }
     }
@@ -673,7 +721,7 @@ Run-Case '10. CANONR-1106 Kotlin slice: Mobile Spec & Report Readers, MainActivi
     )
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($c in $checks) {
-        $text = [IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText((Join-Path $ktSrcRoot $c.Rel), [Text.UTF8Encoding]::new($false)))
         $issues = @(Test-RussianKotlinSlice $text $c.Rel $c.Req $c.Bad)
         foreach ($i in $issues) { $allIssues.Add($i) }
     }
@@ -700,7 +748,7 @@ $canon1104Slices = @(
     },
     @{
         Rel = 'domain\model\OfflineBannerState.kt'
-        Req = @('Офлайн - последнее обновление: ', 'Офлайн - снимок ещё не загружен', 'Подключение..', 'В офлайн-очереди задач:', 'Синхронизация $safeQueued задач(и) из очереди..')
+        Req = @('R.string.banner_offline_cached', 'R.string.banner_offline_empty', 'R.string.banner_connecting', 'R.string.banner_queued_detail', 'R.string.banner_syncing_queue')
         Bad = @('task(s) queued offline', 'Offline - Last updated at ', 'Offline - No snapshot synced yet', '"Connecting.."', 'queued task(s)..')
     },
     @{
@@ -740,7 +788,7 @@ $canon1104Slices = @(
     },
     @{
         Rel = 'ui\home\MissionControlHomeReducer.kt'
-        Req = @('Время сброса неизвестно', 'Сброс сейчас', 'Онлайн через ', 'На паузе', 'Остановлено', 'Активно', 'Готово: $readyCount | На лимите: $limitHeldCount')
+        Req = @('Время сброса неизвестно', 'Сброс сейчас', 'Онлайн через ', 'На паузе', 'Остановлено', 'Активно', 'Готово: %1$d | На лимите: %2$d')
         Bad = @('Reset time unknown', 'Resetting now', 'Reset in ', 'Offline - Last updated at ', 'Offline - No snapshot synced yet', '"Live via ', '"Limit-Held"', '"Ready: $readyCount', 'Approvals: ${inbox.pendingApprovals}')
     },
     @{
@@ -760,8 +808,8 @@ $canon1104Slices = @(
     },
     @{
         Rel = 'domain\projects\PrivateQueueGrouper.kt'
-        Req = @('UNSCHEDULED_LABEL = "Без пакета"', 'Пакет $number', 'Пакет ${pkg.packageNumber}')
-        Bad = @('UNSCHEDULED_LABEL = "Unscheduled"', '"Package $number"', '"Package ${pkg.packageNumber}"')
+        Req = @('LEGACY_UNSCHEDULED_LABEL = "Без пакета"', 'numberedPackageLabel(pkg.packageNumber)')
+        Bad = @('"Пакет $number"', '"Пакет ${pkg.packageNumber}"')
     },
     @{
         Rel = 'domain\projects\TicketSteeringModels.kt'
@@ -770,7 +818,7 @@ $canon1104Slices = @(
     },
     @{
         Rel = 'ui\projects\ProjectsAndQueueScreen.kt'
-        Req = @('Готово: ${project.runnableCount}', 'Пакеты: $pkgCount | Готово к релизу: $readyCount | Ожидают: $waitCount', 'ЗАКРЕПЛЁН', 'УДЕРЖАН')
+        Req = @('Готово: %1$d', 'Пакеты: %1$d | Готово к релизу: %2$d | Ожидают: %3$d', 'Пакет %1$d', 'Без пакета', 'ЗАКРЕПЛЁН', 'УДЕРЖАН')
         Bad = @('"Runnable: ${project.runnableCount}"', '"Packages: $pkgCount', 'text = "PIN"', 'text = "HELD"')
     }
 )
@@ -782,7 +830,7 @@ Run-Case '11. CANONR-1104 Kotlin slice: core shell, offline banner, pairing/brid
         $bytes = [IO.File]::ReadAllBytes($fullPath)
         $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
         if ($hasBom) { $allIssues.Add("$($c.Rel) : must be UTF-8 without BOM") }
-        $text = [IO.File]::ReadAllText($fullPath, [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText($fullPath, [Text.UTF8Encoding]::new($false)))
         if ($text.Contains("`r`n")) { $allIssues.Add("$($c.Rel) : must preserve LF line endings") }
         $issues = @(Test-RussianKotlinSlice $text $c.Rel $c.Req $c.Bad)
         foreach ($i in $issues) { $allIssues.Add($i) }
@@ -801,7 +849,7 @@ Run-Case '12. CANONR-1104 wire protocol verbs, route keys, protocol outcomes, an
     }
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($kv in $wireChecks.GetEnumerator()) {
-        $text = [IO.File]::ReadAllText((Join-Path $ktSrcRoot $kv.Key), [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText((Join-Path $ktSrcRoot $kv.Key), [Text.UTF8Encoding]::new($false)))
         foreach ($tok in $kv.Value) {
             if (-not $text.Contains($tok)) {
                 $allIssues.Add("$($kv.Key) : lost wire/protocol token: $tok")
@@ -887,7 +935,7 @@ Run-Case '14. CANONR-1107 Kotlin slice: voice capture, permission policy, delive
         $bytes = [IO.File]::ReadAllBytes($fullPath)
         $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
         if ($hasBom) { $allIssues.Add("$($c.Rel) : must be UTF-8 without BOM") }
-        $text = [IO.File]::ReadAllText($fullPath, [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText($fullPath, [Text.UTF8Encoding]::new($false)))
         if ($text.Contains("`r`n")) { $allIssues.Add("$($c.Rel) : must preserve LF line endings") }
         $issues = @(Test-RussianKotlinSlice $text $c.Rel $c.Req $c.Bad)
         foreach ($i in $issues) { $allIssues.Add($i) }
@@ -909,7 +957,7 @@ Run-Case '15. CANONR-1107 protocol, schema, routing lexicon, resource-backed fil
     }
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($kv in $wireChecks.GetEnumerator()) {
-        $text = [IO.File]::ReadAllText((Join-Path $ktSrcRoot $kv.Key), [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText((Join-Path $ktSrcRoot $kv.Key), [Text.UTF8Encoding]::new($false)))
         foreach ($tok in $kv.Value) {
             if (-not $text.Contains($tok)) {
                 $allIssues.Add("$($kv.Key) : lost invariance token: $tok")
@@ -937,7 +985,7 @@ function Test-RussianKotlinSliceStrict([array]$Slices) {
         $bytes = [IO.File]::ReadAllBytes($fullPath)
         $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
         if ($hasBom) { $allIssues.Add("$($c.Rel) : must be UTF-8 without BOM") }
-        $text = [IO.File]::ReadAllText($fullPath, [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText($fullPath, [Text.UTF8Encoding]::new($false)))
         if ($text.Contains("`r`n")) { $allIssues.Add("$($c.Rel) : must preserve LF line endings") }
         $issues = @(Test-RussianKotlinSlice $text $c.Rel $c.Req $c.Bad)
         foreach ($i in $issues) { $allIssues.Add($i) }
@@ -1121,7 +1169,7 @@ Run-Case '20. CANONR-1108 protocol/safety invariance and whole-app Russian UI re
     }
     $allIssues = [Collections.Generic.List[string]]::new()
     foreach ($kv in $wireChecks.GetEnumerator()) {
-        $text = [IO.File]::ReadAllText((Join-Path $ktSrcRoot $kv.Key), [Text.UTF8Encoding]::new($false))
+        $text = Expand-PqKotlinText ([IO.File]::ReadAllText((Join-Path $ktSrcRoot $kv.Key), [Text.UTF8Encoding]::new($false)))
         foreach ($tok in $kv.Value) {
             if (-not $text.Contains($tok)) {
                 $allIssues.Add("$($kv.Key) : lost invariance token: $tok")

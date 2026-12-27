@@ -211,7 +211,7 @@ Run-Case '6. GuidedRunnerSeam wiring across Shell, Projects, ViewModel, Activity
     $activity = Get-Content -LiteralPath (Join-Path $srcRoot 'MainActivity.kt') -Raw
     Assert-That ($activity.Contains('GuidedRunnerSeam') -and $activity.Contains('guidedRunner = guidedRunnerSeam') -and $activity.Contains('onOpenSkillScriptRunner = viewModel::openSkillScriptRunner')) 'MainActivity.kt missing GuidedRunnerSeam wiring'
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     foreach ($key in @('action_skills_scripts', 'runner_screen_title', 'runner_no_raw_shell_badge', 'runner_offline_readonly_title', 'runner_confirm_step1_title', 'runner_confirm_step2_title')) {
         Assert-That ($stringsXml.Contains("name=`"$key`"")) "strings.xml missing key: $key"
     }

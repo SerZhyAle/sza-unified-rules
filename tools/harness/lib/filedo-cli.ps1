@@ -73,13 +73,22 @@ function Get-SzaFileDoFast {
     # The compiled hot path as a type, or $null when it is off, not on Windows or could not be built.
     $held = $ExecutionContext.SessionState.PSVariable.Get('script:SzaFileDoFastType')
     if ($null -ne $held) { return $held.Value }
+    $switch = [Environment]::GetEnvironmentVariable('FILEDO_CLI_FAST')
+    $isOff = ($switch -and $switch.Trim() -in @('0', 'off', 'none', 'false'))
+    if ($isOff) {
+        $script:SzaFileDoFastType = $null
+        return $null
+    }
+    $gHeld = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoFastTypeCache')
+    if ($null -ne $gHeld -and $gHeld.Root -ceq $PSScriptRoot) {
+        $script:SzaFileDoFastType = $gHeld.Type
+        return $script:SzaFileDoFastType
+    }
     $script:SzaFileDoFastType = $null
     try {
         # Not `$env:`: its first use in a process costs about 10 ms.
         $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
         if (-not $local -or [Environment]::GetEnvironmentVariable('OS') -ne 'Windows_NT') { return $null }
-        $switch = [Environment]::GetEnvironmentVariable('FILEDO_CLI_FAST')
-        if ($switch -and $switch.Trim() -in @('0', 'off', 'none', 'false')) { return $null }
         $source = [IO.FileInfo]::new("$PSScriptRoot\filedo-fast.cs")
         if (-not $source.Exists) { return $null }
         # Size and write time name the build, so an edited source is compiled again.
@@ -89,6 +98,7 @@ function Get-SzaFileDoFast {
             $null = & "$PSScriptRoot\filedo-fast-build.ps1" -Source $source.FullName -Output $dll
         }
         $script:SzaFileDoFastType = [Reflection.Assembly]::LoadFrom($dll).GetType('SzaFileDo.Fast')
+        $global:SzaFileDoFastTypeCache = @{ Root = $PSScriptRoot; Type = $script:SzaFileDoFastType }
     } catch {
         # Only speed is lost: this script does every step itself.
     }
@@ -99,6 +109,8 @@ function Reset-SzaFileDoCliCache {
     $script:SzaFileDoCliCache = $null
     $script:SzaFileDoCliProbed = $false
     $script:SzaFileDoCliFallbackReason = ''
+    $global:SzaFileDoCliGlobalCache = $null
+    $global:SzaFileDoFastTypeCache = $null
     $global:SzaFileDoTextStore = $null
     $global:SzaFileDoSingleReadCount = 0
     $global:SzaFileDoMcpBrokenExe = ''
@@ -460,15 +472,32 @@ function Resolve-SzaFileDoCli {
         $cacheVar = Get-SzaFileDoScriptVar 'SzaFileDoCliCache'
         return $(if ($null -ne $cacheVar) { $cacheVar.Value } else { $null })
     }
+    $gKey = [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_EXE') + '|' +
+        [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_FAST') + '|' +
+        [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_PROBE_CACHE') + '|' +
+        [string][Environment]::GetEnvironmentVariable('SZA_DELIVERY_ROOT') + '|' +
+        [string][Environment]::GetEnvironmentVariable('PATH')
+    $gCache = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoCliGlobalCache')
+    if ($null -ne $gCache -and $gCache.Key -ceq $gKey) {
+        $script:SzaFileDoCliProbed = $true
+        $script:SzaFileDoCliCache = $gCache.Cache
+        $script:SzaFileDoCliFallbackReason = [string]$gCache.Reason
+        return $script:SzaFileDoCliCache
+    }
     $script:SzaFileDoCliProbed = $true
     $script:SzaFileDoCliCache = $null
     $script:SzaFileDoCliFallbackReason = ''
     $fast = Get-SzaFileDoFast
     if ($null -ne $fast) {
         $script:SzaFileDoCliCache = $fast::Resolve()
-        if ($null -ne $script:SzaFileDoCliCache) { return $script:SzaFileDoCliCache }
+        if ($null -ne $script:SzaFileDoCliCache) {
+            $global:SzaFileDoCliGlobalCache = @{ Key = $gKey; Cache = $script:SzaFileDoCliCache; Reason = '' }
+            return $script:SzaFileDoCliCache
+        }
     }
-    return Find-SzaFileDoCli
+    $found = Find-SzaFileDoCli
+    $global:SzaFileDoCliGlobalCache = @{ Key = $gKey; Cache = $found; Reason = [string]$script:SzaFileDoCliFallbackReason }
+    return $found
 }
 
 function Find-SzaFileDoCli {
@@ -2348,6 +2377,34 @@ function Get-SzaFileDoStoredText {
     if ($fi.Exists -and $fi.Length -eq $entry.Length -and $fi.LastWriteTimeUtc.Ticks -eq $entry.Ticks) { return $entry }
     [void]$store.Map.Remove($FullPath)
     return $null
+}
+
+function Set-SzaFileDoStoredText {
+    # Seeds the in-process FileDO text store from a text already read through FileDO (auto-invalidated on Length/Ticks change).
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [bool]$HasBom = $false
+    )
+    try {
+        if (-not (Test-SzaFileDoCliOperation 'read-text')) { return }
+        $full = ConvertTo-SzaFileDoFullPath $Path
+        $fi = [IO.FileInfo]::new($full)
+        if (-not $fi.Exists -or $fi.Length -gt 16MB) { return }
+        $comparer = if ($env:OS -eq 'Windows_NT') { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+        $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
+        if ($null -eq $store -or $store.Chars -gt 64MB) {
+            $store = @{ Map = [Collections.Generic.Dictionary[string, object]]::new($comparer); Chars = [long]0 }
+            $global:SzaFileDoTextStore = $store
+        }
+        $store.Map[$full] = [pscustomobject]@{
+            Text   = $Text
+            HasBom = $HasBom
+            Length = $fi.Length
+            Ticks  = $fi.LastWriteTimeUtc.Ticks
+        }
+        $store.Chars += $Text.Length
+    } catch { }
 }
 
 function ConvertTo-SzaFileDoLines {

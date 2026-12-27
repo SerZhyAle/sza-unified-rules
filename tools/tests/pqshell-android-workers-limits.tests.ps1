@@ -25,6 +25,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -125,7 +126,7 @@ Run-Case '1. file layout, no *token*/*secret* names, API 24 guard, house style, 
         Assert-That ($uiTxt -notmatch 'Color\(0x[0-9A-Fa-f]{6,8}\)') "$uiRel must use LocalPqPalette, not hardcoded hex colors"
     }
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -185,7 +186,7 @@ Run-Case '3. guarded worker steering parity and negative fixture' {
 
 Run-Case '4. Subscriptions & Limits projector, Clear Limit parity, and negative fixture' {
     $catalog = Get-Content -LiteralPath (Join-Path $csBridgeDir 'RemoteCommandCatalog.cs') -Raw
-    $limits = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\limits\ProviderLimitsController.kt') -Raw
+    $limits = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\limits\ProviderLimitsController.kt') -Raw)
     $screen = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\limits\ProviderLimitsScreen.kt') -Raw
 
     Assert-That ($catalog.Contains('"ticket release"') -and $limits.Contains('VERB_CLEAR_LIMIT = "ticket release"')) 'Clear Limit verb mismatch against RemoteCommandCatalog.cs'

@@ -178,8 +178,12 @@
   `hookEnforced` (default `true` for Claude and Antigravity/Gemini), tactical target-file/domain resolution with
   built-in shared-file exclusion and fail-closed `Code`, additive `run/worker-<k>.json` domain claims, atomic
   disjoint admission (`dispatch.skip` `domainConflict`), mid-pass `PreToolUse` drift guard and post-pass diff audit
-  (`domain.drift`), and neutral `drift-requeue` (`driftRequeue`). Contract only so far: split children `CANONR-1196`
-  (this amendment) and `CANONR-1197`..`CANONR-1201` (harness and hook implementation).
+  (`domain.drift`), and neutral `drift-requeue` (`driftRequeue`). Implemented by the six split children of
+  `CANONR-1159`: `CANONR-1196` (this amendment), `CANONR-1197` (claim resolution, fast suite `pq-ticket-domains`),
+  `CANONR-1198` (admission, `pq-domain-admission`), `CANONR-1199` (drift guard and audit, `domain-scope-guard`,
+  `drift-requeue-neutral`, `pqshell-drift-requeue`, `pq-domain-drift`; release suite `pq-domain-drift-loop`),
+  `CANONR-1200` (compile lock, `pq-compile-domain-lock`) and `CANONR-1201` (end-to-end chain,
+  `pq-domain-concurrency`, and the per-repository profile-refinement tickets).
 - 0.82 (2026-12-23, CANONR-0708, part B of CANONR-0707, owner approval 2026-12-23): section 57 adds `**Stage:** release-prep`,
   `**Stage:** after-release`, the single shared per-repository "release preparation" state (phases `runs`, `fixes`,
   `window-freeze`, `docs`, `gate`, shared with CANONR-0684), the `## Release note` section and opt-in closing gate,

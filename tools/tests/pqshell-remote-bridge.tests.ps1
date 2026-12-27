@@ -3295,6 +3295,7 @@ try {
     $vm30 = [PQShell.Modern.RemoteBridge.ExternalControlViewModel]::new($store30, $certMgr30, $pair30, $cq30, $audit30, $null, $null, $clk30)
     $srvOpts30 = [PQShell.Modern.RemoteBridge.RemoteBridgeServerOptions]::new()
     $srvOpts30.AllowEphemeralPortForTesting = $true; $srvOpts30.OverrideBindPort = 0; $srvOpts30.HeartbeatInterval = [TimeSpan]::FromSeconds(10)
+    $srvOpts30.StreamAccessCheckInterval = [TimeSpan]::FromMilliseconds(100)
     # Keep srv30/audit30/ring30 on the real UTC clock: PowerShell ScriptBlock delegates throw when called on ThreadPool threads.
     $srv30 = [PQShell.Modern.RemoteBridge.RemoteBridgeServer]::new($store30, $certMgr30, $pair30, $hub30, $audit30, $ring30, $disp30.CreateServerHandler(), $null, $srvOpts30)
     $keyLinked30 = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
@@ -3420,7 +3421,26 @@ try {
             $badMode30.ExitCode -eq 10)
 
         # R34: setup mode strict (no --yes) restores stored grants; setup mode personal requires --yes
-        $toStrict30 = $cli30.ExecuteAsync([string[]]@('setup', 'mode', 'strict')).GetAwaiter().GetResult()
+        # A stream opened in personal mode outlives several access checks there, and is dropped by the switch to strict.
+        $sLive30 = Open-BridgeTlsClient $port30
+        $liveBefore30 = 0; $liveAfter30 = -1
+        try {
+            $wLive30 = $WireReq::new(); $wLive30.Endpoint = '/v1/stream'
+            $wLive30.Stream = [PQShell.Modern.RemoteBridge.RemoteStreamSubscribeRequest]::new()
+            $wLive30.Stream.Auth = $AuthType::SignEnvelope((New-Req 'status' 'linked-phone' @{} $script:now30), $keyLinked30, $true, $false)
+            $wLive30.Stream.Topics.Add('workers'); $wLive30.Stream.Compression = 'none'
+            $null = $Framing::WriteFrameAsync($sLive30.Ssl, [Text.Json.JsonSerializer]::SerializeToUtf8Bytes($wLive30, $RemoteJsonType::Options), $Compression::None, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+            $null = Read-StreamFrame $sLive30.Ssl 1500
+            Start-Sleep -Milliseconds 350
+            $liveBefore30 = $hub30.GetDeviceSubscriberCount('linked-phone')
+            $toStrict30 = $cli30.ExecuteAsync([string[]]@('setup', 'mode', 'strict')).GetAwaiter().GetResult()
+            $waitLive30 = [Diagnostics.Stopwatch]::StartNew()
+            while (($liveAfter30 = $hub30.GetDeviceSubscriberCount('linked-phone')) -gt 0 -and $waitLive30.ElapsedMilliseconds -lt 2000) { Start-Sleep -Milliseconds 25 }
+        } finally {
+            try { $sLive30.Ssl.Dispose() } catch { }
+            try { $sLive30.Tcp.Dispose() } catch { }
+        }
+        $liveDropOk30 = ($liveBefore30 -eq 1 -and $liveAfter30 -eq 0)
         $cfgStrict30 = $store30.Load().Config
         $wStreamStrict30 = $WireReq::new(); $wStreamStrict30.Endpoint = '/v1/stream'
         $wStreamStrict30.Stream = [PQShell.Modern.RemoteBridge.RemoteStreamSubscribeRequest]::new()
@@ -3476,7 +3496,7 @@ try {
             $revLinked30 -and $revLinkedRec30.Revoked -and (-not $revLinkedRec30.PersonalLinked) -and
             (-not $reset30.Enabled) -and $reset30.ListenPort -eq 0 -and $reset30.Devices.Count -eq 0 -and $reset30.AccessMode -eq $AccessMode::Personal)
 
-        $c30 = [ordered]@{ defaults = $defaultsOk30; legacyLoad = $legacyLoadOk30; r32 = $r32Ok30; r33 = $r33Ok30; relink = $relinkOk30; localOnly = $localOnlyOk30; r34 = $r34Ok30; r35 = $r35Ok30 }
+        $c30 = [ordered]@{ defaults = $defaultsOk30; legacyLoad = $legacyLoadOk30; r32 = $r32Ok30; r33 = $r33Ok30; relink = $relinkOk30; localOnly = $localOnlyOk30; r34 = $r34Ok30; r34LiveStream = $liveDropOk30; r35 = $r35Ok30 }
         $bad30 = @($c30.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
         if ($bad30.Count -gt 0) {
             "  case30 failed: $($bad30 -join ', ')"

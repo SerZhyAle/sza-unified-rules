@@ -82,6 +82,7 @@ function Reset-SzaProfileCache {
     $Script:SzaProfileCache = $null
     $Script:SzaTicketIdPatternsCache = $null
     $Script:SzaProfileContext = Get-SzaReuseContext
+    [AppDomain]::CurrentDomain.SetData('SzaProfileAppCache', $null)
 }
 . (Join-Path $Script:SzaHarnessRoot '../lib/schema-carrier.ps1')
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
@@ -566,16 +567,28 @@ function Get-SzaProfile {
     if ($Script:SzaProfileCache) { return $Script:SzaProfileCache }
     $root = Get-SzaProjectRoot
     $path = Join-Path $root $Script:SzaProfileFileName
+    $hasOverridePath = -not [string]::IsNullOrWhiteSpace($env:SZA_PROFILE_PATH)
     # A test or a migration may point at another profile file without touching the project's.
-    if (-not [string]::IsNullOrWhiteSpace($env:SZA_PROFILE_PATH)) {
+    if ($hasOverridePath) {
         $path = $env:SZA_PROFILE_PATH
         if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { throw "sza-profile: SZA_PROFILE_PATH points at '$path', which does not exist." }
+    }
+    $stampPath = Join-Path $root '.sza-canon.json'
+    # Cross-scope in-process cache keyed on stamp + profile path, length, and mtime (CANONR-1219).
+    $stampFi = [IO.FileInfo]::new($stampPath)
+    $profFi = [IO.FileInfo]::new($path)
+    $cacheKey = '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $root, $path, $stampFi.Exists, $(if ($stampFi.Exists) { $stampFi.Length } else { -1 }), $(if ($stampFi.Exists) { $stampFi.LastWriteTimeUtc.Ticks } else { -1 }), $(if ($profFi.Exists) { $profFi.Length } else { -1 }), $(if ($profFi.Exists) { $profFi.LastWriteTimeUtc.Ticks } else { -1 })
+    $appCache = [AppDomain]::CurrentDomain.GetData('SzaProfileAppCache')
+    if ($null -ne $appCache -and $appCache.Key -ceq $cacheKey) {
+        $Script:SzaProfileCache = $appCache.Profile
+        return $Script:SzaProfileCache
     }
     # HARNESS-PROFILE rule 2 and the 2026-10-17 amendment: a dev-log must never
     # inherit a root changelog or structured inventory's format by accident.
     $changelog = 'dev/CHANGELOG.md'
-    $stampPath = Join-Path $root '.sza-canon.json'
-    if (Test-SzaFileDoPath -Path $stampPath -PathType Leaf) {
+    $stampExists = Test-SzaFileDoPath -Path $stampPath -PathType Leaf
+    $profExists = if ($hasOverridePath) { $true } else { Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet }
+    if ($stampExists) {
         try {
             $stamp = (Get-SzaFileDoText -Path $stampPath) | ConvertFrom-Json -AsHashtable
             if ($stamp -isnot [System.Collections.IDictionary]) { throw 'expected a JSON object' }
@@ -590,17 +603,23 @@ function Get-SzaProfile {
         }
     }
     if ($null -eq $Script:SzaProfileDefaultObjects) {
-        $defObjs = @{}
-        foreach ($k in $Script:SzaProfileDefaults.Keys) {
-            $v = $Script:SzaProfileDefaults[$k]
-            if ($v -is [System.Collections.IDictionary]) { $defObjs[$k] = ConvertTo-SzaProfileObject $v }
-            elseif ($v -is [array]) { $defObjs[$k] = [object[]](ConvertTo-SzaProfileObject $v) }
-            else { $defObjs[$k] = $v }
+        $sharedDefObjs = [AppDomain]::CurrentDomain.GetData('SzaProfileDefaultObjects')
+        if ($null -ne $sharedDefObjs) {
+            $Script:SzaProfileDefaultObjects = $sharedDefObjs
+        } else {
+            $defObjs = @{}
+            foreach ($k in $Script:SzaProfileDefaults.Keys) {
+                $v = $Script:SzaProfileDefaults[$k]
+                if ($v -is [System.Collections.IDictionary]) { $defObjs[$k] = ConvertTo-SzaProfileObject $v }
+                elseif ($v -is [array]) { $defObjs[$k] = [object[]](ConvertTo-SzaProfileObject $v) }
+                else { $defObjs[$k] = $v }
+            }
+            $Script:SzaProfileDefaultObjects = $defObjs
+            [AppDomain]::CurrentDomain.SetData('SzaProfileDefaultObjects', $defObjs)
         }
-        $Script:SzaProfileDefaultObjects = $defObjs
     }
     $json = $null
-    if (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet) {
+    if ($profExists) {
         try {
             $json = (Get-SzaFileDoText -Path $path) | ConvertFrom-Json
         } catch {
@@ -667,6 +686,7 @@ function Get-SzaProfile {
         }
     }
     $Script:SzaProfileCache = [pscustomobject]$out
+    [AppDomain]::CurrentDomain.SetData('SzaProfileAppCache', @{ Key = $cacheKey; Profile = $Script:SzaProfileCache })
     return $Script:SzaProfileCache
 }
 

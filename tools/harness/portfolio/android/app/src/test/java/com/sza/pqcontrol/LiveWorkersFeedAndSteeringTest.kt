@@ -29,10 +29,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveWorkersFeedAndSteeringTest {
+    private val appText = XmlAppText("values-ru")
+
     @Test
     fun appendsLiveWorkerDeltaStepsAndPreservesScrollPinningOnManualScrollback() {
         val baseTime = 1_766_680_000_000L
-        val store = LiveWorkerFeedStore(maxStepsPerWorker = 4)
+        val store = LiveWorkerFeedStore(appText, maxStepsPerWorker = 4)
         val snapshot = PortfolioSnapshot(
             lastSyncedAtEpochMs = baseTime,
             runState = PortfolioRunState.ACTIVE,
@@ -91,6 +93,7 @@ class LiveWorkersFeedAndSteeringTest {
         val now = 1_766_680_300_000L
 
         val normal = WorkerHealthEvaluator.evaluate(
+            appText = appText,
             lastHeartbeatEpochMs = now - 30_000L,
             nowEpochMs = now,
             isStalledFlag = false,
@@ -103,6 +106,7 @@ class LiveWorkersFeedAndSteeringTest {
         assertEquals("30с", normal.heartbeatAgeText)
 
         val quiet = WorkerHealthEvaluator.evaluate(
+            appText = appText,
             lastHeartbeatEpochMs = now - 181_000L,
             nowEpochMs = now,
             isStalledFlag = false,
@@ -112,9 +116,10 @@ class LiveWorkersFeedAndSteeringTest {
         )
         assertEquals(WorkerHealthSeverity.STALL_WARNING, quiet.severity)
         assertEquals("[ТИХО]", quiet.badge)
-        assertEquals("3м 01с", WorkerDurationFormatter.formatDuration(181_000L))
+        assertEquals("3м 01с", WorkerDurationFormatter.formatDuration(181_000L, appText))
 
         val error = WorkerHealthEvaluator.evaluate(
+            appText = appText,
             lastHeartbeatEpochMs = now - 10_000L,
             nowEpochMs = now,
             isStalledFlag = false,
@@ -128,19 +133,19 @@ class LiveWorkersFeedAndSteeringTest {
         assertEquals(
             WorkerEmptyReason.IDLE,
             WorkerEmptyReasonResolver.resolve(
-                PortfolioSnapshot(lastSyncedAtEpochMs = now, runState = PortfolioRunState.ACTIVE, activeWorkerCount = 0),
+                PortfolioSnapshot(lastSyncedAtEpochMs = now, runState = PortfolioRunState.ACTIVE, activeWorkerCount = 0), appText
             ).reason,
         )
         assertEquals(
             WorkerEmptyReason.PAUSED,
             WorkerEmptyReasonResolver.resolve(
-                PortfolioSnapshot(lastSyncedAtEpochMs = now, runState = PortfolioRunState.PAUSED, activeWorkerCount = 0),
+                PortfolioSnapshot(lastSyncedAtEpochMs = now, runState = PortfolioRunState.PAUSED, activeWorkerCount = 0), appText
             ).reason,
         )
         assertEquals(
             WorkerEmptyReason.STOPPED,
             WorkerEmptyReasonResolver.resolve(
-                PortfolioSnapshot(lastSyncedAtEpochMs = now, runState = PortfolioRunState.STOPPED, activeWorkerCount = 0),
+                PortfolioSnapshot(lastSyncedAtEpochMs = now, runState = PortfolioRunState.STOPPED, activeWorkerCount = 0), appText
             ).reason,
         )
         assertEquals(
@@ -159,7 +164,7 @@ class LiveWorkersFeedAndSteeringTest {
                             resetAtEpochMs = now + 3_600_000L,
                         ),
                     ),
-                ),
+                ), appText
             ).reason,
         )
     }
@@ -173,6 +178,7 @@ class LiveWorkersFeedAndSteeringTest {
         var nextOutcome: BridgeCommandOutcome = BridgeCommandOutcome.Done("req-1", "{}", "ok")
 
         val controller = WorkerSteeringController(
+            appText = appText,
             dispatcher = WorkerBridgeCommandDispatcher { verb, args, dc ->
                 sentCalls += Triple(verb, args, dc)
                 nextOutcome

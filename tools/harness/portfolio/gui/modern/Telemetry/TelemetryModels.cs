@@ -198,6 +198,7 @@ namespace PQShell.Modern.Telemetry
             }
 
             return string.Equals(outcome, "self-yield", StringComparison.Ordinal) ||
+                   string.Equals(outcome, "drift-requeue", StringComparison.Ordinal) ||
                    string.Equals(outcome, "cross-audit-pass", StringComparison.Ordinal) ||
                    string.Equals(outcome, "cross-audit-bounce", StringComparison.Ordinal);
         }

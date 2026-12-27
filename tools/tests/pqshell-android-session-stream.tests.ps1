@@ -240,7 +240,7 @@ Run-Case '5. InteractiveSessionScreen, LiveDesktopSessionsScreen, Shell, ViewMod
         Assert-That ($activity.Contains($tok)) "MainActivity.kt missing: $tok"
     }
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     foreach ($key in @(
         'sessions_view_chat_stream', 'sessions_view_raw_terminal',
         'sessions_jump_to_latest', 'sessions_jump_to_latest_unread',

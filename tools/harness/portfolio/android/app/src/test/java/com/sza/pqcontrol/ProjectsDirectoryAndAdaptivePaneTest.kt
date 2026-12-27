@@ -17,6 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectsDirectoryAndAdaptivePaneTest {
+    private val appText = XmlAppText("values-ru")
+
     private fun sample20Projects(): List<ProjectSummary> = (1..20).map { i ->
         val key = "proj%02d".format(i)
         ProjectSummary(
@@ -109,6 +111,7 @@ class ProjectsDirectoryAndAdaptivePaneTest {
         val stalledBadges = ProjectsDirectoryEngine.buildBadges(
             projects.first { it.key == "proj08" },
             NightlyHealthStatus.RED,
+            appText,
         )
         assertEquals("v108", stalledBadges.releaseLabel)
         assertEquals("[простой] 4", stalledBadges.stalledBadge)
@@ -118,6 +121,7 @@ class ProjectsDirectoryAndAdaptivePaneTest {
         val heldBadges = ProjectsDirectoryEngine.buildBadges(
             projects.first { it.key == "proj15" },
             NightlyHealthStatus.GREEN,
+            appText,
         )
         assertEquals("без версии", heldBadges.releaseLabel)
         assertNull(heldBadges.stalledBadge)

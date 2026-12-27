@@ -267,8 +267,13 @@ foreach ($clause in ($note -split '[;\r\n]|\.\s')) {
 $specText = ''
 try {
     $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
-    if (Test-SzaFileDoPath -Path $specPath -PathType Leaf) {
+    $stored = Get-SzaFileDoStoredText (ConvertTo-SzaFileDoFullPath $specPath)
+    if ($null -ne $stored) {
+        $specText = [string]$stored.Text
+    }
+    elseif (Test-SzaFileDoPath -Path $specPath -PathType Leaf) {
         $specText = Get-SzaFileDoText -Path $specPath -PreserveEol
+        Set-SzaFileDoStoredText -Path $specPath -Text $specText -HasBom $false
     }
     else {
         Write-Error ("Spec file not found for {0}: {1}" -f $Id, $specPath) -ErrorAction Continue

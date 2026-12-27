@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.ui.home
 
+import com.sza.pqcontrol.ui.text.rememberAppText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -96,6 +97,7 @@ fun MissionControlHomeScreen(
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val voiceAvailable = seams.voiceCapture?.isAvailable == true
 
+    val appText = rememberAppText()
     val homeState = remember(
         state.snapshot,
         state.connectionState,
@@ -106,6 +108,7 @@ fun MissionControlHomeScreen(
         state.stopConfirmation,
         state.homeSteeringFeedback,
         state.homeSteeringFeedbackIsError,
+        appText,
     ) {
         val feedbackPair = state.homeSteeringFeedback?.takeIf { it.isNotBlank() }?.let {
             it to state.homeSteeringFeedbackIsError
@@ -116,6 +119,7 @@ fun MissionControlHomeScreen(
             queuedCaptureCount = state.queuedItems.size,
             nowEpochMs = nowEpochMs,
             voiceSeamAvailable = voiceAvailable,
+            appText = appText,
             steeringInFlight = state.homeSteeringInFlight,
             stopConfirmation = state.stopConfirmation,
             steeringFeedback = feedbackPair,
@@ -246,8 +250,8 @@ fun MissionControlHomeScreen(
             item {
                 HomeCard(title = stringResource(R.string.section_offline_queue)) {
                     state.queuedItems.take(5).forEach { item ->
-                        val projectTag = item.manifest.project ?: "авто"
-                        val summary = item.manifest.text ?: "(голосовое вложение)"
+                        val projectTag = item.manifest.project ?: stringResource(R.string.home_queue_project_auto)
+                        val summary = item.manifest.text ?: stringResource(R.string.home_queue_voice_attachment)
                         val stateLabel = CaptureDeliveryStatusLabels.labelFor(item.deliveryState)
                         val ticketTag = if (item.assignedTicketIds.isNotEmpty()) {
                             " (${item.assignedTicketIds.joinToString(", ")})"
@@ -514,12 +518,13 @@ private fun PendingInboxBadgeChip(
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
     val accent = if (summary.totalPending > 0) palette.accent else palette.border
+    val pendingDescription = stringResource(R.string.home_pending_a11y, summary.totalPending)
     Surface(
         modifier = Modifier
             .defaultMinSize(minHeight = metrics.minTouchHeight)
             .semantics {
                 role = Role.Button
-                contentDescription = "Ожидают во входящих и на одобрении: ${summary.totalPending}"
+                contentDescription = pendingDescription
             }
             .clickable(onClick = onClick),
         color = palette.surfaceRaised,
@@ -561,12 +566,13 @@ private fun ProviderQuotaStripCard(
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
     val borderAccent = if (strip.limitHeldCount > 0) palette.warning else palette.border
+    val stripDescription = stringResource(R.string.home_quota_a11y, strip.summaryLine)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .semantics {
                 role = Role.Button
-                contentDescription = "${strip.summaryLine}. Нажмите, чтобы открыть Подписки и лимиты."
+                contentDescription = stripDescription
             }
             .clickable(onClick = onOpenLimits),
         color = palette.surfaceRaised,

@@ -142,9 +142,9 @@ if ($Help) {
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'attachment-capture.ps1')
-. (Join-Path $PSScriptRoot '_quiz-questions.ps1')
-. (Join-Path $PSScriptRoot '..\lib\command-timing.ps1')
+. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-SzaFunction Add-DraftOwnerText)) { . (Join-Path $PSScriptRoot 'attachment-capture.ps1') }
+if (-not (Test-SzaFunction Start-SzaCommandTiming)) { . (Join-Path $PSScriptRoot '..\lib\command-timing.ps1') }
 
 $cmdTimer = Start-SzaCommandTiming -Command 'capture-draft'
 
@@ -307,7 +307,7 @@ if ($isBatch) {
             $id = Format-SzaTicketId $next
             $fileRel = ($specTemplate -f $id, $it.slug) -replace '\\', '/'
             $filePath = Join-Path $root $fileRel
-            if (Test-SzaFileDoPath -Path $filePath) { throw "the spec file already exists: $filePath" }
+            if ([IO.File]::Exists($filePath)) { throw "the spec file already exists: $filePath" } # native-guard: hot-path capture-draft target check
 
             $record = [pscustomobject]@{
                 id       = $id
@@ -321,6 +321,9 @@ if ($isBatch) {
             }
             if ($it.tier -ge 0) { $record | Add-Member -NotePropertyName 'tier' -NotePropertyValue $it.tier }
             if ($it.awaitApproval) {
+                if (-not (Test-SzaFunction Format-DraftApprovalSummary) -or $null -eq (Get-Variable -Name QuizEntryPattern -Scope Script -ErrorAction Ignore)) {
+                    . (Join-Path $PSScriptRoot '_quiz-questions.ps1')
+                }
                 $sumText = Format-DraftApprovalSummary -Summary $it.approvalSummary -FallbackSlug $it.slug
                 $noteText = "APPROVE: $sumText"
                 $record | Add-Member -NotePropertyName 'statusNote' -NotePropertyValue $noteText
@@ -390,9 +393,9 @@ $env:SZA_PROJECT_ROOT = $root                                # the children reso
 # fallback the plain-capture path takes. The scaffold skill never runs here - its file is read and nothing is
 # created in the project besides the ticket, so gaining an own form stays init-task-flow's call.
 $templatePath = Join-Path (Get-SzaPath 'specsDir') 'TICKET_TEMPLATE.md'
-if (-not (Test-SzaFileDoPath -Path $templatePath -PathType Leaf)) {
+if (-not [IO.File]::Exists($templatePath)) { # native-guard: hot-path capture-draft template check
     $fallback = Join-Path $Script:SzaHarnessRoot 'scaffold/templates/ticket-template.md'
-    if (-not (Test-SzaFileDoPath -Path $fallback -PathType Leaf)) {
+    if (-not [IO.File]::Exists($fallback)) { # native-guard: hot-path capture-draft fallback template check
         Stop-BadInvocation "no ticket template at $templatePath and no canon form at $fallback - the harness install is missing its scaffold template"
     }
     Write-Host "capture-draft: no ticket template at $templatePath - laying the ticket out from the canon scaffold template ($fallback); init-task-flow gives the project its own form" -ForegroundColor Yellow
@@ -434,6 +437,9 @@ if ($Sync) { $insertHash['Sync'] = $true }
 $approvalSummaryText = ''
 $approvalNote = ''
 if ($AwaitApproval) {
+    if (-not (Test-SzaFunction Format-DraftApprovalSummary) -or $null -eq (Get-Variable -Name QuizEntryPattern -Scope Script -ErrorAction Ignore)) {
+        . (Join-Path $PSScriptRoot '_quiz-questions.ps1')
+    }
     $approvalSummaryText = Format-DraftApprovalSummary -Summary $ApprovalSummary -FallbackSlug $Slug
     $approvalNote = "APPROVE: $approvalSummaryText"
     $insertHash['Status'] = 'BlockQuestions'
@@ -458,7 +464,7 @@ if (-not $id) {
 $fileRel = ([string](Get-SzaProfileValue 'grammar.specFileTemplate')) -f $id, $Slug
 $filePath = Join-Path $root $fileRel
 try {
-    if (Test-SzaFileDoPath -Path $filePath) { throw "the spec file already exists: $filePath" }
+    if ([IO.File]::Exists($filePath)) { throw "the spec file already exists: $filePath" } # native-guard: hot-path capture-draft target check
     $today = Get-Date -Format 'yyyy-MM-dd'
     $body = $template.Replace('{{ID}}', $id).Replace('{{SLUG}}', $Slug).Replace('{{NAME}}', $Name).Replace('{{DATE}}', $today)
     $body = $body.Replace('{{COMPLEXITY}}', $Complexity)

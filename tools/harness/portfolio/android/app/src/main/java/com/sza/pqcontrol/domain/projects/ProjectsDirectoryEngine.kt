@@ -1,24 +1,26 @@
 package com.sza.pqcontrol.domain.projects
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.model.NightlyHealthDot
 import com.sza.pqcontrol.domain.model.NightlyHealthStatus
 import com.sza.pqcontrol.domain.model.ProjectSummary
 import java.util.Locale
 
-enum class ProjectListFilter(val label: String) {
-    ALL("Все"),
-    RUNNABLE("Готовы к запуску"),
-    STALLED("Застряли"),
-    UNBUILT("Не собраны"),
-    NIGHTLY_RED("Красные ночные"),
+enum class ProjectListFilter {
+    ALL,
+    RUNNABLE,
+    STALLED,
+    UNBUILT,
+    NIGHTLY_RED,
 }
 
-enum class ProjectListSort(val label: String) {
-    DEFAULT("По умолчанию"),
-    NAME("По имени"),
-    RUNNABLE_DESC("Больше готовых"),
-    UNBUILT_DESC("Больше несобранных"),
-    STALLED_DESC("Больше застрявших"),
+enum class ProjectListSort {
+    DEFAULT,
+    NAME,
+    RUNNABLE_DESC,
+    UNBUILT_DESC,
+    STALLED_DESC,
 }
 
 data class ProjectDirectoryQuery(
@@ -117,19 +119,20 @@ object ProjectsDirectoryEngine {
     fun buildBadges(
         project: ProjectSummary,
         effectiveNightly: NightlyHealthStatus,
+        appText: AppText,
     ): ProjectRowBadges {
-        val releaseLabel = project.currentRelease?.let { "v$it" } ?: "без версии"
-        val stalledBadge = if (project.stalledCount > 0) "[простой] ${project.stalledCount}" else null
+        val releaseLabel = project.currentRelease?.let { "v$it" } ?: appText.get(R.string.projects_no_version)
+        val stalledBadge = if (project.stalledCount > 0) appText.get(R.string.projects_badge_stalled, project.stalledCount) else null
         val nightlyLabel = when (effectiveNightly) {
-            NightlyHealthStatus.GREEN -> "Ночные ОК"
-            NightlyHealthStatus.RED -> "Ночные ОШИБКА"
-            NightlyHealthStatus.STALE -> "Ночные УСТАР."
-            NightlyHealthStatus.UNKNOWN -> "Ночные --"
+            NightlyHealthStatus.GREEN -> appText.get(R.string.projects_nightly_ok)
+            NightlyHealthStatus.RED -> appText.get(R.string.projects_nightly_failed)
+            NightlyHealthStatus.STALE -> appText.get(R.string.projects_nightly_stale)
+            NightlyHealthStatus.UNKNOWN -> appText.get(R.string.projects_nightly_unknown)
         }
-        val unbuiltBadge = if (project.unbuiltCount > 0) "Не собрано: ${project.unbuiltCount}" else null
+        val unbuiltBadge = if (project.unbuiltCount > 0) appText.get(R.string.projects_badge_unbuilt, project.unbuiltCount) else null
         val stateBadge = when {
-            project.isHeld -> "УДЕРЖАН"
-            project.isPaused -> "НА ПАУЗЕ"
+            project.isHeld -> appText.get(R.string.projects_badge_held)
+            project.isPaused -> appText.get(R.string.projects_badge_paused)
             else -> null
         }
         return ProjectRowBadges(

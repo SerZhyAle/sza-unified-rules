@@ -213,10 +213,16 @@ function Set-PackageFields {
         $prop = $props['packageChanged']
         if ($null -ne $prop) { $prop.Value = [string]$line.Changed } else { Set-PlanProp $record 'packageChanged' ([string]$line.Changed) }
         $notesProp = $line.PSObject.Properties['Notes']
-        $notes = @()
-        if ($null -ne $notesProp -and @($notesProp.Value).Count -gt 0) { $notes = @($notesProp.Value | Where-Object { $null -ne $_ }) }
-        if ($notes.Count -gt 0) { Set-PlanProp $record 'packageNotes' ([string[]]$notes) }
-        elseif ($null -ne $props['packageNotes']) { Remove-PlanProp $record 'packageNotes' }
+        if ($null -ne $notesProp -and $null -ne $notesProp.Value) {
+            $nonNullNotes = [System.Collections.Generic.List[string]]::new()
+            foreach ($nv in $notesProp.Value) {
+                if ($null -ne $nv) { $nonNullNotes.Add([string]$nv) }
+            }
+            if ($nonNullNotes.Count -gt 0) { Set-PlanProp $record 'packageNotes' ($nonNullNotes.ToArray()) }
+            elseif ($null -ne $props['packageNotes']) { Remove-PlanProp $record 'packageNotes' }
+        } elseif ($null -ne $props['packageNotes']) {
+            Remove-PlanProp $record 'packageNotes'
+        }
         $kept[[string]$line.Id] = $true
     }
     return $kept
@@ -413,7 +419,7 @@ function Test-LegacyPlanImported {
     if (-not [IO.File]::Exists($script:ReleaseReadyPath) -and -not [IO.File]::Exists($script:ReleaseQueueDonePath)) { return $true }
     $stamp = Get-LegacyPlanStampPath
     if (-not [IO.File]::Exists($stamp)) { return $false }
-    return ((Get-SzaFileDoText -Path $stamp).Trim() -ceq (Get-LegacyPlanFingerprint))
+    return ((Read-SzaFileDoNativeText -FullPath $stamp).Trim() -ceq (Get-LegacyPlanFingerprint))
 }
 
 function Set-LegacyPlanImported {
@@ -487,12 +493,25 @@ function Move-SplitPartsAboveParent {
         param($parent)
         if ($confirmed.ContainsKey($parent)) { return }
         $confirmed[$parent] = $true
-        if (-not (Test-Path -LiteralPath 'Function:\Get-BlockerLinks')) { . (Join-Path $PSScriptRoot '_blocker-links.ps1') }
         $spec = ''
         $file = & $field $ById[$parent] 'file'
         $path = if ($file) { Resolve-SpecPath $file }
-        if ($path -and (Test-SzaFileDoPath -Path $path -PathType Leaf)) { $spec = Get-SzaFileDoText -Path $path }
+        if ($path -and [IO.File]::Exists($path)) { $spec = Get-SzaFileDoText -Path $path } # native-guard: hot-path plan reconciliation check
         $note = & $field $ById[$parent] 'statusNote'
+        # Skip loading _blocker-links.ps1 when neither the note nor the spec mentions any candidate child id (CANONR-1219).
+        $anyMentioned = $false
+        foreach ($candId in $partsOf[$parent]) {
+            if (($note -and $note.IndexOf($candId, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                ($spec -and $spec.IndexOf($candId, [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+                $anyMentioned = $true
+                break
+            }
+        }
+        if (-not $anyMentioned) {
+            $partsOf[$parent].Clear()
+            return
+        }
+        if (-not (Test-Path -LiteralPath 'Function:\Get-BlockerLinks')) { . (Join-Path $PSScriptRoot '_blocker-links.ps1') }
         $named = @(Get-BlockerLinks -SpecText $spec -StatusNote $note -SelfId $parent)
         # The note's tokens of a local id are read above; a Depends-on or section 10 name is in the same answer.
         $partsOf[$parent].IntersectWith([string[]]$named)
@@ -562,7 +581,7 @@ function Update-ReleasePlan {
     param([AllowEmptyCollection()][object[]] $Records = @())
 
     if ((Get-SzaEnv 'SKIP_RELEASE_QUEUE')) { return $null }
-    if (-not (Test-SzaFileDoPath -Path $script:ReleaseQueuePath)) {
+    if (-not [IO.File]::Exists($script:ReleaseQueuePath)) { # native-guard: hot-path plan reconciliation check matching Test-LegacyPlanImported
         # S0102: still not an error - the journal write stands and no file is created - but it is said once
         # per process, because a profile naming a file nobody created read exactly like a reconciled queue.
         if (-not $script:ReleaseQueueMissingNoted) {

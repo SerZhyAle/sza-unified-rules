@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.home
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
 import com.sza.pqcontrol.data.bridge.BridgeDeltaReducer
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
@@ -35,6 +37,7 @@ sealed interface SteeringDispatchResult {
 class HomeSteeringController(
     private val gateway: SteeringCommandGateway,
     private val snapshotCache: PortfolioSnapshotCache,
+    private val appText: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val _state = MutableStateFlow(SteeringRuntimeState())
@@ -42,25 +45,25 @@ class HomeSteeringController(
 
     suspend fun pause(connectionState: ConnectionState): SteeringDispatchResult {
         if (connectionState !is ConnectionState.Connected) {
-            return blockOffline("Нельзя поставить на паузу офлайн. Сначала подключитесь к PQShell.")
+            return blockOffline(appText.get(R.string.home_pause_offline))
         }
         return dispatchSteeringVerb(
             action = SteeringAction.PAUSE,
             verb = VERB_QUEUE_PAUSE,
             targetState = PortfolioRunState.PAUSED,
-            successMessage = "Портфолио поставлено на паузу.",
+            successMessage = appText.get(R.string.home_paused_done),
         )
     }
 
     suspend fun resume(connectionState: ConnectionState): SteeringDispatchResult {
         if (connectionState !is ConnectionState.Connected) {
-            return blockOffline("Нельзя продолжить работу офлайн. Сначала подключитесь к PQShell.")
+            return blockOffline(appText.get(R.string.home_resume_offline))
         }
         return dispatchSteeringVerb(
             action = SteeringAction.RESUME,
             verb = VERB_QUEUE_RESUME,
             targetState = PortfolioRunState.ACTIVE,
-            successMessage = "Работа портфолио продолжена.",
+            successMessage = appText.get(R.string.home_resumed_done),
         )
     }
 
@@ -71,7 +74,7 @@ class HomeSteeringController(
         if (connectionState !is ConnectionState.Connected) {
             _state.value = _state.value.copy(
                 stopConfirmation = StopConfirmationState.Hidden,
-                feedbackMessage = "Нельзя остановить работу офлайн. Сначала подключитесь к PQShell.",
+                feedbackMessage = appText.get(R.string.home_stop_offline),
                 feedbackIsError = true,
             )
             return
@@ -96,20 +99,20 @@ class HomeSteeringController(
     suspend fun confirmStop(connectionState: ConnectionState): SteeringDispatchResult {
         if (_state.value.stopConfirmation !is StopConfirmationState.Confirming) {
             _state.value = _state.value.copy(
-                feedbackMessage = "Подтвердите остановку в диалоге перед выполнением.",
+                feedbackMessage = appText.get(R.string.home_stop_confirm_first),
                 feedbackIsError = true,
             )
             return SteeringDispatchResult.NotConfirmed
         }
         _state.value = _state.value.copy(stopConfirmation = StopConfirmationState.Hidden)
         if (connectionState !is ConnectionState.Connected) {
-            return blockOffline("Соединение пропало до отправки команды остановки. Ничего не остановлено.")
+            return blockOffline(appText.get(R.string.home_stop_connection_lost))
         }
         return dispatchSteeringVerb(
             action = SteeringAction.STOP,
             verb = VERB_QUEUE_STOP,
             targetState = PortfolioRunState.STOPPED,
-            successMessage = "Портфолио остановлено.",
+            successMessage = appText.get(R.string.home_stopped_done),
         )
     }
 
@@ -145,7 +148,7 @@ class HomeSteeringController(
             }
 
             is BridgeCommandOutcome.MissingGrant -> {
-                val msg = "Нет разрешения для '$verb'. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте Everyday Control на ПК."
+                val msg = appText.get(R.string.home_grant_missing, verb)
                 _state.value = _state.value.copy(
                     inFlightAction = null,
                     feedbackMessage = msg,
@@ -155,7 +158,7 @@ class HomeSteeringController(
             }
 
             is BridgeCommandOutcome.AuthRejected -> {
-                val msg = outcome.reason.ifBlank { "Доступ устройства отозван или отклонён. Повторите привязку на ПК." }
+                val msg = outcome.reason.ifBlank { appText.get(R.string.home_auth_rejected) }
                 _state.value = _state.value.copy(
                     inFlightAction = null,
                     feedbackMessage = msg,
@@ -165,7 +168,7 @@ class HomeSteeringController(
             }
 
             is BridgeCommandOutcome.Offline -> {
-                val msg = "Удалённый мост PQShell офлайн. Команда не отправлена."
+                val msg = appText.get(R.string.home_bridge_offline)
                 _state.value = _state.value.copy(
                     inFlightAction = null,
                     feedbackMessage = msg,
@@ -179,9 +182,9 @@ class HomeSteeringController(
                     verb == VERB_QUEUE_STOP &&
                     outcome.outcome.equals("unknown-verb", ignoreCase = true)
                 ) {
-                    "Эта версия моста PQShell ещё не поддерживает удалённую остановку. Обновите PQShell или остановите на ПК."
+                    appText.get(R.string.home_stop_unsupported)
                 } else {
-                    outcome.reason.ifBlank { "Команда '$verb' завершилась ошибкой (${outcome.outcome})." }
+                    outcome.reason.ifBlank { appText.get(R.string.home_command_failed, verb, outcome.outcome) }
                 }
                 _state.value = _state.value.copy(
                     inFlightAction = null,

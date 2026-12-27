@@ -308,6 +308,7 @@ if (-not (Test-SzaFunction Set-SzaFileDoText)) {
 . (Join-Path $PSScriptRoot '_instance-settings.ps1')
 . (Join-Path $PSScriptRoot '_lean-plugins.ps1')
 . (Join-Path $PSScriptRoot '_trial-mcp.ps1')
+. (Join-Path $PSScriptRoot '_domain-drift.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\lib\complexity-grade.ps1')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Get-SzaProjectRoot }
 # The portfolio dispatcher sets this in the pass's environment rather than passing the switch, so a runner stand-in
@@ -1386,7 +1387,8 @@ function Add-RunRecord {
         [string] $SpecHash = '',
         [bool] $Progressed = $false,
         $SummarySnapshot = $null,
-        [string] $LogFileRel = ''
+        [string] $LogFileRel = '',
+        $DomainDrift = $null
     )
     $record = [pscustomobject][ordered]@{
         id           = $Id
@@ -1442,6 +1444,9 @@ function Add-RunRecord {
     if (-not [string]::IsNullOrWhiteSpace($LogFileRel)) {
         Add-Member -InputObject $record -NotePropertyName 'logFile' -NotePropertyValue $LogFileRel
     }
+    if ($null -ne $DomainDrift) {
+        Add-Member -InputObject $record -NotePropertyName 'domainDrift' -NotePropertyValue $DomainDrift
+    }
     $results.Add($record)
     # A row that cannot be written must not end the loop. This runs after the child is gone, so the
     # work is done and the ticket has moved; $ErrorActionPreference is 'Stop', and an unguarded
@@ -1455,6 +1460,121 @@ function Add-RunRecord {
         Write-Host ("  run-spec-queue: could not journal {0} - {1}" -f $Id, $_.Exception.Message) -ForegroundColor DarkYellow
     }
     return $record
+}
+
+function Test-CompileCheckRepoWide {
+    <#
+        True when commands.compileCheck invokes a repo-wide compiler or daemon command
+        (gradle/gradlew, dotnet build *.sln/.slnx, or tsc) that must serialize under a Build lock
+        across disjoint concurrent passes (CANONR-1200).
+    #>
+    param([string] $Command)
+    if ([string]::IsNullOrWhiteSpace($Command)) { return $false }
+    return [bool]($Command -match '(?i)(?:^|[\s/\\;&|])(?:gradlew?(?:\.bat|\.cmd)?|tsc(?:\.cmd|\.ps1)?)(?:$|[\s;&|])|\bdotnet(?:\.exe)?\s+build\b[^\r\n;&|]*\.slnx?\b')
+}
+
+function Get-CompileCheckBuildLockNames {
+    <#
+        Returns the Build lock name(s) to acquire around commands.compileCheck during a disjoint
+        concurrent pass:
+          - @() when DomainMode is not 'disjoint', command is not repo-wide, or BuildDomains is empty
+            (e.g. Code.Scripts / Code.Canon only).
+          - @('Build') when repo-wide (-RepoWide, dotnet build *.sln/.slnx, bare 'Build', or multiple
+            build domains).
+          - @('Build.<Name>') when exactly one paired build domain is present.
+    #>
+    param(
+        [string] $Command,
+        [string] $DomainMode = '',
+        [AllowEmptyCollection()][string[]] $BuildDomains = @(),
+        [switch] $RepoWide
+    )
+    if ($DomainMode -cne 'disjoint') { return [string[]]@() }
+    if (-not $RepoWide -and -not (Test-CompileCheckRepoWide -Command $Command)) { return [string[]]@() }
+    $cleanBuilds = [string[]]@(@($BuildDomains) | ForEach-Object { [string]$_ } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    if ($cleanBuilds.Count -eq 0) { return [string[]]@() }
+    if ($RepoWide -or $cleanBuilds.Count -gt 1 -or ($cleanBuilds -ccontains 'Build') -or ($Command -match '(?i)\bdotnet(?:\.exe)?\s+build\b[^\r\n;&|]*\.slnx?\b')) {
+        return [string[]]@('Build')
+    }
+    if ($cleanBuilds.Count -eq 1 -and $cleanBuilds[0] -match '^Build\..+') {
+        return [string[]]@($cleanBuilds[0])
+    }
+    return [string[]]@('Build')
+}
+
+function Invoke-PassCompileCheckWithLock {
+    <#
+        Execute commands.compileCheck while holding the paired Build.<Name> or bare Build lock
+        when SZA_PASS_DOMAIN_MODE=disjoint and the command requires a Build lock. Skips locking
+        when buildDomains is empty (Code.Scripts, Code.Canon) or outside disjoint mode.
+    #>
+    param(
+        [Parameter(Mandatory)][string] $Command,
+        [string] $DomainMode,
+        [AllowEmptyCollection()][string[]] $BuildDomains = @(),
+        [string] $Reason = 'compileCheck',
+        [int] $WaitTimeoutSeconds = 900,
+        [switch] $RepoWide,
+        [string] $AgentLockScript = '',
+        [scriptblock] $InvokeScript = $null,
+        [scriptblock] $LockAcquire = $null,
+        [scriptblock] $LockRelease = $null
+    )
+    if (-not $PSBoundParameters.ContainsKey('DomainMode')) {
+        $DomainMode = [string]$env:SZA_PASS_DOMAIN_MODE
+    }
+    $lockNames = @(Get-CompileCheckBuildLockNames -Command $Command -DomainMode $DomainMode -BuildDomains $BuildDomains -RepoWide:$RepoWide)
+    $lockName = if ($lockNames.Count -gt 0) { [string]$lockNames[0] } else { '' }
+
+    $runCmd = {
+        if ($null -ne $InvokeScript) {
+            $res = @(& $InvokeScript $Command)
+            if ($res.Count -eq 1 -and $res[0] -is [int]) { return [int]$res[0] }
+            $last = Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore
+            if ($null -ne $last) { return [int]$last }
+            return 0
+        }
+        & pwsh -NoProfile -Command $Command
+        $last = Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore
+        if ($null -ne $last) { return [int]$last }
+        return 0
+    }
+
+    if (-not $lockName) {
+        $code = [int](& $runCmd)
+        return [pscustomobject]@{ Ran = $true; ExitCode = $code; Locked = $false; LockName = ''; Reason = 'no-lock' }
+    }
+
+    if ($null -eq $LockAcquire -or $null -eq $LockRelease) {
+        $resolvedLockScript = if ($AgentLockScript) { $AgentLockScript } elseif ($PSScriptRoot) { Join-Path $PSScriptRoot '..\locks\agent-lock.ps1' } else { '' }
+        if (-not $resolvedLockScript) {
+            throw 'Invoke-PassCompileCheckWithLock: agent-lock.ps1 path is unavailable.'
+        }
+        if (-not (Test-Path -LiteralPath 'Function:\Enter-AgentLock') -or -not (Test-Path -LiteralPath 'Function:\Exit-AgentLock')) {
+            . $resolvedLockScript
+        }
+    }
+
+    $acq = if ($null -ne $LockAcquire) {
+        & $LockAcquire $lockName $Reason $WaitTimeoutSeconds
+    } else {
+        Enter-AgentLock -Name $lockName -Reason $Reason -Wait -WaitTimeoutSeconds $WaitTimeoutSeconds
+    }
+    if ($null -eq $acq -or -not [bool]$acq.Acquired) {
+        return [pscustomobject]@{ Ran = $false; ExitCode = 1; Locked = $false; LockName = $lockName; Reason = 'lock-refused' }
+    }
+
+    $exitCode = 1
+    try {
+        $exitCode = [int](& $runCmd)
+    } finally {
+        if ($null -ne $LockRelease) {
+            & $LockRelease $lockName $exitCode
+        } else {
+            Exit-AgentLock -Name $lockName -ExitCode $exitCode
+        }
+    }
+    return [pscustomobject]@{ Ran = $true; ExitCode = $exitCode; Locked = $true; LockName = $lockName; Reason = 'locked' }
 }
 
 function Resolve-RunOutcome {
@@ -1508,6 +1628,10 @@ function Resolve-RunOutcome {
         An honest out-of-lane yield (-SelfYield, TASK-FLOW 0.73 section 49 item C) classifies as
         'self-yield' when the child exited 0, no higher-precedence outcome applies, and StatusAfter
         is Partial or Broken - before the short unmoved no-progress guess.
+
+        A clean domain drift requeue (-DriftRequeue, TASK-FLOW 0.89 section 64 item E) classifies as
+        'drift-requeue' after self-yield and before the short unmoved no-progress guess when the
+        child exited 0 and StatusAfter is In Progress or Partial.
     #>
     param(
         [string] $Outcome,
@@ -1519,6 +1643,7 @@ function Resolve-RunOutcome {
         [switch] $ProviderErrorHit,
         [switch] $Progressed,
         [switch] $SelfYield,
+        [switch] $DriftRequeue,
         [switch] $CrossAudit,
         [bool] $CrossAuditPass = $false,
         [bool] $CrossAuditBounce = $false,
@@ -1571,6 +1696,8 @@ function Resolve-RunOutcome {
             }
         } elseif ($SelfYield -and $null -ne $ExitCode -and [int]$ExitCode -eq 0 -and $StatusAfter -in @('Partial', 'Broken')) {
             $resolved = 'self-yield'
+        } elseif ($DriftRequeue -and $null -ne $ExitCode -and [int]$ExitCode -eq 0 -and $StatusAfter -in @('In Progress', 'Partial')) {
+            $resolved = 'drift-requeue'
         } elseif ($StatusBefore -eq $StatusAfter -and $ElapsedSeconds -lt 120 -and -not $Progressed) {
             $resolved = 'no-progress'
         }
@@ -1949,6 +2076,9 @@ while ($true) {
     $crossAuditReadOnlyCheck = $null
     $crossAuditRoViolation = $false
     $crossAuditRoDetail = ''
+    $domainDriftState = $null
+    $domainDriftAudit = $null
+    $domainDriftRow = $null
     # The ceiling of this ticket's level, and what its handoff chain spent before this launch (HARNESS-PROFILE rule 17).
     $launchCeiling = Resolve-PassCeiling -Ceiling $passCeiling -Level $childComplexity
     $chainSpent = if ($chainSpend.ContainsKey($id)) { $chainSpend[$id] } else { $null }
@@ -1976,7 +2106,7 @@ while ($true) {
         }
         $managedSkill = Get-ManagedPassSkill -Prompt $PromptTemplate
         if ($managedSkill -and $reservation) {
-            $pass = Initialize-PassBookkeeping -Id $id -Root $RepoRoot -TempDir $tempDir
+            $pass = Initialize-PassBookkeeping -Id $id -Root $RepoRoot -TempDir $tempDir -SpecPath $specPath
             $prompt = Add-PassBookkeepingPrompt -Prompt $prompt -Skill $managedSkill -Pass $pass
         }
         $identitySessionId = if ($reservation -and $reservation.session_id) { [string]$reservation.session_id } else { [string]$plannedSessionId }
@@ -2124,9 +2254,33 @@ while ($true) {
         $gradeAsk = if ($isClaudeChild -and $ModelPolicy -eq 'shape' -and -not $childComplexity) {
             'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-100 (0-39 light, 40-69 medium, 70-100 hard) with the reason for your assessment.'
         } else { '' }
+        $passDomainMode = [string]$env:SZA_PASS_DOMAIN_MODE
+        $compileLockName = ''
+        if ($passDomainMode -ceq 'disjoint') {
+            $passCompileCheck = try { [string](Get-SzaProfileValue 'commands.compileCheck') } catch { '' }
+            if (-not [string]::IsNullOrWhiteSpace($passCompileCheck) -and (Test-CompileCheckRepoWide -Command $passCompileCheck)) {
+                $passBuildDomains = @()
+                try {
+                    $resolvedDomainClaim = Resolve-SzaTicketLockDomains -RepoPath $RepoRoot -SpecPath $specPath
+                    if ($resolvedDomainClaim.exclusive) {
+                        $passBuildDomains = [string[]]@('Build')
+                    } else {
+                        $passBuildDomains = [string[]]@($resolvedDomainClaim.buildDomains)
+                    }
+                } catch {
+                    $passBuildDomains = [string[]]@('Build')
+                }
+                $compileLockNames = @(Get-CompileCheckBuildLockNames -Command $passCompileCheck -DomainMode $passDomainMode -BuildDomains $passBuildDomains)
+                if ($compileLockNames.Count -gt 0) { $compileLockName = [string]$compileLockNames[0] }
+            }
+        }
         $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. ' + $consoleDirective
         $tailAsk = @($gradeAsk, $splitAsk, $laneAsk, $finalAsk).Where({ $_ }) -join ' '
         if ($crossAuditAsk) { $tailAsk = @($crossAuditAsk, $tailAsk).Where({ $_ }) -join ' ' }
+        if ($compileLockName) {
+            $compileLockAsk = "Disjoint pass compile lock: wrap commands.compileCheck with agent-lock lock '$compileLockName' (exported in SZA_PASS_COMPILE_LOCK) so concurrent passes do not collide."
+            $tailAsk = @($tailAsk, $compileLockAsk).Where({ $_ }) -join ' '
+        }
         if ($optIn -or $tailAsk) {
             # A template that names the flag says the CLI takes it; otherwise the CLI's own --help does.
             if (@($childArgs -cmatch '^--append-system-prompt(=|$)').Count -gt 0 -or (Test-ChildHelpLists '--append-system-prompt')) {
@@ -2187,6 +2341,11 @@ while ($true) {
         [void]$psi.Environment.Remove('SZA_PASS_PREAMBLE')
         [void]$psi.Environment.Remove('SZA_PASS_RESULT')
         Set-PassLeaseVariable -Environment $psi.Environment -Id $id -Reservation $reservation
+        if ($compileLockName) {
+            $psi.Environment['SZA_PASS_COMPILE_LOCK'] = $compileLockName
+        } else {
+            [void]$psi.Environment.Remove('SZA_PASS_COMPILE_LOCK')
+        }
         if ($pass) {
             $psi.Environment['SZA_PASS_PREAMBLE'] = $pass.preamble
             $psi.Environment['SZA_PASS_RESULT'] = $pass.result
@@ -2232,6 +2391,14 @@ while ($true) {
         if ($crossAudit) {
             $crossAuditConcurrent = Get-IsConcurrentRepo -Root $RepoRoot
             if (-not $crossAuditConcurrent) { $crossAuditGitBefore = @(Get-GitDirtyPaths -RepoRoot $RepoRoot) }
+        }
+        if (@(Get-PassAllowedDomains).Count -gt 0) {
+            try {
+                $domainDriftState = Start-DomainDriftWatch -RepoRoot $RepoRoot -Id $id -SpecPath $specPath
+            } catch {
+                $domainDriftState = $null
+                Write-Host ("  run-spec-queue: domain drift watch failed to start for {0} - {1}" -f $id, $_.Exception.Message) -ForegroundColor DarkYellow
+            }
         }
         <# Agent CLIs write UTF-8. A worker window opens in the OEM code page (cp866), where an inherited console shows
            their final message garbled, and .NET decodes a redirected stream with that same code page. Set just before the
@@ -2718,6 +2885,18 @@ while ($true) {
                 $crossAuditRoDetail = [string]$crossAuditReadOnlyCheck.Reason
             }
         }
+        # CANONR-1224 (TASK-FLOW 0.89 section 64 item E): run domain drift audit before bookkeeping touches or removes result.json.
+        if ($null -ne $domainDriftState) {
+            try {
+                $driftSpecAfter = if ($null -ne $recAfter -and -not [string]::IsNullOrWhiteSpace([string]$recAfter.file)) { [string]$recAfter.file } elseif ($specPath) { $specPath } else { '' }
+                $driftResultPath = if ($pass) { Join-Path $RepoRoot $pass.result } else { '' }
+                $domainDriftAudit = Complete-DomainDriftAudit -State $domainDriftState -Id $id -RepoRoot $RepoRoot `
+                    -SpecPathAfter $driftSpecAfter -ResultPath $driftResultPath -TempDir $tempDir -RunDir $runDir
+            } catch {
+                $domainDriftAudit = $null
+                Write-Host ("  run-spec-queue: domain drift audit failed for {0} - {1}" -f $id, $_.Exception.Message) -ForegroundColor DarkYellow
+            }
+        }
         # CANONR-0682: one snapshot named after the pass, so two snapshots differ by what the ticket did. A
         # result file says the pass changed files; without one the snapshot is taken only if the tree differs.
         if ($pass -and -not $crossAudit) { Save-PassSnapshot -Root $RepoRoot -Id $id -Pass $pass }
@@ -2901,6 +3080,16 @@ while ($true) {
             $crossAuditPass = ($stampOk -or ($statusBefore -eq 'Implemented' -and $statusAfter -eq 'Verified'))
         }
     }
+    $driftRequeue = $false
+    if ($null -ne $domainDriftAudit) {
+        try {
+            $driftRequeue = Test-DriftRequeueEligible -ExitCode $exitCode -StatusAfter $statusAfter `
+                -DomainsBefore $domainDriftAudit.DomainsBefore -DomainsAfter $domainDriftAudit.DomainsAfter `
+                -Marker $domainDriftAudit.Marker -CrossAudit:$crossAudit
+        } catch {
+            $driftRequeue = $false
+        }
+    }
     #
     # A ticket handed back with the status it started with has no autonomous next step; it goes into
     # $processed, so the re-ranking below never offers it again this run. A ticket that moved - whatever
@@ -2913,12 +3102,20 @@ while ($true) {
             -ProviderErrorHit:($null -ne $providerErrorSignal) `
             -Progressed:$progressed `
             -SelfYield:$selfYield `
+            -DriftRequeue:$driftRequeue `
             -CrossAudit:$crossAudit `
             -CrossAuditPass:$crossAuditPass `
             -CrossAuditBounce:$crossAuditBounce `
             -CrossAuditReadOnlyViolation:$crossAuditRoViolation
     $outcome = $verdict.Outcome
     $moved = $verdict.Moved
+    if ($null -ne $domainDriftAudit) {
+        try {
+            $domainDriftRow = New-DomainDriftRecord -AuditResult $domainDriftAudit -Requeued:($outcome -eq 'drift-requeue')
+        } catch {
+            $domainDriftRow = $null
+        }
+    }
     $ranAny = $true
     $relaunch = $false
     $handoffClosed = $moved -and ($statusAfter -in @('Implemented', 'Verified', 'Archived') -or $statusAfter -like 'Block*')
@@ -2975,7 +3172,7 @@ while ($true) {
         # A reached ceiling drops the ticket for the rest of the run even when it moved (TASK-FLOW 0.56 item C):
         # ranked again, it would start the same scope from nothing - the relaunch the ceiling exists to stop.
         # A self-yield ticket stays out of $processed so it can re-rank cleanly at its raised grade (TASK-FLOW 0.73).
-        if ($outcome -ne 'self-yield' -and $outcome -notin @('cross-audit-pass', 'cross-audit-bounce') -and ((-not $moved -and -not $progressed) -or $outcome -in @('context-handoff', 'ceiling-hit'))) { $processed.Add($id) }
+        if ($outcome -ne 'self-yield' -and $outcome -notin @('cross-audit-pass', 'cross-audit-bounce') -and $outcome -ne 'drift-requeue' -and ((-not $moved -and -not $progressed) -or $outcome -in @('context-handoff', 'ceiling-hit'))) { $processed.Add($id) }
     }
 
     $specHashAfter = ''
@@ -2990,7 +3187,8 @@ while ($true) {
     $runRecord = Add-RunRecord -Id $id -ChildModel $childModel -StatusBefore $statusBefore `
             -StatusAfter $statusAfter -Moved $moved -Outcome $outcome -ExitCode $exitCode `
             -Minutes $elapsed -Complexity $childComplexity -Usage $passUsage -SpecHash $specHashAfter `
-            -Progressed $progressed -SummarySnapshot $passResultSnap -LogFileRel $logFileRel
+            -Progressed $progressed -SummarySnapshot $passResultSnap -LogFileRel $logFileRel `
+            -DomainDrift $domainDriftRow
 
     # Read AFTER the row is written, and forced fresh, so the series includes the run that just
     # ended. The count is attached to the in-memory record only - the journal is the input to this
@@ -2998,7 +3196,7 @@ while ($true) {
     $series = Get-IdleRunSeries -Id $id -Refresh
     Add-Member -InputObject $runRecord -NotePropertyName 'idle' -NotePropertyValue $series.Count -Force
 
-    $colour = if ($outcome -in @('self-yield', 'cross-audit-pass', 'cross-audit-bounce')) { 'Cyan' } elseif ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
+    $colour = if ($outcome -in @('self-yield', 'drift-requeue', 'cross-audit-pass', 'cross-audit-bounce')) { 'Cyan' } elseif ($moved -or $progressed) { 'Green' } elseif ($outcome -eq 'context-handoff') { 'Cyan' } elseif ($outcome -eq 'limit-hit') { 'Magenta' } elseif ($outcome -in @('provider-error', 'idle-stall')) { 'DarkYellow' } elseif ($outcome -ne 'ok') { 'Red' } else { 'Yellow' }
     if (-not $compactMode) {
         Write-Host ''
         Write-Host ("  {0}{5}: {1} -> {2}   ({3}, {4} min)" -f $id, $statusBefore, $statusAfter, $outcome, $elapsed, $titleSuffix) -ForegroundColor $colour
@@ -3029,6 +3227,9 @@ while ($true) {
     } elseif ($outcome -eq 'self-yield') {
         $gradeDetail = if ($null -ne $gradeInfoBefore -and $null -ne $gradeInfoAfter) { '{0} -> {1}' -f $gradeInfoBefore.Grade, $gradeInfoAfter.Grade } else { 'raised' }
         Write-Host ("  {0} self-yielded (grade {1}, status {2}) - not dropped; ranked again at its raised grade, neutral for idle/thrash/escalation." -f $id, $gradeDetail, $statusAfter) -ForegroundColor Cyan
+    } elseif ($outcome -eq 'drift-requeue') {
+        $driftDetail = if ($null -ne $domainDriftRow -and @($domainDriftRow.touchedDomains).Count -gt 0) { (@($domainDriftRow.touchedDomains) -join ', ') } else { 'widened' }
+        Write-Host ("  {0} drift-requeued (domains {1}, status {2}) - not dropped; ranked again at its widened **Domains:** header, neutral for idle/thrash/escalation." -f $id, $driftDetail, $statusAfter) -ForegroundColor Cyan
     } elseif ($outcome -eq 'cross-audit-pass') {
         Write-Host ("  {0} passed read-only cross-model audit ({1} -> {2}) - neutral for idle/thrash/escalation." -f $id, $statusBefore, $statusAfter) -ForegroundColor Cyan
     } elseif ($outcome -eq 'cross-audit-bounce') {
@@ -3039,6 +3240,11 @@ while ($true) {
         if (-not $compactMode) { Write-Host ("  {0} progressed - ranked again." -f $id) -ForegroundColor Green }
     } elseif (-not $moved) {
         if (-not $compactMode) { Write-Host ("  {0} did not move - dropped for the rest of this run." -f $id) -ForegroundColor DarkYellow }
+    }
+    if ($null -ne $domainDriftRow -and $domainDriftRow.mode -ceq 'postPassAudit') {
+        Write-Host ("  run-spec-queue: WARNING {0} domain drift audit - touched [{1}] outside allowed [{2}] (paths: {3}; unattributed: {4})" -f `
+                $id, (@($domainDriftRow.touchedDomains) -join ', '), (@($domainDriftRow.allowedDomains) -join ', '),
+                (@($domainDriftRow.paths) -join ', '), [int]$domainDriftRow.unattributed) -ForegroundColor Yellow
     }
     if ($series.Count -ge (Get-IdleRunPolicy).Threshold) {
         Write-Host ("  {0}: {1} run(s) in a row without a status move, last '{2}' - automatic ranking will pass it over until its spec file is edited or a run moves the status." -f `

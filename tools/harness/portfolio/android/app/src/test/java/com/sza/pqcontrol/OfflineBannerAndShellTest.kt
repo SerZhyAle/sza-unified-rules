@@ -21,6 +21,7 @@ class OfflineBannerAndShellTest {
             lastSyncedAtEpochMs = 1_798_000_000_000L,
             queuedCaptureCount = 0,
             zoneId = ZoneOffset.UTC,
+            text = XmlAppText(),
         )
         assertEquals(OfflineBannerKind.HIDDEN, state.kind)
     }
@@ -32,6 +33,7 @@ class OfflineBannerAndShellTest {
             lastSyncedAtEpochMs = 1_798_000_000_000L,
             queuedCaptureCount = 2,
             zoneId = ZoneOffset.UTC,
+            text = XmlAppText(),
         )
         assertEquals(OfflineBannerKind.QUEUED_SYNCING, state.kind)
         assertTrue(state.headline.contains("2"))
@@ -44,10 +46,11 @@ class OfflineBannerAndShellTest {
             lastSyncedAtEpochMs = 1_798_000_000_000L,
             queuedCaptureCount = 3,
             zoneId = ZoneOffset.UTC,
+            text = XmlAppText(),
         )
         assertEquals(OfflineBannerKind.OFFLINE_CACHED, state.kind)
-        assertTrue(state.headline.startsWith("Офлайн - последнее обновление: "))
-        assertEquals("В офлайн-очереди задач: 3", state.detail)
+        assertTrue(state.headline.startsWith("Offline - last updated: "))
+        assertEquals("Tasks in the offline queue: 3", state.detail)
     }
 
     @Test
@@ -57,9 +60,10 @@ class OfflineBannerAndShellTest {
             lastSyncedAtEpochMs = null,
             queuedCaptureCount = 0,
             zoneId = ZoneOffset.UTC,
+            text = XmlAppText(),
         )
         assertEquals(OfflineBannerKind.OFFLINE_EMPTY, state.kind)
-        assertEquals("Офлайн - снимок ещё не загружен", state.headline)
+        assertEquals("Offline - no snapshot loaded yet", state.headline)
     }
 
     @Test
@@ -69,10 +73,11 @@ class OfflineBannerAndShellTest {
             lastSyncedAtEpochMs = 1_798_000_000_000L,
             queuedCaptureCount = 1,
             zoneId = ZoneOffset.UTC,
+            text = XmlAppText(),
         )
         assertEquals(OfflineBannerKind.CONNECTING, state.kind)
-        assertEquals("Подключение..", state.headline)
-        assertTrue(state.detail.orEmpty().contains("Последнее обновление:"))
+        assertEquals("Connecting..", state.headline)
+        assertTrue(state.detail.orEmpty().contains("Last updated:"))
     }
 
     @Test

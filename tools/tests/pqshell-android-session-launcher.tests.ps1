@@ -230,7 +230,7 @@ Run-Case '5. RemoteSessionsSeam and VoiceCaptureSeam wiring across Projects, Vie
         Assert-That ($activity.Contains($tok)) "MainActivity.kt missing: $tok"
     }
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     foreach ($key in @(
         'action_live_sessions', 'sessions_screen_title', 'sessions_waiting_badge',
         'sessions_launcher_title', 'sessions_launcher_dictate_prompt',

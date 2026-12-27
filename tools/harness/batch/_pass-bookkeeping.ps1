@@ -4,6 +4,7 @@
 if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
+. (Join-Path $PSScriptRoot '_pass-neighborhood.ps1')
 
 function Get-ManagedPassSkill([string]$Prompt) {
     if ($Prompt -match '^/sza:(spec-to-audit|spec-all)(?=\s|$)' -or
@@ -24,7 +25,7 @@ function Write-UnreservedLaunch([string]$Id, [string]$Instance, [string]$RunDir,
     }
 }
 
-function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir) {
+function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir, [string]$SpecPath = '') {
     $preambleScript = Get-SzaHarnessScript 'spec_catalog/spec-preamble.ps1'
     $lines = @(& $preambleScript -Id $Id -NoLease *>&1)
     if ($LASTEXITCODE -ne 0) { throw "spec-preamble exited ${LASTEXITCODE}: $($lines -join ' ')" }
@@ -33,6 +34,7 @@ function Initialize-PassBookkeeping([string]$Id, [string]$Root, [string]$TempDir
     New-SzaFileDoDirectory -Path $dir -Permanent
     $preamble = Join-Path $dir 'preamble.txt'
     $preambleText = if (@($lines).Count -gt 0) { ([string[]]$lines -join [Environment]::NewLine) + [Environment]::NewLine } else { '' }
+    $preambleText += Get-SzaPassNeighborhoodText -Id $Id -Root $Root -SpecPath $SpecPath
     Set-SzaFileDoText -Path $preamble -Content $preambleText -Replace
     return @{
         preamble = [IO.Path]::GetRelativePath($Root, $preamble).Replace('\', '/')

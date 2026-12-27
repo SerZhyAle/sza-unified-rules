@@ -239,7 +239,10 @@ function Read-BlLocalRecord([string] $TicketId) {
 }
 
 function Read-BlText([string] $File) {
-    if (-not $File -or -not (Test-SzaFileDoPath -Path $File -PathType Leaf)) { return '' }
+    if (-not $File) { return '' }
+    $stored = Get-SzaFileDoStoredText (ConvertTo-SzaFileDoFullPath $File)
+    if ($null -ne $stored) { return [string]$stored.Text }
+    if (-not (Test-SzaFileDoPath -Path $File -PathType Leaf)) { return '' }
     try { return (Get-SzaFileDoText -Path $File) } catch { return '' }
 }
 

@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.ui.projects
 
+import com.sza.pqcontrol.ui.text.rememberAppText
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -238,7 +239,7 @@ private fun ProjectDirectoryRowCard(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
-    val badges = ProjectsDirectoryEngine.buildBadges(project, effectiveNightly)
+    val badges = ProjectsDirectoryEngine.buildBadges(project, effectiveNightly, rememberAppText())
 
     val nightlyColor = when (badges.nightlyStatus) {
         NightlyHealthStatus.GREEN -> palette.success
@@ -288,7 +289,7 @@ private fun ProjectDirectoryRowCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 StatusChipText(
-                    text = "Готово: ${project.runnableCount}",
+                    text = stringResource(R.string.projects_ready_count, project.runnableCount),
                     color = palette.textPrimary,
                     borderColor = palette.border,
                 )
@@ -378,7 +379,7 @@ fun ProjectPrivateQueuePane(
                     Column(modifier = Modifier.weight(1f)) {
                         val displayName = projectSummary?.name ?: projectKey
                         val relLabel = (normalizedQueue?.currentRelease ?: projectSummary?.currentRelease)
-                            ?.let { "v$it" } ?: "без версии"
+                            ?.let { "v$it" } ?: stringResource(R.string.projects_no_version)
                         Text(
                             text = "$displayName ($projectKey) - $relLabel",
                             style = MaterialTheme.typography.titleMedium,
@@ -388,7 +389,7 @@ fun ProjectPrivateQueuePane(
                         val readyCount = normalizedQueue?.releaseReady?.size ?: 0
                         val waitCount = normalizedQueue?.waiting?.size ?: 0
                         Text(
-                            text = "Пакеты: $pkgCount | Готово к релизу: $readyCount | Ожидают: $waitCount",
+                            text = stringResource(R.string.projects_queue_summary, pkgCount, readyCount, waitCount),
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted,
                         )
@@ -562,7 +563,7 @@ fun ProjectPrivateQueuePane(
             normalizedQueue.packages.forEach { pkg ->
                 item(key = "pkg-header-${pkg.packageNumber}-${pkg.label}") {
                     QueueSectionHeader(
-                        title = "${stringResource(R.string.section_packages)} - ${pkg.label} (${pkg.tickets.size})",
+                        title = "${stringResource(R.string.section_packages)} - ${packageTitle(pkg.label, pkg.packageNumber)} (${pkg.tickets.size})",
                     )
                 }
                 items(pkg.tickets, key = { "pkg-${pkg.packageNumber}-${it.id}" }) { ticket ->
@@ -747,7 +748,7 @@ private fun PrivateQueueTicketCard(
                         )
                         if (ticket.isPinned) {
                             StatusChipText(
-                                text = "ЗАКРЕПЛЁН",
+                                text = stringResource(R.string.projects_chip_pinned),
                                 color = palette.accent,
                                 borderColor = palette.accent,
                                 icon = Icons.Outlined.PushPin,
@@ -755,7 +756,7 @@ private fun PrivateQueueTicketCard(
                         }
                         if (ticket.isHeld) {
                             StatusChipText(
-                                text = "УДЕРЖАН",
+                                text = stringResource(R.string.projects_badge_held),
                                 color = palette.warning,
                                 borderColor = palette.warning,
                                 icon = Icons.Outlined.Lock,
@@ -951,4 +952,11 @@ private fun StatusChipText(
             )
         }
     }
+}
+
+@Composable
+private fun packageTitle(label: String, number: Int): String = when (label) {
+    PrivateQueueGrouper.UNSCHEDULED_LABEL -> stringResource(R.string.projects_package_unscheduled)
+    PrivateQueueGrouper.numberedPackageLabel(number) -> stringResource(R.string.projects_package_numbered, number)
+    else -> label
 }

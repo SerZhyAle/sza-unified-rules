@@ -51,16 +51,31 @@ function Stop-CannotVerify([string]$why) {
 
 if (-not (Test-SzaTicketId $Id)) { Stop-CannotVerify "invalid id" }
 
-$Id = Resolve-CatalogId -Id $Id  # TASK-FLOW 0.37 former id (CANONR-0195 G5)
-$records = Read-Catalog
-$record = $records | Where-Object { $_.id -eq $Id } | Select-Object -First 1
-if (-not $record) { Stop-CannotVerify "no catalog record" }
+$chkCtx = Get-Variable -Name SzaSpecCheckContext -ValueOnly -ErrorAction Ignore
+$useCtx = ($null -ne $chkCtx -and $chkCtx.Id -ceq $Id)
+if ($useCtx) {
+    $record = $chkCtx.Record
+    $specPath = [string]$chkCtx.SpecPath
+    $text = [string]$chkCtx.Text
+} else {
+    $records = Read-Catalog
+    $record = $null
+    foreach ($r in $records) { if ($r.id -eq $Id) { $record = $r; break } }
+    if (-not $record) {
+        $resolved = Resolve-CatalogId -Id $Id  # TASK-FLOW 0.37 former id (CANONR-0195 G5)
+        if ($resolved -ne $Id) {
+            $Id = $resolved
+            foreach ($r in $records) { if ($r.id -eq $Id) { $record = $r; break } }
+        }
+    }
+    if (-not $record) { Stop-CannotVerify "no catalog record" }
 
-$repoRoot = (Get-SzaProjectRoot)
-$specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
-if (-not (Test-SzaFileDoPath -Path $specPath)) { Stop-CannotVerify "spec file not on disk" }
+    $repoRoot = (Get-SzaProjectRoot)
+    $specPath = Join-Path $repoRoot ($record.file -replace '/', [IO.Path]::DirectorySeparatorChar)
+    if (-not (Test-SzaFileDoPath -Path $specPath)) { Stop-CannotVerify "spec file not on disk" }
 
-$text = Get-SzaFileDoText -Path $specPath -PreserveEol
+    $text = Get-SzaFileDoText -Path $specPath -PreserveEol
+}
 
 # Section 8 in the strategic form. Compact bugfix specs do not have one, and that absence is an answer:
 # their contribution to the inventory is decided at closing, not declared in the template.

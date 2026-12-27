@@ -15,43 +15,86 @@ if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
 
+function Get-SzaPendingBlockLinks {
+    param(
+        [Parameter(Mandatory)][string] $Id,
+        [string] $OldStatus,
+        [Parameter(Mandatory)][string] $NewStatus,
+        [switch] $NoteChanged,
+        [string] $FileRef = '',
+        [AllowNull()][string] $SpecText = $null
+    )
+    $pending = [System.Collections.Generic.List[object]]::new()
+    if ($env:SZA_BLOCK_LINKS -eq '0') { return @() }
+    $moved = ($OldStatus -cne $NewStatus)
+    if ($NewStatus -ceq 'BlockByOtherTask' -and ($moved -or $NoteChanged)) {
+        $pending.Add(@{ id = $Id; op = 'link'; oldStatus = $OldStatus; newStatus = $NewStatus; noteChanged = [bool]$NoteChanged })
+    }
+    if ($moved) {
+        $text = $SpecText
+        if ($null -eq $text) {
+            $pathRef = $FileRef
+            if ([string]::IsNullOrWhiteSpace($pathRef)) {
+                $rec = Find-Record -Id $Id
+                if ($null -eq $rec) { return $pending.ToArray() }
+                $fileProp = $rec.PSObject.Properties['file']
+                if ($null -eq $fileProp -or -not $fileProp.Value) { return $pending.ToArray() }
+                $pathRef = [string]$fileProp.Value
+            }
+            $path = Resolve-SpecPath -PathRef $pathRef
+            $stored = Get-SzaFileDoStoredText (ConvertTo-SzaFileDoFullPath $path)
+            if ($null -ne $stored) {
+                $text = [string]$stored.Text
+            } else {
+                if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { return $pending.ToArray() }
+                $text = Get-SzaFileDoText -Path $path
+            }
+        }
+        # Cheap pre-check: an open line is a `- Blocks:` line without `released:` under the section heading.
+        if ($text -match '(?m)^##[ \t]+Blocked tickets[ \t]*\r?$' -and
+            $text -match '(?m)^[ \t]*-[ \t]+Blocks:(?![^\r\n]*\|[ \t]*released:)') {
+            $pending.Add(@{ id = $Id; op = 'release'; oldStatus = $OldStatus; newStatus = $NewStatus; noteChanged = [bool]$NoteChanged })
+        }
+    }
+    return $pending.ToArray()
+}
+
 function Invoke-BlockLinksHook {
     param(
         [Parameter(Mandatory)][string] $Id,
         [string] $OldStatus,
         [Parameter(Mandatory)][string] $NewStatus,
-        [switch] $NoteChanged
+        [switch] $NoteChanged,
+        [string] $FileRef = '',
+        [AllowNull()][string] $SpecText = $null
     )
     if ($env:SZA_BLOCK_LINKS -eq '0') { return }
     $hookWatch = [Diagnostics.Stopwatch]::StartNew()
     # -Sync must reach the children too, or an inherited SZA_SYNC_MODE=async defers their writes.
     $savedMode = $env:SZA_SYNC_MODE
     try {
-        if (-not (Test-SzaWriteAsync)) { $env:SZA_SYNC_MODE = 'sync' }
-        $link = @{ id = $Id; op = 'link'; oldStatus = $OldStatus; newStatus = $NewStatus; noteChanged = [bool]$NoteChanged }
+        $handledVar = Get-Variable -Name DeferredBlockLinksHandled -Scope Script -ErrorAction Ignore
+        if ($null -ne $handledVar -and [bool]$handledVar.Value) {
+            $script:DeferredBlockLinksHandled = $false
+            return
+        }
+        $pending = @(Get-SzaPendingBlockLinks -Id $Id -OldStatus $OldStatus -NewStatus $NewStatus -NoteChanged:$NoteChanged -FileRef $FileRef -SpecText $SpecText)
+        if ($pending.Count -eq 0) { return }
+        if (Test-SzaWriteAsync) {
+            if (Add-SzaDeferredWork -BlockLinks $pending) { return }
+        } else {
+            $env:SZA_SYNC_MODE = 'sync'
+        }
         $tool = Join-Path $PSScriptRoot 'block-links.ps1'
-        if (-not (Test-SzaFileDoPath -Path $tool)) { return }
+        if (-not [IO.File]::Exists($tool)) { return } # native-guard: own harness sibling script check
         $exe = [Environment]::ProcessPath
         if (-not $exe) { $exe = 'pwsh' }
-        $moved = ($OldStatus -cne $NewStatus)
-        if ($NewStatus -ceq 'BlockByOtherTask' -and ($moved -or $NoteChanged)) {
-            $argv = @('-NoProfile', '-File', $tool, '-Link', '-Id', $Id)
-            if ($OldStatus -and $OldStatus -notlike 'Block*' -and $OldStatus -cne 'Archived') { $argv += @('-Was', $OldStatus) }
-            if (-not (Add-SzaDeferredWork -BlockLinks @($link))) { & $exe @argv | ForEach-Object { Write-Host $_ } }
-        }
-        if ($moved) {
-            $rec = Find-Record -Id $Id
-            if ($null -eq $rec) { return }
-            $fileProp = $rec.PSObject.Properties['file']
-            if ($null -eq $fileProp -or -not $fileProp.Value) { return }
-            $path = Resolve-SpecPath -PathRef ([string]$fileProp.Value)
-            if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf)) { return }
-            $text = Get-SzaFileDoText -Path $path
-            # Cheap pre-check: an open line is a `- Blocks:` line without `released:` under the section heading.
-            if ($text -notmatch '(?m)^##[ \t]+Blocked tickets[ \t]*\r?$') { return }
-            if ($text -notmatch '(?m)^[ \t]*-[ \t]+Blocks:(?![^\r\n]*\|[ \t]*released:)') { return }
-            $link.op = 'release'
-            if (-not (Add-SzaDeferredWork -BlockLinks @($link))) {
+        foreach ($link in $pending) {
+            if ($link.op -ceq 'link') {
+                $argv = @('-NoProfile', '-File', $tool, '-Link', '-Id', $Id)
+                if ($OldStatus -and $OldStatus -notlike 'Block*' -and $OldStatus -cne 'Archived') { $argv += @('-Was', $OldStatus) }
+                & $exe @argv | ForEach-Object { Write-Host $_ }
+            } elseif ($link.op -ceq 'release') {
                 & $exe -NoProfile -File $tool -Release -Id $Id | ForEach-Object { Write-Host $_ }
             }
         }

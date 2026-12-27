@@ -18,7 +18,7 @@ if (-not $libDir) { $libDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $szaReuseToken = Get-Variable -Name SzaSpecCatalogReuse -ValueOnly -ErrorAction Ignore
 if ($null -ne $szaReuseToken -and $szaReuseToken.LibDir -ceq $libDir -and $szaReuseToken.Context -ceq (Get-SzaReuseContext)) {
     $repoRoot = (Get-SzaProjectRoot)
-    Initialize-SpecCatalogState
+    Initialize-SpecCatalogState -ReuseContext $szaReuseToken.CatalogContext
     return
 }
 
@@ -28,10 +28,42 @@ function Invoke-WithSpecCatalogReuse {
     param([Parameter(Mandatory)][scriptblock] $ScriptBlock)
     $SzaSpecCatalogReuse = New-SzaReuseToken
     $SzaSpecCatalogReuse.LibDir = $libDir
+    $SzaSpecCatalogReuse.CatalogContext = @{
+        SpecCatalogDir       = (Get-SzaEnv 'SPEC_CATALOG_DIR')
+        RepoRoot             = $script:RepoRoot
+        CatalogPath          = $script:CatalogPath
+        ArchivePath          = $script:ArchivePath
+        BurnedIdsPath        = $script:BurnedIdsPath
+        ReleaseQueuePath     = $script:ReleaseQueuePath
+        ReleaseReadyPath     = $script:ReleaseReadyPath
+        ReleaseQueueDonePath = $script:ReleaseQueueDonePath
+        SpecsDirPath         = $script:SpecsDirPath
+        StatusEnum           = $script:StatusEnum
+        IdPattern            = $script:IdPattern
+        FilePattern          = $script:FilePattern
+    }
     & $ScriptBlock
 }
 
 function Initialize-SpecCatalogContext {
+    param($ReuseContext = $null)
+    if ($null -ne $ReuseContext -and [string]$ReuseContext.SpecCatalogDir -ceq [string](Get-SzaEnv 'SPEC_CATALOG_DIR')) {
+        $script:RepoRoot             = $ReuseContext.RepoRoot
+        $script:CatalogPath          = $ReuseContext.CatalogPath
+        $script:ArchivePath          = $ReuseContext.ArchivePath
+        $script:BurnedIdsPath        = $ReuseContext.BurnedIdsPath
+        $script:ReleaseQueuePath     = $ReuseContext.ReleaseQueuePath
+        $script:ReleaseReadyPath     = $ReuseContext.ReleaseReadyPath
+        $script:ReleaseQueueDonePath = $ReuseContext.ReleaseQueueDonePath
+        $script:SpecsDirPath         = $ReuseContext.SpecsDirPath
+        $script:ReleaseQueueDuplicatesDropped = 0
+        $script:ReleaseQueueMissingNoted = $false
+        $script:ReleaseQueueLeaseMap = $null
+        $script:StatusEnum           = $ReuseContext.StatusEnum
+        $script:IdPattern            = $ReuseContext.IdPattern
+        $script:FilePattern          = $ReuseContext.FilePattern
+        return
+    }
     $repoRoot = (Get-SzaProjectRoot)
     $script:RepoRoot = $repoRoot
 
@@ -97,6 +129,7 @@ $SzaReuseProfile = $true
 if ($null -eq $szaHeldReuseProfile) { Remove-Variable -Name SzaReuseProfile -Scope Local }
 
 function Initialize-SpecCatalogState {
+    param($ReuseContext = $null)
     # Every `$script:` value this library and its leaf files start with, in the script scope of the caller. Runs at the end
     # of a full load and instead of one (Invoke-WithSpecCatalogReuse). A new library variable gets its start value here;
     # tools/tests/spec-catalog-reuse.tests.ps1 compares the two loads.
@@ -166,6 +199,9 @@ function Initialize-SpecCatalogState {
     $script:ProjectionPending = $false
     # CANONR-1219: defers Clear-OverviewDirtyMarker -LocalOnly from Write-Catalog to Exit-CatalogLock so one delete clears both flags.
     $script:OverviewDirtyLocalPendingClear = $false
+    # CANONR-1207: coalesce deferred block-links ops with the portfolio dirty-spool write after Exit-CatalogLock.
+    $script:PendingDeferredBlockLinks = $null
+    $script:DeferredBlockLinksHandled = $false
     # CANONR-1192: a writer sets this from its -Sync switch right after dot-sourcing this library.
     $script:SzaWriteSync = $false
     # The occupancy and idle markers of a queue row, and the column they start at: see Remove-ReleaseQueueLeaseMarker.
@@ -173,7 +209,7 @@ function Initialize-SpecCatalogState {
     $script:ReleaseQueueIdleMarkerPattern = '\s*\[idle\s[^\]]*\]\s*$'
     $script:ReleaseQueueIdleMap = $null
     $script:ReleaseQueueMarkerColumn = 98
-    Initialize-SpecCatalogContext
+    Initialize-SpecCatalogContext -ReuseContext $ReuseContext
 }
 Initialize-SpecCatalogState
 
@@ -426,7 +462,7 @@ function Write-JsonlFile {
     # TASK-FLOW rule 35: the first write into a project with no PLAN/ creates the directory; failing on
     # the .tmp path below named a file nobody asked for and told the caller nothing about the cause.
     $dir = Split-Path -Parent $Path
-    if ($dir -and -not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent } # native-guard: hot-path journal directory check matching _overview-dirty.ps1
     $tmp = "$Path.tmp"
     Set-SzaFileDoText -Path $tmp -Content $payload -Replace
     Move-ReplaceFile -Source $tmp -Destination $Path
@@ -532,8 +568,11 @@ function Exit-CatalogLock {
             Write-Host ("  portfolio queue not refreshed: {0}; run pq sync -Path `"{1}`"" -f $_.Exception.Message, $script:RepoRoot) -ForegroundColor DarkYellow
         }
     } elseif ($script:OverviewDirtyLocalPendingClear) {
+        $script:PendingDeferredBlockLinks = $null
         $script:OverviewDirtyLocalPendingClear = $false
         Clear-OverviewDirtyMarker -LocalOnly
+    } else {
+        $script:PendingDeferredBlockLinks = $null
     }
 }
 
@@ -762,13 +801,11 @@ function Get-ReleaseQueueLeaseMap {
     if ($leaseFiles.Count -eq 0) { return $map }
 
     try {
-        # The rule and what it reads, not the whole lock library or chat store; the token spares a second profile load
-        # (CANONR-1207, CANONR-1219). chat/agent-chat-store.ps1 loads lazily below only when a lease lacks heartbeat and transcript.
-        if (-not (Test-SzaFunction Get-AgentTicketLiveness) -or $null -eq (Get-Variable -Name AgentLockTimings -Scope Script -ErrorAction Ignore)) {
+        # Only the lock timings table first; agent-identity and agent-liveness load lazily when a lease's
+        # lastSeenAt is missing or older than staleMinutes (CANONR-1207, CANONR-1219).
+        if ($null -eq (Get-Variable -Name AgentLockTimings -Scope Script -ErrorAction Ignore)) {
             $SzaSpecCatalogReuse = New-SzaReuseToken
             . (Get-SzaHarnessScript 'locks/agent-lock-base.ps1')
-            . (Get-SzaHarnessScript 'locks/agent-identity.ps1')
-            . (Get-SzaHarnessScript 'locks/agent-liveness.ps1')
         }
         $staleMinutes = [int] $Script:AgentLockTimings.SpecTicket.SessionStaleMinutes
     } catch {
@@ -777,18 +814,35 @@ function Get-ReleaseQueueLeaseMap {
     }
 
     $today = (Get-Date).Date
+    $nowUtcMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $staleWindowMs = [int64]$staleMinutes * 60000L
     foreach ($file in $leaseFiles) {
         try { $lease = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json } catch { continue }
         if ($null -eq $lease -or [string]::IsNullOrWhiteSpace([string] $lease.id)) { continue }
+        $ownerId = if ($lease.PSObject.Properties['sessionId']) { [string]$lease.sessionId } else { '' }
+        if ([string]::IsNullOrWhiteSpace($ownerId)) { continue }
         $hasLastSeen = ($lease.PSObject.Properties['lastSeenAt'] -and $lease.lastSeenAt)
-        $hasTranscript = ($lease.PSObject.Properties['transcriptPath'] -and -not [string]::IsNullOrWhiteSpace([string]$lease.transcriptPath))
-        if (-not $hasLastSeen -and -not $hasTranscript -and -not (Test-SzaFunction Get-AgentChatLastSeen)) {
-            try {
-                $SzaSpecCatalogReuse = New-SzaReuseToken
-                . (Get-SzaHarnessScript 'chat/agent-chat-store.ps1')
-            } catch { }
+        # Fast-live proof: a non-empty owner with a heartbeat inside staleMinutes can only be 'self' or 'foreign-live',
+        # never 'foreign-stale', matching Get-AgentTicketLiveness without loading agent-identity/liveness (CANONR-1219).
+        $freshHeartbeat = $false
+        if ($hasLastSeen) {
+            try { $freshHeartbeat = (($nowUtcMs - [int64]$lease.lastSeenAt) -le $staleWindowMs) } catch { $freshHeartbeat = $false }
         }
-        if ((Get-AgentTicketLiveness -Ticket $lease -StaleMinutes $staleMinutes) -eq 'foreign-stale') { continue }
+        if (-not $freshHeartbeat) {
+            if (-not (Test-SzaFunction Get-AgentTicketLiveness)) {
+                $SzaSpecCatalogReuse = New-SzaReuseToken
+                . (Get-SzaHarnessScript 'locks/agent-identity.ps1')
+                . (Get-SzaHarnessScript 'locks/agent-liveness.ps1')
+            }
+            $hasTranscript = ($lease.PSObject.Properties['transcriptPath'] -and -not [string]::IsNullOrWhiteSpace([string]$lease.transcriptPath))
+            if (-not $hasLastSeen -and -not $hasTranscript -and -not (Test-SzaFunction Get-AgentChatLastSeen)) {
+                try {
+                    $SzaSpecCatalogReuse = New-SzaReuseToken
+                    . (Get-SzaHarnessScript 'chat/agent-chat-store.ps1')
+                } catch { }
+            }
+            if ((Get-AgentTicketLiveness -Ticket $lease -StaleMinutes $staleMinutes) -eq 'foreign-stale') { continue }
+        }
 
         $claimed = $file.LastWriteTime
         if ($lease.PSObject.Properties['claimedAt'] -and $lease.claimedAt) {
@@ -1443,9 +1497,18 @@ function Sync-PortfolioProjection {
     $projectionWatch = [Diagnostics.Stopwatch]::StartNew()
     $clearLocal = [bool]$script:OverviewDirtyLocalPendingClear
     $script:OverviewDirtyLocalPendingClear = $false
+    $pendingLinks = @(if ($null -ne $script:PendingDeferredBlockLinks) { $script:PendingDeferredBlockLinks })
+    $script:PendingDeferredBlockLinks = $null
+    $script:DeferredBlockLinksHandled = $false
     try {
         # CANONR-1192: the spool now owes the projection, so the marker must not make the next writer run it inline.
-        if (Add-SzaDeferredWork -Portfolio) {
+        $deferred = if ($pendingLinks.Count -gt 0) {
+            Add-SzaDeferredWork -Portfolio -BlockLinks $pendingLinks
+        } else {
+            Add-SzaDeferredWork -Portfolio
+        }
+        if ($deferred) {
+            if ($pendingLinks.Count -gt 0) { $script:DeferredBlockLinksHandled = $true }
             if ($clearLocal) { Clear-OverviewDirtyMarker } else { Clear-OverviewDirtyMarker -PortfolioOnly }
             return
         }
@@ -1604,6 +1667,16 @@ function Select-ReleaseLines {
         if ($null -eq $ready) {
             $ready = [bool](Test-ReleaseReadyStatus -Status $status)
             $readyByStatus[$status] = $ready
+        }
+        if ($ready -eq $WantReady -and $WantReady) {
+            # Reuse unchanged finished row objects in place to avoid allocating thousands of copies per write (CANONR-1207).
+            $ticket = [System.IO.Path]::GetFileNameWithoutExtension([string]$rec.file)
+            if ($line.Ticket -cne $ticket) { $line.Ticket = $ticket }
+            if ($line.Changed -cne $changed) { $line.Changed = $changed }
+            if ($line.Status -cne $status) { $line.Status = $rec.status }
+            $previousTicketId = $line.Id
+            $kept.Add($line)
+            continue
         }
         $notesProp = $line.PSObject.Properties['Notes']
         $row = [pscustomobject]@{
@@ -1989,23 +2062,72 @@ function Add-BurnedIds {
     return $added
 }
 
+function Get-MaxTicketNumberInJsonl {
+    # Fast max-id scan for New-CatalogId: extracts `"id":"..."` from line-anchored JSONL rows without
+    # full ConvertFrom-Json + Sort-Object; falls back to Read-JsonlFile if any non-empty line differs.
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][regex] $CurrentRegex
+    )
+    if (-not [IO.File]::Exists($Path)) { return 0 }
+    $normPath = [IO.Path]::GetFullPath($Path)
+    $fi = [IO.FileInfo]::new($normPath)
+    if (-not $fi.Exists -or $fi.Length -eq 0) { return 0 }
+    $cache = Get-SzaJsonlCache
+    $cached = $null
+    if ($cache.TryGetValue($normPath, [ref]$cached) -and $cached.Ticks -eq $fi.LastWriteTimeUtc.Ticks -and $cached.Length -eq $fi.Length) {
+        $maxC = 0
+        foreach ($r in $cached.Records) {
+            $m = $CurrentRegex.Match([string]$r.id)
+            $n = if ($m.Success) { [int]$m.Groups[1].Value } else { ConvertTo-SzaTicketNumber ([string]$r.id) }
+            if ($null -ne $n -and $n -gt $maxC) { $maxC = $n }
+        }
+        return $maxC
+    }
+    $raw = [string](Get-SzaFileDoText -Path $normPath)
+    if ([string]::IsNullOrWhiteSpace($raw)) { return 0 }
+    $idRx = [regex]::new('^\s*\{\s*"id"\s*:\s*"([^"\\]+)"')
+    $max = 0
+    foreach ($line in $raw.Split([char]10)) {
+        $t = $line.Trim()
+        if ($t.Length -eq 0) { continue }
+        $lm = $idRx.Match($t)
+        if (-not $lm.Success) {
+            # Unexpected key ordering or escaping: fall back to full JSONL parse for exactness.
+            $maxFb = 0
+            foreach ($r in (Read-JsonlFile -Path $normPath)) {
+                $m = $CurrentRegex.Match([string]$r.id)
+                $n = if ($m.Success) { [int]$m.Groups[1].Value } else { ConvertTo-SzaTicketNumber ([string]$r.id) }
+                if ($null -ne $n -and $n -gt $maxFb) { $maxFb = $n }
+            }
+            return $maxFb
+        }
+        $idVal = $lm.Groups[1].Value
+        $m = $CurrentRegex.Match($idVal)
+        $n = if ($m.Success) { [int]$m.Groups[1].Value } else { ConvertTo-SzaTicketNumber $idVal }
+        if ($null -ne $n -and $n -gt $max) { $max = $n }
+    }
+    return $max
+}
+
 function New-CatalogId {
     # Must scan archive too - an archived id must never be reissued - and the burned registry, whose
     # ids are gone from both journals yet just as spent (S1534).
-    $records = Read-Catalog -IncludeArchived
+    param([AllowEmptyCollection()][object[]] $ActiveRecords)
+    $active = if ($PSBoundParameters.ContainsKey('ActiveRecords') -and $null -ne $ActiveRecords) { $ActiveRecords } else { Read-Catalog }
     $spec = Get-SzaTicketIdSpec
     $max = 0
     # The current shape is matched here, once per ledger row; ConvertTo-SzaTicketNumber answers for any other id.
     $current = [regex]::new('^' + [regex]::Escape($spec.prefix) + '(\d{' + $spec.width + '})$', 'IgnoreCase')
-    foreach ($r in $records) {
+    foreach ($r in $active) {
         $m = $current.Match([string]$r.id)
         $n = if ($m.Success) { [int]$m.Groups[1].Value } else { ConvertTo-SzaTicketNumber ([string]$r.id) }
         if ($null -ne $n -and $n -gt $max) { $max = $n }
     }
-    foreach ($b in (Read-BurnedIds)) {
-        $n = ConvertTo-SzaTicketNumber ([string]$b.id)
-        if ($null -ne $n -and $n -gt $max) { $max = $n }
-    }
+    $archMax = Get-MaxTicketNumberInJsonl -Path $script:ArchivePath -CurrentRegex $current
+    if ($archMax -gt $max) { $max = $archMax }
+    $burnMax = Get-MaxTicketNumberInJsonl -Path $script:BurnedIdsPath -CurrentRegex $current
+    if ($burnMax -gt $max) { $max = $burnMax }
     $next = $max + 1
     $last = [int][Math]::Pow(10, $spec.width) - 1
     if ($next -gt $last) { throw "Id space exhausted ($(Format-SzaTicketId $last) reached)." }
@@ -2048,11 +2170,21 @@ function Resolve-CatalogId {
     # The current id for an id or a former id (TASK-FLOW 0.37). An id no record carries is returned unchanged, so the
     # caller's own "not found" message still names what was asked for.
     param([Parameter(Mandatory)][string] $Id)
-    # The usual answer without a parse: the ledger writer puts the id first, so a line that opens with this very id is
-    # its record. The caller parses the journal again under the lock anyway (CANONR-1207).
-    if ($Id -cmatch '\A[A-Za-z0-9-]+\z' -and [System.IO.File]::Exists($script:CatalogPath)) {
-        $text = "`n" + (Get-SzaFileDoText -Path $script:CatalogPath)
-        if ($text.Contains("`n{`"id`":`"$Id`",", [StringComparison]::Ordinal)) { return $Id }
+    # Check an already-cached active journal before touching disk again (CANONR-1219).
+    if ($script:CatalogPath -and [System.IO.File]::Exists($script:CatalogPath)) {
+        $normCat = [IO.Path]::GetFullPath($script:CatalogPath)
+        $fiCat = [IO.FileInfo]::new($normCat)
+        $catCache = Get-SzaJsonlCache
+        $cachedCat = $null
+        if ($catCache.TryGetValue($normCat, [ref]$cachedCat) -and $cachedCat.Ticks -eq $fiCat.LastWriteTimeUtc.Ticks -and $cachedCat.Length -eq $fiCat.Length) {
+            foreach ($r in $cachedCat.Records) { if ($r.id -eq $Id) { return [string]$r.id } }
+            foreach ($r in $cachedCat.Records) { if (Test-RecordFormerId -Record $r -Id $Id) { return [string]$r.id } }
+        } elseif ($Id -cmatch '\A[A-Za-z0-9-]+\z') {
+            # The usual answer without a parse: the ledger writer puts the id first, so a line that opens with this very id is
+            # its record. The caller parses the journal again under the lock anyway (CANONR-1207).
+            $text = "`n" + (Get-SzaFileDoText -Path $script:CatalogPath)
+            if ($text.Contains("`n{`"id`":`"$Id`",", [StringComparison]::Ordinal)) { return $Id }
+        }
     }
     $active = Read-JsonlFile -Path $script:CatalogPath
     foreach ($r in $active) { if ($r.id -eq $Id) { return [string]$r.id } }
@@ -2130,7 +2262,10 @@ function Update-SpecSelfCitations {
     $count = 0
     foreach ($target in $Files) {
         $raw = Get-SzaFileDoText -Path $target -PreserveEol
-        if (-not $citation.IsMatch($raw)) { continue }
+        if (-not $citation.IsMatch($raw)) {
+            Set-SzaFileDoStoredText -Path $target -Text $raw -HasBom $false
+            continue
+        }
         $newline = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
         $lines = $raw -split '\r?\n'
         $changed = $false
@@ -2147,7 +2282,11 @@ function Update-SpecSelfCitations {
             $changed = $true
         }
         if ($changed) {
-            Set-SzaFileDoText -Path $target -Content ($lines -join $newline) -Replace
+            $updatedText = $lines -join $newline
+            Set-SzaFileDoText -Path $target -Content $updatedText -Replace
+            Set-SzaFileDoStoredText -Path $target -Text $updatedText -HasBom $false
+        } else {
+            Set-SzaFileDoStoredText -Path $target -Text $raw -HasBom $false
         }
     }
     return $count
@@ -2519,14 +2658,12 @@ function Invoke-SpecCheckers {
     )
     $found = [System.Collections.Generic.List[string]]::new()
     $checkerList = @($Checkers)
-    $checkerPaths = [string[]]@($checkerList | ForEach-Object { Join-Path $PSScriptRoot $_ })
-    $checkerExists = if ($checkerPaths.Count -gt 0) { @(Test-SzaFileDoPaths -Path $checkerPaths) } else { @() }
     for ($ci = 0; $ci -lt $checkerList.Count; $ci++) {
         $name = $checkerList[$ci]
-        $checker = $checkerPaths[$ci]
+        $checker = Join-Path $PSScriptRoot $name
         # A missing checker is tolerated, matching how the owner-inputs gate call behaves:
         # a partial checkout must not make the catalog unwritable.
-        if (-not $checkerExists[$ci]) { continue }
+        if (-not [IO.File]::Exists($checker)) { continue } # native-guard: own harness sibling script check
         # Splatted per checker: most declare -Id alone and [CmdletBinding()] throws on an
         # unknown named parameter, so the extras cannot be passed to all of them.
         $extra = if ($CheckerArgs.ContainsKey($name)) { $CheckerArgs[$name] } else { @{} }
@@ -3032,7 +3169,52 @@ function Assert-TransitionChecks {
     # them read the first copy - and it can invert their verdict rather than merely add
     # noise: measured 2026-09-02, S1884's split audit block made check-audit-recorded.ps1
     # answer PASS on a three-line stub carrying no '**Outcome:**' at all.
-    $checkers.Add('check-headings-unique.ps1')
+    # CANONR-1219: pre-read the spec once through FileDO and skip read-only checkers that
+    # are mathematically guaranteed to pass with zero output/advice (same pattern as check-spec-size.ps1).
+    . (Join-Path $PSScriptRoot '_spec-size.ps1')
+    $sized = Find-Record -Id $Id
+    $sizedPath = if ($sized) { Resolve-SpecPath -PathRef $sized.file }
+    $sizedFi = if ($sizedPath) { [IO.FileInfo]::new($sizedPath) } else { $null }
+    $sizedExists = ($null -ne $sizedFi -and $sizedFi.Exists)
+
+    $SzaSpecCheckContext = $null
+    if ($sizedExists) {
+        try {
+            $specText = Get-SzaFileDoText -Path $sizedPath -PreserveEol
+            Set-SzaFileDoStoredText -Path $sizedPath -Text $specText -HasBom $false
+            $specDirPath = Join-Path (Split-Path -Parent $sizedPath) ([IO.Path]::GetFileNameWithoutExtension($sizedPath))
+            $SzaSpecCheckContext = @{
+                Id            = [string]$Id
+                Record        = $sized
+                SpecPath      = $sizedPath
+                Text          = [string]$specText
+                HasBom        = $false
+                Lines         = [string[]]@(ConvertTo-SzaFileDoLines $specText)
+                SpecDir       = $specDirPath
+                SpecDirExists = [IO.Directory]::Exists($specDirPath)
+            }
+        } catch { $SzaSpecCheckContext = $null }
+    }
+
+    $needHeadingsChecker = $true
+    if ($null -ne $SzaSpecCheckContext -and -not $SzaSpecCheckContext.SpecDirExists) {
+        $hBlock = '(file start)'
+        $hSeen = @{}
+        $hFence = $false
+        $hDup = $false
+        foreach ($hLine in $SzaSpecCheckContext.Lines) {
+            if ($hLine -match '^\s*(?:```|~~~)') { $hFence = -not $hFence; continue }
+            if ($hFence) { continue }
+            if ($hLine -match '^#\s+(.+?)\s*$') { $hBlock = $Matches[1].Trim(); $hSeen = @{}; continue }
+            if ($hLine -match '^##\s+(.+?)\s*$') {
+                $hKey = $hBlock + '||' + $Matches[1].Trim()
+                if ($hSeen.ContainsKey($hKey)) { $hDup = $true; break }
+                $hSeen[$hKey] = $true
+            }
+        }
+        $needHeadingsChecker = $hDup
+    }
+    if ($needHeadingsChecker) { $checkers.Add('check-headings-unique.ps1') }
 
     # CANONR-0711, TASK-FLOW 0.82 section 57 item D - the release note, in a repository that adopted the gate.
     $releaseNoteGate = Get-SzaProfileValue 'releaseNote.gate'
@@ -3050,11 +3232,7 @@ function Assert-TransitionChecks {
     # halves of the split need it: every later pass reads the file whole, whether it waits for a human or is finished.
     # The size is read here so that the checker, which loads this library again, is started only for a file it can
     # refuse; a spec that cannot be sized goes to it too, and it answers "could not look".
-    . (Join-Path $PSScriptRoot '_spec-size.ps1')
-    $sized = Find-Record -Id $Id
-    $sizedPath = if ($sized) { Resolve-SpecPath -PathRef $sized.file }
-    $sizedInfo = if ($sizedPath -and (Test-SzaFileDoPath -Path $sizedPath -PathType Leaf)) { Get-SzaFileDoFileInfo -Path $sizedPath } else { $null }
-    if (-not $sizedInfo -or $sizedInfo.SizeBytes -gt (Get-SpecSizeLimit)) {
+    if (-not $sizedExists -or $sizedFi.Length -gt (Get-SpecSizeLimit)) {
         $checkers.Add('check-spec-size.ps1')
     }
 
@@ -3079,17 +3257,30 @@ function Assert-TransitionChecks {
             }
         }
 
+        $tempRelPrefix = ((Get-SzaPath 'tempDir' -Relative).TrimEnd('/')) + '/'
+        $specBaseRelPrefix = if ($sizedPath -and $sizedPath.StartsWith($script:RepoRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            ((($sizedPath.Substring($script:RepoRoot.Length).TrimStart('\', '/')) -replace '\\', '/') -replace '\.md$', '') + '/'
+        } else { '' }
+
         # S3515 - before the evidence gate reads the spec, copy every cited scratch file it could
         # move by itself into the spec's attachments/ and rewrite the citation. What is left - an
         # oversized, missing or directory citation - is a human choice, and the gate still refuses it.
         # Advisory by construction: its exit code is not read, the gate below decides.
+        $needRelocator = ($null -eq $SzaSpecCheckContext -or $SzaSpecCheckContext.SpecDirExists -or
+            $SzaSpecCheckContext.Text.IndexOf($tempRelPrefix, [StringComparison]::OrdinalIgnoreCase) -ge 0)
         $relocator = Join-Path $PSScriptRoot 'relocate-temp-evidence.ps1'
-        if ($refusals.Count -eq 0 -and (Test-SzaFileDoPath -Path $relocator)) { Invoke-WithSpecCatalogReuse { & $relocator -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } } }
+        if ($needRelocator -and $refusals.Count -eq 0 -and [IO.File]::Exists($relocator)) { Invoke-WithSpecCatalogReuse { & $relocator -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } } } # native-guard: own harness sibling script check
 
         # S1606 - a closed spec must not cite evidence under disposable temp/.
+        $needEvidenceChecker = ($null -eq $SzaSpecCheckContext -or $SzaSpecCheckContext.SpecDirExists -or
+            $SzaSpecCheckContext.Text.IndexOf($tempRelPrefix, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            ($specBaseRelPrefix -and $SzaSpecCheckContext.Text.IndexOf($specBaseRelPrefix, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        if ($needEvidenceChecker) { $checkers.Add('check-evidence-durable.ps1') }
+
         # S1607 - a closed spec must not strand an open question nobody owns.
-        $checkers.Add('check-evidence-durable.ps1')
-        $checkers.Add('check-open-items-carried.ps1')
+        $needOpenItemsChecker = ($null -eq $SzaSpecCheckContext -or
+            @(Get-SpecSectionLines -Lines ([string[]]@($SzaSpecCheckContext.Lines)) -HeadingPattern (Get-ResearchSectionHeadingPattern)).Count -gt 0)
+        if ($needOpenItemsChecker) { $checkers.Add('check-open-items-carried.ps1') }
 
         # S2298 / TASK-FLOW 0.48 / TASK-FLOW 0.72 section 48 items A & B - Implemented and Verified
         # both require a qualifying `## Last Audit` block (reaffirmations and Archived stay ungated).
@@ -3117,8 +3308,10 @@ function Assert-TransitionChecks {
     # there would train the operator to scroll past it at the one moment it means nothing.
     $advisories = if ($NewStatus -eq 'BlockNeedUserTest') { @() } else { @('check-capability-recorded.ps1') }
     foreach ($name in $advisories) {
+        if ($name -ceq 'check-capability-recorded.ps1' -and $null -ne $SzaSpecCheckContext -and
+            $SzaSpecCheckContext.Text -notmatch '##\s*8\.') { continue }
         $checker = Join-Path $PSScriptRoot $name
-        if (-not (Test-SzaFileDoPath -Path $checker)) { continue }
+        if (-not [IO.File]::Exists($checker)) { continue } # native-guard: own harness sibling script check
         Invoke-WithSpecCatalogReuse { & $checker -Id $Id 2>&1 | ForEach-Object { Write-Host $_ } }
     }
 }
@@ -3152,14 +3345,21 @@ function Sync-SpecHeaderStatus {
         # i.e. the release archive sweep. Left undefaulted the parameter is simply $null when
         # omitted, and the guards below already test for that.
         [ref] $Wrote,
+        [ref] $TextOut,
         [string] $QuizEntryDay,
         [switch] $PreserveMtime
     )
     if ($null -ne $Wrote) { $Wrote.Value = $false }
+    if ($null -ne $TextOut) { $TextOut.Value = $null }
     try {
         $abs = Resolve-SpecPath -PathRef $PathRef
-        if (-not (Test-SzaFileDoPath -Path $abs -PathType Leaf)) { return $false }
-        $raw = Get-SzaFileDoText -Path $abs -PreserveEol
+        $stored = Get-SzaFileDoStoredText (ConvertTo-SzaFileDoFullPath $abs)
+        if ($null -ne $stored) {
+            $raw = [string]$stored.Text
+        } else {
+            if (-not (Test-SzaFileDoPath -Path $abs -PathType Leaf)) { return $false }
+            $raw = Get-SzaFileDoText -Path $abs -PreserveEol
+        }
 
         # Capture: (1) **Status:** line body  (2) its line ending
         #          (3) optional **Status note:** line, (4) optional quiz entry marker
@@ -3203,8 +3403,10 @@ function Sync-SpecHeaderStatus {
             Set-SzaFileDoText -Path $tmp -Content $patched -Replace
             Move-ReplaceFile -Source $tmp -Destination $abs
             if ($null -ne $stamp) { try { Set-SzaFileDoFileTime -Path $abs -LastWriteTimeUtc $stamp -Permanent -NoUndo } catch { } }
+            Set-SzaFileDoStoredText -Path $abs -Text $patched -HasBom $false
             if ($null -ne $Wrote) { $Wrote.Value = $true }
         }
+        if ($null -ne $TextOut) { $TextOut.Value = $patched }
         return $true
     } catch {
         Write-Host ("  header sync warning ({0}): {1}" -f $PathRef, $_.Exception.Message) -ForegroundColor DarkYellow

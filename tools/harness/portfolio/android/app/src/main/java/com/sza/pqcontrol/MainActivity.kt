@@ -39,6 +39,7 @@ import com.sza.pqcontrol.data.notifications.BackgroundSyncScheduler
 import com.sza.pqcontrol.data.notifications.BatteryOptimizationNavigator
 import com.sza.pqcontrol.data.prefs.DataStoreAppPreferencesStore
 import com.sza.pqcontrol.data.queue.AtomicFileOfflineCaptureQueueStore
+import com.sza.pqcontrol.data.text.AndroidAppText
 import com.sza.pqcontrol.data.voice.AndroidM4aAudioRecorder
 import com.sza.pqcontrol.data.voice.AndroidSpeechRecognizerEngine
 import com.sza.pqcontrol.data.voice.VoicePermissionNavigator
@@ -213,6 +214,7 @@ class MainActivity : ComponentActivity() {
             captureQueue = captureQueue,
             preferencesStore = prefsStore,
             deviceDisplayName = deviceName,
+            appText = AndroidAppText(applicationContext),
             bridgeManager = bridgeManager,
             remoteBuildCacheRoot = cacheDir,
             alertDeduplicationStore = alertDedupStore,

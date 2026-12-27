@@ -24,7 +24,7 @@ namespace PQShell.Modern.InboxQuiz
         private const RegexOptions Inv = RegexOptions.CultureInvariant | RegexOptions.Compiled;
 
         private static readonly HashSet<string> FinishedStatuses = new HashSet<string>(new[] { "Implemented", "Verified", "Archived" }, StringComparer.Ordinal);
-        private static readonly HashSet<string> IdleNeutralOutcomes = new HashSet<string>(new[] { "limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "cross-audit-pass", "cross-audit-bounce" }, StringComparer.Ordinal);
+        private static readonly HashSet<string> IdleNeutralOutcomes = new HashSet<string>(new[] { "limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "drift-requeue", "cross-audit-pass", "cross-audit-bounce" }, StringComparer.Ordinal);
         private static readonly HashSet<string> DefaultIdleOutcomes = new HashSet<string>(new[] { "ok", "timeout", "ceiling-hit", "claim-lost", "no-progress", "no-progress-or-claim-lost" }, StringComparer.Ordinal);
         private static readonly HashSet<string> RepeatParkStatuses = new HashSet<string>(new[] { "BlockQuestions", "BlockExternal", "BlockByOtherTask" }, StringComparer.Ordinal);
 

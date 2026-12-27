@@ -59,8 +59,15 @@ function ConvertFrom-ReleaseNoteLines {
 }
 
 function Get-ReleaseNote {
-    param([Parameter(Mandatory)][string] $SpecPath)
-    $section = @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern $script:ReleaseNoteHeadingPattern)
+    param(
+        [Parameter(Mandatory)][string] $SpecPath,
+        [AllowEmptyCollection()][string[]] $Lines
+    )
+    $section = if ($PSBoundParameters.ContainsKey('Lines')) {
+        @(Get-SpecSectionLines -Lines $Lines -HeadingPattern $script:ReleaseNoteHeadingPattern)
+    } else {
+        @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern $script:ReleaseNoteHeadingPattern)
+    }
     $note = ConvertFrom-ReleaseNoteLines -Lines @($section | ForEach-Object { $_.Text })
     $filled = @($note.fields.Values | Where-Object { $_ }).Count -gt 0
     return [pscustomobject]@{
@@ -102,13 +109,14 @@ function Get-ReleaseNoteChangedFiles {
     param(
         [Parameter(Mandatory)][string] $Id,
         [Parameter(Mandatory)][string] $SpecPath,
-        [Parameter(Mandatory)][string] $Root
+        [Parameter(Mandatory)][string] $Root,
+        [AllowEmptyCollection()][string[]] $Lines
     )
     $sources = [Collections.Generic.List[string]]::new()
     $files = [Collections.Generic.List[string]]::new()
 
     $dir = Join-Path (Get-SzaPath 'tempDir') $Id
-    if (Test-SzaFileDoPath -Path $dir -PathType Container) {
+    if ([IO.Directory]::Exists($dir)) { # native-guard: hot-path closing gate tempDir check
         $fromPass = $false
         $passDirs = @(Get-SzaFileDoChildDirectories -Path $dir -Filter 'pass-*')
         $resultPaths = [string[]]@($passDirs | ForEach-Object { Join-Path $_ 'result.json' })
@@ -127,7 +135,11 @@ function Get-ReleaseNoteChangedFiles {
     }
 
     $fromAudit = $false
-    $section = @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern (Get-AuditSectionHeadingPattern))
+    $section = if ($PSBoundParameters.ContainsKey('Lines')) {
+        @(Get-SpecSectionLines -Lines $Lines -HeadingPattern (Get-AuditSectionHeadingPattern))
+    } else {
+        @(Get-SpecSectionLines -Path $SpecPath -HeadingPattern (Get-AuditSectionHeadingPattern))
+    }
     $skipSubheading = $false
     $pathPattern = '(?<![\w.\\/:-])((?:[\w.-]+[\\/])*[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,11})(?::\d+)?'
     $negTerms = '(?:unchanged|untouched|sibling(?:\s+record)?|not\s+(?:edited|changed|modified|touched)|no\s+changes?\s+(?:to|in))'

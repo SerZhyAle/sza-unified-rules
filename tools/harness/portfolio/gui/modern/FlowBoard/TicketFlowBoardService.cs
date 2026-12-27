@@ -32,7 +32,7 @@ namespace PQShell.Modern.FlowBoard
             StringComparer.Ordinal);
 
         private static readonly HashSet<string> IdleNeutralOutcomes = new HashSet<string>(
-            new[] { "limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "cross-audit-pass", "cross-audit-bounce" },
+            new[] { "limit-hit", "claim-lost-before-launch", "launch-failed", "idle-stall", "self-yield", "drift-requeue", "cross-audit-pass", "cross-audit-bounce" },
             StringComparer.Ordinal);
 
         private static readonly HashSet<string> DefaultIdleOutcomes = new HashSet<string>(

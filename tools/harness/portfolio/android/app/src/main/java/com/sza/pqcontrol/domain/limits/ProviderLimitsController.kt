@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.limits
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
 import com.sza.pqcontrol.domain.model.ProviderLimitHold
@@ -45,11 +47,12 @@ object ProviderLimitCountdownFormatter {
     fun formatCountdown(
         resetAtEpochMs: Long?,
         nowEpochMs: Long,
+        appText: AppText,
     ): String {
         if (resetAtEpochMs == null) return "-"
         val remainingMs = resetAtEpochMs - nowEpochMs
-        if (remainingMs <= 0L) return "Сброс прямо сейчас"
-        return "Сброс через ${WorkerDurationFormatter.formatDuration(remainingMs)}"
+        if (remainingMs <= 0L) return appText.get(R.string.limit_reset_right_now)
+        return appText.get(R.string.limit_reset_in, WorkerDurationFormatter.formatDuration(remainingMs, appText))
     }
 }
 
@@ -61,6 +64,7 @@ object ProviderLimitsProjector {
         limits: List<ProviderLimitHold>,
         nowEpochMs: Long,
         isOnline: Boolean,
+        appText: AppText,
         busyPoolKey: String? = null,
     ): Pair<ProviderLimitsSummary, List<ProviderLimitCardState>> {
         var readyCount = 0
@@ -72,23 +76,24 @@ object ProviderLimitsProjector {
             val (label, cue) = when (limit.status) {
                 ProviderPoolStatus.READY -> {
                     readyCount++
-                    "Готов" to "[ГОТОВ]"
+                    appText.get(R.string.limit_status_ready) to appText.get(R.string.badge_ready)
                 }
 
                 ProviderPoolStatus.LIMIT_HELD -> {
                     limitHeldCount++
-                    "На лимите" to "[ЛИМИТ]"
+                    appText.get(R.string.limit_status_held) to appText.get(R.string.badge_limit)
                 }
 
                 ProviderPoolStatus.OFF -> {
                     offCount++
-                    "Выкл." to "[ВЫКЛ]"
+                    appText.get(R.string.limit_status_off) to appText.get(R.string.badge_off)
                 }
             }
             val remainingMs = limit.resetAtEpochMs?.let { (it - nowEpochMs).coerceAtLeast(0L) }
             val countdownText = ProviderLimitCountdownFormatter.formatCountdown(
                 resetAtEpochMs = limit.resetAtEpochMs,
                 nowEpochMs = nowEpochMs,
+                appText = appText,
             )
             ProviderLimitCardState(
                 poolKey = key,
@@ -132,6 +137,7 @@ object ProviderLimitsProjector {
 class ProviderLimitsActionController(
     private val dispatcher: WorkerBridgeCommandDispatcher,
     private val snapshotCache: PortfolioSnapshotCache,
+    private val appText: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     suspend fun clearLimit(
@@ -145,7 +151,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = "Офлайн - сброс лимита недоступен без подключения.",
+                message = appText.get(R.string.limit_clear_offline),
                 isOffline = true,
             )
         }
@@ -155,7 +161,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.INFO,
-                message = "Пул ${limit.provider}/${limit.pool} сейчас не удерживается лимитом.",
+                message = appText.get(R.string.limit_not_held, limit.provider, limit.pool),
             )
         }
 
@@ -196,7 +202,7 @@ class ProviderLimitsActionController(
                     provider = limit.provider,
                     pool = limit.pool,
                     tone = WorkerSteeringFeedbackTone.SUCCESS,
-                    message = "Ограничение лимита снято для ${limit.provider}/${limit.pool}.",
+                    message = appText.get(R.string.limit_cleared, limit.provider, limit.pool),
                 )
             }
 
@@ -205,7 +211,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Для команды '${outcome.verb}' нет разрешения повседневного управления (Everyday Control). Свяжите телефон заново, переключите режим доступа на ПК на Личный или включите его в PQShell -> External Control на ПК.",
+                message = appText.get(R.string.grant_missing_everyday, outcome.verb),
                 isGrantDenied = true,
             )
 
@@ -223,7 +229,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.WARNING,
-                message = outcome.detail ?: "Офлайн - сброс лимита недоступен без подключения.",
+                message = outcome.detail ?: appText.get(R.string.limit_clear_offline),
                 isOffline = true,
             )
 
@@ -232,7 +238,7 @@ class ProviderLimitsActionController(
                 provider = limit.provider,
                 pool = limit.pool,
                 tone = WorkerSteeringFeedbackTone.ERROR,
-                message = "Не удалось сбросить лимит для ${limit.provider}/${limit.pool}: ${outcome.reason}",
+                message = appText.get(R.string.limit_clear_failed, limit.provider, limit.pool, outcome.reason),
             )
         }
     }

@@ -121,8 +121,14 @@ if ($Status -eq 'Archived') {
 # the same status skipped the header and left a divergence with no CLI cure. This is the closing
 # path, so the transitions it skipped were the latest and most expensive ones a ticket makes.
 $headerWrote = $false
-if ((Sync-SpecHeaderStatus -PathRef $updated.file -Status $Status -StatusNote $headerNote -Wrote ([ref]$headerWrote)) -and $headerWrote) {
+$syncedSpecText = $null
+if ((Sync-SpecHeaderStatus -PathRef $updated.file -Status $Status -StatusNote $headerNote -Wrote ([ref]$headerWrote) -TextOut ([ref]$syncedSpecText)) -and $headerWrote) {
     Write-Host ("  header synced -> {0}" -f $Status) -ForegroundColor DarkGray
+}
+
+if ($script:ProjectionPending -and (Test-SzaWriteAsync) -and $env:SZA_BLOCK_LINKS -ne '0') {
+    if (-not (Test-SzaFunction Get-SzaPendingBlockLinks)) { . (Join-Path $PSScriptRoot '_block-links-hook.ps1') }
+    $script:PendingDeferredBlockLinks = @(Get-SzaPendingBlockLinks -Id $Id -OldStatus $oldStatus -NewStatus $Status -FileRef ([string]$updated.file) -SpecText $syncedSpecText)
 }
 
 Exit-CatalogLock
@@ -130,7 +136,7 @@ Exit-CatalogLock
 Write-Output ("{0} {1} -> {2} [closed {3}]" -f $Id, $oldStatus, $Status, $today)
 
 # TASK-FLOW rule 69: a closed ticket releases the tickets it held.
-. (Join-Path $PSScriptRoot '_block-links-hook.ps1')
-Invoke-BlockLinksHook -Id $Id -OldStatus $oldStatus -NewStatus $Status
+if (-not (Test-SzaFunction Invoke-BlockLinksHook)) { . (Join-Path $PSScriptRoot '_block-links-hook.ps1') }
+Invoke-BlockLinksHook -Id $Id -OldStatus $oldStatus -NewStatus $Status -FileRef ([string]$updated.file) -SpecText $syncedSpecText
 Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 0
 exit 0

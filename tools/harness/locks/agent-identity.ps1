@@ -311,7 +311,7 @@ function Get-AgentIdentityRuntime {
     if (-not [string]::IsNullOrWhiteSpace($explicit)) { return $explicit.Trim() }
     if (-not [string]::IsNullOrWhiteSpace($env:CLAUDECODE)) { return 'claude-code' }
     if (-not [string]::IsNullOrWhiteSpace($env:GEMINI_CLI)) { return 'gemini' }
-    $names = @(Get-SzaFileDoEnvNames -Scope 'process')
+    $names = @([Environment]::GetEnvironmentVariables().Keys) # native-guard: in-process environment block scan, avoids spawning filedo query env on every status chat post
     if (@($names | Where-Object { $_ -like 'CODEX_*' }).Count -gt 0) { return 'codex' }
     if (@($names | Where-Object { $_ -like 'COPILOT_*' }).Count -gt 0) { return 'copilot' }
     return 'unknown'

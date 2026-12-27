@@ -399,7 +399,7 @@ namespace PQShell.Modern.Dashboard
             {
                 return "success";
             }
-            if (norm == "self-yield" || norm == "cross-audit-bounce" || norm == "ceiling-hit"
+            if (norm == "self-yield" || norm == "drift-requeue" || norm == "cross-audit-bounce" || norm == "ceiling-hit"
                 || norm == "limit-hit" || norm == "idle-stall" || norm == "drained")
             {
                 return "warning";

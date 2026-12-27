@@ -79,7 +79,7 @@ Write-Output ("- {0}: complexity grade {1} (>= 40) cannot transition directly vi
 Write-Output ""
 Write-Output "To satisfy this gate, do one of:"
 Write-Output "  1. record a tactical plan folder beside the spec containing a non-empty PHASE_*.md or INDEX.md;"
-Write-Output "  2. add a non-empty plan or verification section outside '## Last Audit' (heading matching Phase <N>, Plan, Tactical Plan, Implementation Plan, Files Touched, or Verification Contract), or explicit '**Status:** ``[x]``'/'``[ ]``'/'``[~]``', '**Files touched:**', or '**Check:**' lines;"
+Write-Output "  2. add a non-empty plan or verification section outside '## Last Audit' (heading matching Phase <N>, Plan, Tactical Plan, Implementation Plan, Files Touched, or Verification Contract), or explicit '**Status:** ``[x]``'/'``[ ]``'/'``[~]``', '**Files touched:**', '**Domains:**', or '**Check:**' lines;"
 Write-Output "  3. advance the ticket through Approved -> Tactical -> In Progress (or set an accurate **Complexity:** grade below 40 if genuinely light)."
 Write-Output ""
 exit 1

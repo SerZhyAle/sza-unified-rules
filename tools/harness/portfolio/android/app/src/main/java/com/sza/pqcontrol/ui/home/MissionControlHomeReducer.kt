@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.ui.home
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.model.ConnectionState
 import com.sza.pqcontrol.domain.model.InboxApprovalCounts
 import com.sza.pqcontrol.domain.model.NightlyHealthStatus
@@ -13,18 +15,18 @@ import java.time.ZoneId
 import java.util.Locale
 
 object ProviderQuotaCountdownFormatter {
-    fun format(resetAtEpochMs: Long?, nowEpochMs: Long): String {
-        if (resetAtEpochMs == null) return "Время сброса неизвестно"
+    fun format(resetAtEpochMs: Long?, nowEpochMs: Long, appText: AppText): String {
+        if (resetAtEpochMs == null) return appText.get(R.string.home_reset_unknown)
         val remainingMs = resetAtEpochMs - nowEpochMs
-        if (remainingMs <= 0L) return "Сброс сейчас"
+        if (remainingMs <= 0L) return appText.get(R.string.home_reset_now)
         val totalSeconds = if (remainingMs >= 1_000L) remainingMs / 1_000L else 1L
         val hours = totalSeconds / 3_600L
         val minutes = (totalSeconds % 3_600L) / 60L
         val seconds = totalSeconds % 60L
         return when {
-            hours > 0L -> "Сброс через ${hours} ч ${minutes} мин"
-            minutes > 0L -> "Сброс через ${minutes} мин " + String.format(Locale.US, "%02d с", seconds)
-            else -> "Сброс через ${seconds} с"
+            hours > 0L -> appText.get(R.string.home_reset_hours, hours, minutes)
+            minutes > 0L -> appText.get(R.string.home_reset_minutes, minutes, seconds)
+            else -> appText.get(R.string.home_reset_seconds, seconds)
         }
     }
 }
@@ -49,6 +51,7 @@ object MissionControlHomeReducer {
         queuedCaptureCount: Int,
         nowEpochMs: Long,
         voiceSeamAvailable: Boolean,
+        appText: AppText,
         steeringInFlight: SteeringAction? = null,
         stopConfirmation: StopConfirmationState = StopConfirmationState.Hidden,
         steeringFeedback: Pair<String, Boolean>? = null,
@@ -56,11 +59,11 @@ object MissionControlHomeReducer {
     ): MissionControlHomeUiState {
         val safeQueued = queuedCaptureCount.coerceAtLeast(0)
         val isLiveOnline = connectionState is ConnectionState.Connected
-        val statusBanner = resolveStatusBanner(snapshot, connectionState, zoneId)
-        val workerChip = resolveWorkerChip(snapshot)
-        val quotaStrip = resolveQuotaStrip(snapshot, nowEpochMs)
-        val nightlyHealth = resolveNightlyHealth(snapshot)
-        val inboxBadge = resolveInboxBadge(snapshot)
+        val statusBanner = resolveStatusBanner(snapshot, connectionState, zoneId, appText)
+        val workerChip = resolveWorkerChip(snapshot, appText)
+        val quotaStrip = resolveQuotaStrip(snapshot, nowEpochMs, appText)
+        val nightlyHealth = resolveNightlyHealth(snapshot, appText)
+        val inboxBadge = resolveInboxBadge(snapshot, appText)
         val steering = resolveSteeringControls(
             snapshot = snapshot,
             connectionState = connectionState,
@@ -68,6 +71,7 @@ object MissionControlHomeReducer {
             steeringInFlight = steeringInFlight,
             stopConfirmation = stopConfirmation,
             steeringFeedback = steeringFeedback,
+            appText = appText,
         )
         return MissionControlHomeUiState(
             statusBanner = statusBanner,
@@ -85,16 +89,17 @@ object MissionControlHomeReducer {
         snapshot: PortfolioSnapshot?,
         connectionState: ConnectionState,
         zoneId: ZoneId,
+        appText: AppText,
     ): HomeStatusBannerModel {
         if (connectionState !is ConnectionState.Connected) {
             val lastSynced = lastSyncedAtFor(snapshot, connectionState)
-            val detail = offlineDetailFor(connectionState)
+            val detail = offlineDetailFor(connectionState, appText)
             return if (lastSynced != null) {
                 val formatted = OfflineBannerStateResolver.formatTimestamp(lastSynced, zoneId)
                 HomeStatusBannerModel(
                     kind = HomeBannerKind.OFFLINE_CACHED,
-                    title = "Офлайн - последнее обновление: $formatted",
-                    cueLabel = "Офлайн",
+                    title = appText.get(R.string.home_banner_offline_updated, formatted),
+                    cueLabel = appText.get(R.string.home_cue_offline),
                     detail = detail,
                     isOffline = true,
                     endpointLabel = null,
@@ -102,8 +107,8 @@ object MissionControlHomeReducer {
             } else {
                 HomeStatusBannerModel(
                     kind = HomeBannerKind.OFFLINE_EMPTY,
-                    title = "Офлайн - снимок ещё не загружен",
-                    cueLabel = "Офлайн",
+                    title = appText.get(R.string.home_banner_offline_empty),
+                    cueLabel = appText.get(R.string.home_cue_offline),
                     detail = detail,
                     isOffline = true,
                     endpointLabel = null,
@@ -111,13 +116,13 @@ object MissionControlHomeReducer {
             }
         }
 
-        val endpointLabel = "Онлайн через ${connectionState.endpointKind.name}"
+        val endpointLabel = appText.get(R.string.home_online_via, connectionState.endpointKind.name)
         val runState = snapshot?.runState
         return when {
             snapshot == null -> HomeStatusBannerModel(
                 kind = HomeBannerKind.ACTIVE,
-                title = "Подключено - синхронизация снимка..",
-                cueLabel = "Активно",
+                title = appText.get(R.string.home_banner_syncing),
+                cueLabel = appText.get(R.string.home_cue_active),
                 detail = null,
                 isOffline = false,
                 endpointLabel = endpointLabel,
@@ -125,18 +130,18 @@ object MissionControlHomeReducer {
 
             runState == PortfolioRunState.PAUSED -> HomeStatusBannerModel(
                 kind = HomeBannerKind.PAUSED,
-                title = "На паузе",
-                cueLabel = "На паузе",
-                detail = "Новые проходы роботов приостановлены до возобновления.",
+                title = appText.get(R.string.home_cue_paused),
+                cueLabel = appText.get(R.string.home_cue_paused),
+                detail = appText.get(R.string.home_paused_detail),
                 isOffline = false,
                 endpointLabel = endpointLabel,
             )
 
             runState == PortfolioRunState.STOPPED -> HomeStatusBannerModel(
                 kind = HomeBannerKind.STOPPED,
-                title = "Остановлено",
-                cueLabel = "Остановлено",
-                detail = "Остановка очереди портфолио активна.",
+                title = appText.get(R.string.home_cue_stopped),
+                cueLabel = appText.get(R.string.home_cue_stopped),
+                detail = appText.get(R.string.home_stopped_detail),
                 isOffline = false,
                 endpointLabel = endpointLabel,
             )
@@ -145,9 +150,9 @@ object MissionControlHomeReducer {
                 val formatted = OfflineBannerStateResolver.formatTimestamp(snapshot.lastSyncedAtEpochMs, zoneId)
                 HomeStatusBannerModel(
                     kind = HomeBannerKind.OFFLINE_CACHED,
-                    title = "Офлайн - последнее обновление: $formatted",
-                    cueLabel = "Офлайн",
-                    detail = "Ожидание свежего состояния портфолио.",
+                    title = appText.get(R.string.home_banner_offline_updated, formatted),
+                    cueLabel = appText.get(R.string.home_cue_offline),
+                    detail = appText.get(R.string.home_waiting_state),
                     isOffline = true,
                     endpointLabel = endpointLabel,
                 )
@@ -155,8 +160,8 @@ object MissionControlHomeReducer {
 
             else -> HomeStatusBannerModel(
                 kind = HomeBannerKind.ACTIVE,
-                title = "Активно",
-                cueLabel = "Активно",
+                title = appText.get(R.string.home_cue_active),
+                cueLabel = appText.get(R.string.home_cue_active),
                 detail = null,
                 isOffline = false,
                 endpointLabel = endpointLabel,
@@ -164,11 +169,11 @@ object MissionControlHomeReducer {
         }
     }
 
-    private fun resolveWorkerChip(snapshot: PortfolioSnapshot?): WorkerChipSummary {
+    private fun resolveWorkerChip(snapshot: PortfolioSnapshot?, appText: AppText): WorkerChipSummary {
         val activeCount = (snapshot?.activeWorkerCount ?: 0).coerceAtLeast(0)
         val stalledCount = snapshot?.workers?.count { it.isStalled } ?: 0
-        val label = "Активных воркеров: $activeCount"
-        val detail = if (stalledCount > 0) "Застряли: $stalledCount" else null
+        val label = appText.get(R.string.home_workers_active, activeCount)
+        val detail = if (stalledCount > 0) appText.get(R.string.home_workers_stalled, stalledCount) else null
         return WorkerChipSummary(
             activeCount = activeCount,
             stalledCount = stalledCount,
@@ -180,6 +185,7 @@ object MissionControlHomeReducer {
     private fun resolveQuotaStrip(
         snapshot: PortfolioSnapshot?,
         nowEpochMs: Long,
+        appText: AppText,
     ): ProviderQuotaStripSummary {
         val rawLimits = snapshot?.providerLimits.orEmpty()
         var readyCount = 0
@@ -190,7 +196,7 @@ object MissionControlHomeReducer {
             val cueLabel = when (limit.status) {
                 ProviderPoolStatus.READY -> {
                     readyCount++
-                    "Готово"
+                    appText.get(R.string.home_quota_ready)
                 }
 
                 ProviderPoolStatus.LIMIT_HELD -> {
@@ -198,16 +204,16 @@ object MissionControlHomeReducer {
                     if ((limit.resetAtEpochMs ?: 0L) > nowEpochMs) {
                         hasActiveCountdown = true
                     }
-                    "На лимите"
+                    appText.get(R.string.limit_status_held)
                 }
 
                 ProviderPoolStatus.OFF -> {
                     offCount++
-                    "Выкл."
+                    appText.get(R.string.limit_status_off)
                 }
             }
             val countdownText = if (limit.status == ProviderPoolStatus.LIMIT_HELD) {
-                ProviderQuotaCountdownFormatter.format(limit.resetAtEpochMs, nowEpochMs)
+                ProviderQuotaCountdownFormatter.format(limit.resetAtEpochMs, nowEpochMs, appText)
             } else {
                 null
             }
@@ -222,9 +228,10 @@ object MissionControlHomeReducer {
             )
         }
         val summaryLine = buildString {
-            append("Готово: $readyCount | На лимите: $limitHeldCount")
+            append(appText.get(R.string.home_quota_summary, readyCount, limitHeldCount))
             if (offCount > 0) {
-                append(" | Выкл.: $offCount")
+                append(" | ")
+                append(appText.get(R.string.home_quota_summary_off, offCount))
             }
         }
         return ProviderQuotaStripSummary(
@@ -237,7 +244,7 @@ object MissionControlHomeReducer {
         )
     }
 
-    private fun resolveNightlyHealth(snapshot: PortfolioSnapshot?): NightlyHealthSummary {
+    private fun resolveNightlyHealth(snapshot: PortfolioSnapshot?, appText: AppText): NightlyHealthSummary {
         var greenCount = 0
         var redCount = 0
         var staleCount = 0
@@ -246,17 +253,17 @@ object MissionControlHomeReducer {
             val cueLabel = when (dot.status) {
                 NightlyHealthStatus.GREEN -> {
                     greenCount++
-                    "ОК"
+                    appText.get(R.string.home_nightly_ok)
                 }
 
                 NightlyHealthStatus.RED -> {
                     redCount++
-                    "ОШИБКА"
+                    appText.get(R.string.home_nightly_failed)
                 }
 
                 NightlyHealthStatus.STALE -> {
                     staleCount++
-                    "УСТАР."
+                    appText.get(R.string.home_nightly_stale)
                 }
 
                 NightlyHealthStatus.UNKNOWN -> {
@@ -280,15 +287,15 @@ object MissionControlHomeReducer {
         )
     }
 
-    private fun resolveInboxBadge(snapshot: PortfolioSnapshot?): PendingInboxBadgeSummary {
+    private fun resolveInboxBadge(snapshot: PortfolioSnapshot?, appText: AppText): PendingInboxBadgeSummary {
         val inbox = snapshot?.inboxSummary ?: InboxApprovalCounts()
         val breakdown = buildList {
-            add("Одобрения: ${inbox.pendingApprovals}")
-            add("Вопросы: ${inbox.pendingQuestions}")
-            add("Действия: ${inbox.pendingOwnerActions}")
-            add("Тесты: ${inbox.pendingDeviceTests}")
+            add(appText.get(R.string.home_inbox_approvals, inbox.pendingApprovals))
+            add(appText.get(R.string.home_inbox_questions, inbox.pendingQuestions))
+            add(appText.get(R.string.home_inbox_actions, inbox.pendingOwnerActions))
+            add(appText.get(R.string.home_inbox_tests, inbox.pendingDeviceTests))
             if (inbox.pendingInbox > 0) {
-                add("Входящие: ${inbox.pendingInbox}")
+                add(appText.get(R.string.home_inbox_inbox, inbox.pendingInbox))
             }
         }.joinToString(" | ")
         return PendingInboxBadgeSummary(
@@ -309,6 +316,7 @@ object MissionControlHomeReducer {
         steeringInFlight: SteeringAction?,
         stopConfirmation: StopConfirmationState,
         steeringFeedback: Pair<String, Boolean>?,
+        appText: AppText,
     ): SteeringControlsState {
         val isLiveOnline = connectionState is ConnectionState.Connected
         val isBusy = steeringInFlight != null
@@ -316,7 +324,7 @@ object MissionControlHomeReducer {
         val canPause = isLiveOnline && !isBusy && runState == PortfolioRunState.ACTIVE
         val canResume = isLiveOnline && !isBusy && (runState == PortfolioRunState.PAUSED || runState == PortfolioRunState.STOPPED)
         val canStop = isLiveOnline && !isBusy && runState != PortfolioRunState.STOPPED
-        val disabledReason = liveControlsDisabledReasonFor(connectionState)
+        val disabledReason = liveControlsDisabledReasonFor(connectionState, appText)
         return SteeringControlsState(
             canPause = canPause,
             canResume = canResume,
@@ -332,35 +340,35 @@ object MissionControlHomeReducer {
         )
     }
 
-    private fun liveControlsDisabledReasonFor(connectionState: ConnectionState): String? = when (connectionState) {
+    private fun liveControlsDisabledReasonFor(connectionState: ConnectionState, appText: AppText): String? = when (connectionState) {
         is ConnectionState.Connected -> null
         ConnectionState.Unpaired ->
-            "Для паузы, продолжения и остановки нужен связанный мост PQShell. Быстрое добавление задач работает офлайн."
+            appText.get(R.string.home_disabled_unpaired)
 
         is ConnectionState.Connecting ->
-            "Переподключение к PQShell.. Живое управление откроется после подключения. Быстрое добавление задач доступно."
+            appText.get(R.string.home_disabled_connecting)
 
         is ConnectionState.AuthRejected ->
-            "Доступ устройства отозван или отклонён. Повторите привязку на ПК для живого управления. Быстрое добавление задач доступно."
+            appText.get(R.string.home_disabled_auth)
 
         is ConnectionState.Offline -> when (connectionState.reason) {
             OfflineReason.AIRPLANE_MODE ->
-                "Включён режим полёта. Пауза, продолжение и остановка недоступны офлайн; быстрое добавление задач ставит их в очередь."
+                appText.get(R.string.home_disabled_airplane)
 
             OfflineReason.NO_NETWORK ->
-                "Нет сетевого подключения. Пауза, продолжение и остановка недоступны офлайн; быстрое добавление задач ставит их в очередь."
+                appText.get(R.string.home_disabled_no_network)
 
             OfflineReason.PC_ASLEEP_OR_TIMEOUT ->
-                "ПК спит или недоступен. Живое управление отключено офлайн; быстрое добавление задач ставит их в очередь."
+                appText.get(R.string.home_disabled_pc_asleep)
 
             OfflineReason.STREAM_DROPPED ->
-                "Соединение с PQShell прервано. Живое управление недоступно до переподключения; быстрое добавление задач ставит их в очередь."
+                appText.get(R.string.home_disabled_dropped)
 
             OfflineReason.BRIDGE_OFF_OR_UNREACHABLE ->
-                "Удалённый мост PQShell выключен или недоступен. Живое управление отключено; быстрое добавление задач ставит их в очередь."
+                appText.get(R.string.home_disabled_bridge_off)
 
             OfflineReason.UNPAIRED ->
-                "Для паузы, продолжения и остановки нужен связанный мост PQShell. Быстрое добавление задач работает офлайн."
+                appText.get(R.string.home_disabled_unpaired)
         }
     }
 
@@ -375,9 +383,9 @@ object MissionControlHomeReducer {
         ConnectionState.Unpaired -> snapshot?.lastSyncedAtEpochMs
     }
 
-    private fun offlineDetailFor(connectionState: ConnectionState): String? = when (connectionState) {
-        ConnectionState.Unpaired -> "Свяжите PQShell, чтобы получать живой статус."
-        is ConnectionState.Connecting -> "Подключение к удалённому мосту PQShell.."
+    private fun offlineDetailFor(connectionState: ConnectionState, appText: AppText): String? = when (connectionState) {
+        ConnectionState.Unpaired -> appText.get(R.string.home_detail_unpaired)
+        is ConnectionState.Connecting -> appText.get(R.string.home_detail_connecting)
         is ConnectionState.AuthRejected -> connectionState.reason
         is ConnectionState.Offline -> connectionState.detail?.takeIf { it.isNotBlank() }
         is ConnectionState.Connected -> null

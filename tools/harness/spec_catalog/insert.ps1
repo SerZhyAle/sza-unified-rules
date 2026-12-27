@@ -94,7 +94,7 @@ $records = Read-Catalog
 
 $idSupplied = -not [string]::IsNullOrWhiteSpace($Id)
 if (-not $idSupplied) {
-    $Id = New-CatalogId
+    $Id = New-CatalogId -ActiveRecords $records
 } else {
     if (-not (Test-SzaTicketId $Id)) { throw "Invalid -Id '$Id' (must match $(Get-SzaTicketIdDisplay))." }
 }

@@ -224,7 +224,7 @@ Run-Case '6. TestLabSeam wiring across Shell, ViewModel, Activity, strings, and 
         Assert-That ($activity.Contains($tok)) "MainActivity.kt missing: $tok"
     }
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     foreach ($key in @(
         'action_test_lab', 'lab_screen_title', 'lab_action_owner_hold',
         'lab_action_wake', 'lab_action_sleep', 'lab_action_screenshot',

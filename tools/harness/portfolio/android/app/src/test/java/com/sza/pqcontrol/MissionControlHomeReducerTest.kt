@@ -39,6 +39,8 @@ import org.junit.rules.TemporaryFolder
 import java.time.ZoneOffset
 
 class MissionControlHomeReducerTest {
+    private val appText = XmlAppText("values-ru")
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -121,6 +123,7 @@ class MissionControlHomeReducerTest {
         )
 
         val activeUi = MissionControlHomeReducer.reduce(
+            appText = appText,
             snapshot = richSnapshot(PortfolioRunState.ACTIVE, now),
             connectionState = connectedLan,
             queuedCaptureCount = 0,
@@ -152,6 +155,7 @@ class MissionControlHomeReducerTest {
         assertNull(activeUi.steering.liveControlsDisabledReason)
 
         val pausedUi = MissionControlHomeReducer.reduce(
+            appText = appText,
             snapshot = richSnapshot(PortfolioRunState.PAUSED, now),
             connectionState = connectedLan,
             queuedCaptureCount = 0,
@@ -166,6 +170,7 @@ class MissionControlHomeReducerTest {
         assertTrue(pausedUi.steering.canStop)
 
         val stoppedUi = MissionControlHomeReducer.reduce(
+            appText = appText,
             snapshot = richSnapshot(PortfolioRunState.STOPPED, now),
             connectionState = connectedLan,
             queuedCaptureCount = 0,
@@ -183,12 +188,12 @@ class MissionControlHomeReducerTest {
     @Test
     fun formatsProviderLimitCountdownsAccurately() {
         val now = 1_798_000_000_000L
-        assertEquals("Время сброса неизвестно", ProviderQuotaCountdownFormatter.format(null, now))
-        assertEquals("Сброс сейчас", ProviderQuotaCountdownFormatter.format(now, now))
-        assertEquals("Сброс сейчас", ProviderQuotaCountdownFormatter.format(now - 5_000L, now))
-        assertEquals("Сброс через 45 с", ProviderQuotaCountdownFormatter.format(now + 45_000L, now))
-        assertEquals("Сброс через 4 мин 09 с", ProviderQuotaCountdownFormatter.format(now + 249_000L, now))
-        assertEquals("Сброс через 2 ч 15 мин", ProviderQuotaCountdownFormatter.format(now + 8_100_000L, now))
+        assertEquals("Время сброса неизвестно", ProviderQuotaCountdownFormatter.format(null, now, appText))
+        assertEquals("Сброс сейчас", ProviderQuotaCountdownFormatter.format(now, now, appText))
+        assertEquals("Сброс сейчас", ProviderQuotaCountdownFormatter.format(now - 5_000L, now, appText))
+        assertEquals("Сброс через 45 с", ProviderQuotaCountdownFormatter.format(now + 45_000L, now, appText))
+        assertEquals("Сброс через 4 мин 09 с", ProviderQuotaCountdownFormatter.format(now + 249_000L, now, appText))
+        assertEquals("Сброс через 2 ч 15 мин", ProviderQuotaCountdownFormatter.format(now + 8_100_000L, now, appText))
     }
 
     @Test
@@ -204,6 +209,7 @@ class MissionControlHomeReducerTest {
 
         states.forEach { state ->
             val ui = MissionControlHomeReducer.reduce(
+                appText = appText,
                 snapshot = snapshot,
                 connectionState = state,
                 queuedCaptureCount = 2,
@@ -234,6 +240,7 @@ class MissionControlHomeReducerTest {
         val sentVerbs = mutableListOf<String>()
         var nextOutcome: BridgeCommandOutcome = BridgeCommandOutcome.Done("req-1", "{}", "ok")
         val controller = HomeSteeringController(
+            appText = appText,
             gateway = SteeringCommandGateway { verb, _ ->
                 sentVerbs.add(verb)
                 nextOutcome

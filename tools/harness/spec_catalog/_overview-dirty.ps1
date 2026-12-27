@@ -20,7 +20,7 @@ function Get-OverviewDirtyMarkerPath {
 
 function Read-OverviewDirtyMarker {
     param([string] $Path = (Get-OverviewDirtyMarkerPath))
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return $null }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return $null } # native-guard: hot-path dirty marker check matching _sync-dirty.ps1
     try {
         $raw = Get-SzaFileDoText -Path $Path
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
@@ -39,14 +39,16 @@ function Set-OverviewDirtyMarker {
     )
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
     try {
-        $existing = Read-OverviewDirtyMarker -Path $Path
-        if ($null -ne $existing) {
-            if ($existing.PSObject.Properties['needsLocal'] -and [bool]$existing.needsLocal) { $NeedsLocal = $true }
-            if ($existing.PSObject.Properties['needsPortfolio'] -and [bool]$existing.needsPortfolio) { $NeedsPortfolio = $true }
+        if (-not ($NeedsLocal -and $NeedsPortfolio)) {
+            $existing = Read-OverviewDirtyMarker -Path $Path
+            if ($null -ne $existing) {
+                if ($existing.PSObject.Properties['needsLocal'] -and [bool]$existing.needsLocal) { $NeedsLocal = $true }
+                if ($existing.PSObject.Properties['needsPortfolio'] -and [bool]$existing.needsPortfolio) { $NeedsPortfolio = $true }
+            }
         }
         if (-not $NeedsLocal -and -not $NeedsPortfolio) { return }
         $dir = [IO.Path]::GetDirectoryName($Path)
-        if ($dir -and -not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+        if ($dir -and -not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent } # native-guard: hot-path dirty marker directory check
         $payload = ([ordered]@{
             schema         = 1
             repoRoot       = $script:RepoRoot
@@ -67,7 +69,7 @@ function Clear-OverviewDirtyMarker {
         [switch] $PortfolioOnly,
         [string] $Path = (Get-OverviewDirtyMarkerPath)
     )
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return } # native-guard: hot-path dirty marker check matching _sync-dirty.ps1
     try {
         if (-not $LocalOnly -and -not $PortfolioOnly) {
             Remove-SzaFileDoItem -Path $Path -Permanent -NoUndo -IgnoreErrors
@@ -109,7 +111,7 @@ function Repair-PendingOverviewRefresh {
     if ($script:OverviewRepairRunning) { return }
     if ($env:SZA_PQ_IN_SYNC -eq '1' -or (Get-SzaEnv 'SKIP_RELEASE_QUEUE')) { return }
     $markerPath = Get-OverviewDirtyMarkerPath
-    if (-not (Test-SzaFileDoPath -Path $markerPath -PathType Leaf -DotNet)) { return }
+    if (-not [IO.File]::Exists($markerPath)) { return } # native-guard: hot-path dirty marker check matching _sync-dirty.ps1
     $marker = Read-OverviewDirtyMarker -Path $markerPath
     if ($null -eq $marker) { return }
 

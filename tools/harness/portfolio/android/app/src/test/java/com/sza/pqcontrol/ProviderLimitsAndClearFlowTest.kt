@@ -23,6 +23,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderLimitsAndClearFlowTest {
+    private val appText = XmlAppText("values-ru")
+
     private class InMemorySnapshotCache(initial: PortfolioSnapshot?) : PortfolioSnapshotCache {
         private val flow = MutableStateFlow(SnapshotCacheState(snapshot = initial))
         override val state: StateFlow<SnapshotCacheState> = flow
@@ -64,6 +66,7 @@ class ProviderLimitsAndClearFlowTest {
         )
 
         val (summary, cardsOnline) = ProviderLimitsProjector.project(
+            appText = appText,
             limits = pools,
             nowEpochMs = now,
             isOnline = true,
@@ -87,10 +90,11 @@ class ProviderLimitsAndClearFlowTest {
         assertFalse(cardsOnline[3].canClearLimit)
 
         // Past reset time reports Reset due now; offline disables Clear Limit.
-        assertEquals("Сброс прямо сейчас", ProviderLimitCountdownFormatter.formatCountdown(now - 500L, now))
-        assertEquals("-", ProviderLimitCountdownFormatter.formatCountdown(null, now))
+        assertEquals("Сброс прямо сейчас", ProviderLimitCountdownFormatter.formatCountdown(now - 500L, now, appText))
+        assertEquals("-", ProviderLimitCountdownFormatter.formatCountdown(null, now, appText))
 
         val (_, cardsOffline) = ProviderLimitsProjector.project(
+            appText = appText,
             limits = pools,
             nowEpochMs = now,
             isOnline = false,
@@ -126,6 +130,7 @@ class ProviderLimitsAndClearFlowTest {
         var nextOutcome: BridgeCommandOutcome = BridgeCommandOutcome.MissingGrant("ticket release", "no-grant")
 
         val controller = ProviderLimitsActionController(
+            appText = appText,
             dispatcher = WorkerBridgeCommandDispatcher { verb, args, _ ->
                 dispatched += verb to args
                 nextOutcome

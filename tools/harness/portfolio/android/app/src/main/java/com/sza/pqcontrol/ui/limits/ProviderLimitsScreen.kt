@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.ui.limits
 
+import com.sza.pqcontrol.ui.text.rememberAppText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -82,11 +83,13 @@ fun ProviderLimitsScreen(
         }
     }
 
-    val (summary, cards) = remember(limits, nowEpochMs, isOnline, busyPoolKey) {
+    val appText = rememberAppText()
+    val (summary, cards) = remember(limits, nowEpochMs, isOnline, busyPoolKey, appText) {
         ProviderLimitsProjector.project(
             limits = limits,
             nowEpochMs = nowEpochMs,
             isOnline = isOnline,
+            appText = appText,
             busyPoolKey = busyPoolKey,
         )
     }

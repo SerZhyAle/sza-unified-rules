@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.workers
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.model.PortfolioRunState
 import com.sza.pqcontrol.domain.model.PortfolioSnapshot
 import com.sza.pqcontrol.domain.model.ProviderPoolStatus
@@ -91,18 +93,18 @@ data class LiveWorkerCardState(
 )
 
 object WorkerDurationFormatter {
-    fun formatDuration(durationMs: Long): String {
+    fun formatDuration(durationMs: Long, appText: AppText): String {
         val totalSeconds = (durationMs.coerceAtLeast(0L)) / 1_000L
         if (totalSeconds < 60L) {
-            return "${totalSeconds}с"
+            return appText.get(R.string.duration_seconds, totalSeconds)
         }
         val hours = totalSeconds / 3_600L
         val minutes = (totalSeconds % 3_600L) / 60L
         val seconds = totalSeconds % 60L
         return if (hours == 0L) {
-            String.format(Locale.US, "%dм %02dс", minutes, seconds)
+            appText.get(R.string.duration_minutes, minutes, seconds)
         } else {
-            String.format(Locale.US, "%dч %02dм %02dс", hours, minutes, seconds)
+            appText.get(R.string.duration_hours, hours, minutes, seconds)
         }
     }
 }
@@ -118,10 +120,11 @@ object WorkerHealthEvaluator {
         wireAlertLevel: String,
         wireAlertReason: String,
         errorCount: Int,
+        appText: AppText,
         thresholds: WorkerStallThresholds = WorkerStallThresholds(),
     ): WorkerHealthAssessment {
         val ageMs = (nowEpochMs - lastHeartbeatEpochMs).coerceAtLeast(0L)
-        val ageText = WorkerDurationFormatter.formatDuration(ageMs)
+        val ageText = WorkerDurationFormatter.formatDuration(ageMs, appText)
         val normalizedLevel = wireAlertLevel.trim().lowercase(Locale.US)
         val cleanReason = wireAlertReason.trim()
         val quietThreshold = thresholds.quietThresholdMs.coerceAtLeast(1_000L)
@@ -129,13 +132,13 @@ object WorkerHealthEvaluator {
 
         if (errorCount >= dangerThreshold || normalizedLevel in DANGER_LEVELS) {
             val fallbackReason = if (errorCount >= dangerThreshold) {
-                "Повторяющиеся ошибки инструментов ($errorCount)"
+                appText.get(R.string.worker_reason_repeated_errors, errorCount)
             } else {
-                "Ошибка воркера"
+                appText.get(R.string.worker_reason_error)
             }
             return WorkerHealthAssessment(
                 severity = WorkerHealthSeverity.ERROR_DANGER,
-                badge = "[ОШИБКА]",
+                badge = appText.get(R.string.badge_error),
                 reason = cleanReason.ifEmpty { fallbackReason },
                 heartbeatAgeMs = ageMs,
                 heartbeatAgeText = ageText,
@@ -144,13 +147,13 @@ object WorkerHealthEvaluator {
 
         if (isStalledFlag || ageMs > quietThreshold || normalizedLevel in WARNING_LEVELS) {
             val fallbackReason = if (ageMs > quietThreshold) {
-                "Нет сигнала $ageText (порог ${WorkerDurationFormatter.formatDuration(quietThreshold)})"
+                appText.get(R.string.worker_reason_no_signal, ageText, WorkerDurationFormatter.formatDuration(quietThreshold, appText))
             } else {
-                "Предупреждение: воркер затих"
+                appText.get(R.string.worker_reason_quiet)
             }
             return WorkerHealthAssessment(
                 severity = WorkerHealthSeverity.STALL_WARNING,
-                badge = "[ТИХО]",
+                badge = appText.get(R.string.badge_quiet),
                 reason = cleanReason.ifEmpty { fallbackReason },
                 heartbeatAgeMs = ageMs,
                 heartbeatAgeText = ageText,
@@ -159,7 +162,7 @@ object WorkerHealthEvaluator {
 
         return WorkerHealthAssessment(
             severity = WorkerHealthSeverity.NORMAL,
-            badge = "[В РАБОТЕ]",
+            badge = appText.get(R.string.badge_working),
             reason = cleanReason,
             heartbeatAgeMs = ageMs,
             heartbeatAgeText = ageText,
@@ -168,21 +171,21 @@ object WorkerHealthEvaluator {
 }
 
 object WorkerEmptyReasonResolver {
-    fun resolve(snapshot: PortfolioSnapshot?): WorkerEmptyPresentation {
+    fun resolve(snapshot: PortfolioSnapshot?, appText: AppText): WorkerEmptyPresentation {
         if (snapshot?.runState == PortfolioRunState.STOPPED) {
             return WorkerEmptyPresentation(
                 reason = WorkerEmptyReason.STOPPED,
-                badge = "[ОСТАНОВЛЕНО]",
-                headline = "Воркеры остановлены",
-                detail = "В PQShell активен глобальный флаг остановки. Возобновите работу с Главной или на ПК, когда будете готовы.",
+                badge = appText.get(R.string.badge_stopped),
+                headline = appText.get(R.string.worker_empty_stopped_title),
+                detail = appText.get(R.string.worker_empty_stopped_detail),
             )
         }
         if (snapshot?.runState == PortfolioRunState.PAUSED) {
             return WorkerEmptyPresentation(
                 reason = WorkerEmptyReason.PAUSED,
-                badge = "[ПАУЗА]",
-                headline = "Очередь на паузе",
-                detail = "Новые проходы роботов не запускаются, пока очередь портфолио на паузе.",
+                badge = appText.get(R.string.badge_paused),
+                headline = appText.get(R.string.worker_empty_paused_title),
+                detail = appText.get(R.string.worker_empty_paused_detail),
             )
         }
         val hasLimitHeld = snapshot?.providerLimits?.any { it.status == ProviderPoolStatus.LIMIT_HELD } == true
@@ -190,16 +193,16 @@ object WorkerEmptyReasonResolver {
         if (hasLimitHeld && !hasReadyPool) {
             return WorkerEmptyPresentation(
                 reason = WorkerEmptyReason.PROVIDER_LIMIT,
-                badge = "[ЛИМИТ]",
-                headline = "Лимит провайдера",
-                detail = "Все активные пулы квот провайдеров удерживаются лимитами. Проверьте отсчёт сброса на экране Лимиты.",
+                badge = appText.get(R.string.badge_limit),
+                headline = appText.get(R.string.worker_empty_limit_title),
+                detail = appText.get(R.string.worker_empty_limit_detail),
             )
         }
         return WorkerEmptyPresentation(
             reason = WorkerEmptyReason.IDLE,
-            badge = "[ОЖИДАНИЕ]",
-            headline = "Ожидание",
-            detail = "Сейчас нет запущенных автономных воркеров.",
+            badge = appText.get(R.string.badge_idle),
+            headline = appText.get(R.string.worker_empty_idle_title),
+            detail = appText.get(R.string.worker_empty_idle_detail),
         )
     }
 }

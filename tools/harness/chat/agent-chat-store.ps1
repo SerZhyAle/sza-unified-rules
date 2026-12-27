@@ -66,7 +66,7 @@ function Get-AgentChatStreamDir {
     param([Parameter(Mandatory)][ValidateSet('progress', 'finding')][string]$Stream)
     $dirName = if ($Stream -eq 'progress') { 'progress' } else { 'findings' }
     $dir = Join-Path (Get-AgentChatRoot) $dirName
-    if (-not (Test-SzaFileDoPath -Path $dir)) { New-SzaFileDoDirectory -Path $dir -Permanent }
+    if (-not [IO.Directory]::Exists($dir)) { New-SzaFileDoDirectory -Path $dir -Permanent } # native-guard: hot-path chat stream directory check
     return $dir
 }
 
@@ -256,7 +256,9 @@ function New-AgentChatMessage {
         [Nullable[int]]$TtlMinutes = $null,
         [string]$Device = '',
         # CANONR-1207: a status write skips the sweep. It is retention only, and every reader sweeps before it reads.
-        [switch]$NoSweep
+        [switch]$NoSweep,
+        # CANONR-1207: callers that discard the return object skip the post-write re-read.
+        [switch]$Quiet
     )
 
     if ($Script:AgentChatKinds -notcontains $Kind) {
@@ -318,6 +320,7 @@ function New-AgentChatMessage {
         }
     }
     if ($null -eq $final) { throw "agent-chat-store: could not create a message file under $dir after 3 attempts." }
+    if ($Quiet) { return $null }
     return (Read-AgentChatFile -Path $final)
 }
 

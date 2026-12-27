@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.workers
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.data.bridge.WireStreamEvent
 import com.sza.pqcontrol.domain.model.ActiveWorkerSnapshot
 import com.sza.pqcontrol.domain.model.PortfolioSnapshot
@@ -34,6 +36,7 @@ data class LiveWorkerFeedState(
  * Keeps ActiveWorkerSnapshot unchanged for A1/A2/A3 serialization compatibility.
  */
 class LiveWorkerFeedStore(
+    private val appText: AppText,
     private val maxStepsPerWorker: Int = DEFAULT_MAX_STEPS_PER_WORKER,
 ) {
     private val lock = Any()
@@ -70,7 +73,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
                     kind = WorkerStepKind.PHASE,
-                    badge = "[ЭТАП]",
+                    badge = appText.get(R.string.badge_phase),
                     text = worker.phase,
                     isError = false,
                 ).copy(lastPhase = worker.phase)
@@ -79,7 +82,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
                     kind = WorkerStepKind.PHASE,
-                    badge = "[ЭТАП]",
+                    badge = appText.get(R.string.badge_phase),
                     text = worker.phase,
                     isError = false,
                 ).copy(lastPhase = worker.phase)
@@ -92,7 +95,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
                     kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.NOTE,
-                    badge = if (isErr) "[ОШИБКА]" else "[ШАГ]",
+                    badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_step),
                     text = stepLine,
                     isError = isErr,
                 ).copy(lastStepLine = stepLine)
@@ -153,6 +156,7 @@ class LiveWorkerFeedStore(
         snapshot = snapshot,
         feedState = snapshotState(),
         nowEpochMs = nowEpochMs,
+        appText = appText,
         stopRequestedSlots = stopRequestedSlots,
         thresholds = thresholds,
     )
@@ -200,7 +204,7 @@ class LiveWorkerFeedStore(
                         record = record,
                         timestampEpochMs = nowEpochMs,
                         kind = WorkerStepKind.PHASE,
-                        badge = "[ЭТАП]",
+                        badge = appText.get(R.string.badge_phase),
                         text = phase,
                         isError = false,
                     ).copy(lastPhase = phase)
@@ -217,7 +221,7 @@ class LiveWorkerFeedStore(
                         if (line.isNotEmpty()) {
                             val isErr = (stepEl as? JsonObject)?.stringField("kind")?.equals("error", ignoreCase = true) == true ||
                                 looksLikeError(line)
-                            val badge = if (isErr) "[ОШИБКА]" else "[ИНСТРУМЕНТ]"
+                            val badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_tool)
                             val kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.TOOL
                             record = appendStep(record, nowEpochMs, kind, badge, line, isErr)
                                 .copy(lastStepLine = line)
@@ -237,7 +241,7 @@ class LiveWorkerFeedStore(
                             record = record,
                             timestampEpochMs = nowEpochMs,
                             kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.TOOL,
-                            badge = if (isErr) "[ОШИБКА]" else "[ШАГ]",
+                            badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_step),
                             text = stepLine,
                             isError = isErr,
                         ).copy(lastStepLine = stepLine)
@@ -276,7 +280,7 @@ class LiveWorkerFeedStore(
                     record = record,
                     timestampEpochMs = nowEpochMs,
                     kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.ALERT,
-                    badge = if (isErr) "[ОШИБКА]" else "[СИГНАЛ]",
+                    badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_signal),
                     text = reason,
                     isError = isErr,
                 )
@@ -346,19 +350,21 @@ class LiveWorkerFeedStore(
             snapshot: PortfolioSnapshot?,
             feedState: LiveWorkerFeedState,
             nowEpochMs: Long,
+            appText: AppText,
             stopRequestedSlots: Set<String> = emptySet(),
             thresholds: WorkerStallThresholds = WorkerStallThresholds(),
         ): List<LiveWorkerCardState> {
             val workers = snapshot?.workers.orEmpty()
             return workers
                 .sortedBy { it.slotId }
-                .map { worker -> toCardState(worker, feedState.entriesBySlot[worker.slotId], nowEpochMs, stopRequestedSlots, thresholds) }
+                .map { worker -> toCardState(worker, feedState.entriesBySlot[worker.slotId], nowEpochMs, appText, stopRequestedSlots, thresholds) }
         }
 
         private fun toCardState(
             worker: ActiveWorkerSnapshot,
             feed: WorkerFeedRecord?,
             nowEpochMs: Long,
+            appText: AppText,
             stopRequestedSlots: Set<String>,
             thresholds: WorkerStallThresholds,
         ): LiveWorkerCardState {
@@ -372,6 +378,7 @@ class LiveWorkerFeedStore(
                 wireAlertLevel = alertLevel,
                 wireAlertReason = alertReason,
                 errorCount = errorCount,
+                appText = appText,
                 thresholds = thresholds,
             )
             val elapsedMs = (nowEpochMs - worker.startedAtEpochMs).coerceAtLeast(0L)
@@ -385,7 +392,7 @@ class LiveWorkerFeedStore(
                                 sequence = 1L,
                                 timestampEpochMs = worker.lastHeartbeatEpochMs,
                                 kind = WorkerStepKind.PHASE,
-                                badge = "[ЭТАП]",
+                                badge = appText.get(R.string.badge_phase),
                                 text = worker.phase,
                             ),
                         )
@@ -396,7 +403,7 @@ class LiveWorkerFeedStore(
                                 sequence = (size + 1).toLong(),
                                 timestampEpochMs = worker.lastHeartbeatEpochMs,
                                 kind = WorkerStepKind.NOTE,
-                                badge = "[ШАГ]",
+                                badge = appText.get(R.string.badge_step),
                                 text = worker.lastStepLine,
                             ),
                         )
@@ -408,13 +415,13 @@ class LiveWorkerFeedStore(
                 projectKey = worker.projectKey,
                 ticketId = worker.ticketId,
                 ticketTitle = worker.ticketTitle.ifBlank { worker.ticketId },
-                provider = worker.provider.ifBlank { "неизвестно" },
-                model = worker.model.ifBlank { "по умолчанию" },
-                phase = worker.phase.ifBlank { "Выполняется" },
+                provider = worker.provider.ifBlank { appText.get(R.string.worker_provider_unknown) },
+                model = worker.model.ifBlank { appText.get(R.string.worker_model_default) },
+                phase = worker.phase.ifBlank { appText.get(R.string.worker_phase_running) },
                 startedAtEpochMs = worker.startedAtEpochMs,
                 lastHeartbeatEpochMs = worker.lastHeartbeatEpochMs,
                 elapsedMs = elapsedMs,
-                elapsedText = WorkerDurationFormatter.formatDuration(elapsedMs),
+                elapsedText = WorkerDurationFormatter.formatDuration(elapsedMs, appText),
                 heartbeatAgeMs = health.heartbeatAgeMs,
                 heartbeatAgeText = health.heartbeatAgeText,
                 severity = health.severity,

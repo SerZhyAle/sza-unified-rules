@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.model
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -28,11 +30,12 @@ object OfflineBannerStateResolver {
         connectionStatus: ConnectionStatus,
         lastSyncedAtEpochMs: Long?,
         queuedCaptureCount: Int,
+        text: AppText,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): OfflineBannerState {
         val safeQueued = queuedCaptureCount.coerceAtLeast(0)
         val queuedDetail = if (safeQueued > 0) {
-            "В офлайн-очереди задач: $safeQueued"
+            text.get(R.string.banner_queued_detail, safeQueued)
         } else {
             null
         }
@@ -42,7 +45,7 @@ object OfflineBannerStateResolver {
                     val formatted = formatTimestamp(lastSyncedAtEpochMs, zoneId)
                     OfflineBannerState(
                         kind = OfflineBannerKind.OFFLINE_CACHED,
-                        headline = "Офлайн - последнее обновление: $formatted",
+                        headline = text.get(R.string.banner_offline_cached, formatted),
                         detail = queuedDetail,
                         lastSyncedAtEpochMs = lastSyncedAtEpochMs,
                         queuedCaptureCount = safeQueued,
@@ -50,7 +53,7 @@ object OfflineBannerStateResolver {
                 } else {
                     OfflineBannerState(
                         kind = OfflineBannerKind.OFFLINE_EMPTY,
-                        headline = "Офлайн - снимок ещё не загружен",
+                        headline = text.get(R.string.banner_offline_empty),
                         detail = queuedDetail,
                         lastSyncedAtEpochMs = null,
                         queuedCaptureCount = safeQueued,
@@ -61,7 +64,12 @@ object OfflineBannerStateResolver {
             ConnectionStatus.CONNECTING -> {
                 val detailParts = buildList {
                     if (lastSyncedAtEpochMs != null) {
-                        add("Последнее обновление: ${formatTimestamp(lastSyncedAtEpochMs, zoneId)}")
+                        add(
+                            text.get(
+                                R.string.banner_last_updated,
+                                formatTimestamp(lastSyncedAtEpochMs, zoneId),
+                            ),
+                        )
                     }
                     if (queuedDetail != null) {
                         add(queuedDetail)
@@ -69,7 +77,7 @@ object OfflineBannerStateResolver {
                 }
                 OfflineBannerState(
                     kind = OfflineBannerKind.CONNECTING,
-                    headline = "Подключение..",
+                    headline = text.get(R.string.banner_connecting),
                     detail = detailParts.takeIf { it.isNotEmpty() }?.joinToString(" | "),
                     lastSyncedAtEpochMs = lastSyncedAtEpochMs,
                     queuedCaptureCount = safeQueued,
@@ -80,7 +88,7 @@ object OfflineBannerStateResolver {
                 if (safeQueued > 0) {
                     OfflineBannerState(
                         kind = OfflineBannerKind.QUEUED_SYNCING,
-                        headline = "Синхронизация $safeQueued задач(и) из очереди..",
+                        headline = text.get(R.string.banner_syncing_queue, safeQueued),
                         detail = null,
                         lastSyncedAtEpochMs = lastSyncedAtEpochMs,
                         queuedCaptureCount = safeQueued,

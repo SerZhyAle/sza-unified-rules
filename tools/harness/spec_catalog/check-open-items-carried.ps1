@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Id
 )
@@ -46,19 +46,26 @@ if (-not (Test-SzaTicketId $Id)) {
     exit 2
 }
 
-$record = Find-Record -Id $Id
+$chkCtx = Get-Variable -Name SzaSpecCheckContext -ValueOnly -ErrorAction Ignore
+$useCtx = ($null -ne $chkCtx -and $chkCtx.Id -ceq $Id)
+$record = if ($useCtx) { $chkCtx.Record } else { Find-Record -Id $Id }
 if (-not $record) {
     Write-Error "No record with id '$Id' in the spec catalog." -ErrorAction Continue
     exit 2
 }
 
-$specPath = Resolve-SpecPath -PathRef $record.file
-if (-not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) {
+$specPath = if ($useCtx) { [string]$chkCtx.SpecPath } else { Resolve-SpecPath -PathRef $record.file }
+if (-not $useCtx -and -not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2
 }
 
-$section = @(Get-SpecSectionLines -Path $record.file -HeadingPattern (Get-ResearchSectionHeadingPattern))
+$section = @()
+if ($useCtx) {
+    $section = @(Get-SpecSectionLines -Lines ([string[]]@($chkCtx.Lines)) -HeadingPattern (Get-ResearchSectionHeadingPattern))
+} else {
+    $section = @(Get-SpecSectionLines -Lines @(Get-SzaFileDoTextLines -Path $specPath) -HeadingPattern (Get-ResearchSectionHeadingPattern))
+}
 if ($section.Count -eq 0) {
     Write-Output "PASS $Id"
     Write-Output "No research / open-questions section - nothing to carry."

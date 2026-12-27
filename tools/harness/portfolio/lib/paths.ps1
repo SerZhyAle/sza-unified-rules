@@ -193,18 +193,20 @@ function Find-PqRegisteredRepo {
     if ($null -eq $doc -or ($doc -isnot [Management.Automation.PSCustomObject] -and $doc -isnot [Collections.IDictionary])) {
         return @{ ok = $false; found = $false; error = "portfolio registry is unreadable: $RegistryPath" }
     }
-    $normKey = {
-        param([string]$Path)
-        $p = $Path.Replace('/', '\').TrimEnd('\')
-        if ($p.Length -eq 2 -and $p[1] -eq ':') { $p += '\' }
-        $p.ToLowerInvariant()
-    }
-    $targetKey = & $normKey ([IO.Path]::GetFullPath($ProjectRoot))
+    $targetKey = [IO.Path]::GetFullPath($ProjectRoot).Replace('/', '\').TrimEnd('\')
+    if ($targetKey.Length -eq 2 -and $targetKey[1] -eq ':') { $targetKey += '\' }
+    $targetKey = $targetKey.ToLowerInvariant()
     $reposProp = if ($doc -is [Collections.IDictionary]) { if ($doc.Contains('repos')) { $doc['repos'] } else { $null } } else { $doc.PSObject.Properties['repos']?.Value }
-    $repo = @($reposProp | Where-Object {
-        $p = if ($_ -is [Collections.IDictionary]) { [string]$_['path'] } else { [string]$_.PSObject.Properties['path']?.Value }
-        $p -and (& $normKey ([IO.Path]::GetFullPath($p))) -ceq $targetKey
-    }) | Select-Object -First 1
+    $repo = $null
+    if ($null -ne $reposProp) {
+        foreach ($candidate in @($reposProp)) {
+            $p = if ($candidate -is [Collections.IDictionary]) { [string]$candidate['path'] } else { [string]$candidate.PSObject.Properties['path']?.Value }
+            if (-not $p) { continue }
+            $candKey = [IO.Path]::GetFullPath($p).Replace('/', '\').TrimEnd('\')
+            if ($candKey.Length -eq 2 -and $candKey[1] -eq ':') { $candKey += '\' }
+            if ($candKey.ToLowerInvariant() -ceq $targetKey) { $repo = $candidate; break }
+        }
+    }
     $queueOverride = $null
     $pathsProp = if ($doc -is [Collections.IDictionary]) { if ($doc.Contains('paths')) { $doc['paths'] } else { $null } } else { $doc.PSObject.Properties['paths']?.Value }
     if ($null -ne $pathsProp) {

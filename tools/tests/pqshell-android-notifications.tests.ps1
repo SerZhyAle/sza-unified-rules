@@ -153,7 +153,7 @@ Run-Case '1. file layout, WorkManager Gradle pin, drawable, house style, API 24 
     $uiText = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\notifications\NotificationSettingsSection.kt') -Raw
     Assert-That ($uiText -notmatch 'Color\(0x[0-9A-Fa-f]{6,8}\)') 'NotificationSettingsSection.kt must use LocalPqPalette, not hardcoded hex colors'
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -245,7 +245,7 @@ Run-Case '6. AppPreferencesStore, Settings UI, ViewModel, Shell, MainActivity, a
     }
     Assert-That ($activity -match 'latestIntent\s+by\s+mutableStateOf') 'MainActivity.kt must back latestIntent with Compose mutableStateOf'
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     foreach ($key in @('notif_section_title', 'notif_channel_build_ready', 'notif_quiet_hours_title', 'notif_sync_title', 'notif_action_battery_settings')) {
         Assert-That ($stringsXml.Contains("name=`"$key`"")) "strings.xml missing key: $key"
     }

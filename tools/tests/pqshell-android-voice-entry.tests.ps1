@@ -163,7 +163,7 @@ Run-Case '1. file layout, no *token*/*secret* names, API 24 NewApi guards, house
         $uiTxt = Get-Content -LiteralPath (Join-Path $srcRoot "ui\voice\$uiFile") -Raw
         Assert-That ($uiTxt -notmatch 'Color\(0x[0-9A-Fa-f]{6,8}\)') "$uiFile must use LocalPqPalette, not hardcoded hex colors"
     }
-    $stringsXml = Get-Content -LiteralPath (Join-Path $resRoot 'values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $resRoot 'values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -246,7 +246,7 @@ Run-Case '6. AppPreferencesStore, ViewModel, Shell, MainActivity (1 notif launch
     $launchHits = @([regex]::Matches($activity, 'notificationPermissionLauncher\.launch\('))
     Assert-That ($launchHits.Count -eq 1) "MainActivity must keep exactly 1 notificationPermissionLauncher.launch site, found $($launchHits.Count)"
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $resRoot 'values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $resRoot 'values-ru\strings.xml') -Raw
     foreach ($s in @('widget_voice_task_title', 'shortcut_dictate_task_short', 'tile_voice_task_label', 'voice_undo_countdown_title', 'voice_undo_action', 'voice_edit_action', 'voice_send_now_action', 'settings_quick_voice_title')) {
         Assert-That ($stringsXml.Contains("name=`"$s`"")) "strings.xml missing $s"
     }

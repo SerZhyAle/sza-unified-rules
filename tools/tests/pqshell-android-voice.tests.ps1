@@ -150,7 +150,7 @@ Run-Case '1. voice file layout, no *token*/*secret* names, API 24 NewApi guard, 
 
     $recorderTxt = Get-Content -LiteralPath (Join-Path $dataVoiceDir 'AndroidM4aAudioRecorder.kt') -Raw
     Assert-That ($recorderTxt.Contains('Build.VERSION.SDK_INT >= Build.VERSION_CODES.S')) 'MediaRecorder(context) must be guarded for API 31+'
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }

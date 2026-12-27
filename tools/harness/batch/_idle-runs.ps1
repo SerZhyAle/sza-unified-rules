@@ -15,8 +15,12 @@
 #
 # Compatible with PowerShell 5.1 and 7+, and safe to load under Set-StrictMode Latest.
 
-. (Join-Path $PSScriptRoot '..\_profile.ps1')
-. (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaPath') -or $null -eq (Get-Variable -Name SzaProfileDefaults -Scope Script -ErrorAction Ignore)) {
+    . (Join-Path $PSScriptRoot '..\_profile.ps1')
+}
+if (-not (Test-Path -LiteralPath 'Function:\Test-SzaFunction')) {
+    . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
+}
 if (-not (Test-SzaFunction Set-SzaFileDoText)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
@@ -174,12 +178,12 @@ function Get-IdleRunMap {
     $map = @{}
     if (-not $filtered) { $script:IdleRunMap = $map }
     elseif (-not $OnlyId) { return $map }
-    $idSet = @{}
-    foreach ($id in $OnlyId) { $idSet[$id] = $true }
-    $idPattern = if ($filtered) {
-        [regex]::new('"(?:' + (($OnlyId | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')"',
-            [Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+    $idSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($filtered) {
+        foreach ($id in $OnlyId) { if ($id) { [void]$idSet.Add([string]$id) } }
     }
+    # Fast fixed regex instead of a 70-way alternation across hundreds of KB of JSONL (CANONR-1219).
+    $idFieldRx = [regex]::new('"id"\s*:\s*"([^"\\]+)"', [Text.RegularExpressions.RegexOptions]::CultureInvariant)
 
     $runsDir = $null
     try { $runsDir = (Get-SzaPath 'queueRunsDir') } catch { return $map }
@@ -196,48 +200,68 @@ function Get-IdleRunMap {
         catch { continue }
         if ([string]::IsNullOrEmpty($text)) { continue }
 
+        $matchedLines = [Collections.Generic.List[string]]::new()
         if ($filtered) {
             $hasUnicode = $text.Contains('\u')
             if (-not $hasUnicode) {
-                $matches = $idPattern.Matches($text)
+                $matches = $idFieldRx.Matches($text)
                 if ($matches.Count -eq 0) { continue }
                 $seenStarts = [Collections.Generic.HashSet[int]]::new()
                 foreach ($m in $matches) {
+                    if (-not $idSet.Contains($m.Groups[1].Value)) { continue }
                     $ls = $text.LastIndexOf([char]"`n", $m.Index) + 1
                     if (-not $seenStarts.Add($ls)) { continue }
                     $le = $text.IndexOf([char]"`n", $m.Index)
                     if ($le -lt 0) { $le = $text.Length }
-                    $line = $text.Substring($ls, $le - $ls).TrimEnd("`r")
-                    if ([string]::IsNullOrWhiteSpace($line)) { continue }
-                    $record = $null
-                    try { $record = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }
-                    if ($null -eq $record) { continue }
-                    $id = ''
-                    try { $id = [string] $record.id } catch { continue }
-                    if ([string]::IsNullOrWhiteSpace($id) -or -not $idSet.ContainsKey($id)) { continue }
-                    if (-not $byId.ContainsKey($id)) { $byId[$id] = New-Object System.Collections.Generic.List[object] }
-                    $byId[$id].Add($record)
+                    $line = $text.Substring($ls, $le - $ls).TrimEnd("`r").Trim()
+                    if ($line.Length -gt 0) { $matchedLines.Add($line) }
                 }
-                continue
             }
         }
+        if ($matchedLines.Count -eq 0 -and (-not $filtered -or $text.Contains('\u'))) {
+            foreach ($rawLine in $text.Split("`n")) {
+                $line = $rawLine.TrimEnd("`r").Trim()
+                if ($line.Length -eq 0) { continue }
+                if ($filtered -and -not $line.Contains('\u')) {
+                    $lm = $idFieldRx.Match($line)
+                    if (-not $lm.Success -or -not $idSet.Contains($lm.Groups[1].Value)) { continue }
+                }
+                $matchedLines.Add($line)
+            }
+        }
+        if ($matchedLines.Count -eq 0) { continue }
 
-        foreach ($rawLine in $text.Split("`n")) {
-            $line = $rawLine.TrimEnd("`r")
-            if ([string]::IsNullOrWhiteSpace($line)) { continue }
-            if ($filtered -and -not ($idPattern.IsMatch($line) -or $line.Contains('\u'))) { continue }
-            # A half-written last line is normal: a run appends while this may be reading. Skipping
-            # it silently is right - one unreadable record can only shorten a series, never invent
-            # one, and refusing the whole file would hide every other ticket's history with it.
-            $record = $null
-            try { $record = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }
-            if ($null -eq $record) { continue }
-            $id = ''
-            try { $id = [string] $record.id } catch { continue }
-            if ([string]::IsNullOrWhiteSpace($id)) { continue }
-            if ($filtered -and -not $idSet.ContainsKey($id)) { continue }
-            if (-not $byId.ContainsKey($id)) { $byId[$id] = New-Object System.Collections.Generic.List[object] }
-            $byId[$id].Add($record)
+        # Parse all matched rows in one ConvertFrom-Json call; fall back per line when a half-written tail line fails.
+        $parsedRows = $null
+        try {
+            $parsedRows = ConvertFrom-Json -InputObject ('[' + [string]::Join(',', $matchedLines) + ']') -NoEnumerate -ErrorAction Stop
+        } catch {
+            $parsedRows = $null
+        }
+        if ($null -ne $parsedRows) {
+            foreach ($record in $parsedRows) {
+                if ($null -eq $record) { continue }
+                $idProp = $record.PSObject.Properties['id']
+                if ($null -eq $idProp) { continue }
+                $id = [string]$idProp.Value
+                if ([string]::IsNullOrWhiteSpace($id)) { continue }
+                if ($filtered -and -not $idSet.Contains($id)) { continue }
+                if (-not $byId.ContainsKey($id)) { $byId[$id] = New-Object System.Collections.Generic.List[object] }
+                $byId[$id].Add($record)
+            }
+        } else {
+            foreach ($line in $matchedLines) {
+                $record = $null
+                try { $record = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }
+                if ($null -eq $record) { continue }
+                $idProp = $record.PSObject.Properties['id']
+                if ($null -eq $idProp) { continue }
+                $id = [string]$idProp.Value
+                if ([string]::IsNullOrWhiteSpace($id)) { continue }
+                if ($filtered -and -not $idSet.Contains($id)) { continue }
+                if (-not $byId.ContainsKey($id)) { $byId[$id] = New-Object System.Collections.Generic.List[object] }
+                $byId[$id].Add($record)
+            }
         }
     }
 
@@ -249,7 +273,13 @@ function Get-IdleRunMap {
         # 's' timestamp into a DateTime, and casting that back to a string renders it in the
         # current culture - '09/06/2026 17:18:16' here - which sorts month-first and puts every
         # January after every December. Coerce both shapes to a DateTime instead.
-        $ordered = @($byId[$id] | Sort-Object -Property @{ Expression = { ConvertTo-IdleRunDate $_.finishedAt } })
+        $listForId = $byId[$id]
+        $ordered = @()
+        if ($listForId.Count -le 1) {
+            $ordered = @($listForId.ToArray())
+        } else {
+            $ordered = @($listForId | Sort-Object -Property @{ Expression = { ConvertTo-IdleRunDate $_.finishedAt } })
+        }
         $count = 0
         $lastOutcome = ''
         $lastFinishedAt = ''
@@ -360,8 +390,9 @@ function Test-IdleRunLifted {
     $finished = ConvertTo-IdleRunDate $Series.LastFinishedAt
     if ($finished -eq [datetime]::MinValue) { return $false }
     try {
-        if (-not (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf)) { return $false }
-        $written = (Get-SzaFileDoLastWriteTimeUtc -Path $SpecPath).ToLocalTime()
+        $fi = [IO.FileInfo]::new($SpecPath) # native-guard: hot-path queue-file idle lift mtime matching Get-IdleRunMap
+        if (-not $fi.Exists) { return $false }
+        $written = $fi.LastWriteTimeUtc.ToLocalTime()
         if ($written -le $finished.AddSeconds($script:IdleRunLiftGraceSeconds)) { return $false }
         $shProp = $Series.PSObject.Properties['LastSpecHash']
         if ($shProp -and -not [string]::IsNullOrWhiteSpace([string]$shProp.Value)) {

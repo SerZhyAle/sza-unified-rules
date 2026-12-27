@@ -1,5 +1,6 @@
 package com.sza.pqcontrol.ui.workers
 
+import com.sza.pqcontrol.ui.text.rememberAppText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -99,11 +100,13 @@ fun LiveWorkersScreen(
         }
     }
 
-    val cards = remember(snapshot, feedState, nowEpochMs, stopAfterPassSlots) {
+    val appText = rememberAppText()
+    val cards = remember(snapshot, feedState, nowEpochMs, stopAfterPassSlots, appText) {
         LiveWorkerFeedStore.projectCards(
             snapshot = snapshot,
             feedState = feedState,
             nowEpochMs = nowEpochMs,
+            appText = appText,
             stopRequestedSlots = stopAfterPassSlots,
         )
     }
@@ -427,7 +430,8 @@ private fun WorkerStepRow(step: WorkerStepEntry) {
 private fun WorkerEmptyStateCard(snapshot: PortfolioSnapshot?) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
-    val presentation = remember(snapshot) { WorkerEmptyReasonResolver.resolve(snapshot) }
+    val appText = rememberAppText()
+    val presentation = remember(snapshot, appText) { WorkerEmptyReasonResolver.resolve(snapshot, appText) }
     val toneColor = when (presentation.reason) {
         WorkerEmptyReason.STOPPED -> palette.danger
         WorkerEmptyReason.PAUSED,
@@ -511,8 +515,8 @@ private fun ForceKillConfirmationDialog(
                             text = stringResource(
                                 R.string.force_kill_step1_body,
                                 step.slotId,
-                                step.projectKey.ifBlank { "портфолио" },
-                                step.ticketId.ifBlank { "активный проход" },
+                                step.projectKey.ifBlank { stringResource(R.string.worker_project_fallback) },
+                                step.ticketId.ifBlank { stringResource(R.string.worker_ticket_fallback) },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,
@@ -559,7 +563,7 @@ private fun ForceKillConfirmationDialog(
                             text = stringResource(
                                 R.string.force_kill_step2_body,
                                 step.slotId,
-                                step.ticketId.ifBlank { "активный проход" },
+                                step.ticketId.ifBlank { stringResource(R.string.worker_ticket_fallback) },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,

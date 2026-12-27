@@ -247,8 +247,9 @@ elseif ($PSBoundParameters.ContainsKey('StatusNote') -and $oldStatus -eq 'Archiv
 # The gate runs only on the specific transition $oldStatus -> Approved.
 if ($PSBoundParameters.ContainsKey('Status') -and $Status -eq 'Approved' -and $oldStatus -ne 'Approved') {
     $checker = Join-Path $PSScriptRoot 'check-owner-inputs.ps1'
-    if (Test-SzaFileDoPath -Path $checker) {
-        $checkerOutput = & $checker -Id $Id 2>&1
+    if ([IO.File]::Exists($checker)) { # native-guard: own harness sibling script check
+        $global:LASTEXITCODE = 0
+        $checkerOutput = Invoke-WithSpecCatalogReuse { & $checker -Id $Id 2>&1 }
         if ($LASTEXITCODE -ne 0) {
             Write-Host ""
             Write-Host "Owner-Inputs gate blocked promotion of $Id -> Approved:" -ForegroundColor Yellow
@@ -326,14 +327,20 @@ $noteExplicit  = $PSBoundParameters.ContainsKey('StatusNote')
 # skips the write outright when the text would not change, and it makes any ordinary transition
 # repair a drifted header on the way past.
 $headerWrote = $false
+$syncedSpecText = $null
 if ($PSBoundParameters.ContainsKey('Status') -or $noteExplicit) {
     $quizEntryDay = if ($statusChanged -and $updated.status -eq 'BlockQuestions') { Get-QuizEntryDay $updated.updated }
     $headerOk = Sync-SpecHeaderStatus -PathRef $updated.file -Status $updated.status `
-        -StatusNote $resolvedNote -QuizEntryDay $quizEntryDay -Wrote ([ref]$headerWrote) -PreserveMtime:(-not $statusChanged)
+        -StatusNote $resolvedNote -QuizEntryDay $quizEntryDay -Wrote ([ref]$headerWrote) -TextOut ([ref]$syncedSpecText) -PreserveMtime:(-not $statusChanged)
     if ($headerOk -and $headerWrote) {
         $noteHint = if ($null -ne $resolvedNote -and $resolvedNote -ne '') { ' + note' } elseif ($resolvedNote -eq '') { ' (note cleared)' } else { '' }
         Write-Host ("  header synced -> {0}{1}" -f $updated.status, $noteHint) -ForegroundColor DarkGray
     }
+}
+
+if ($script:ProjectionPending -and (Test-SzaWriteAsync) -and $env:SZA_BLOCK_LINKS -ne '0' -and $PSBoundParameters.ContainsKey('Status')) {
+    if (-not (Test-SzaFunction Get-SzaPendingBlockLinks)) { . (Join-Path $PSScriptRoot '_block-links-hook.ps1') }
+    $script:PendingDeferredBlockLinks = @(Get-SzaPendingBlockLinks -Id $Id -OldStatus $oldStatus -NewStatus $updated.status -NoteChanged:$noteExplicit -FileRef ([string]$updated.file) -SpecText $syncedSpecText)
 }
 
 Exit-CatalogLock
@@ -343,8 +350,8 @@ Write-Output ("{0} {1} -> {2}" -f $Id, $oldStatus, $updated.status)
 # TASK-FLOW rule 69: the back-link on entry into BlockByOtherTask, and the release of the tickets this one holds
 # after any status move. After the lock, best effort, never changes the exit code.
 if ($PSBoundParameters.ContainsKey('Status')) {
-    . (Join-Path $PSScriptRoot '_block-links-hook.ps1')
-    Invoke-BlockLinksHook -Id $Id -OldStatus $oldStatus -NewStatus $updated.status -NoteChanged:$noteExplicit
+    if (-not (Test-SzaFunction Invoke-BlockLinksHook)) { . (Join-Path $PSScriptRoot '_block-links-hook.ps1') }
+    Invoke-BlockLinksHook -Id $Id -OldStatus $oldStatus -NewStatus $updated.status -NoteChanged:$noteExplicit -FileRef ([string]$updated.file) -SpecText $syncedSpecText
 }
 
 # S2372: a status transition is a moment sibling sessions want to see. Posted in-process
@@ -359,7 +366,7 @@ if ($statusChanged) {
                 . (Get-SzaHarnessScript 'locks/agent-lock-base.ps1')
                 . (Get-SzaHarnessScript 'chat/agent-chat-store.ps1')
             }
-            $null = New-AgentChatMessage -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status) -NoSweep
+            $null = New-AgentChatMessage -Kind status -Ticket $Id -Note ("{0} -> {1}" -f $oldStatus, $updated.status) -NoSweep -Quiet
         } *> $null
     } catch { }
 }

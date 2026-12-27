@@ -48,26 +48,32 @@ if (-not (Test-SzaTicketId $Id)) {
     exit 2
 }
 
-$record = Find-Record -Id $Id
+$chkCtx = Get-Variable -Name SzaSpecCheckContext -ValueOnly -ErrorAction Ignore
+$useCtx = ($null -ne $chkCtx -and $chkCtx.Id -ceq $Id)
+$record = if ($useCtx) { $chkCtx.Record } else { Find-Record -Id $Id }
 if (-not $record) {
     Write-Error "No record with id '$Id' in the spec catalog." -ErrorAction Continue
     exit 2
 }
 
-$specPath = Resolve-SpecPath -PathRef $record.file
-if (-not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) {
+$specPath = if ($useCtx) { [string]$chkCtx.SpecPath } else { Resolve-SpecPath -PathRef $record.file }
+if (-not $useCtx -and -not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) {
     Write-Error "Spec file not found on disk: $specPath" -ErrorAction Continue
     exit 2
 }
 
 function Get-RepeatedHeading {
     # One entry per level-2 heading that already occurred inside the same level-1 block.
-    param([Parameter(Mandatory)][string] $Path)
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [AllowEmptyCollection()][AllowEmptyString()][string[]] $PreloadedLines = $null
+    )
 
     # -Encoding UTF8 is load-bearing for the same reason it is in _research-items.ps1:
     # spec headings are Russian, and without it the offending line is echoed as mojibake,
     # which defeats the point of naming the line the owner has to fix.
-    $lines = @(Get-SzaFileDoTextLines -Path $Path)
+    $lines = @()
+    if ($null -ne $PreloadedLines) { $lines = @($PreloadedLines) } else { $lines = @(Get-SzaFileDoTextLines -Path $Path) }
     $block = '(file start)'
     $seen  = @{}
     $hits  = New-Object System.Collections.Generic.List[object]
@@ -105,8 +111,9 @@ function Get-RepeatedHeading {
 # a phase file, so checking the strategic file alone would have missed one of the three.
 $files = New-Object System.Collections.Generic.List[string]
 $files.Add($specPath)
-$folder = [System.IO.Path]::ChangeExtension($specPath, $null).TrimEnd('.')
-if (Test-SzaFileDoPath -Path $folder -PathType Container) {
+$folder = if ($useCtx) { [string]$chkCtx.SpecDir } else { [System.IO.Path]::ChangeExtension($specPath, $null).TrimEnd('.') }
+$folderExists = if ($useCtx) { [bool]$chkCtx.SpecDirExists } else { Test-SzaFileDoPath -Path $folder -PathType Container }
+if ($folderExists) {
     foreach ($f in (Get-SzaFileDoChildFiles -Path $folder -Filter '*.md' -Recurse | Sort-Object FullName)) {
         $files.Add($f.FullName)
     }
@@ -115,7 +122,9 @@ if (Test-SzaFileDoPath -Path $folder -PathType Container) {
 $repoRoot = (Get-SzaProjectRoot)
 $findings = New-Object System.Collections.Generic.List[object]
 foreach ($file in $files) {
-    foreach ($hit in (Get-RepeatedHeading -Path $file)) {
+    $preLines = $null
+    if ($useCtx -and $file -ceq $specPath) { $preLines = [string[]]@($chkCtx.Lines) }
+    foreach ($hit in (Get-RepeatedHeading -Path $file -PreloadedLines $preLines)) {
         $rel = $file
         if ($rel.StartsWith($repoRoot)) { $rel = $rel.Substring($repoRoot.Length).TrimStart('\', '/') }
         $findings.Add([pscustomobject]@{ File = ($rel -replace '\\', '/'); Hit = $hit })

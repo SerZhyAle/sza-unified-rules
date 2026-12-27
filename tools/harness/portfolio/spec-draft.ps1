@@ -241,9 +241,7 @@ function Add-DraftStageLine([string] $SpecPath) {
     $at = if ($head) { $head.Index + $head.Length } else { $header.TrimEnd().Length }
     Set-SzaFileDoText -Path $SpecPath -Content $text.Insert($at, "$eol**Stage:** release-prep") -Replace
 }
-# queue-file.ps1, ledger-watch.ps1, and campaign-tracking.ps1 load lazily where used (CANONR-1219).
-. (Join-Path $harness 'spec_catalog/attachment-capture.ps1')
-. (Join-Path $harness 'spec_catalog/_quiz-questions.ps1')
+# queue-file.ps1, ledger-watch.ps1, campaign-tracking.ps1, attachment-capture.ps1, and _quiz-questions.ps1 load lazily where used (CANONR-1207, CANONR-1219).
 . (Join-Path $harness 'lib/command-timing.ps1')
 
 $cmdTimer = Start-SzaCommandTiming -Command 'spec-draft'
@@ -390,12 +388,32 @@ function Invoke-OwnCapture([string[]] $CaptureArgs) {
 
 function Get-DraftQueueHeldKeys($Registry) {
     try {
-        if (-not (Test-SzaFunction Read-PqQueueFile) -or $null -eq (Get-Variable -Name PqQueueRowPattern -Scope Script -ErrorAction Ignore)) {
-            . (Join-Path $PSScriptRoot 'lib/queue-file.ps1')
-        }
+        if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'lib/paths.ps1') }
         $path = Get-PqPath -Kind queue -Override ([string](Get-Prop (Get-Prop $Registry 'paths') 'portfolioQueue' ''))
-        if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return @() }
-        return @(@((Read-PqQueueFile -Path $path).held) | Where-Object { [string]$_.kind -ceq 'head' } | ForEach-Object { [string]$_.repo })
+        if (-not [IO.File]::Exists($path)) { return @() } # native-guard: matches Read-PqQueueFile existence guard
+        $raw = Get-SzaFileDoText -Path $path
+        if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
+        # Lightweight scan of PORTFOLIO_QUEUE.md matching Get-PqQueueLine's hold + head grammar without loading queue-file.ps1 (CANONR-1219).
+        $rowRx = [regex]::new('^(?<repo>[a-z][a-z0-9-]*)(?::(?<id>\*|[^\s:#_]+)(?:_[^\s#]*)?)?$')
+        $inHold = $false
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $held = [Collections.Generic.List[string]]::new()
+        foreach ($line in $raw.Split([char]10)) {
+            $hashAt = $line.IndexOf([char]'#')
+            $body = if ($hashAt -ge 0) { $line.Substring(0, $hashAt).Trim() } else { $line.Trim() }
+            if ($body.Length -eq 0) { continue }
+            if ($body -match '^\d+$' -or $body -ceq '--') { $inHold = $false; continue }
+            if ($body -ieq 'hold') { $inHold = $true; continue }
+            if (-not $inHold) { continue }
+            if ($body -cmatch '^ticket\s+changed\s+status$') { continue }
+            $token = ($body -split '\s+', 2)[0]
+            $m = $rowRx.Match($token)
+            if (-not $m.Success) { continue }
+            if ($m.Groups['id'].Success -and $m.Groups['id'].Value -cne '*') { continue }
+            $repoKey = $m.Groups['repo'].Value
+            if ($seen.Add($repoKey)) { $held.Add($repoKey) }
+        }
+        return $held.ToArray()
     }
     catch { return @() }
 }
@@ -495,7 +513,9 @@ else {
         if (-not (Test-SzaFunction Get-PqPath)) { . (Join-Path $PSScriptRoot 'lib/paths.ps1') }
         $regFile = Get-PqPath -Kind registry
         if (Test-SzaFileDoPath -Path $regFile -PathType Leaf -DotNet) {
-            $registry = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $regFile) -DateKind String
+            $regRaw = Get-SzaFileDoText -Path $regFile
+            Set-SzaFileDoStoredText -Path $regFile -Text $regRaw -HasBom $false
+            $registry = ConvertFrom-Json -InputObject $regRaw -DateKind String
             $repos = @(Get-Prop $registry 'repos' @())
         }
     }
@@ -684,7 +704,10 @@ if ($isBatch) {
         }
 
         $pAttach = if ($it.PSObject.Properties['attach']) { [string]$it.attach } else { '' }
-        if ($pAttach) { try { $pAttach = @(Resolve-DraftAttachments $pAttach) -join ';' } catch { Stop-Draft 2 "batch item [$bi]: $($_.Exception.Message)" } }
+        if ($pAttach) {
+            if (-not (Test-SzaFunction Add-DraftOwnerText)) { . (Join-Path $harness 'spec_catalog/attachment-capture.ps1') }
+            try { $pAttach = @(Resolve-DraftAttachments $pAttach) -join ';' } catch { Stop-Draft 2 "batch item [$bi]: $($_.Exception.Message)" }
+        }
         $pAwait = ($it.PSObject.Properties['awaitApproval'] -and [bool]$it.awaitApproval) -or [bool]$AwaitApproval
         $pSum = if ($it.PSObject.Properties['approvalSummary']) { [string]$it.approvalSummary } else { '' }
         if ($pSum -and -not $pAwait) { Stop-Draft 2 "batch item [$bi]: approvalSummary requires awaitApproval" }
@@ -815,7 +838,7 @@ if ($isBatch) {
 if (-not $TextFile -or -not (Test-SzaFileDoPath -Path $TextFile -PathType Leaf)) {
     Stop-Draft 2 "-TextFile '$TextFile' does not exist - write the owner's words to a UTF-8 file and pass it"
 }
-$textFull = (Resolve-SzaFileDoRealPath -Path $TextFile)
+$textFull = (Resolve-Path -LiteralPath $TextFile).Path
 $ownerText = Get-SzaFileDoText -Path $textFull -PreserveEol
 if ([string]::IsNullOrWhiteSpace($ownerText)) {
     Stop-Draft 2 'the text is empty - a ticket with no words has nothing to be worked from'
@@ -860,7 +883,10 @@ else {
     if ($PSBoundParameters.ContainsKey('Pin')) { Stop-Draft 2 'a campaign never pins - put one ticket first afterwards with pq pin <key>:<id>' }
     if ($NoQueueReport) { Stop-Draft 2 '-NoQueueReport is for a single target' }
     $attachFull = ''
-    if ($Attach) { try { $attachFull = @(Resolve-DraftAttachments $Attach) -join ';' } catch { Stop-Draft 2 $_.Exception.Message } }
+    if ($Attach) {
+        if (-not (Test-SzaFunction Add-DraftOwnerText)) { . (Join-Path $harness 'spec_catalog/attachment-capture.ps1') }
+        try { $attachFull = @(Resolve-DraftAttachments $Attach) -join ';' } catch { Stop-Draft 2 $_.Exception.Message }
+    }
     if ($repos.Count -eq 0) { Stop-Draft 2 'the portfolio registry could not be read or is empty - a campaign needs registered projects (pq list)' }
     $known = @($repos | ForEach-Object { [string]$_.key })
     $keysGiven = @($(if ($AllEnabled) { $SkipKeys } else { $Projects }) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -1030,7 +1056,8 @@ else {
     }
     if (-not $root) { Stop-Draft 2 "no project here - no .sza-profile.json or .sza-canon.json at or above $((Get-Location).Path). Pass -Project <key|path> (registered: $keys)" }
 }
-if (-not (Test-SzaFileDoPath -Path $root -PathType Container)) { Stop-Draft 2 "project folder '$root' does not exist" }
+$profileFile = Join-Path $root '.sza-profile.json'
+if (-not [IO.Directory]::Exists($root)) { Stop-Draft 2 "project folder '$root' does not exist" } # native-guard: hot-path spec-draft project folder check
 if (-not $rec) {
     $rootKey = ConvertTo-PathKey $root
     $rec = @($repos | Where-Object { (ConvertTo-PathKey ([string]$_.path)) -ceq $rootKey }) | Select-Object -First 1
@@ -1046,13 +1073,13 @@ if ($ReleasePrep) {
         Stop-Draft 2 "-ReleasePrep is refused: $(if ($rec) { $rec.key } else { Split-Path -Leaf $root }) has no releases (role $role)"
     }
 }
-$profileFile = Join-Path $root '.sza-profile.json'
 $attachmentPaths = @()
 if ($Attach) {
+    if (-not (Test-SzaFunction Add-DraftOwnerText)) { . (Join-Path $harness 'spec_catalog/attachment-capture.ps1') }
     try { $attachmentPaths = @(Resolve-DraftAttachments $Attach) }
     catch { Stop-Draft 2 $_.Exception.Message }
 }
-if (-not (Test-SzaFileDoPath -Path $profileFile -PathType Leaf)) {
+if (-not [IO.File]::Exists($profileFile)) { # native-guard: hot-path spec-draft profile check
     if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
     # ---- 2b. no task flow at all: one plain ticket file, numbered the way the project already numbers ----
     # Refusing here sent the owner to a setup they had not asked for. The ticket is captured, but only as a file; no
@@ -1157,12 +1184,16 @@ if (-not (Test-SzaFileDoPath -Path $profileFile -PathType Leaf)) {
         # tokens, so a token inside them is never expanded.
         $eol = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
         if ($AwaitApproval) {
+            if (-not (Test-SzaFunction Format-DraftApprovalSummary) -or $null -eq (Get-Variable -Name QuizEntryPattern -Scope Script -ErrorAction Ignore)) {
+                . (Join-Path $harness 'spec_catalog/_quiz-questions.ps1')
+            }
             $approvalSummaryText = Format-DraftApprovalSummary -Summary $ApprovalSummary -FallbackSlug $Slug
             $approvalNote = "APPROVE: $approvalSummaryText"
             $body = Set-DraftApprovalBody -Body $body -Summary $approvalSummaryText -Note $approvalNote -Today $today -Newline $eol
         }
         if (-not (Test-SzaFileDoPath -Path $planDir -PathType Container)) { New-SzaFileDoDirectory -Path $planDir -Permanent }
         try {
+            if (-not (Test-SzaFunction Add-DraftOwnerText)) { . (Join-Path $harness 'spec_catalog/attachment-capture.ps1') }
             $attachmentBlock = Copy-DraftAttachments -Paths $attachmentPaths -SpecPath $fileFull -Newline $eol
             $body = Add-DraftOwnerText -Body $body -Value ((Get-SzaFileDoText -Path $textFull -PreserveEol) + $attachmentBlock)
             Set-SzaFileDoText -Path $fileFull -Content $body -Replace
@@ -1180,27 +1211,40 @@ if (-not (Test-SzaFileDoPath -Path $profileFile -PathType Leaf)) {
     Complete-DraftTiming 0
     exit 0
 }
-$profile = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profileFile) -DateKind String
+$profileRaw = Get-SzaFileDoText -Path $profileFile
+Set-SzaFileDoStoredText -Path $profileFile -Text $profileRaw -HasBom $false
+$profile = ConvertFrom-Json -InputObject $profileRaw -DateKind String
 $tPathsObj = Get-Prop $profile 'paths'
 $journalRel = [string](Get-Prop $tPathsObj 'journal' '')
-if (-not $journalRel) {
-    if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
-    $journalRel = [string]$script:PqRepoDefaults.paths.journal
-}
-if (-not (Test-SzaFileDoPath -Path (Join-Path $root $journalRel) -PathType Leaf)) {
-    Stop-Draft 2 "$root has no ticket ledger at $journalRel - run the task-flow-init skill there first"
-}
 $grammar = Get-Prop $profile 'grammar'
 $idPattern = [string](Get-Prop $grammar 'ticketIdPattern' '^S\d{4}$')
 $specTemplate = [string](Get-Prop $grammar 'specFileTemplate' '')
-if (-not $specTemplate) {
-    if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
-    $specTemplate = [string]$script:PqRepoDefaults.grammar.specFileTemplate
+if (-not $journalRel -or -not $specTemplate) {
+    # Read canon defaults via _profile.ps1 (populates AppDomain cache for capture-draft.ps1) instead of loading lib/ledger-watch.ps1 (CANONR-1207).
+    $savedRootForDef = $env:SZA_PROJECT_ROOT
+    $env:SZA_PROJECT_ROOT = $root
+    try {
+        $defs = & {
+            . (Join-Path $harness '_profile.ps1')
+            @{
+                journal      = [string](Get-SzaProfileValue 'paths.journal')
+                specTemplate = [string](Get-SzaProfileValue 'grammar.specFileTemplate')
+            }
+        }
+    } finally {
+        if ($null -eq $savedRootForDef) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue -WhatIf:$false }
+        else { $env:SZA_PROJECT_ROOT = $savedRootForDef }
+    }
+    if (-not $journalRel) { $journalRel = $defs.journal }
+    if (-not $specTemplate) { $specTemplate = $defs.specTemplate }
+}
+if (-not [IO.File]::Exists((Join-Path $root $journalRel))) { # native-guard: hot-path spec-draft journal check
+    Stop-Draft 2 "$root has no ticket ledger at $journalRel - run the task-flow-init skill there first"
 }
 
 # ---- 3. the capture script ----
 $own = Join-Path $root (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
-$ownScript = (Test-SzaFileDoPath -Path $own -PathType Leaf)
+$ownScript = [IO.File]::Exists($own) # native-guard: hot-path spec-draft own capture script check
 $captureScript = if ($ownScript) { $own } else { Join-Path $harness 'spec_catalog/capture-draft.ps1' }
 if ($AwaitApproval -and $ownScript) {
     $ownParams = (Get-Command -Name $captureScript -CommandType ExternalScript).Parameters
@@ -1352,7 +1396,10 @@ if (-not $rec) {
     $notes.Add("pq: NOT registered - $root is not in the portfolio registry, so pq never looks at it. Registering is the owner's call (it picks the permission mode): pwsh -NoProfile -File `"$pq`" register -Path `"$root`" -Enable -PermissionMode <mode>")
 }
 else {
-    $verdict = Get-DraftVerdict $rec ([string[]]@(Get-DraftQueueHeldKeys $registry))
+    $heldForVerdict = if ((Get-Prop $rec 'enabled' $false) -eq $true -and (Get-Prop $rec 'hold' $false) -ne $true) {
+        [string[]]@(Get-DraftQueueHeldKeys $registry)
+    } else { [string[]]@() }
+    $verdict = Get-DraftVerdict $rec $heldForVerdict
     switch ($verdict) {
         'held-by-queue' { $notes.Add("pq: NOT dispatched - $label sits under 'hold' in PORTFOLIO_QUEUE.md. The ticket waits; lifting the hold is the owner's call (pq release $label)") }
         'held'          { $notes.Add("pq: NOT dispatched - $label is on hold in the registry (pq release $label clears it). The ticket waits; that is the owner's call") }

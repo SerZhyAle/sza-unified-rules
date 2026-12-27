@@ -23,6 +23,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -126,7 +127,7 @@ Run-Case '1. bridge file layout, no *token*/*secret* names, API 24 guard, house 
         Assert-That (-not [regex]::IsMatch($txt, '[\u2013\u2014]')) "$($f.Name) contains em/en-dash"
     }
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -304,7 +305,7 @@ function Test-PersonalModeGrantText(
 
 Run-Case '8. personal-mode grant-text policy: refusal-only and relink/mode-change guidance' {
     $workersUi = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\workers\LiveWorkersScreen.kt') -Raw
-    [xml]$stringsDoc = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    [xml]$stringsDoc = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     $stringsMap = @{}
     foreach ($node in @($stringsDoc.resources.string)) {
         $stringsMap[[string]$node.name] = [string]$node.InnerText
@@ -325,7 +326,7 @@ Run-Case '8. personal-mode grant-text policy: refusal-only and relink/mode-chang
     )
     $refusalTexts = @{}
     foreach ($rel in $refusalPaths) {
-        $refusalTexts[$rel] = Get-Content -LiteralPath (Join-Path $srcRoot $rel) -Raw
+        $refusalTexts[$rel] = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot $rel) -Raw)
     }
 
     $issues = @(Test-PersonalModeGrantText $workersUi $stringsMap $refusalTexts)

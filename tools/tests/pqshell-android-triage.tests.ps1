@@ -384,7 +384,7 @@ Run-Case '8. Triage Deck UI file layout, API 24 guard, APP-STYLE/BUTTONS tokens,
     foreach ($tok in @('LocalPqPalette.current', 'LocalPqMetrics.current', 'PqActionButton(', 'minTouchHeight')) {
         Assert-That ($screenText.Contains($tok)) "TriageDeckScreen.kt missing APP-STYLE/BUTTONS token: $tok"
     }
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -393,7 +393,7 @@ Run-Case '9. Triage Deck UI safety & UX contracts with negative fixture' {
     $modelsText = Get-Content -LiteralPath (Join-Path $triageUiDir 'TriageDeckModels.kt') -Raw
     $controllerText = Get-Content -LiteralPath (Join-Path $triageUiDir 'TriageDeckController.kt') -Raw
     $screenText = Get-Content -LiteralPath (Join-Path $triageUiDir 'TriageDeckScreen.kt') -Raw
-    $stringsText = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsText = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
 
     $issues = @(Test-TriageDeckUiSafety $modelsText $controllerText $screenText $stringsText)
     Assert-That ($issues.Count -eq 0) ("Triage Deck UI safety violations: " + ($issues -join '; '))
@@ -671,7 +671,7 @@ Run-Case '15. Device-Test & Share-sheet file layout, API 24 guard, APP-STYLE/BUT
         }
     }
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
@@ -862,7 +862,7 @@ Run-Case '22. Section 6/7 compliance, APP-STYLE/BUTTONS zero hex colors, zero ba
     }
     $vmPath = Join-Path $srcRoot 'ui\PqControlViewModel.kt'
     $textMap['PqControlViewModel.kt'] = Get-Content -LiteralPath $vmPath -Raw
-    $textMap['strings.xml'] = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $textMap['strings.xml'] = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
 
     $batchIssues = @(Test-NoBatchApprovalAcrossFiles $textMap)
     Assert-That ($batchIssues.Count -eq 0) ("batch approval violations: " + ($batchIssues -join '; '))

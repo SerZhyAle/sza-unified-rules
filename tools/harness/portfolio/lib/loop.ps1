@@ -1030,6 +1030,41 @@ function Remove-PqKilledPassLease {
     catch { return $false }
 }
 
+# Effective domain claim stored in worker state and AllowedDomains exported to a pass child (TASK-FLOW 0.89 section 64 item E).
+function Get-PqPassDomainExport {
+    param(
+        [Parameter(Mandatory)]$Repo,
+        $Claim = $null,
+        [switch]$HookEnforced,
+        [switch]$CrossAudit
+    )
+    $effective = if ($null -eq $Claim -or ($Claim.domainMode -ceq 'disjoint' -and -not $HookEnforced)) { New-PqDomainClaim } else { $Claim }
+    [string[]]$allowed = @()
+    if (-not $CrossAudit -and (Get-PqRepoConcurrencyMode $Repo) -ceq 'domain' -and $effective.domainMode -ceq 'disjoint') {
+        $allowed = [string[]]@(@($effective.domains) | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+    }
+    return @{ claim = $effective; allowedDomains = $allowed }
+}
+
+# Build the `d` payload of a `domain.drift` event from a runner journal row's `domainDrift` object (EVENTS.md section 27).
+function Get-PqDomainDriftEventData {
+    param(
+        [Parameter(Mandatory)][string]$RepoKey,
+        [Parameter(Mandatory)][string]$TicketId,
+        $DomainDrift
+    )
+    if ($null -eq $DomainDrift) { return $null }
+    return [ordered]@{
+        repo           = $RepoKey
+        id             = $TicketId
+        mode           = [string](Get-PqValue $DomainDrift 'mode' '')
+        allowedDomains = [string[]]@(@(Get-PqValue $DomainDrift 'allowedDomains' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+        touchedDomains = [string[]]@(@(Get-PqValue $DomainDrift 'touchedDomains' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+        paths          = [string[]]@(@(Get-PqValue $DomainDrift 'paths' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+        requeued       = [bool](Get-PqValue $DomainDrift 'requeued' $false)
+    }
+}
+
 function Invoke-PqPassChild {
     param(
         [Parameter(Mandatory)][string]$Script,
@@ -1071,7 +1106,9 @@ function Invoke-PqPassChild {
         [string]$ImplModel = '',
         [string]$CrossAuditTrigger = '',
         [int]$CrossAuditBounce = -1,
-        [int]$Concurrent = -1
+        [int]$Concurrent = -1,
+        # TASK-FLOW 0.89 section 64 item E: concrete allowed code domains for concurrent disjoint passes.
+        [string[]]$AllowedDomains = @()
     )
     # A registry record may spell the drive letter in lower case; the agent CLI would then see an untrusted workspace.
     $RepoPath = ConvertTo-PqFullPath $RepoPath
@@ -1109,6 +1146,15 @@ function Invoke-PqPassChild {
     if ($Concurrent -eq 1) { $psi.Environment['SZA_PQ_CONCURRENT'] = '1' }
     elseif ($Concurrent -eq 0) { $psi.Environment['SZA_PQ_CONCURRENT'] = '0' }
     else { [void]$psi.Environment.Remove('SZA_PQ_CONCURRENT') }
+    [string[]]$cleanAllowedDomains = @(@($AllowedDomains) | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() } | Select-Object -Unique)
+    if (@($cleanAllowedDomains).Count -gt 0) {
+        $psi.Environment['SZA_PASS_ALLOWED_DOMAINS'] = ($cleanAllowedDomains -join ',')
+        $psi.Environment['SZA_PASS_DOMAIN_MODE'] = 'disjoint'
+    }
+    else {
+        [void]$psi.Environment.Remove('SZA_PASS_ALLOWED_DOMAINS')
+        [void]$psi.Environment.Remove('SZA_PASS_DOMAIN_MODE')
+    }
     # One harness copy per pass (S0134): a repository's forwarder reads SZA_HARNESS_ROOT before the plugin cache, so
     # the agent's own ledger and lease calls run the copy this worker and its runner run. Set for the pass child only,
     # never in the user environment: a folder without a profile would then resolve this tree as its project root.
@@ -1325,6 +1371,7 @@ function Read-PqPassOutcome {
         finalLines = $finalLines
         changedFiles = [int](Get-PqValue $journalRow 'changedFiles' 0)
         logFile = [string](Get-PqValue $journalRow 'logFile' '')
+        domainDrift = Get-PqValue $journalRow 'domainDrift' $null
     }
 }
 
@@ -3602,7 +3649,8 @@ function Start-PqLoop {
                     }
                 }
                 $domainClaim = Get-PqTicketDomainClaim -Repo $repoRec -TicketId $ticketId -SpecPath ([string](Get-PqValue $levelInfo 'spec' '')) -ReadOnly:$isCrossAuditPass
-                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax -Claim $domainClaim -HookEnforced:(Test-PqAgentHookEnforced $pick.record))) {
+                $hookEnforced = Test-PqAgentHookEnforced $pick.record
+                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax -Claim $domainClaim -HookEnforced:$hookEnforced)) {
                     if ($null -ne $activeCacheClaim) {
                         try {
                             if ($script:PqAssignmentWhy -ceq 'leased') { $null = Clear-PqRankCache -TicketKey "$repoKey`:$ticketId" }
@@ -3626,6 +3674,9 @@ function Start-PqLoop {
                 $slotYielded.Clear()
 
                 $domainAdvice = $script:PqAssignmentConflict
+                $domainExport = Get-PqPassDomainExport -Repo $repoRec -Claim $domainClaim -HookEnforced:$hookEnforced -CrossAudit:$isCrossAuditPass
+                $effectiveDomainClaim = $domainExport.claim
+                [string[]]$passAllowedDomains = @($domainExport.allowedDomains)
 
                 # Rule 62: the machine-wide tokens the ticket's own **Verify:** level takes (build, emulator); a ticket that
                 # cannot get them is passed over for a minute and the next candidate is taken; a device ticket takes none (0.21).
@@ -3732,6 +3783,12 @@ function Start-PqLoop {
                     }
                     if ($pickEffort) { $launchD.effort = $pickEffort }
                     if ($pickParallel) { $launchD.parallel = $pickParallel }
+                    $launchDomainMode = [string](Get-PqValue $effectiveDomainClaim 'domainMode' '')
+                    if ($launchDomainMode) {
+                        $launchD.domainMode = $launchDomainMode
+                        $launchD.domains = [string[]]@(@(Get-PqValue $effectiveDomainClaim 'domains' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+                        $launchD.buildDomains = [string[]]@(@(Get-PqValue $effectiveDomainClaim 'buildDomains' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+                    }
                     if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
                         $launchD.passKind = 'crossAudit'
                         $launchD.implAgent = [string](Get-PqValue $crossAuditEntry 'implementerAgent' '')
@@ -3839,6 +3896,7 @@ function Start-PqLoop {
                         Concurrent        = $(if ($isConcurrent) { 1 } else { 0 })
                     }
                 } else { @{} }
+                if (@($passAllowedDomains).Count -gt 0) { $caChildArgs.AllowedDomains = [string[]]@($passAllowedDomains) }
                 if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                 $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -LogPath $followLogPath -Compact:$compactConsole -StatusBefore $statusBefore -Slot $slot -PassNum $passNum -Agent $agentName -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
                 $passSw.Stop()
@@ -3899,6 +3957,8 @@ function Start-PqLoop {
                 if ($null -ne $outcomeRes.costUsd) { $runRow.costUsd = $outcomeRes.costUsd }
                 if ($rowSpecHash) { $runRow.specHash = $rowSpecHash }
                 if ($outcomeRes.progressed) { $runRow.progressed = $true }
+                $passDomainDrift = Get-PqValue $outcomeRes 'domainDrift' $null
+                if ($null -ne $passDomainDrift) { $runRow.domainDrift = $passDomainDrift }
                 if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
                     $runRow.passKind = 'cross-audit'
                     $caVerdict = switch ([string]$outcomeRes.outcome) {
@@ -3935,6 +3995,10 @@ function Start-PqLoop {
                 $launchErr = [string](Get-PqValue $childRes 'error' '')
                 if ($launchErr) { $endD.error = ConvertTo-PqCut $launchErr 300 }
                 $null = Write-PqEvent -Log $log -Ev 'pass.end' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -Model $endModel -Cx $endCx -D $endD
+                $driftD = Get-PqDomainDriftEventData -RepoKey $repoKey -TicketId $ticketId -DomainDrift $passDomainDrift
+                if ($null -ne $driftD) {
+                    $null = Write-PqEvent -Log $log -Ev 'domain.drift' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -D $driftD
+                }
                 # Rule 51 (S0082) & TASK-FLOW 0.73 section 49 item C: a pass that rewrote the ticket's `**Complexity:**` line
                 # leaves ticket.complexity; on self-yield, emit by 'selfYield' with score/fromScore/scale 100 even in the same band.
                 $afterInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId

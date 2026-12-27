@@ -183,25 +183,42 @@ function Resolve-SzaPortfolioDirtyPath {
             Import-SzaDirtyPathsLib
             $hasOverride = -not [string]::IsNullOrWhiteSpace($PortfolioRoot)
             $pqRoot = if ($hasOverride) { [IO.Path]::GetFullPath($PortfolioRoot) } else { Get-PqRoot }
-            $regPath = if ($hasOverride) { Join-Path $pqRoot 'repos.json' } else { Get-PqPath -Kind registry }
+            $regPath = Join-Path $pqRoot 'repos.json'
+            $cacheKey = "$projRoot|$pqRoot"
+            $cache = [AppDomain]::CurrentDomain.GetData('SzaDirtyTargetCache')
+            if ($null -eq $cache) {
+                $cache = [System.Collections.Concurrent.ConcurrentDictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+                [AppDomain]::CurrentDomain.SetData('SzaDirtyTargetCache', $cache)
+            }
+            $regFi = [IO.FileInfo]::new($regPath) # native-guard: hot-path repos.json stamp check for dirty spool cache
+            $cached = $null
+            if ($regFi.Exists -and $cache.TryGetValue($cacheKey, [ref]$cached) -and
+                $cached.Ticks -eq $regFi.LastWriteTimeUtc.Ticks -and $cached.Length -eq $regFi.Length) {
+                if ($Detailed) { return $cached.Detailed }
+                return [string]$cached.Detailed.Path
+            }
             $lookup = Find-PqRegisteredRepo -ProjectRoot $projRoot -RegistryPath $regPath
             if ($lookup.ok -and $lookup.found -and $null -ne $lookup.repo) {
                 $repoKey = [string](Get-PqValue $lookup.repo 'key')
                 if (-not [string]::IsNullOrWhiteSpace($repoKey)) {
                     Assert-PqSegment 'Repo' $repoKey
-                    $spoolPath = if ($hasOverride) {
-                        Join-Path (Join-Path (Join-Path $pqRoot 'run') 'dirty') "$repoKey.json"
-                    } else {
-                        Get-PqPath -Kind dirtyRepo -Repo $repoKey
+                    $spoolPath = Join-Path (Join-Path (Join-Path $pqRoot 'run') 'dirty') "$repoKey.json"
+                    $detailedObj = [pscustomobject]@{
+                        Path          = $spoolPath
+                        Repo          = $repoKey
+                        RepoRoot      = $projRoot
+                        IsSpool       = $true
+                        PortfolioRoot = $pqRoot
+                    }
+                    if ($regFi.Exists) {
+                        $cache[$cacheKey] = @{
+                            Ticks    = $regFi.LastWriteTimeUtc.Ticks
+                            Length   = $regFi.Length
+                            Detailed = $detailedObj
+                        }
                     }
                     if ($Detailed) {
-                        return [pscustomobject]@{
-                            Path          = $spoolPath
-                            Repo          = $repoKey
-                            RepoRoot      = $projRoot
-                            IsSpool       = $true
-                            PortfolioRoot = $pqRoot
-                        }
+                        return $detailedObj
                     }
                     return [string]$spoolPath
                 }

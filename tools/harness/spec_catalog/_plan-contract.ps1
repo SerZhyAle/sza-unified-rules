@@ -62,6 +62,7 @@ function Test-SpecPlanContract {
     $stepMarkerPattern = '^\s*(?:[-*+]\s+)?\*\*Status:\*\*\s*`\[[ x~]\]`'
     $filesTouchedLinePattern = '^\s*(?:[-*+]\s+)?\*\*Files\s+touched:\*\*\s*\S'
     $filesTouchedHeaderPattern = '^\s*(?:[-*+]\s+)?\*\*Files\s+touched:\*\*\s*$'
+    $domainsLinePattern = '^\s*(?:[-*+]\s+)?\*\*Domains:\*\*\s*\S'
     $checkLinePattern = '^\s*(?:[-*+]\s+)?\*\*Check:\*\*\s*\S'
 
     $inFence = $false
@@ -157,6 +158,9 @@ function Test-SpecPlanContract {
         if ($line -imatch $filesTouchedHeaderPattern) {
             $awaitFilesTouchedBody = $true
             continue
+        }
+        if ($line -imatch $domainsLinePattern) {
+            return [pscustomobject]@{ Found = $true; Reason = ("'**Domains:**' line (line {0})" -f ($i + 1)) }
         }
         if ($line -imatch $checkLinePattern) {
             return [pscustomobject]@{ Found = $true; Reason = ("'**Check:**' line (line {0})" -f ($i + 1)) }

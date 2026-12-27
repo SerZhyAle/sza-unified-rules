@@ -69,7 +69,7 @@ Three passes, then self-review:
 
 **Steps a weaker model can take:** write each step mechanically - it names the file and the action and leaves nothing to decide. Wherever a command can prove the step, give its block one line `**Check:**` with that PowerShell command in backticks, run from the repository root and done within 5 s. It must exit non-zero while the step is not done: `Test-Path` or `Select-String` alone exits `0` on a miss. A plan written this way is a reason to lower the ticket's grade, so a cheaper model takes the implementation.
 
-**Gate:** self-review confirms every inventory line maps to a step and every consumed symbol exists or is produced earlier; every step ends in a **static** check (file/symbol/value/exit 0); every pre-implementation blocker is ticked; `**Complexity:**` is rechecked against the plan.
+**Gate:** Tactical plans record `**Files touched:**` or `**Domains:**` (top 40 lines); self-review maps every item, verifies consumed symbols exist/are produced earlier, ends steps in static checks (exit 0), ticks pre-implementation blockers, and rechecks `**Complexity:**`.
 
 ## Stage 3 - Implement
 

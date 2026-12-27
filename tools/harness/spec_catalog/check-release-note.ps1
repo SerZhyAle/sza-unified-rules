@@ -16,16 +16,31 @@ param([Parameter(Mandatory)][string] $Id)
 
 if (-not (Test-ReleaseNoteGate)) { Write-Output "PASS $Id (release-note gate not adopted)"; exit 0 }
 
-$record = Find-Record -Id $Id
+$chkCtx = Get-Variable -Name SzaSpecCheckContext -ValueOnly -ErrorAction Ignore
+$useCtx = ($null -ne $chkCtx -and $chkCtx.Id -ceq $Id)
+$record = if ($useCtx) { $chkCtx.Record } else { Find-Record -Id $Id }
 if (-not $record) { Write-Output "FAIL $Id - no record in the spec catalog."; exit 2 }
-$specPath = Resolve-SpecPath -PathRef $record.file
-if (-not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) { Write-Output "FAIL $Id - spec file not found: $specPath"; exit 2 }
+$specPath = if ($useCtx) { [string]$chkCtx.SpecPath } else { Resolve-SpecPath -PathRef $record.file }
+if (-not $useCtx -and -not (Test-SzaFileDoPath -Path $specPath -PathType Leaf)) { Write-Output "FAIL $Id - spec file not found: $specPath"; exit 2 }
 
-$note = Get-ReleaseNote -SpecPath $specPath
+$note = if ($useCtx) {
+    Get-ReleaseNote -SpecPath $specPath -Lines ([string[]]@($chkCtx.Lines))
+} else {
+    Get-ReleaseNote -SpecPath $specPath
+}
 if ($null -ne $note.none) { Write-Output "PASS $Id (release note: None - $($note.none))"; exit 0 }
 if ($note.present -and $note.nowFalse) { Write-Output "PASS $Id (release note present)"; exit 0 }
 
-$changed = Get-ReleaseNoteChangedFiles -Id $Id -SpecPath $specPath -Root (Get-SzaProjectRoot)
+if ($useCtx -and $chkCtx.ContainsKey('ChangedFiles')) {
+    $changed = $chkCtx['ChangedFiles']
+} else {
+    $changed = if ($useCtx) {
+        Get-ReleaseNoteChangedFiles -Id $Id -SpecPath $specPath -Root (Get-SzaProjectRoot) -Lines ([string[]]@($chkCtx.Lines))
+    } else {
+        Get-ReleaseNoteChangedFiles -Id $Id -SpecPath $specPath -Root (Get-SzaProjectRoot)
+    }
+    if ($useCtx) { $chkCtx['ChangedFiles'] = $changed }
+}
 if ($changed.source -ne 'none' -and $changed.product.Count -eq 0) {
     Write-Output "PASS $Id (no product files changed, source: $($changed.source))"
     exit 0

@@ -194,6 +194,8 @@ namespace PQShell.Modern.RemoteBridge
         public TimeSpan RequestReadTimeout { get; set; } = TimeSpan.FromSeconds(15);
         public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(15);
         public TimeSpan ReplayPruneInterval { get; set; } = TimeSpan.FromMinutes(5);
+        /// <summary>How often a live stream is judged again against the stored mode and grants.</summary>
+        public TimeSpan StreamAccessCheckInterval { get; set; } = TimeSpan.FromSeconds(1);
         public bool AllowEphemeralPortForTesting { get; set; }
         public int? OverrideBindPort { get; set; }
     }
@@ -939,6 +941,7 @@ namespace PQShell.Modern.RemoteBridge
             using (var streamCts = CancellationTokenSource.CreateLinkedTokenSource(conn.Token, subscription.CancellationToken))
             {
                 Task readerTask = Task.Run(() => DrainStreamClientReadsAsync(conn.SslStream, streamCts));
+                Task accessTask = WatchStreamAccessAsync(auth.DeviceId, auth.Device.DeviceName, streamCts.Token);
                 try
                 {
                     await PumpStreamFramesAsync(conn, subscription, compression, streamCts.Token).ConfigureAwait(false);
@@ -948,7 +951,33 @@ namespace PQShell.Modern.RemoteBridge
                     streamHub.Unsubscribe(subscription.SubscriptionId);
                     try { streamCts.Cancel(); } catch (ObjectDisposedException) { }
                     try { await readerTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch (TimeoutException) { } catch (OperationCanceledException) { }
+                    try { await accessTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch (TimeoutException) { } catch (OperationCanceledException) { }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Drops a live stream once the device may no longer read: a switch to strict or a lowered grant holds for open
+        /// streams too (REMOTE-CONTROL rule 37). The file is polled, so a change made by another process counts as well.
+        /// </summary>
+        private async Task WatchStreamAccessAsync(string deviceId, string deviceName, CancellationToken ct)
+        {
+            TimeSpan interval = options.StreamAccessCheckInterval > TimeSpan.Zero ? options.StreamAccessCheckInterval : TimeSpan.FromSeconds(1);
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(interval, ct).ConfigureAwait(false);
+                RemoteConfigLoadResult loaded = configStore.Load();
+                // A file that cannot be read this moment decides nothing; the next round reads it again.
+                if (loaded.Status != RemoteConfigLoadStatus.Ok) continue;
+                EnrolledDeviceRecord? device = loaded.Config.FindDevice(deviceId);
+                if (device != null && RemotePermissionEvaluator.EffectiveGrant(loaded.Config, device, RemoteRiskTier.ReadOnly) == RemoteGrantLevel.Always) continue;
+
+                // Several streams of one device each run this check; only the one that closes something writes the audit line.
+                if (!ct.IsCancellationRequested && streamHub.DisconnectDevice(deviceId, "no-grant") > 0)
+                {
+                    WriteAudit(deviceId, deviceName, "stream", "reads-user-data", RemoteRiskTier.ReadOnly, RemoteOutcome.NotPermitted, "no-grant");
+                }
+                return;
             }
         }
 

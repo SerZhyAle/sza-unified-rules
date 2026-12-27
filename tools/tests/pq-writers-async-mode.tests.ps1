@@ -8,6 +8,7 @@
     2. SZA_SYNC_MODE=async: update.ps1 writes ledger and header inline, spools the projection and the block link,
        leaves PORTFOLIO_QUEUE.md untouched and records the lockWait/blockLinks phases
     3. -Sync overrides SZA_SYNC_MODE=async: the queue file is refreshed before return and nothing is spooled
+    4. A closing move of a ticket with an open `- Blocks:` line spools one release op and never falls back inline
   Uses a scratch portfolio under the system temp folder and restores environment variables. SZA_PQ_IN_FLUSH=1 keeps
   a real flusher from starting.
   Exit 0 when every case passes, 1 on any failure.
@@ -102,11 +103,29 @@ try {
         Assert-That ([IO.File]::ReadAllText($queue) -match 'S0001_alpha\s+.*In Progress') "queue not refreshed: $out"
         Assert-That ($env:SZA_SYNC_MODE -ceq 'async') 'SZA_SYNC_MODE not restored'
     }
+
+    Run-Case 'a closing move of a blocker spools the release op' {
+        $env:SZA_SYNC_MODE = 'async'
+        [IO.File]::Delete($spool)
+        [IO.File]::AppendAllText((Join-Path $repo 'PLAN\S0001_alpha.md'), (@(
+                    '', '## Blocked tickets', '', '- Blocks: S0002 | was: Draft | since: 2026-12-26', ''
+                    '## Release note', '', 'None - internal test.', ''
+                    '## Last Audit', '', '**Date:** 26-12-26 10:00 | **Mode:** static | **Outcome:** Implemented'
+                    '**Counts:** PASS 1 | WARN 0 | FAIL 0 | MANUAL 0 | UNCHECKABLE 0 | EXEMPT 0 | RELEASE 1', ''
+                    '### Checks run', '- `pwsh -NoProfile -File tools/x.tests.ps1` - exit 0 - expected: pass | actual: pass', ''
+                ) -join "`n"))
+        $out = & $update -Id S0001 -Status Implemented *>&1 | Out-String
+        Assert-That ($LASTEXITCODE -eq 0) "update.ps1 exit $LASTEXITCODE : $out"
+        Assert-That ($out -notmatch 'dirty spool not written') "fell back to the inline path: $out"
+        Assert-That ([IO.File]::Exists($spool)) "no spool entry: $out"
+        $links = @(([IO.File]::ReadAllText($spool) | ConvertFrom-Json).blockLinks)
+        Assert-That ($links.Count -eq 1 -and $links[0].id -ceq 'S0001' -and $links[0].op -ceq 'release') "wrong spooled links: $($links | ConvertTo-Json -Compress)"
+    }
 }
 finally {
     foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
     if (-not $KeepScratch -and [IO.Directory]::Exists($scratch)) { [IO.Directory]::Delete($scratch, $true) }
 }
 if ($failed) { Write-Host "$failed case(s) failed" -ForegroundColor Red; exit 1 }
-Write-Host 'pq-writers-async-mode: 3 cases passed'
+Write-Host 'pq-writers-async-mode: 4 cases passed'
 exit 0

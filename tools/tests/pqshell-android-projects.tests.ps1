@@ -24,6 +24,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -103,13 +104,13 @@ Run-Case '1. file layout, no *token*/*secret* names, API 24 guard, house style, 
     $screenText = Get-Content -LiteralPath (Join-Path $srcRoot 'ui\projects\ProjectsAndQueueScreen.kt') -Raw
     Assert-That ($screenText -notmatch 'Color\(0x[0-9A-Fa-f]{6,8}\)') 'ProjectsAndQueueScreen.kt must use LocalPqPalette, not hardcoded hex colors'
 
-    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
+    $stringsXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That (-not $stringsXml.Contains('...')) 'strings.xml contains ... ellipsis'
     Assert-That (-not [regex]::IsMatch($stringsXml, '[\u2013\u2014]')) 'strings.xml contains em/en-dash'
 }
 
 Run-Case '2. projects directory engine (search, filter, sort, badges)' {
-    $eng = Get-Content -LiteralPath (Join-Path $srcRoot 'domain\projects\ProjectsDirectoryEngine.kt') -Raw
+    $eng = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $srcRoot 'domain\projects\ProjectsDirectoryEngine.kt') -Raw)
     foreach ($tok in @(
         'ProjectListFilter', 'RUNNABLE', 'STALLED', 'UNBUILT', 'NIGHTLY_RED',
         'ProjectListSort', 'NAME', 'RUNNABLE_DESC', 'UNBUILT_DESC', 'STALLED_DESC',

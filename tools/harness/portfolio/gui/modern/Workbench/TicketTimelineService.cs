@@ -307,6 +307,7 @@ namespace PQShell.Modern.Workbench
                 case "moved":
                 case "cross-audit-pass":
                 case "self-yield":
+                case "drift-requeue":
                 case "cross-audit-bounce":
                 case "ceiling-hit":
                 case "limit-hit":
