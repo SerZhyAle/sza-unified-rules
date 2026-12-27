@@ -59,6 +59,7 @@ import com.sza.pqcontrol.reader.ReportBadgeTone
 import com.sza.pqcontrol.reader.ReportSourceWarning
 import com.sza.pqcontrol.reader.ReportSummaryChip
 import com.sza.pqcontrol.reader.ReportTableModel
+import com.sza.pqcontrol.reader.formatReaderTimestamp
 import com.sza.pqcontrol.ui.components.ButtonRank
 import com.sza.pqcontrol.ui.components.PqActionButton
 import com.sza.pqcontrol.ui.theme.LocalPqMetrics
@@ -308,7 +309,7 @@ private fun DailyWatchReportBody(
                     )
                     if (report.evaluatedAtUtc.isNotBlank()) {
                         Text(
-                            text = stringResource(R.string.reader_report_evaluated_at, report.evaluatedAtUtc),
+                            text = stringResource(R.string.reader_report_evaluated_at, formatReaderTimestamp(report.evaluatedAtUtc)),
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textMuted,
                         )
@@ -505,7 +506,7 @@ private fun NightlyReportBody(
         if (report.evaluatedAtUtc.isNotBlank()) {
             item(key = "n_eval") {
                 Text(
-                    text = stringResource(R.string.reader_report_evaluated_at, report.evaluatedAtUtc),
+                    text = stringResource(R.string.reader_report_evaluated_at, formatReaderTimestamp(report.evaluatedAtUtc)),
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textMuted,
                 )
@@ -690,7 +691,7 @@ private fun ReleasesReportBody(
                         }
                         if (report.readAtUtc.isNotBlank()) {
                             Text(
-                                text = stringResource(R.string.reader_report_evaluated_at, report.readAtUtc),
+                                text = stringResource(R.string.reader_report_evaluated_at, formatReaderTimestamp(report.readAtUtc)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.textMuted,
                             )

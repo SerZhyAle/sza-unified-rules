@@ -69,43 +69,82 @@ function Start-AndroidAdbServerDetached {
     }
 }
 
-function Invoke-AndroidAdbBounded {
+function Get-AndroidAdbTimeoutMs {
     <#
     .SYNOPSIS
-        Runs `adb -s <id> <args>` with a hard timeout and async stream reads.
+        Default limit of one adb call; install, pull, push and logcat get the longer transfer limit.
+    #>
+    param([string[]]$Arguments)
+    $at = if ($Arguments.Count -gt 2 -and $Arguments[0] -eq '-s') { 2 } else { 0 }
+    $long = $Arguments[$at] -in 'install', 'pull', 'push', 'logcat'
+    $override = if ($long) { $env:SZA_ANDROID_ADB_LONG_TIMEOUT_MS } else { $env:SZA_ANDROID_ADB_TIMEOUT_MS }
+    $ms = 0
+    if ([int]::TryParse($override, [ref]$ms) -and $ms -gt 0) { return $ms }
+    if ($long) { return 300000 }
+    return 60000
+}
+
+function Invoke-AndroidAdb {
+    <#
+    .SYNOPSIS
+        The one way these scripts run adb: a time limit on every call, output as lines.
+    .DESCRIPTION
+        A call over its limit throws System.TimeoutException naming the command and the limit (-NoThrow returns
+        TimedOut instead). Only the client process is killed: a tree kill would take down an adb server it forked.
     #>
     param(
         [Parameter(Mandatory)][string]$AdbPath,
-        [Parameter(Mandatory)][string]$Id,
-        [Parameter(Mandatory)][string[]]$AdbArgs,
-        [int]$TimeoutMs = 10000,
-        [switch]$IncludeStderr
+        [Parameter(Mandatory)][AllowEmptyString()][string[]]$Arguments,
+        [int]$TimeoutMs = 0,
+        [switch]$IncludeStderr,
+        [switch]$NoThrow
     )
-    $fnCmd = if (Test-SzaFunction $AdbPath) { $AdbPath }
-    if ($fnCmd) {
-        $allArgs = @('-s', $Id) + $AdbArgs
-        $rawOut = @(& $fnCmd @allArgs 2>&1)
+    if (Test-SzaFunction $AdbPath) {
+        $raw = if ($IncludeStderr) { @(& $AdbPath @Arguments 2>&1) } else { @(& $AdbPath @Arguments 2>$null) }
         $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
-        return @{ Ok = ($code -eq 0); ExitCode = $code; Output = ($rawOut -join "`n"); TimedOut = $false }
+        return @{ ExitCode = $code; Lines = @($raw | ForEach-Object { "$_" }); TimedOut = $false }
     }
+    if ($TimeoutMs -le 0) { $TimeoutMs = Get-AndroidAdbTimeoutMs -Arguments $Arguments }
     $psi = [System.Diagnostics.ProcessStartInfo]::new($AdbPath)
-    foreach ($a in @('-s', $Id) + $AdbArgs) { $psi.ArgumentList.Add($a) }
+    foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $psi.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
     $stdout = $proc.StandardOutput.ReadToEndAsync()
     $stderr = $proc.StandardError.ReadToEndAsync()
-    if (-not (Wait-SzaFileDoPid -ProcessId $proc.Id -Timeout "${TimeoutMs}ms")) {
-        try { $proc.Kill($true) } catch { }
-        return @{ Ok = $false; ExitCode = -1; Output = ''; TimedOut = $true }
+    if (-not $proc.WaitForExit($TimeoutMs)) {
+        try { $proc.Kill() } catch { }
+        if ($NoThrow) { return @{ ExitCode = -1; Lines = @(); TimedOut = $true } }
+        throw [System.TimeoutException]::new("adb $($Arguments -join ' ') timed out after $TimeoutMs ms")
     }
-    [void]$proc.WaitForExit(100)
-    $outText = if ($stdout.Wait(2000)) { $stdout.Result } else { '' }
-    $errText = if ($IncludeStderr -and $stderr.Wait(500)) { $stderr.Result } else { '' }
-    $combined = if ($errText) { ($outText + "`n" + $errText).Trim("`r", "`n") } else { $outText }
-    return @{ Ok = ($proc.ExitCode -eq 0); ExitCode = $proc.ExitCode; Output = $combined; TimedOut = $false }
+    $text = if ($stdout.Wait(2000)) { $stdout.Result } else { '' }
+    if ($IncludeStderr -and $stderr.Wait(500) -and $stderr.Result) {
+        if ($text -and -not $text.EndsWith("`n")) { $text += "`n" }
+        $text += $stderr.Result
+    }
+    $text = $text -replace '\r?\n\z', ''
+    $lines = if ($text) { @($text -split '\r?\n') } else { @() }
+    return @{ ExitCode = $proc.ExitCode; Lines = $lines; TimedOut = $false }
+}
+
+function Invoke-AndroidAdbBounded {
+    <#
+    .SYNOPSIS
+        Runs `adb -s <id> <args>` for a caller that handles a timeout itself.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdbPath,
+        [Parameter(Mandatory)][string]$Id,
+        [Parameter(Mandatory)][AllowEmptyString()][string[]]$AdbArgs,
+        [int]$TimeoutMs = 10000,
+        [switch]$IncludeStderr
+    )
+    $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments (@('-s', $Id) + $AdbArgs) -TimeoutMs $TimeoutMs -IncludeStderr:$IncludeStderr -NoThrow
+    return @{ Ok = (-not $res.TimedOut -and $res.ExitCode -eq 0); ExitCode = $res.ExitCode; Output = ($res.Lines -join "`n"); TimedOut = $res.TimedOut }
 }
 
 function Get-AndroidOnlineDevices {
@@ -114,9 +153,9 @@ function Get-AndroidOnlineDevices {
         Returns serials of all online adb targets (`device` state), splitting strictly on TAB.
     #>
     param([Parameter(Mandatory)][string]$AdbPath)
-    $raw = & $AdbPath devices 2>$null
-    if ($LASTEXITCODE -ne 0) { throw "adb devices returned exit $LASTEXITCODE" }
-    $lines = $raw -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^\s*List of devices' }
+    $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('devices')
+    if ($res.ExitCode -ne 0) { throw "adb devices returned exit $($res.ExitCode)" }
+    $lines = $res.Lines | Where-Object { $_ -and $_ -notmatch '^\s*List of devices' }
     $devs = foreach ($line in $lines) {
         $parts = ($line -split "`t", 2) | Where-Object { $_ }
         if ($parts.Count -ge 2 -and $parts[1].Trim() -eq 'device') { $parts[0].Trim() }
@@ -135,8 +174,9 @@ function Get-AndroidDeviceFormFactor {
     )
     $chars = ''
     try {
-        $chars = (& $AdbPath -s $Serial shell getprop ro.build.characteristics 2>$null) -join ''
+        $chars = (Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Serial, 'shell', 'getprop', 'ro.build.characteristics')).Lines -join ''
     }
+    catch [System.TimeoutException] { throw }
     catch {
         $chars = ''
     }
@@ -154,8 +194,9 @@ function Get-AndroidHardwareSerial {
         [Parameter(Mandatory)][string]$Serial
     )
     foreach ($prop in @('ro.serialno', 'ro.boot.serialno')) {
-        $val = ((& $AdbPath -s $Serial shell getprop $prop 2>$null) -join '').Trim()
-        if ($LASTEXITCODE -eq 0 -and $val -cmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$' -and $val -ne 'unknown') {
+        $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Serial, 'shell', 'getprop', $prop)
+        $val = ($res.Lines -join '').Trim()
+        if ($res.ExitCode -eq 0 -and $val -cmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$' -and $val -ne 'unknown') {
             return $val
         }
     }
@@ -171,9 +212,9 @@ function Get-AndroidAvdName {
         [Parameter(Mandatory)][string]$AdbPath,
         [Parameter(Mandatory)][string]$Serial
     )
-    $lines = @(& $AdbPath -s $Serial emu avd name 2>$null)
-    if ($LASTEXITCODE -ne 0) { return $null }
-    $first = ($lines | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $_ -ne 'OK' } | Select-Object -First 1)
+    $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Serial, 'emu', 'avd', 'name')
+    if ($res.ExitCode -ne 0) { return $null }
+    $first = ($res.Lines | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $_ -ne 'OK' } | Select-Object -First 1)
     if ($first -cmatch '^[A-Za-z0-9._-]{1,92}$') { return $first }
     return $null
 }

@@ -395,6 +395,28 @@ namespace PQShell.Modern.FlowBoard
         public async Task<TicketFlowActionResult> MoveDownAsync(TicketFlowItem item, CancellationToken ct = default)
             => HandleActionResult(await _actions.MoveDownAsync(item, _rawSnapshot.QueueOrder, ct).ConfigureAwait(false));
 
+        public async Task<TicketFlowActionResult> MoveTopAsync(TicketFlowItem item, CancellationToken ct = default)
+            => HandleActionResult(await _actions.MoveTopAsync(item, _rawSnapshot.QueueOrder, ct).ConfigureAwait(false));
+
+        public async Task<TicketFlowActionResult> MoveBottomAsync(TicketFlowItem item, CancellationToken ct = default)
+            => HandleActionResult(await _actions.MoveBottomAsync(item, _rawSnapshot.QueueOrder, ct).ConfigureAwait(false));
+
+        public async Task<TicketFlowActionResult> MoveBeforeAsync(TicketFlowItem item, string anchorTarget, CancellationToken ct = default)
+            => HandleActionResult(await _actions.MoveBeforeAsync(item, anchorTarget, _rawSnapshot.QueueOrder, ct).ConfigureAwait(false));
+
+        public async Task<TicketFlowActionResult> MoveAfterAsync(TicketFlowItem item, string anchorTarget, CancellationToken ct = default)
+            => HandleActionResult(await _actions.MoveAfterAsync(item, anchorTarget, _rawSnapshot.QueueOrder, ct).ConfigureAwait(false));
+
+        /// <summary>Targets a Before/After move may anchor on: the other movable tickets the current filters show.</summary>
+        public IReadOnlyList<string> GetMoveAnchorTargets(TicketFlowItem? item)
+            => item == null
+                ? Array.Empty<string>()
+                : _filteredSnapshot.Items
+                    .Where(i => !string.Equals(i.Target, item.Target, StringComparison.OrdinalIgnoreCase)
+                        && _actions.GetItemActionState(i).CanMove)
+                    .Select(i => i.Target)
+                    .ToArray();
+
         public async Task<TicketFlowActionResult> PinOrUnpinAsync(TicketFlowItem item, CancellationToken ct = default)
         {
             TicketFlowActionResult res = item.IsPinned
@@ -1433,8 +1455,81 @@ namespace PQShell.Modern.FlowBoard
                 Visible = () => _controller.SelectedItem?.IsRobotActive == true,
                 CanRun = _ => _controller.SelectedItem != null && _controller.Actions.GetItemActionState(_controller.SelectedItem).CanOpenObservatory,
                 Description = "Jump to this live worker inside Worker Observatory."
+            },
+            new KitCommand("flow.item.top", "Move to Top", async _ =>
+            {
+                if (_controller.SelectedItem != null) await _controller.MoveTopAsync(_controller.SelectedItem).ConfigureAwait(true);
+            })
+            {
+                Glyph = TicketFlowThemeAdapter.GlyphUp,
+                Place = CommandPlace.More,
+                CanRun = _ => _controller.SelectedItem != null && _controller.Actions.GetItemActionState(_controller.SelectedItem).CanMove,
+                Description = "Move selected ticket to the top of the queue."
+            },
+            new KitCommand("flow.item.bottom", "Move to Bottom", async _ =>
+            {
+                if (_controller.SelectedItem != null) await _controller.MoveBottomAsync(_controller.SelectedItem).ConfigureAwait(true);
+            })
+            {
+                Glyph = TicketFlowThemeAdapter.GlyphDown,
+                Place = CommandPlace.More,
+                CanRun = _ => _controller.SelectedItem != null && _controller.Actions.GetItemActionState(_controller.SelectedItem).CanMove,
+                Description = "Move selected ticket to the bottom of the queue."
+            },
+            new KitCommand("flow.item.before", "Move Before..", _ => Task.CompletedTask)
+            {
+                Glyph = TicketFlowThemeAdapter.GlyphUp,
+                Place = CommandPlace.More,
+                CanRun = _ => CanMoveToAnchor(),
+                Submenu = () => BuildAnchorSubmenu(before: true),
+                Description = "Move selected ticket right before another ticket. Project filter and search shorten the list."
+            },
+            new KitCommand("flow.item.after", "Move After..", _ => Task.CompletedTask)
+            {
+                Glyph = TicketFlowThemeAdapter.GlyphDown,
+                Place = CommandPlace.More,
+                CanRun = _ => CanMoveToAnchor(),
+                Submenu = () => BuildAnchorSubmenu(before: false),
+                Description = "Move selected ticket right after another ticket. Project filter and search shorten the list."
+            },
+            new KitCommand("flow.item.session", "Open Session", async _ =>
+            {
+                if (_controller.SelectedItem != null) await _controller.LaunchSelectiveSessionAsync(_controller.SelectedItem).ConfigureAwait(true);
+            })
+            {
+                Glyph = TicketFlowThemeAdapter.GlyphPlay,
+                Place = CommandPlace.More,
+                CanRun = _ => _controller.SelectedItem != null && _controller.Actions.GetItemActionState(_controller.SelectedItem).CanLaunchSelectiveSession,
+                Description = "Start your own agent session on the selected ticket."
             }
         };
+
+        private bool CanMoveToAnchor()
+        {
+            TicketFlowItem? sel = _controller.SelectedItem;
+            return sel != null
+                && _controller.Actions.GetItemActionState(sel).CanMove
+                && _controller.GetMoveAnchorTargets(sel).Count > 0;
+        }
+
+        private KitCommand[] BuildAnchorSubmenu(bool before)
+        {
+            IReadOnlyList<string> anchors = _controller.GetMoveAnchorTargets(_controller.SelectedItem);
+            var items = new KitCommand[anchors.Count];
+            for (int i = 0; i < anchors.Count; i++)
+            {
+                string anchor = anchors[i];
+                string id = (before ? "flow.item.before." : "flow.item.after.") + anchor;
+                items[i] = new KitCommand(id, anchor, async _ =>
+                {
+                    TicketFlowItem? sel = _controller.SelectedItem;
+                    if (sel == null) return;
+                    if (before) await _controller.MoveBeforeAsync(sel, anchor).ConfigureAwait(true);
+                    else await _controller.MoveAfterAsync(sel, anchor).ConfigureAwait(true);
+                });
+            }
+            return items;
+        }
 
         private KitCommand[] BuildStopSubmenu()
         {

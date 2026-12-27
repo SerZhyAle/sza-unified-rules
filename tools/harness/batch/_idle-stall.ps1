@@ -11,6 +11,8 @@ if (-not (Test-SzaFunction Set-SzaFileDoText)) {
 $script:AgyIdleStallPattern = '(?i)root agent idle;\s*waiting for \d+ background task[^\r\n]*'
 $script:AgyIdleStallDefaultGraceMinutes = 8.0
 $script:AgyIdleStallOverlapChars = 256
+# Transcript writes this close after the idle stderr line belong to the same turn (TASK-FLOW 0.90 section 65 A).
+$script:AgyIdleStallSettleSeconds = 5.0
 
 function Initialize-LiveStreamCaptureType {
     if ('SzaLiveStreamCapture' -as [type]) { return }
@@ -237,6 +239,53 @@ function Get-FileGrowthStamp {
     }
 }
 
+function Get-AgyTaskLogStamp {
+    <#
+        Total length and latest write time of the background-task logs beside a session transcript
+        (brain/<conversation>/.system_generated/tasks/task-*.log). Length is -1 when there is nothing to read.
+    #>
+    param([string] $TranscriptPath = '')
+    $none = [pscustomobject]@{ Length = [long]-1; LastWriteUtc = $null }
+    if ([string]::IsNullOrWhiteSpace($TranscriptPath)) { return $none }
+    try {
+        $dir = Join-Path (Split-Path -Parent (Split-Path -Parent $TranscriptPath)) 'tasks'
+        # native-guard: live runner wait-loop poll (~20 ms/call via filedo vs <0.1 ms native)
+        if (-not [System.IO.Directory]::Exists($dir)) { return $none }
+        $length = [long]0
+        $last = $null
+        foreach ($path in [System.IO.Directory]::EnumerateFiles($dir, 'task-*.log')) {
+            $fi = [System.IO.FileInfo]::new($path)
+            $length += $fi.Length
+            if ($null -eq $last -or $fi.LastWriteTimeUtc -gt $last) { $last = $fi.LastWriteTimeUtc }
+        }
+        if ($null -eq $last) { return $none }
+        return [pscustomobject]@{ Length = $length; LastWriteUtc = $last }
+    } catch {
+        return $none
+    }
+}
+
+function Save-IdleStallPassLog {
+    <#
+        Keep a copy of the pass log that the next pass of the same ticket does not overwrite (<run dir>/kept/).
+        Only idle-stall and ceiling-hit are kept; returns the copy's path, else $null. Fail-soft.
+    #>
+    param([string] $LogFile, [string] $Outcome, [string] $Body)
+    if ($Outcome -cne 'idle-stall' -and $Outcome -cne 'ceiling-hit') { return $null }
+    if ([string]::IsNullOrWhiteSpace($LogFile)) { return $null }
+    try {
+        $dir = Join-Path (Split-Path -Parent $LogFile) 'kept'
+        $null = [System.IO.Directory]::CreateDirectory($dir)
+        $name = '{0}.{1}.{2}.log' -f [System.IO.Path]::GetFileNameWithoutExtension($LogFile), $Outcome, (Get-Date -Format 'yyyyMMdd-HHmmss')
+        $path = Join-Path $dir $name
+        Set-SzaFileDoText -Path $path -Content $Body -Replace -Bom
+        return $path
+    } catch {
+        Write-Host ("  run-spec-queue: could not keep the pass log - {0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
+        return $null
+    }
+}
+
 function New-IdleStallMonitor {
     <#
         Initial mutable state for tracking an agy.exe idle background-task stall on one child process.
@@ -252,6 +301,9 @@ function New-IdleStallMonitor {
         transcriptSeen         = $false
         lastTranscriptLength   = [long]-1
         lastTranscriptWriteUtc = $null
+        taskLogSeen            = $false
+        lastTaskLogLength      = [long]-1
+        lastTaskLogWriteUtc    = $null
     }
 }
 
@@ -270,7 +322,10 @@ function Update-IdleStallMonitor {
         $StderrLastWriteUtc = $null,
         [long] $TranscriptLength = -1,
         $TranscriptLastWriteUtc = $null,
-        [double] $GraceMinutes = $script:AgyIdleStallDefaultGraceMinutes
+        [long] $TaskLogLength = -1,
+        $TaskLogLastWriteUtc = $null,
+        [double] $GraceMinutes = $script:AgyIdleStallDefaultGraceMinutes,
+        [double] $SettleSeconds = $script:AgyIdleStallSettleSeconds
     )
 
     $stdoutGrew = ($StdoutChars -gt [long]$State.lastStdoutChars)
@@ -285,7 +340,7 @@ function Update-IdleStallMonitor {
             $State.lastTranscriptLength = $TranscriptLength
             $State.lastTranscriptWriteUtc = $TranscriptLastWriteUtc
             if ($State.markerActive -and $null -ne $State.markerDetectedAtUtc -and $null -ne $TranscriptLastWriteUtc) {
-                if (([datetime]$TranscriptLastWriteUtc) -gt ([datetime]$State.markerDetectedAtUtc).AddSeconds(2)) {
+                if (([datetime]$TranscriptLastWriteUtc) -gt ([datetime]$State.markerDetectedAtUtc).AddSeconds($SettleSeconds)) {
                     $transcriptGrew = $true
                 }
             }
@@ -298,6 +353,17 @@ function Update-IdleStallMonitor {
                 $State.lastTranscriptWriteUtc = $TranscriptLastWriteUtc
             }
         }
+    }
+
+    # A growing background-task log is activity: it restarts the quiet clock but the pass is still waiting.
+    $taskLogGrew = $false
+    if ($TaskLogLength -ge 0) {
+        if ($State.taskLogSeen) {
+            $taskLogGrew = ($TaskLogLength -gt [long]$State.lastTaskLogLength) -or ($null -ne $TaskLogLastWriteUtc -and $null -ne $State.lastTaskLogWriteUtc -and ([datetime]$TaskLogLastWriteUtc) -gt ([datetime]$State.lastTaskLogWriteUtc))
+        }
+        $State.taskLogSeen = $true
+        $State.lastTaskLogLength = $TaskLogLength
+        $State.lastTaskLogWriteUtc = $TaskLogLastWriteUtc
     }
 
     $stderrGrew = ($StderrChars -gt [long]$State.lastStderrChars) -or (-not [string]::IsNullOrEmpty($StderrNewText))
@@ -342,7 +408,13 @@ function Update-IdleStallMonitor {
     $hasValidTranscriptTime = ($null -ne $TranscriptLastWriteUtc -and ([datetime]$TranscriptLastWriteUtc) -gt [datetime]::MinValue)
 
     $stdoutAfterStderr = $stdoutGrew -and $hasValidStdoutTime -and (-not $hasValidStderrTime -or ([datetime]$StdoutLastWriteUtc) -gt ([datetime]$StderrLastWriteUtc))
-    $transcriptAfterStderr = $transcriptGrew -and $hasValidTranscriptTime -and (-not $hasValidStderrTime -or ([datetime]$TranscriptLastWriteUtc) -gt ([datetime]$StderrLastWriteUtc))
+    $transcriptAfterStderr = $transcriptGrew -and $hasValidTranscriptTime -and (-not $hasValidStderrTime -or ([datetime]$TranscriptLastWriteUtc) -gt ([datetime]$StderrLastWriteUtc).AddSeconds($SettleSeconds))
+    # A marker already armed is not dropped by the late transcript write of its own turn.
+    if ($transcriptGrew -and -not $newMarkerHit -and $State.markerActive -and $hasValidTranscriptTime -and $null -ne $State.markerDetectedAtUtc) {
+        if (([datetime]$TranscriptLastWriteUtc) -le ([datetime]$State.markerDetectedAtUtc).AddSeconds($SettleSeconds)) {
+            $transcriptGrew = $false
+        }
+    }
 
     if ($stdoutGrew -or $transcriptGrew) {
         if (-not $newMarkerHit -or $stdoutAfterStderr -or $transcriptAfterStderr) {
@@ -357,7 +429,8 @@ function Update-IdleStallMonitor {
         if (-not $State.markerActive -or $stdoutGrew -or $transcriptGrew) {
             $State.markerActive = $true
             $State.matchedLine = $newMatchedLine
-            $State.markerDetectedAtUtc = $NowUtc
+            # The line's own write time anchors the settle window; a poll can see it up to a minute later.
+            $State.markerDetectedAtUtc = if ($hasValidStderrTime -and ([datetime]$StderrLastWriteUtc) -lt $NowUtc) { [datetime]$StderrLastWriteUtc } else { $NowUtc }
             $State.quietSinceUtc = $NowUtc
         } else {
             $State.matchedLine = $newMatchedLine
@@ -366,6 +439,10 @@ function Update-IdleStallMonitor {
             }
         }
     } elseif ($State.markerActive -and $nonMarkerStderr) {
+        $State.quietSinceUtc = $NowUtc
+    }
+
+    if ($State.markerActive -and $taskLogGrew) {
         $State.quietSinceUtc = $NowUtc
     }
 

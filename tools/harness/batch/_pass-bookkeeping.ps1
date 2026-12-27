@@ -107,7 +107,8 @@ function Get-PassLaneLine {
         [string]$Model = '',
         [int]$RouteMax = 100,
         [int]$TicketGrade = 50,
-        [int]$AgentCeiling = -1
+        [int]$AgentCeiling = -1,
+        [switch]$GradeInPreamble
     )
     $prov = if ([string]::IsNullOrWhiteSpace($Provider)) { 'default' } else { $Provider.Trim() }
     $mod = if ([string]::IsNullOrWhiteSpace($Model)) { 'CLI default' } else { $Model.Trim() }
@@ -118,7 +119,26 @@ function Get-PassLaneLine {
     } else {
         "raise **Complexity:** by >=20 (max 100, never lower)"
     }
-    return "Active lane: $prov/$mod (grade $grade, ceiling $max). If files or layers exceed it or 2 repairs fail: $raiseRule, set Partial/Broken, say why in ## Last Audit, stop. A missing build/stage/device is RELEASE, not a yield."
+    $gradeText = if ($GradeInPreamble) { 'grade: see preamble' } else { "grade $grade" }
+    return "Active lane: $prov/$mod ($gradeText, ceiling $max). If files or layers exceed it or 2 repairs fail: $raiseRule, set Partial/Broken, say why in ## Last Audit, stop. A missing build/stage/device is RELEASE, not a yield."
+}
+
+# CANONR-1264: robot passes of one lane share one system prompt, so the next pass reads it from the prompt cache.
+# SZA_PQ_STABLE_PREFIX=0 in the runner's environment restores the arguments used before.
+function Test-PassStablePrefix {
+    return ($env:SZA_PQ_STABLE_PREFIX -cne '0')
+}
+
+function Add-PassStablePrefixFlag([string[]]$ChildArgs, [bool]$HelpLists) {
+    $flag = '--exclude-dynamic-system-prompt-sections'
+    if (-not (Test-PassStablePrefix) -or -not $HelpLists -or $ChildArgs -ccontains $flag) { return [string[]]$ChildArgs }
+    return [string[]](@($ChildArgs) + $flag)
+}
+
+# The per-ticket words taken out of the system prompt go to the pass preamble (path relative to -Root).
+function Add-PassPreambleLane($Pass, [string]$Root, [int]$TicketGrade, [int]$RouteMax) {
+    $line = "lane: grade $TicketGrade, ceiling $RouteMax" + [Environment]::NewLine
+    Add-SzaFileDoText -Path (Join-Path $Root $Pass.preamble) -Content $line -NoBom
 }
 
 function Add-PassLanePrompt([string]$Prompt, [string]$Line) {

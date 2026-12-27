@@ -9,6 +9,7 @@
       4. Neutral classification & mapping: Resolve-RunOutcome, _idle-runs, offer-limit (thrash & unmoved-minutes quarantine), rater escalation, loop mapping (ConvertTo-PqPassEndOutcome & Read-PqPassOutcome), probe result, PQShell parity, runner wiring.
       5. Live stream capture + stall kill against a real hanging child emitting the agy stderr marker (terminated early, stderr preserved).
       6. Live stream capture + transcript growth clearing stall against a real child whose transcript advances before grace expiry.
+      7. CANONR-1178: transcript write just before / just after the marker keeps it armed; growing and silent task logs; kept pass log.
     Touches only a throwaway scratch directory under %TEMP%.
 #>
 [CmdletBinding()]
@@ -311,7 +312,7 @@ try {
                     -StdoutChars ($outCap.GetChars()) -StdoutLastWriteUtc ($outCap.GetLastWriteUtc()) `
                     -StderrChars ([long]$offset) -StderrNewText $slice -StderrLastWriteUtc ($errCap.GetLastWriteUtc()) `
                     -TranscriptLength $st.Length -TranscriptLastWriteUtc $st.LastWriteUtc `
-                    -GraceMinutes 0.05
+                    -GraceMinutes 0.05 -SettleSeconds 0
                 if ($ev.Stalled) { $stalled = $true; break }
                 if ($ev.MarkerActive -and -not $sawActive) {
                     $sawActive = $true
@@ -331,6 +332,51 @@ try {
             if (-not $proc.HasExited) { $proc.Kill($true) }
             $proc.Dispose()
         }
+    }
+
+    # ---------------------------------------------------------------------------------------------
+    # CASE 7: CANONR-1178 - turn-local transcript write, task logs as activity, kept pass log
+    # ---------------------------------------------------------------------------------------------
+    Test-Case '7. late same-turn transcript write keeps the marker; task-log growth restarts the clock, silence stalls' {
+        $t0 = [datetime]::new(2026, 12, 27, 12, 0, 0, [DateTimeKind]::Utc)
+        $line = "root agent idle; waiting for 1 background task(s) to finish`n"
+
+        foreach ($offsetMs in @(-200, 200)) {
+            foreach ($samePoll in @($true, $false)) {
+                $m = New-IdleStallMonitor
+                $null = Update-IdleStallMonitor -State $m -NowUtc $t0.AddSeconds(-30) -TranscriptLength 100 -TranscriptLastWriteUtc $t0.AddSeconds(-40)
+                $first = @{ State = $m; NowUtc = $t0.AddSeconds(1); StderrChars = 60; StderrNewText = $line; StderrLastWriteUtc = $t0; TranscriptLength = 100; TranscriptLastWriteUtc = $t0.AddSeconds(-40) }
+                if ($samePoll) { $first.TranscriptLength = 200; $first.TranscriptLastWriteUtc = $t0.AddMilliseconds($offsetMs) }
+                $null = Update-IdleStallMonitor @first
+                $null = Update-IdleStallMonitor -State $m -NowUtc $t0.AddSeconds(30) -StderrChars 60 -StderrLastWriteUtc $t0 -TranscriptLength 200 -TranscriptLastWriteUtc $t0.AddMilliseconds($offsetMs)
+                $r = Update-IdleStallMonitor -State $m -NowUtc $t0.AddMinutes(9) -StderrChars 60 -StderrLastWriteUtc $t0 -TranscriptLength 200 -TranscriptLastWriteUtc $t0.AddMilliseconds($offsetMs)
+                Assert-That $r.Stalled "write at $offsetMs ms (samePoll=$samePoll) must not lose the marker"
+            }
+        }
+
+        # A growing task log restarts the quiet clock; once silent, the grace runs out.
+        $g = New-IdleStallMonitor
+        $null = Update-IdleStallMonitor -State $g -NowUtc $t0 -StderrChars 60 -StderrNewText $line -StderrLastWriteUtc $t0 -TaskLogLength 10 -TaskLogLastWriteUtc $t0
+        $r7 = Update-IdleStallMonitor -State $g -NowUtc $t0.AddMinutes(7) -StderrChars 60 -TaskLogLength 500 -TaskLogLastWriteUtc $t0.AddMinutes(7)
+        $r12 = Update-IdleStallMonitor -State $g -NowUtc $t0.AddMinutes(12) -StderrChars 60 -TaskLogLength 500 -TaskLogLastWriteUtc $t0.AddMinutes(7)
+        Assert-That ($r7.MarkerActive -and -not $r12.Stalled) 'growing task log must keep the pass alive with the marker armed'
+        $r15 = Update-IdleStallMonitor -State $g -NowUtc $t0.AddMinutes(15) -StderrChars 60 -TaskLogLength 500 -TaskLogLastWriteUtc $t0.AddMinutes(7)
+        Assert-That $r15.Stalled 'silent task log must stall after the grace period'
+
+        # Task logs are found beside the transcript.
+        $sys = Join-Path $scratch 'stamp/conv/.system_generated'
+        $null = New-Item -ItemType Directory -Path (Join-Path $sys 'logs'), (Join-Path $sys 'tasks') -Force
+        $tx = Join-Path $sys 'logs/transcript_full.jsonl'
+        Assert-That ((Get-AgyTaskLogStamp -TranscriptPath $tx).Length -eq -1) 'no task logs must read -1'
+        [IO.File]::WriteAllText((Join-Path $sys 'tasks/task-1.log'), 'abc')
+        [IO.File]::WriteAllText((Join-Path $sys 'tasks/task-2.log'), 'de')
+        Assert-That ((Get-AgyTaskLogStamp -TranscriptPath $tx).Length -eq 5) 'task log lengths must be summed'
+
+        # Only idle-stall and ceiling-hit logs are kept.
+        $log = Join-Path $scratch 'run/S0001.log'
+        Assert-That ($null -eq (Save-IdleStallPassLog -LogFile $log -Outcome 'ok' -Body 'x')) 'ok must not be kept'
+        $kept = Save-IdleStallPassLog -LogFile $log -Outcome 'idle-stall' -Body 'evidence'
+        Assert-That ($kept -and [IO.File]::ReadAllText($kept).Contains('evidence')) 'idle-stall log must be kept'
     }
 } finally {
     $env:SZA_PROJECT_ROOT = $savedProjectRoot

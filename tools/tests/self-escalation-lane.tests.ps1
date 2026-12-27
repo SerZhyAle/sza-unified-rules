@@ -18,6 +18,7 @@ $priorProject = $env:SZA_PROJECT_ROOT
 $priorRouteMax = $env:SZA_PQ_ROUTE_MAX
 $priorAgentCeiling = $env:SZA_PQ_AGENT_CEILING
 $priorTicketGrade = $env:SZA_PQ_TICKET_GRADE
+$priorStablePrefix = $env:SZA_PQ_STABLE_PREFIX
 $env:SZA_PROJECT_ROOT = $repo
 [IO.File]::WriteAllText((Join-Path $repo '.sza-profile.json'), '{}', $utf8)
 
@@ -182,12 +183,24 @@ exit 0
 
     $loopText = Get-Content -LiteralPath (Join-Path $harness 'portfolio/lib/loop.ps1') -Raw
     Assert-True ($loopText.Contains('-RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore')) 'Start-PqLoop passes routeMax, agentCeiling, and ticketGrade to Invoke-PqPassChild'
+
+    # --- 6. CANONR-1264: the flag, its help-text condition and the off switch ------------------------------------
+    $env:SZA_PQ_STABLE_PREFIX = $null
+    $flag = '--exclude-dynamic-system-prompt-sections'
+    Assert-Equal (@(Add-PassStablePrefixFlag -ChildArgs @('-p', 'x') -HelpLists $true) -join '|') "-p|x|$flag" 'a CLI listing the flag gets it'
+    Assert-Equal (@(Add-PassStablePrefixFlag -ChildArgs @('-p', $flag) -HelpLists $true) -join '|') "-p|$flag" 'the flag is never given twice'
+    Assert-Equal (@(Add-PassStablePrefixFlag -ChildArgs @('-p', 'x') -HelpLists $false) -join '|') '-p|x' 'a CLI not listing the flag gets none'
+    $env:SZA_PQ_STABLE_PREFIX = '0'
+    Assert-Equal (@(Add-PassStablePrefixFlag -ChildArgs @('-p', 'x') -HelpLists $true) -join '|') '-p|x' 'SZA_PQ_STABLE_PREFIX=0 keeps the earlier arguments'
+    $env:SZA_PQ_STABLE_PREFIX = $null
+
 }
 finally {
     $env:SZA_PROJECT_ROOT = $priorProject
     $env:SZA_PQ_ROUTE_MAX = $priorRouteMax
     $env:SZA_PQ_AGENT_CEILING = $priorAgentCeiling
     $env:SZA_PQ_TICKET_GRADE = $priorTicketGrade
+    $env:SZA_PQ_STABLE_PREFIX = $priorStablePrefix
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 

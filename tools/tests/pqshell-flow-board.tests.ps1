@@ -940,6 +940,19 @@ alpha:A-13 Draft
     $boardCtrl.DismissReorderNotice()
     $noticeCleared = $boardCtrl.ReorderNoticeText -ceq ''
 
+    # Top/Bottom/Before/After reach 'pq move' from the view controller; anchors exclude the ticket itself
+    $anchors = @($boardCtrl.GetMoveAnchorTargets($a10))
+    $anchorsOk = ($anchors.Count -gt 0 -and $anchors -cnotcontains $a10.Target)
+    $moveModesOk = $false
+    if ($anchorsOk) {
+        $moveModesOk = $boardCtrl.MoveTopAsync($a10).GetAwaiter().GetResult().Message.Length -gt 0 `
+            -and $boardCtrl.MoveBottomAsync($a10).GetAwaiter().GetResult().Message.Length -gt 0 `
+            -and $boardCtrl.MoveBeforeAsync($a10, $anchors[0]).GetAwaiter().GetResult().Success `
+            -and $boardCtrl.MoveAfterAsync($a10, $anchors[0]).GetAwaiter().GetResult().Success
+    }
+    Assert-Case 'board-view-controller-top-bottom-before-after-anchors' ($anchorsOk -and $moveModesOk) "anchors=$($anchors.Count) modes=$moveModesOk"
+    $boardCtrl.DismissReorderNotice()
+
     # Filters + StageColumns mode + calm empty state
     $boardCtrl.SetViewMode([PQShell.Modern.FlowBoard.TicketFlowViewMode]::StageColumns)
     $boardCtrl.SetRobotsOnly($true)
@@ -990,6 +1003,9 @@ alpha:A-13 Draft
         -and $viewText.Contains('Show Ready (24h)') `
         -and $viewText.Contains('AutomationProperties.SetName') `
         -and $viewText.Contains('AutomationProperties.SetAutomationId')
+    foreach ($commandId in 'flow.item.top', 'flow.item.bottom', 'flow.item.before', 'flow.item.after', 'flow.item.session') {
+        $wiringOk = $wiringOk -and $viewText.Contains("`"$commandId`"")
+    }
     Assert-Case 'wpf-controls-accessibility-and-uikit-wiring' $wiringOk
 
     # --- 11. Static purity, W2/W3/W8, zero-hex, zero-network, zero-write, and house-style guards across FlowBoard/*.cs ---

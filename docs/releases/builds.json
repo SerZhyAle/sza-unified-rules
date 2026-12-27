@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1227.2",
-      "builtAt": "2026-12-27T01:54:27+01:00",
-      "note": "CANONR-1116, CANONR-1132, CANONR-1133, CANONR-1156, CANONR-1159, CANONR-1164, CANONR-1173, CANONR-1174, CANONR-1199, CANONR-1200, CANONR-1201, CANONR-1202, CANONR-1203, CANONR-1207, CANONR-1219, CANONR-1221, CANONR-1223, CANONR-1224, CANONR-1225, CANONR-1229, CANONR-1232, CANONR-1238, CANONR-1241: Add simple personal access mode to PQShell"
+      "version": "2026.1227.3",
+      "builtAt": "2026-12-27T02:46:41+01:00",
+      "note": "CANONR-1125, CANONR-1140, CANONR-1155, CANONR-1158, CANONR-1160, CANONR-1161, CANONR-1177, CANONR-1178, CANONR-1264, CANONR-1267: Android core library exchange module"
     }
   ]
 }

@@ -2139,6 +2139,13 @@ while ($true) {
         $laneLine = Get-PassLaneLine -Provider $providerLabel -Model $childModel -RouteMax $laneRouteMax -TicketGrade $laneTicketGrade -AgentCeiling $laneAgentCeiling
         $prompt = Add-PassLanePrompt -Prompt $prompt -Line $laneLine
         $laneAsk = if ($laneLine -and -not (Test-CeilingSplitInPrompt $prompt)) { $laneLine } else { '' }
+        # CANONR-1264: in a managed Claude CLI pass the ticket grade goes to the preamble, not the system prompt.
+        $isClaudeCli = $isClaudeChild -or ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'claude')
+        $stablePrefix = $isClaudeCli -and (Test-PassStablePrefix)
+        if ($stablePrefix -and $pass -and $laneAsk) {
+            Add-PassPreambleLane -Pass $pass -Root $RepoRoot -TicketGrade $laneTicketGrade -RouteMax $laneRouteMax
+            $laneAsk = Get-PassLaneLine -Provider $providerLabel -Model $childModel -RouteMax $laneRouteMax -TicketGrade $laneTicketGrade -AgentCeiling $laneAgentCeiling -GradeInPreamble
+        }
         # CANONR-0623 (TASK-FLOW 0.74 section 50 item D): read-only cross-model audit prompt injection.
         $crossAuditLine = if ($crossAudit) {
             Get-CrossAuditLine -TicketId $id -ImplAgent $crossAuditImplAgent -ImplModel $crossAuditImplModel -Trigger $crossAuditTrigger -Bounce $crossAuditBounce
@@ -2168,9 +2175,13 @@ while ($true) {
         # 20 and the claude-in-chrome server connected with it. A robot gets what the owner's session has, so every child
         # started through the Claude Code CLI (Claude itself, or a provider reached through it) asks for it, unless its
         # template already names --chrome or --no-chrome, or the CLI's --help does not list the flag.
-        $isClaudeCli = $isClaudeChild -or ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'claude')
         if ($isClaudeCli -and [array]::IndexOf($childArgs, '--chrome') -lt 0 -and [array]::IndexOf($childArgs, '--no-chrome') -lt 0 -and (Test-ChildHelpLists '--chrome')) {
             $childArgs += '--chrome'
+        }
+
+        # CANONR-1264: working folder, environment, memory paths and git status move out of the system prompt.
+        if ($isClaudeCli) {
+            $childArgs = @(Add-PassStablePrefixFlag -ChildArgs $childArgs -HelpLists (Test-ChildHelpLists '--exclude-dynamic-system-prompt-sections'))
         }
 
         # The cost ceiling judges a Claude launch whose running cost the runner can compute (HARNESS-PROFILE rule 17), and
@@ -2278,7 +2289,8 @@ while ($true) {
         $tailAsk = @($gradeAsk, $splitAsk, $laneAsk, $finalAsk).Where({ $_ }) -join ' '
         if ($crossAuditAsk) { $tailAsk = @($crossAuditAsk, $tailAsk).Where({ $_ }) -join ' ' }
         if ($compileLockName) {
-            $compileLockAsk = "Disjoint pass compile lock: wrap commands.compileCheck with agent-lock lock '$compileLockName' (exported in SZA_PASS_COMPILE_LOCK) so concurrent passes do not collide."
+            $compileLockWhich = if ($stablePrefix -and $pass) { 'lock named in SZA_PASS_COMPILE_LOCK' } else { "lock '$compileLockName' (exported in SZA_PASS_COMPILE_LOCK)" }
+            $compileLockAsk = "Disjoint pass compile lock: wrap commands.compileCheck with agent-lock $compileLockWhich so concurrent passes do not collide."
             $tailAsk = @($tailAsk, $compileLockAsk).Where({ $_ }) -join ' '
         }
         if ($optIn -or $tailAsk) {
@@ -2675,16 +2687,18 @@ while ($true) {
                             $tWriteUtc = $tStamp.LastWriteUtc
                         }
                     }
+                    $taskStamp = Get-AgyTaskLogStamp -TranscriptPath $agyTranscriptPath
 
                     $stallEval = Update-IdleStallMonitor -State $idleStallState -NowUtc ([datetime]::UtcNow) `
                         -StdoutChars $outCharsNow -StdoutLastWriteUtc $outLastUtc `
                         -StderrChars $errCharsNow -StderrNewText $errSlice -StderrLastWriteUtc $errLastUtc `
                         -TranscriptLength $tLen -TranscriptLastWriteUtc $tWriteUtc `
+                        -TaskLogLength $taskStamp.Length -TaskLogLastWriteUtc $taskStamp.LastWriteUtc `
                         -GraceMinutes $IdleStallGraceMinutes
                     if ($stallEval.Stalled) {
                         $idleStallVerdict = $stallEval
                         Write-Host ''
-                        Write-Host ("  run-spec-queue: {0}{1} stalled in agy idle-waiting state (`"{2}`") with no stdout/stderr/transcript growth for {3:N1} min - killing the process tree (recorded idle-stall)." -f `
+                        Write-Host ("  run-spec-queue: {0}{1} stalled in agy idle-waiting state (`"{2}`") with no stdout/stderr/transcript/task-log growth for {3:N1} min - killing the process tree (recorded idle-stall)." -f `
                                 $id, $titleSuffix, $stallEval.MatchedLine, $stallEval.QuietMinutes) -ForegroundColor DarkYellow
                         Stop-ProcessTree -ProcessId $proc.Id
                         break
@@ -2791,6 +2805,11 @@ while ($true) {
                 $ceilingBoundary = 'usd ceiling reached: the CLI stopped the child at its budget of USD {0:0.00}' -f $cliBudget
                 $outcome = 'ceiling-hit'
             }
+        }
+
+        # TASK-FLOW 0.90 section 65 C: the next pass overwrites $logFile, so keep a copy that can prove this one.
+        if ($captureOutput -and $logBody) {
+            $null = Save-IdleStallPassLog -LogFile $logFile -Outcome $outcome -Body $logBody
         }
 
         # S0031: On a timeout the runner writes the status note "killed at N min, work left in the tree, see <log>"

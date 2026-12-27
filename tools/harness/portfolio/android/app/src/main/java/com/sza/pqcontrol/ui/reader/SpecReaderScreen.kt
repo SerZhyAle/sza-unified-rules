@@ -84,7 +84,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.sza.pqcontrol.R
 import com.sza.pqcontrol.reader.MarkdownBlock
 import com.sza.pqcontrol.reader.MarkdownInlineSpan
+import com.sza.pqcontrol.reader.MarkdownSpecParser
 import com.sza.pqcontrol.reader.MarkdownTableAlignment
+import com.sza.pqcontrol.reader.formatReaderTimestamp
 import com.sza.pqcontrol.reader.ReportBadgeTone
 import com.sza.pqcontrol.reader.SpecChipKind
 import com.sza.pqcontrol.reader.SpecMetadataChip
@@ -233,7 +235,7 @@ fun SpecReaderScreen(
                                 Text(
                                     text = stringResource(
                                         R.string.reader_updated_at,
-                                        state.document.updatedAtUtc,
+                                        formatReaderTimestamp(state.document.updatedAtUtc),
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.textMuted,
@@ -715,7 +717,7 @@ private fun MarkdownTableView(
                         else -> TextAlign.Start
                     }
                     Text(
-                        text = header,
+                        text = tableCellText(header),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary,
@@ -742,7 +744,7 @@ private fun MarkdownTableView(
                             else -> TextAlign.Start
                         }
                         Text(
-                            text = cellText,
+                            text = tableCellText(cellText),
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textPrimary,
                             textAlign = align,
@@ -758,6 +760,16 @@ private fun MarkdownTableView(
             }
         }
     }
+}
+
+@Composable
+private fun tableCellText(raw: String): AnnotatedString {
+    val palette = LocalPqPalette.current
+    return buildStyledText(
+        spans = MarkdownSpecParser.parseInline(raw),
+        linkColor = palette.link,
+        codeBgColor = palette.surfaceSunken,
+    )
 }
 
 private fun buildStyledText(
@@ -1355,7 +1367,7 @@ private fun TimelineEntryRow(
 
                 val transition = PassTimelineFormatter.formatTransition(entry)
                 val metaParts = buildList {
-                    entry.timestamp?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    entry.timestamp?.takeIf { it.isNotBlank() }?.let { add(formatReaderTimestamp(it)) }
                     add(PassTimelineFormatter.formatDurationSeconds(entry.durationSeconds))
                     if (transition.isNotEmpty()) add(transition)
                     entry.exitCode?.let { add("код $it") }

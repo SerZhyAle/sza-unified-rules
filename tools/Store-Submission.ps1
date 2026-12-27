@@ -129,8 +129,9 @@ function Join-StoreCliJsonLines {
     # than 80 columns (escaped non-Latin text, the SAS upload URL) at exactly column 80. Rejoining
     # therefore takes back nothing on pretty-print breaks and on breaks that kept their space, and
     # one space on an exactly-80-column break between two non-space characters - unless that break
-    # is a fold: a split JSON escape sequence, an unbroken URL in the line, or a whitespace-free
-    # fragment line that follows a fold. A multi-space separator that fell past column 80 comes
+    # is a fold: a split JSON escape sequence, a break between two complete \uXXXX escapes whose
+    # joined run exceeds 80 columns (word wrap never splits a shorter one; CANONR-1161), an
+    # unbroken URL in the line, or a whitespace-free fragment line that follows a fold. A multi-space separator that fell past column 80 comes
     # back as one space.
     $consumed = [bool[]]::new($lines.Count - 1)
     $folded = [bool[]]::new($lines.Count - 1)
@@ -140,7 +141,11 @@ function Join-StoreCliJsonLines {
         if ($cur.Length -ne 80 -or $cur[$cur.Length - 1] -cmatch '\s' -or $nxt.Length -eq 0 -or $nxt[0] -cmatch '\s') { continue }
         $consumed[$i] = $true
         if ($cur -cmatch '(?i)https?://\S+$') { $folded[$i] = $true; continue }
-        if ($cur -cmatch '(\\+)(u[0-9a-fA-F]{0,3})?$' -and ($Matches[1].Length % 2) -eq 1) { $folded[$i] = $true }
+        if ($cur -cmatch '(\\+)(u[0-9a-fA-F]{0,3})?$' -and ($Matches[1].Length % 2) -eq 1) { $folded[$i] = $true; continue }
+        if ($cur -cmatch '(?<!\\)(?:\\\\)*\\u[0-9a-fA-F]{4}$' -and $nxt -cmatch '^\\u[0-9a-fA-F]{4}') {
+            $run = [regex]::Match($cur, '\S*$').Length + [regex]::Match($nxt, '^\S*').Length
+            if ($run -gt 80) { $folded[$i] = $true }
+        }
     }
     for ($i = 0; $i -lt $consumed.Count; $i++) {
         if (-not $consumed[$i] -or $folded[$i]) { continue }

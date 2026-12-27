@@ -180,6 +180,11 @@ owner's own sessions never read the overlay, and the switch is independent of `S
 does not list `--settings`, a template that names its own `--settings`, or a CLI that cannot list its plugins leaves the
 child as it was. Workers read the variable when they start.
 
+Robot passes of one lane keep one system prompt, so the next pass reads it from the prompt cache: a Claude Code CLI child
+gets `--exclude-dynamic-system-prompt-sections` when its `--help` lists it, and in a managed pass the ticket grade is
+written to the pass's `preamble.txt` and the compile lock name stays in `SZA_PASS_COMPILE_LOCK`. On by default;
+`SZA_PQ_STABLE_PREFIX=0` in the runner's environment restores the earlier arguments.
+
 The operator steers two plain text files: `PORTFOLIO_QUEUE.md` in the portfolio root orders the projects
 (`pq queue` opens it), and each repository's own `PLAN/RELEASE_QUEUE.md` orders its tickets
 (`pq tickets <key>` opens it). The operator's instruction is [portfolio/README.md](portfolio/README.md).
@@ -234,6 +239,9 @@ It uses throwaway repositories and fake children; it starts no agent.
 `debugPackageId`, `modules`, `screens`, `state.dataStoreFiles`, `log.extraPatterns`, and `protectedSerials`
 in `.sza-profile.json` under `android`, and invoke `tools/harness.ps1 devices/android-device <verb>`.
 
+- **Every adb call is bounded:** 60 s by default, 300 s for `install`, `pull`, `push` and `logcat`
+  (`SZA_ANDROID_ADB_TIMEOUT_MS`, `SZA_ANDROID_ADB_LONG_TIMEOUT_MS`). A call over its limit ends the verb with
+  exit 7 and a reason naming the command and the limit; only the adb client is killed, never the server.
 - **Step instead of pause:** action verbs (`start`, `tap`, `tap-id`, `tap-label`, `type`, `set-text`, `swipe`,
   `key`, `rotary`) wait until the screen changes and settles (with `-FixedPauseMs` only for never-resting
   screens) and return the updated node tree, optional screenshot (`-Shot`), and app logcat errors since the

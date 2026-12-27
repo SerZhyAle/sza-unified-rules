@@ -209,7 +209,7 @@
       4  - target package not installed
       5  - destructive verb refused (`clear`, missing `-Yes`, or protected device serial)
       6  - `pull`: remote path does not exist
-      7  - underlying adb failure or uiautomator refusal
+      7  - underlying adb failure, adb call over its time limit, or uiautomator refusal
       8  - `tap-id` / `tap-label` / `set-text`: node absent, sliver, or under soft keyboard
       9  - `clip-check`: OFF-GLASS defect
      10  - `clip-check -Strict`: CLIPPED defect in current frame
@@ -361,9 +361,10 @@ function Require-Adb {
 function Invoke-Adb {
     param([string]$Id, [string[]]$AdbArgs, [switch]$AllowFail)
     $adbBin = Require-Adb
-    $out = & $adbBin -s $Id @AdbArgs 2>&1
-    if ($LASTEXITCODE -ne 0 -and -not $AllowFail) {
-        Fail 7 "adb $($AdbArgs -join ' ') failed (exit $LASTEXITCODE): $($out -join ' ')"
+    $res = Invoke-AndroidAdb -AdbPath $adbBin -Arguments (@('-s', $Id) + $AdbArgs) -IncludeStderr
+    $out = $res.Lines
+    if ($res.ExitCode -ne 0 -and -not $AllowFail) {
+        Fail 7 "adb $($AdbArgs -join ' ') failed (exit $($res.ExitCode)): $($out -join ' ')"
     }
     return $out
 }
@@ -442,6 +443,7 @@ function Select-TargetDevice {
     try {
         $online = @(Get-AndroidOnlineDevices -AdbPath $adbBin)
     }
+    catch [System.TimeoutException] { throw }
     catch {
         Fail 1 $_.Exception.Message
     }
@@ -546,8 +548,8 @@ function Find-InstalledPackageOnDevice {
     $adbBin = Require-Adb
     foreach ($cand in @($primary, $fallback)) {
         if (-not $cand) { continue }
-        $pmRaw = & $adbBin -s $Id shell pm list packages $cand 2>$null
-        foreach ($line in ($pmRaw -split "`r?`n")) {
+        $pmRes = Invoke-AndroidAdb -AdbPath $adbBin -Arguments @('-s', $Id, 'shell', 'pm', 'list', 'packages', $cand)
+        foreach ($line in $pmRes.Lines) {
             if ($line.Trim() -eq "package:$cand") { return $cand }
         }
     }
@@ -1617,8 +1619,9 @@ switch ($Verb.ToLowerInvariant()) {
         $mut = ConvertFrom-AndroidShellMutation -Command $Cmd
         if ($mut) { Save-StateOriginal $id $mut.Key }
         $adbBin = Require-Adb
-        $out = & $adbBin -s $id shell $Cmd 2>&1
-        $code = $LASTEXITCODE
+        $res = Invoke-AndroidAdb -AdbPath $adbBin -Arguments @('-s', $id, 'shell', $Cmd) -IncludeStderr
+        $out = $res.Lines
+        $code = $res.ExitCode
         if ($Json) {
             if ($code -ne 0) {
                 $script:result.data = @{ id = $id; cmd = $Cmd; exit = $code; out = ($out -join "`n") }
@@ -1795,6 +1798,10 @@ switch ($Verb.ToLowerInvariant()) {
         Fail 1 "unknown verb '$Verb' (run with 'help' for the list)"
     }
 }
+}
+catch [System.TimeoutException] {
+    # The library throws so it needs no CLI function; the verb's failure shape is applied here.
+    Fail 7 $_.Exception.Message
 }
 finally {
     Release-RunOwnedLeases

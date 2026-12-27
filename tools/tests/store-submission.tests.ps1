@@ -402,6 +402,20 @@ try {
     $rrr = ([string][char]0x440) * 20
     Assert-Sub ($foldEscParsed.Ok -and $foldEscParsed.Data.v -ceq $rrr) 'folded \uXXXX run must rejoin with no inserted space'
 
+    # CANONR-1161: a fold that lands exactly between two complete \uXXXX escapes takes no space.
+    $edgeJson = '{"vvv":"' + ('\u0440' * 20) + '"}'
+    $edgeLines = @($edgeJson.Substring(0, 80), $edgeJson.Substring(80))
+    Assert-Sub ($edgeLines[0] -cmatch '\\u0440$' -and $edgeLines[1] -cmatch '^\\u0440') 'escape-boundary fixture must split between two complete escapes'
+    $edgeParsed = ConvertFrom-StoreCliJson -Text ($edgeLines -join "`n") -What 'escape-boundary regression'
+    Assert-Sub ($edgeParsed.Ok -and $edgeParsed.Data.vvv -ceq $rrr) 'run folded between two \uXXXX escapes must rejoin with no inserted space'
+
+    # CANONR-1161 control: a space consumed at column 80 between two short escaped words comes back.
+    $wordLines = @(('{"vvv":"' + ('A' * 41) + ' ' + ('\u0440' * 5)), (('\u0440' * 3) + '"}'))
+    Assert-Sub ($wordLines[0].Length -eq 80) 'consumed-space escape fixture must end its first line at column 80'
+    $wordParsed = ConvertFrom-StoreCliJson -Text ($wordLines -join "`n") -What 'consumed-space escape control'
+    $wordValue = ('A' * 41) + ' ' + $rrr.Substring(0, 5) + ' ' + $rrr.Substring(0, 3)
+    Assert-Sub ($wordParsed.Ok -and $wordParsed.Data.vvv -ceq $wordValue) 'space consumed between two escaped words must be restored'
+
     # CANONR-0606: an SAS upload URL longer than 160 columns folds across several 80-column
     # lines - the unwrap must reassemble it without any inserted space.
     $foldUrlValue = 'https://blob.core.windows.net/upload/pkg.zip?sv=2026&sig=' + ('Zb3TxG' * 30)

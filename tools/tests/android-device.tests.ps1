@@ -29,7 +29,7 @@ $stateRoot = Join-Path $scratch 'device-state'
 New-Item -ItemType Directory -Path $portfolioRoot, $profileHome, $projDir, $stubDir, $stubStateDir, $stateRoot | Out-Null
 
 $savedEnv = @{}
-foreach ($k in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_AGENT_ID', 'SZA_PASS_LEASE', 'SZA_ANDROID_ADB', 'SZA_ANDROID_CLI', 'SZA_ANDROID_SKIP_START_SERVER', 'SZA_DEVICE_STATE_ROOT', 'SZA_PROTECTED_DEVICE_SERIALS', 'SZA_STUB_ADB_STATE', 'SZA_STUB_PNG', 'USERPROFILE') {
+foreach ($k in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_AGENT_ID', 'SZA_PASS_LEASE', 'SZA_ANDROID_ADB', 'SZA_ANDROID_CLI', 'SZA_ANDROID_SKIP_START_SERVER', 'SZA_DEVICE_STATE_ROOT', 'SZA_PROTECTED_DEVICE_SERIALS', 'SZA_STUB_ADB_STATE', 'SZA_STUB_PNG', 'SZA_ANDROID_ADB_TIMEOUT_MS', 'USERPROFILE') {
     $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k)
 }
 
@@ -440,6 +440,26 @@ function global:Invoke-StubAdb {
             return [pscustomobject]@{ ok = ($prot -and $sw.y1 -gt $sw.y2 -and $sw.x1 -eq 540 -and $vOff.kind -eq 'OFF-GLASS' -and -not $bad1 -and -not $bad2 -and $good) }
         })[-1]
         Assert-That $chk.ok 'safety guard checks failed'
+    }
+
+    Run-Case '8. A hung adb executable ends the verb within its limit: exit 7 naming command and limit' {
+        $hung = Join-Path $stubDir 'hung-adb.cmd'
+        [System.IO.File]::WriteAllText($hung, "@echo off`r`nif `"%1`"==`"devices`" (`r`necho List of devices attached`r`necho emulator-5554`tdevice`r`nexit /b 0`r`n)`r`nping -n 4 127.0.0.1 >nul`r`n", $utf8)
+        $env:SZA_ANDROID_ADB = $hung
+        $env:SZA_ANDROID_ADB_TIMEOUT_MS = '1000'
+        try {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $r = (Invoke-InSharedRs $cliRunner @($cliPath, @('props', '-DeviceId', 'emulator-5554', '-Json')))[-1]
+            $sw.Stop()
+            $j = $r.Output | ConvertFrom-Json
+            Assert-That ($r.Exit -eq 7 -and $j.exitCode -eq 7) "expected exit 7, got $($r.Exit): $($r.Output)"
+            Assert-That ($j.reason -eq 'adb -s emulator-5554 shell getprop ro.product.model timed out after 1000 ms') "reason: $($j.reason)"
+            Assert-That ($sw.ElapsedMilliseconds -lt 5000) "took $($sw.ElapsedMilliseconds) ms"
+        }
+        finally {
+            $env:SZA_ANDROID_ADB = 'function:Invoke-StubAdb'
+            $env:SZA_ANDROID_ADB_TIMEOUT_MS = $null
+        }
     }
 }
 finally {

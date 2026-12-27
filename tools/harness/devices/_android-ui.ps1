@@ -534,7 +534,8 @@ function Read-AndroidUiTreeViaCli {
     }
     finally {
         Remove-SzaFileDoItem -Path $out -Permanent -NoUndo -IgnoreErrors
-        & $AdbPath -s $Id shell am force-stop 'com.android.cli.interact.instrumentation' 2>$null | Out-Null
+        # Best-effort cleanup: -NoThrow, so it never replaces the result of the read above.
+        $null = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Id, 'shell', 'am', 'force-stop', 'com.android.cli.interact.instrumentation') -TimeoutMs 10000 -NoThrow
     }
 }
 
@@ -566,7 +567,7 @@ function Read-AndroidUiTreeOnce {
     if ($ttyRes.TimedOut) {
         $viaCli = Read-AndroidUiTreeViaCli -AdbPath $AdbPath -Id $Id
         if ($viaCli) { return $viaCli }
-        return @{ ok = $false; xml = $null; idleRefusal = $false; cliBlocked = $true; raw = 'uiautomator dump timed out'; source = 'uiautomator' }
+        return @{ ok = $false; xml = $null; idleRefusal = $false; cliBlocked = $true; raw = 'adb exec-out uiautomator dump timed out after 15000 ms'; source = 'uiautomator' }
     }
     if ($ttyRes.Output -match '(?s)(<\?xml.*?</hierarchy>)') {
         return @{ ok = $true; xml = $Matches[1]; idleRefusal = $false; cliBlocked = $false; raw = $ttyRes.Output; source = 'uiautomator' }
@@ -577,12 +578,12 @@ function Read-AndroidUiTreeOnce {
         return @{ ok = $false; xml = $null; idleRefusal = $true; cliBlocked = $false; raw = $ttyRes.Output; source = 'uiautomator' }
     }
 
-    & $AdbPath -s $Id shell rm -f $RemotePath 2>$null | Out-Null
+    $null = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Id, 'shell', 'rm', '-f', $RemotePath)
     $fileRes = Invoke-AndroidAdbBounded -AdbPath $AdbPath -Id $Id -TimeoutMs 15000 -IncludeStderr -AdbArgs @('shell', 'uiautomator', 'dump', $RemotePath)
     if ($fileRes.TimedOut) {
         $viaCli = Read-AndroidUiTreeViaCli -AdbPath $AdbPath -Id $Id
         if ($viaCli) { return $viaCli }
-        return @{ ok = $false; xml = $null; idleRefusal = $false; cliBlocked = $true; raw = 'uiautomator file dump timed out'; source = 'uiautomator' }
+        return @{ ok = $false; xml = $null; idleRefusal = $false; cliBlocked = $true; raw = 'adb shell uiautomator dump timed out after 15000 ms'; source = 'uiautomator' }
     }
     if ($fileRes.Output -match 'could not get idle state') {
         $viaCli = Read-AndroidUiTreeViaCli -AdbPath $AdbPath -Id $Id
@@ -592,8 +593,8 @@ function Read-AndroidUiTreeOnce {
     if ($fileRes.Output -match 'dumped to') {
         $tempLocal = [System.IO.Path]::GetTempFileName()
         try {
-            & $AdbPath -s $Id pull $RemotePath $tempLocal 2>$null | Out-Null
-            & $AdbPath -s $Id shell rm -f $RemotePath 2>$null | Out-Null
+            $null = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Id, 'pull', $RemotePath, $tempLocal)
+            $null = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Id, 'shell', 'rm', '-f', $RemotePath)
             if (Test-SzaFileDoPath -Path $tempLocal -PathType Leaf) {
                 $fileXml = Get-SzaFileDoText -Path $tempLocal -PreserveEol
                 if ($fileXml) {
