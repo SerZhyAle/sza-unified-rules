@@ -1993,6 +1993,20 @@ try {
         $resUnk = $cli21.ExecuteAsync([string[]]@('no-such-verb', '--json')).GetAwaiter().GetResult()
         $resBadOpt = $cli21.ExecuteAsync([string[]]@('status', '--bogus=1')).GetAwaiter().GetResult()
 
+        # CANONR-1419: antivirus verbs - --yes gate, hook answer mapped unchanged, no hook means failed
+        $avNoYes = $cli21.ExecuteAsync([string[]]@('antivirus', 'add')).GetAwaiter().GetResult()
+        $avNoHook = $cli21.ExecuteAsync([string[]]@('antivirus', 'status')).GetAwaiter().GetResult()
+        $avAns = [PQShell.Modern.RemoteBridge.LocalAntivirusAnswer]::new()
+        $avAns.Status = 'failed'; $avAns.ExitCode = 11; $avAns.Reason = 'target-missing'; $avAns.DataJson = '{"state":"unknown"}'
+        $script:avSeen = @()
+        $cli21.AntivirusHook = [Func[string, PQShell.Modern.RemoteBridge.LocalAntivirusAnswer]] { param($a) $script:avSeen += $a; $avAns }
+        $avMissing = $cli21.ExecuteAsync([string[]]@('antivirus', 'add', '--yes')).GetAwaiter().GetResult()
+        $avAns.Status = 'refused'; $avAns.ExitCode = 12; $avAns.Reason = 'needs-person'
+        $avPerson = $cli21.ExecuteAsync([string[]]@('antivirus', 'remove')).GetAwaiter().GetResult()
+        $avPath = $cli21.ExecuteAsync([string[]]@('antivirus', 'add', '--yes', 'C:\Windows')).GetAwaiter().GetResult()
+        $cli21.AntivirusHook = $null
+        Assert-Case 'antivirus: add needs --yes, no path is accepted, target-missing is failed 11, needs-person is refused 12' ($avNoYes.ExitCode -eq 10 -and $avNoYes.Reason -ceq 'bad-argument' -and $avNoHook.ExitCode -eq 1 -and $avMissing.Status -ceq 'failed' -and $avMissing.ExitCode -eq 11 -and $avMissing.Reason -ceq 'target-missing' -and $avPerson.Status -ceq 'refused' -and $avPerson.ExitCode -eq 12 -and $avPath.ExitCode -eq 10 -and ($script:avSeen -join ',') -ceq 'add,remove')
+
         # setup listen on requires --yes; off works without --yes
         $listenNoYes = $cli21.ExecuteAsync([string[]]@('setup', 'listen', 'on', '--port', '47831')).GetAwaiter().GetResult()
         $listenYes = $cli21.ExecuteAsync([string[]]@('setup', 'listen', 'on', '--port', '47831', '--yes')).GetAwaiter().GetResult()

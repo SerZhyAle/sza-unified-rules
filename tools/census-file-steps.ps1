@@ -5,8 +5,9 @@
 
 .DESCRIPTION
     Reads the AST of every non-test *.ps1, *.psm1 and *.tpl file (the top-level temp, dev and PLAN folders, every
-    tests folder and .claude/worktrees are skipped) and sorts each native content, listing, move, copy, delete,
-    time and zip step into one kind:
+    tests folder and .claude/worktrees are skipped) and sorts each native content (Import-/Export-Csv and -Clixml
+    and output redirection to a file included), listing, move, copy, delete, time, zip, mkdir, attrib, hash and
+    search (Select-String over a file) step into one kind:
 
       movable           no FileDO call near it: to be converted, or marked below
       kept              marked '# native-guard: <reason>' on a line of the step, or alone on the line above it
@@ -15,6 +16,10 @@
       wrapper-internal  the FileDO wrappers themselves
 
     Instance methods on an object already held ($file.Delete()) are not seen.
+
+    Left out on purpose: Select-String over pipeline or -InputObject input and Get-FileHash -InputStream (no file
+    is named), New-Item of a symbolic link, junction or hard link, attribute reads (GetAttributes), existence
+    checks (census-path-guards.ps1 counts them) and redirection to $null.
 
 .PARAMETER Root
     Repository to read. Default: the one this script lies in.
@@ -58,6 +63,9 @@ $commandClass = @{
     'Remove-Item' = 'delete'; 'rm' = 'delete'; 'del' = 'delete'; 'ri' = 'delete'
     'Copy-Item' = 'copy'; 'cp' = 'copy'; 'copy' = 'copy'
     'Compress-Archive' = 'zip'; 'Expand-Archive' = 'zip'
+    'Import-Csv' = 'content'; 'Export-Csv' = 'content'; 'Import-Clixml' = 'content'; 'Export-Clixml' = 'content'
+    'mkdir' = 'mkdir'; 'md' = 'mkdir'; 'New-Item' = 'mkdir'; 'ni' = 'mkdir'
+    'Get-FileHash' = 'hash'; 'Select-String' = 'search'; 'sls' = 'search'
 }
 $memberClass = @{}
 foreach ($pair in @{
@@ -66,6 +74,8 @@ foreach ($pair in @{
         delete  = @('Delete')
         copy    = @('Copy')
         list    = 'EnumerateFiles', 'EnumerateDirectories', 'EnumerateFileSystemEntries', 'GetFiles', 'GetDirectories', 'GetFileSystemEntries'
+        mkdir   = @('CreateDirectory')
+        attrib  = @('SetAttributes')
         time    = 'SetLastWriteTime', 'SetLastWriteTimeUtc', 'SetCreationTime', 'SetCreationTimeUtc', 'GetLastWriteTime', 'GetLastWriteTimeUtc', 'GetCreationTime', 'GetCreationTimeUtc'
     }.GetEnumerator()) {
     foreach ($member in $pair.Value) { $memberClass[$member] = $pair.Key }
@@ -264,6 +274,37 @@ function Test-StepFallbackPosition {
     return $false
 }
 
+# The parameter of a command whose name the pattern matches, with the value given to it.
+function Get-StepParameter {
+    param($CommandAst, [string]$Pattern)
+    $elements = $CommandAst.CommandElements
+    for ($i = 1; $i -lt $elements.Count; $i++) {
+        $e = $elements[$i]
+        if ($e -isnot [Management.Automation.Language.CommandParameterAst] -or $e.ParameterName -notmatch $Pattern) { continue }
+        $value = if ($e.Argument) { $e.Argument } elseif ($i + 1 -lt $elements.Count) { $elements[$i + 1] } else { $null }
+        return [pscustomobject]@{ Value = $value }
+    }
+    return $null
+}
+
+# Select-String reads a file when a path is bound by name, or by position after the pattern.
+function Test-StepSearchesFile {
+    param($CommandAst)
+    if (Get-StepParameter -CommandAst $CommandAst -Pattern '^(Path|LiteralPath|PSPath|LP|Lit\w*)$') { return $true }
+    $positional = 0
+    $elements = $CommandAst.CommandElements
+    for ($i = 1; $i -lt $elements.Count; $i++) {
+        $e = $elements[$i]
+        if ($e -is [Management.Automation.Language.CommandParameterAst]) {
+            if ($e.ParameterName -match '^Pat') { $positional++ }
+            if (-not $e.Argument -and $e.ParameterName -notmatch '^(Q|A|Si|Ca|N|L|R)') { $i++ }
+        } elseif ($e -isnot [Management.Automation.Language.VariableExpressionAst] -or -not $e.Splatted) {
+            $positional++
+        }
+    }
+    return ($positional -ge 2)
+}
+
 function Get-StepSite {
     param($File, [string]$Source)
     $tokens = $null
@@ -293,6 +334,14 @@ function Get-StepSite {
             $name = $node.GetCommandName()
             if ($name) { $name = $name -replace '^Microsoft\.PowerShell\.[\w.]+\\', '' }
             if ($name -and $commandClass.ContainsKey($name)) { $api = $name; $class = $commandClass[$name] }
+            if ($class -eq 'search' -and -not (Test-StepSearchesFile -CommandAst $node)) { $api = $null }
+            if ($class -eq 'hash' -and (Get-StepParameter -CommandAst $node -Pattern '^In')) { $api = $null }
+            if ($name -in @('New-Item', 'ni')) {
+                $itemType = Get-StepParameter -CommandAst $node -Pattern '^(It\w*|Ty\w*)$'
+                $typeText = if ($itemType -and $itemType.Value) { $itemType.Value.Extent.Text.Trim('''', '"') } else { '' }
+                if ($typeText -match '^(SymbolicLink|Junction|HardLink)$') { $api = $null }
+                elseif ($typeText -notmatch '^(Directory|d)$') { $class = 'content' }
+            }
         } elseif ($node -is [Management.Automation.Language.InvokeMemberExpressionAst]) {
             if ($node.Expression -isnot [Management.Automation.Language.TypeExpressionAst]) { continue }
             $type = $node.Expression.TypeName.FullName -replace '^System\.', ''

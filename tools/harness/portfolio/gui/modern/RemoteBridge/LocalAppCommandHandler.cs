@@ -6,6 +6,7 @@
 //   setup grant <deviceId> (--tier <tier> | --class <class> | --verb <name>) --consent <no-access|none|ask|always> [--yes]
 //   setup revoke <deviceId>
 //   setup status [--json]
+//   antivirus status | add --yes | remove (APP-COMMANDS section 22; the work is the hook Program.cs passes in)
 // Enforces same-user/same-session verification, --yes gate for any widening call (exit 10), and audit log with caller PID.
 // Pure .NET: no sockets, no listeners, no process starts, no WPF.
 using System;
@@ -146,6 +147,16 @@ namespace PQShell.Modern.RemoteBridge
         public JsonElement? Data { get; set; }
     }
 
+    /// <summary>What the antivirus hook answers: status, exit code and reason go into the response unchanged.</summary>
+    public sealed class LocalAntivirusAnswer
+    {
+        public string Status { get; set; } = "failed";
+        public int ExitCode { get; set; } = 1;
+        public string? Reason { get; set; }
+        public string Message { get; set; } = "";
+        public string? DataJson { get; set; }
+    }
+
     public sealed class LocalAppCommandHandler
     {
         public const int MaxRequestBytes = 65536;
@@ -160,6 +171,9 @@ namespace PQShell.Modern.RemoteBridge
         private readonly RemoteDriveFallbackAdapter? driveFallback;
         private readonly Func<DateTimeOffset> clock;
         private readonly Action? onListeningDisabled;
+
+        /// <summary>Runs "status", "add" or "remove". This folder starts no process, so the host program supplies it.</summary>
+        public Func<string, LocalAntivirusAnswer>? AntivirusHook { get; set; }
 
         public LocalAppCommandHandler(
             RemoteBridgeConfigStore configStore,
@@ -218,7 +232,8 @@ namespace PQShell.Modern.RemoteBridge
             Func<IPortfolioDataService>? dataServiceFactory = null,
             string? portfolioRootOverride = null,
             TextWriter? stdout = null,
-            TextWriter? stderr = null)
+            TextWriter? stderr = null,
+            Func<string, LocalAntivirusAnswer>? antivirusHook = null)
         {
             string root = ResolvePortfolioRoot(portfolioRootOverride);
             var configStore = new RemoteBridgeConfigStore(root);
@@ -248,7 +263,10 @@ namespace PQShell.Modern.RemoteBridge
                 dispatcher,
                 consentQueue,
                 new WindowsLocalCallerSessionVerifier(),
-                driveFallback);
+                driveFallback)
+            {
+                AntivirusHook = antivirusHook,
+            };
 
             return handler.ExecuteAndWriteAsync(args, stdout ?? Console.Out, stderr ?? Console.Error).GetAwaiter().GetResult();
         }
@@ -355,8 +373,36 @@ namespace PQShell.Modern.RemoteBridge
             }
 
             LocalSessionCheckResult caller = sessionVerifier.VerifyCurrentCaller();
+            if (spec.Name.StartsWith(RemoteCommandCatalog.AntivirusPrefix, StringComparison.Ordinal))
+            {
+                return HandleAntivirus(reqId, spec, hasYes, caller.CallerPid);
+            }
             RemoteCommandResult execResult = await dispatcher.DispatchLocalAsync(spec.Name, options, caller.CallerPid, reqId, ct).ConfigureAwait(false);
             return FromCommandResult(spec.Name, execResult);
+        }
+
+        private LocalAppCommandResponse HandleAntivirus(string reqId, RemoteVerbSpec spec, bool hasYes, int callerPid)
+        {
+            string action = spec.Name.Substring(RemoteCommandCatalog.AntivirusPrefix.Length);
+            if (string.Equals(action, "add", StringComparison.Ordinal) && !hasYes)
+            {
+                WriteSetupAudit(spec.Name, new Dictionary<string, string>(), RemoteOutcome.BadArgument, "bad-argument", callerPid);
+                return BuildResponse(reqId, spec.Name, RemoteOutcome.BadArgument, "bad-argument", "Adding PQShell to the antivirus exclusions requires --yes.");
+            }
+
+            LocalAntivirusAnswer answer = AntivirusHook?.Invoke(action)
+                ?? new LocalAntivirusAnswer { Reason = "error", Message = "The antivirus commands are not available in this build." };
+            RemoteOutcome outcome = answer.Status switch
+            {
+                "done" => RemoteOutcome.Done,
+                "refused" => RemoteOutcome.NotPermitted,
+                _ => RemoteOutcome.Failed,
+            };
+            LocalAppCommandResponse response = BuildResponse(reqId, spec.Name, outcome, answer.Reason, answer.Message, answer.DataJson);
+            // target-missing is "failed" with exit 11, a pair no bridge outcome has.
+            response.ExitCode = answer.ExitCode;
+            WriteSetupAudit(spec.Name, new Dictionary<string, string>(), outcome, answer.Reason ?? "ok", callerPid, answer.ExitCode);
+            return response;
         }
 
         private LocalAppCommandResponse HandleSetupListen(
@@ -865,7 +911,8 @@ namespace PQShell.Modern.RemoteBridge
                 set.Add("public-host");
                 set.Add("lan");
             }
-            else if (string.Equals(spec.Name, "setup mode", StringComparison.Ordinal))
+            else if (string.Equals(spec.Name, "setup mode", StringComparison.Ordinal) ||
+                     string.Equals(spec.Name, "antivirus add", StringComparison.Ordinal))
             {
                 set.Add("yes");
             }
@@ -991,7 +1038,8 @@ namespace PQShell.Modern.RemoteBridge
             Dictionary<string, string> args,
             RemoteOutcome outcome,
             string reason,
-            int callerPid)
+            int callerPid,
+            int? exitCode = null)
         {
             auditLog.Append(new RemoteAuditEntry
             {
@@ -999,10 +1047,10 @@ namespace PQShell.Modern.RemoteBridge
                 DeviceId = "local",
                 DeviceName = "local-cli",
                 Verb = verb,
-                RiskClass = string.Equals(verb, "setup status", StringComparison.Ordinal) ? "safe" : "writes-user-data",
+                RiskClass = RemoteCommandCatalog.Find(verb)?.RiskClass ?? "writes-user-data",
                 Tier = RemoteRiskTier.LocalOnly,
                 Outcome = outcome,
-                ExitCode = RemoteOutcomes.ExitCodeOf(outcome),
+                ExitCode = exitCode ?? RemoteOutcomes.ExitCodeOf(outcome),
                 Reason = reason,
                 Origin = RemoteCommandDispatcher.OriginLocalCli,
                 CallerPid = callerPid,

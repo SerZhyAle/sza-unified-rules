@@ -2733,6 +2733,142 @@
         }
       ],
       "since": "1.0"
+    },
+    {
+      "name": "antivirus status",
+      "aliases": [],
+      "summary": "Print whether PQShell's own files are in the Microsoft Defender exclusions. Local only.",
+      "synopsis": "pqshell antivirus status [--json]",
+      "args": [
+        {
+          "name": "json",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Print the response as JSON."
+        }
+      ],
+      "returns": [],
+      "risk": "safe",
+      "forward": "never",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "Microsoft Defender Antivirus is not the active antivirus"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
+      "name": "antivirus add",
+      "aliases": [],
+      "summary": "Add PQShell's own files to the Microsoft Defender exclusions. Needs an administrator. Local only.",
+      "synopsis": "pqshell antivirus add --yes [--json]",
+      "args": [
+        {
+          "name": "yes",
+          "kind": "bool",
+          "required": true,
+          "description": "Confirm the change; without it the command is refused."
+        },
+        {
+          "name": "json",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Print the response as JSON."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "forward": "never",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 1,
+          "meaning": "Microsoft Defender did not apply the change"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "Microsoft Defender Antivirus is not the active antivirus"
+        },
+        {
+          "code": 12,
+          "meaning": "the caller is not an administrator"
+        }
+      ],
+      "since": "1.0"
+    },
+    {
+      "name": "antivirus remove",
+      "aliases": [],
+      "summary": "Remove PQShell's own files from the Microsoft Defender exclusions. Needs an administrator. Local only.",
+      "synopsis": "pqshell antivirus remove [--json]",
+      "args": [
+        {
+          "name": "json",
+          "kind": "bool",
+          "required": false,
+          "default": false,
+          "description": "Print the response as JSON."
+        }
+      ],
+      "returns": [],
+      "risk": "writes-user-data",
+      "forward": "never",
+      "coldStart": "oneshot",
+      "wait": "done",
+      "timeoutMs": 60000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        {
+          "code": 0,
+          "meaning": "done"
+        },
+        {
+          "code": 1,
+          "meaning": "Microsoft Defender did not apply the change"
+        },
+        {
+          "code": 10,
+          "meaning": "a required argument is missing or not valid"
+        },
+        {
+          "code": 11,
+          "meaning": "Microsoft Defender Antivirus is not the active antivirus"
+        },
+        {
+          "code": 12,
+          "meaning": "the caller is not an administrator"
+        }
+      ],
+      "since": "1.0"
     }
   ]
 }

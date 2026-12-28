@@ -17,7 +17,7 @@
     {"file":"README.md","bytes":15209,"date":"2026-12-27","reason":"CANONR-1311: add SHARED_LIBRARIES.md row to the document index"},
     {"file":"RELEASE_AND_DISTRIBUTION.md","bytes":42884,"date":"2026-12-23","reason":"CANONR-0712: documentation, pictures and full runs at release preparation"},
     {"file":"REPOSITORY_LAYOUT.md","bytes":19591,"date":"2026-12-14","reason":"CANONR-0452: strict unified skeleton, dev/ local glue, $HOME/.sza/secrets vault, dist/ results, and temp lifecycle (REPO-LAYOUT 0.13)"},
-    {"file":"SECURITY_AND_PRIVACY.md","bytes":16670,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
+    {"file":"SECURITY_AND_PRIVACY.md","bytes":17453,"date":"2026-12-28","reason":"owner order: Defender exclusion button and antivirus verbs in every Windows program"},
     {"file":"SHARED_LIBRARIES.md","bytes":4730,"date":"2026-12-27","reason":"CANONR-1311: new rule document, the approved shared-library operating model"},
     {"file":"SITE_CONFIGURATION.md","bytes":8324,"date":"2026-12-14","reason":"CANONR-0452: canonical site/ hosting via GitHub Pages workflow (REPO-LAYOUT 0.13)"},
     {"file":"SPREAD_BACK_PROMPT.md","bytes":1430,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},

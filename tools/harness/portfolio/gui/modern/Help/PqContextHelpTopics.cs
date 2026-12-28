@@ -384,6 +384,7 @@ namespace PQShell.Modern.Help
                     new PqHelpElementEntry("density-mode", "Layout density", "Compact (operator default) or Comfortable spacing.", "Compact fits maximum rows per screen; Comfortable increases padding and hit targets."),
                     new PqHelpElementEntry("auto-refresh", "Auto refresh", "Enables automatic refresh when portfolio files change.", "Turn off if you want updates only when pressing F5 or Refresh."),
                     new PqHelpElementEntry("external-control", "External control", "Turn remote listening on or off and open the External control window.", "Ships strictly off by default. Turning the switch on opens External control at device pairing and permissions; turning it off stops the listener immediately and opens nothing."),
+                    new PqHelpElementEntry("antivirus", "Windows antivirus", "Add PQShell's own program files to the Microsoft Defender exclusions, or remove them.", "Shows the exact files first, then Windows asks for administrator permission. Nothing is excluded until you ask. The same actions run from an administrator command line: antivirus status, antivirus add --yes, antivirus remove."),
                     new PqHelpElementEntry("host-status", "Host status", "Shows Sza.UiKit version, PerMonitorV2 DPI awareness, High Contrast state, and settings path.", "Read-only diagnostics; High Contrast follows Windows Accessibility automatically.")
                 },
                 new[] { "pqshell-main", "dialog.about", "dialog.external-control" });

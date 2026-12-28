@@ -34,7 +34,10 @@ namespace PQShell.Modern
 
             if (RemoteBridge.LocalAppCommandHandler.ShouldHandle(args))
             {
-                return RemoteBridge.LocalAppCommandHandler.RunMain(args, () => new FilePortfolioDataService());
+                return RemoteBridge.LocalAppCommandHandler.RunMain(
+                    args,
+                    () => new FilePortfolioDataService(),
+                    antivirusHook: RunAntivirusCommand);
             }
 
             if (SynchronizationContext.Current == null)
@@ -101,6 +104,19 @@ namespace PQShell.Modern
             {
                 KitApp.CloseAll();
             }
+        }
+
+        private static RemoteBridge.LocalAntivirusAnswer RunAntivirusCommand(string action)
+        {
+            AntivirusAnswer answer = new AntivirusExclusion().Run(action);
+            return new RemoteBridge.LocalAntivirusAnswer
+            {
+                Status = answer.Status,
+                ExitCode = answer.ExitCode,
+                Reason = answer.Reason,
+                Message = answer.Message,
+                DataJson = answer.DataJson,
+            };
         }
 
         private static bool IsFlag(string? arg, string flag) =>

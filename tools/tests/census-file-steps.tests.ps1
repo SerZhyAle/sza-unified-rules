@@ -7,7 +7,9 @@
 #   2. Unproven native steps classify as 'movable' (unconditional sibling in function/if/try naming FileDO,
 #      positive/negated Test-*FileDoPath*, else of path-existence check, positive capability if body,
 #      try body, finally block, non-exiting if, unrelated .Available).
-#   3. Existing invariants: '# native-guard:' stays 'kept', node_modules is skipped, missing -Root exits 2.
+#   3. CANONR-1416: mkdir, attrib, hash, search, CSV/Clixml and redirection sites are counted with their class;
+#      pipeline-input Select-String, stream hashing, links and '> $null' are not.
+#   4. Existing invariants: '# native-guard:' stays 'kept', node_modules is skipped, missing -Root exits 2.
 #
 # Touches: throwaway repository under $env:TEMP (removed unless -KeepScratch).
 
@@ -101,6 +103,33 @@ function Test-UnrelatedAvailable($pool, [string]$p) {
 '@
     [IO.File]::WriteAllText((Join-Path $src 'movable.ps1'), $movableScript)
 
+    $classScript = @'
+function Test-Classes($p, $d, $o, $s) {
+    Select-String -LiteralPath $p -Pattern 'x'
+    Select-String -Path:$p 'x'
+    Select-String 'x' $p
+    Select-String -Pattern 'x' $p -Quiet
+    Get-FileHash -LiteralPath $p
+    Import-Csv -LiteralPath $p
+    $o | Export-Csv -LiteralPath $p
+    Import-Clixml -LiteralPath $p
+    $o | Export-Clixml -LiteralPath $p
+    $o > $p
+    New-Item -ItemType Directory -Force -Path $d
+    ni $d -Type d
+    mkdir $d
+    [IO.Directory]::CreateDirectory($d)
+    [IO.File]::SetAttributes($p, 'Hidden')
+    New-Item -ItemType File -Path $p
+    $o | Select-String -Pattern 'x'
+    $o | Select-String 'x' -Context 1, 2
+    Get-FileHash -InputStream $s
+    New-Item -ItemType Junction -Path $p -Target $d
+    $o > $null
+}
+'@
+    [IO.File]::WriteAllText((Join-Path $src 'classes.ps1'), $classScript)
+
     $keptScript = "[IO.File]::Delete(`$tmp) # native-guard: cleanup`n"
     [IO.File]::WriteAllText((Join-Path $src 'kept.ps1'), $keptScript)
     [IO.File]::WriteAllText((Join-Path $nm 'ignored.ps1'), "Remove-Item `$p`n")
@@ -121,6 +150,11 @@ function Test-UnrelatedAvailable($pool, [string]$p) {
     Assert-Case 'all 13 unproven native sites classify as movable' (
         $movableSites.Count -eq 13 -and $movableNonMovable.Count -eq 0
     ) ("count=$($movableSites.Count) nonMovable=" + (($movableNonMovable | ForEach-Object { "$($_.line):$($_.api)=$($_.kind)" }) -join ','))
+
+    $classSites = @($data.sites | Where-Object file -EQ 'src/classes.ps1' | Sort-Object line)
+    $got = ($classSites | ForEach-Object class) -join ','
+    $want = 'search,search,search,search,hash,content,content,content,content,content,mkdir,mkdir,mkdir,mkdir,attrib,content'
+    Assert-Case 'added classes are counted and the left-out forms are not' ($got -eq $want) "got=$got"
 
     $keptSites = @($data.sites | Where-Object file -EQ 'src/kept.ps1')
     Assert-Case 'native-guard comment still classifies as kept' (

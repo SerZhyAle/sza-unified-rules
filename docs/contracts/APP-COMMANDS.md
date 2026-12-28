@@ -3,13 +3,13 @@
 | Field | Value |
 | --- | --- |
 | Contract | `APP-COMMANDS` |
-| Version | 0.17, draft |
+| Version | 0.18, draft |
 | Home | the shared contracts catalog, domain `app-commands/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **reader of the discovery interface**: `tools/harness/portfolio/app-commands-list.ps1` lists what each registered product offers from its manifests. The owner is `shared` |
 
 ## What this repo is, and is not
 
-This repository offers no command of its own and runs no first instance, so rules 1 to 17 (the command line, the
+The harness offers no command of its own and runs no first instance, so for it rules 1 to 17 (the command line, the
 request-response profile, the risk gate, the base verbs) and cases C1 to C24 bind the products that adopted the
 contract and do not apply here. What binds the canon is the reader side: rule 18 (the manifest, its members, "a
 reader ignores one it does not know"), item R.1 of 0.2 (one manifest per program) and rule 20 (the manifests are
@@ -52,6 +52,7 @@ canon's business.
 - 0.15 (2026-12-26, section 19 item AO): adds the optional exchange account CLI verb family (`exchange sign-in`, `sign-out`, `devices`, `pairing-code`, lifecycle verbs, `--secret-stdin`, pre-send TLS check, local-only boundary, frozen legacy aliases) and rule-12 reason `untrusted-cert`; `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (consolidation-2026-12-26b).
 - 0.16 (2026-12-27, section 20 item AP): adds the value kind `number` to `args[].kind` and `returns[].kind`; `schemaVersion` stays `1` and this lister reads neither member, so it owes no code change (`CANONR-1346`).
 - 0.17 (2026-12-28, section 21 item AQ): cross-references `REMOTE-CONTROL` rule 7 so a command entry carrying a `remote` object may declare an `args[]` entry with `"kind": "array"` and `"items": {"kind": "string"}` (while non-remote verbs keep the seven scalar kinds); `schemaVersion` stays `1` and this lister reads neither `args[]` nor `items`, so it owes no code change (`CANONR-1353`).
+- 0.18 (2026-12-28, section 22 item AR): adds the optional verbs `antivirus status`, `antivirus add --yes` and `antivirus remove`; `schemaVersion` stays `1`, so this lister owes no code change. PQShell, whose manifest is `docs/cli-commands.pqshell.json`, implements the three verbs and the two settings actions (`CANONR-1419`).
 
 ## Evidence
 

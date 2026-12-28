@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1228.3",
-      "builtAt": "2026-12-28T20:34:03+01:00",
-      "note": "CANONR-1408, CANONR-1409, CANONR-1410, CANONR-1411, CANONR-1412, CANONR-1413, CANONR-1414, CANONR-1415: Android Workers page showed no timestamps"
+      "version": "2026.1228.4",
+      "builtAt": "2026-12-28T23:12:52+01:00",
+      "note": "CANONR-1416, CANONR-1417, CANONR-1419, CANONR-1420"
     }
   ]
 }

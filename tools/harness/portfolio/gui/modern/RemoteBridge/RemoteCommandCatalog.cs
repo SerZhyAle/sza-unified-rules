@@ -38,6 +38,7 @@ namespace PQShell.Modern.RemoteBridge
         public const string ForceKillVerb = "worker kill";
         public const string SkillRunVerb = "skill run";
         public const string SetupPrefix = "setup ";
+        public const string AntivirusPrefix = "antivirus ";
 
         private static readonly RemoteVerbSpec[] AllVerbs = new RemoteVerbSpec[]
         {
@@ -97,6 +98,11 @@ namespace PQShell.Modern.RemoteBridge
             new RemoteVerbSpec("setup grant", "writes-user-data", RemoteConfirmMode.Grant, false, "Grant a device a command class", "device", "class", "consent"),
             new RemoteVerbSpec("setup revoke", "writes-user-data", RemoteConfirmMode.Grant, false, "Revoke a device", "device"),
             new RemoteVerbSpec("setup status", "safe", RemoteConfirmMode.Grant, false, "Read the remote setup"),
+
+            // APP-COMMANDS section 22: the Defender exclusions of PQShell's own files, changed only by a local administrator.
+            new RemoteVerbSpec("antivirus status", "safe", RemoteConfirmMode.Grant, false, "Read the antivirus exclusion state"),
+            new RemoteVerbSpec("antivirus add", "writes-user-data", RemoteConfirmMode.Grant, false, "Add PQShell to antivirus exclusions"),
+            new RemoteVerbSpec("antivirus remove", "writes-user-data", RemoteConfirmMode.Grant, false, "Remove the antivirus exclusions"),
         };
 
         public static IReadOnlyList<RemoteVerbSpec> All { get { return AllVerbs; } }

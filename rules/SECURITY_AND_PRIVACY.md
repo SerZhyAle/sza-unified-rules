@@ -49,6 +49,11 @@ leak globs; a real build secret goes in the CI secrets store, referenced by name
   a packaged manifest capability. The privileged step is the narrowest possible (a program-scoped inbound
   firewall allow for that one exe), taken once, visible to the user - never a background elevation. The
   portable form of this rule, and the inventory row such a feature owes, are §7.
+- **Every Windows desktop program can put itself into the Microsoft Defender exclusions** (owner, 2026-12-28): add
+  and remove actions in its settings, and `antivirus status|add|remove` for an administrator, remote shell included.
+  Targets, elevation and refusals are `APP-COMMANDS` section 22. PowerShell gets the script as a readable `-Command`,
+  never `-EncodedCommand` or `-ExecutionPolicy Bypass`: with `Add-MpPreference` those got FileDO blocked in winget
+  validation (2026-10). The first release carrying this scans the built files with Defender active first.
 - **A loopback-only server that backs a desktop UI is still reachable from every page the user opens**, so
   "bound to localhost" is not a defence. Bind `127.0.0.1` on a random port; require a per-run token or the
   app's own `Origin`; check `Host` against DNS rebinding; accept state-changing requests only as `POST`

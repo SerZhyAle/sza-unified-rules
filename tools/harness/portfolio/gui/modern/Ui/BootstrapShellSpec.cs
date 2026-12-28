@@ -285,6 +285,34 @@ namespace PQShell.Modern.Ui
                 }
             };
 
+            var antivirusGroup = new SettingGroup("antivirus", "Windows antivirus")
+            {
+                InitiallyOpen = true,
+                Collapsible = true,
+                Rows = new SettingBase[]
+                {
+                    new ActionSetting("antivirus.exclusions", "Microsoft Defender exclusions")
+                    {
+                        Key = "antivirus.exclusions",
+                        Description = "Microsoft Defender stops scanning PQShell's own program files. Windows asks for administrator permission.",
+                        HelpAnchor = "antivirus",
+                        Commands = new[]
+                        {
+                            new KitCommand("antivirus.add", "Add to exclusions", ctx => ChangeAntivirusExclusionAsync(AntivirusExclusion.AddAction, ctx.Session))
+                            {
+                                Glyph = "action.add",
+                                Description = "Show the PQShell files and add them to the Microsoft Defender exclusions."
+                            },
+                            new KitCommand("antivirus.remove", "Remove from exclusions", ctx => ChangeAntivirusExclusionAsync(AntivirusExclusion.RemoveAction, ctx.Session))
+                            {
+                                Glyph = "action.delete",
+                                Description = "Let Microsoft Defender scan the PQShell files again."
+                            }
+                        }
+                    }
+                }
+            };
+
             var hostInfoGroup = new SettingGroup("host-info", "Host status")
             {
                 InitiallyOpen = true,
@@ -323,9 +351,59 @@ namespace PQShell.Modern.Ui
                     host.ExternalControlChanged += handler;
                     return new SubscriptionHandle(() => host.ExternalControlChanged -= handler);
                 },
-                Groups = new[] { appearanceGroup, externalControlGroup, terminalGroup, voiceGroup, observatoryGroup, hostInfoGroup },
+                Groups = new[] { appearanceGroup, externalControlGroup, terminalGroup, voiceGroup, observatoryGroup, antivirusGroup, hostInfoGroup },
                 ShowRowCounts = true
             };
+        }
+
+        private static async Task ChangeAntivirusExclusionAsync(string action, IPageSession session)
+        {
+            var exclusion = new AntivirusExclusion();
+            if (exclusion.Targets.Paths.Count == 0)
+            {
+                session.Notify("No PQShell program file was found next to this program.", Tone.Warning);
+                return;
+            }
+
+            bool add = action == AntivirusExclusion.AddAction;
+            string files = string.Join(Environment.NewLine, exclusion.Targets.Paths);
+            var dialog = new QuestionDialog(
+                "antivirus-confirm",
+                add ? "Add PQShell to the antivirus exclusions?" : "Remove PQShell from the antivirus exclusions?",
+                (add ? "Microsoft Defender will no longer check these files:" : "Microsoft Defender will check these files again:")
+                    + Environment.NewLine + files + Environment.NewLine + Environment.NewLine
+                    + "Windows will ask for administrator permission.")
+            {
+                Severity = add ? Tone.Warning : Tone.Info,
+                HelpSurface = "module." + AppearancePageId,
+                Answers = new[]
+                {
+                    new DialogAnswer("cancel", "Cancel", AnswerRole.Cancel) { IsDefault = true },
+                    new DialogAnswer(action, add ? "Add" : "Remove", AnswerRole.Affirmative)
+                }
+            };
+            DialogOutcome outcome = await session.ShowAsync(dialog).ConfigureAwait(true);
+            if (!outcome.IsAffirmative)
+            {
+                return;
+            }
+
+            int? exitCode = await Task.Run(() => exclusion.RunElevatedFromSettings(action)).ConfigureAwait(true);
+            switch (exitCode)
+            {
+                case 0:
+                    session.Notify(add ? "PQShell is in the Microsoft Defender exclusions." : "PQShell is no longer in the Microsoft Defender exclusions.", Tone.Ok);
+                    break;
+                case null:
+                    session.Notify("Nothing changed: administrator permission was not given.", Tone.Info);
+                    break;
+                case 11:
+                    session.Notify("Microsoft Defender is not the active antivirus on this computer.", Tone.Warning);
+                    break;
+                default:
+                    session.Notify("Microsoft Defender did not apply the change. Tamper protection or a policy may block it.", Tone.Danger);
+                    break;
+            }
         }
 
         private sealed class SubscriptionHandle : IDisposable
