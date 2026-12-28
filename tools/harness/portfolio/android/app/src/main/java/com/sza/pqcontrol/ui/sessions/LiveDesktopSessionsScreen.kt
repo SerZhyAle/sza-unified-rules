@@ -69,6 +69,7 @@ import com.sza.pqcontrol.ui.components.ButtonBehavior
 import com.sza.pqcontrol.ui.components.ButtonRank
 import com.sza.pqcontrol.ui.components.PqActionButton
 import com.sza.pqcontrol.ui.shell.WindowWidthBucket
+import com.sza.pqcontrol.ui.text.rememberAppText
 import com.sza.pqcontrol.ui.theme.LocalPqMetrics
 import com.sza.pqcontrol.ui.theme.LocalPqPalette
 import kotlinx.coroutines.delay
@@ -101,6 +102,7 @@ fun LiveDesktopSessionsScreen(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
     val paneMode = AdaptiveSessionsLayoutResolver.resolve(widthBucket)
     val activeAttached = panelState.activeAttachedSessionId?.let { panelState.attachedSessions[it] }
 
@@ -131,6 +133,7 @@ fun LiveDesktopSessionsScreen(
         LiveDesktopSessionsProjector.waitingCount(panelState.sessions)
     }
     val projectedRows = remember(
+        appText,
         panelState.sessions,
         panelState.filter,
         panelState.projectFilterKey,
@@ -145,48 +148,13 @@ fun LiveDesktopSessionsScreen(
             searchQuery = panelState.searchQuery,
             nowEpochMs = nowEpochMs,
             isOnline = isOnline,
+            text = appText,
         )
     }
     val launchProjectKey = panelState.projectFilterKey ?: defaultProjectKey
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PqActionButton(
-                label = stringResource(R.string.triage_action_back),
-                behavior = ButtonBehavior.CHILD_NAVIGATION,
-                icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                onClick = onClose,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.sessions_screen_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.textPrimary,
-                )
-                if (!panelState.projectFilterKey.isNullOrBlank()) {
-                    Text(
-                        text = "Фильтр: ${panelState.projectFilterKey}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textMuted,
-                    )
-                }
-            }
-            if (waitingCount > 0) {
-                WaitingAmberBadge(
-                    text = stringResource(R.string.sessions_waiting_count_pill, waitingCount),
-                    contentDesc = "Ожидают ответа в сессиях на ПК: $waitingCount",
-                )
-            }
-        }
-
-        if (!sessionFocused) {
+    val controlsBlock: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -248,10 +216,11 @@ fun LiveDesktopSessionsScreen(
                     if (filter == LiveSessionsFilter.CURRENT_PROJECT && panelState.projectFilterKey.isNullOrBlank()) {
                         return@forEach
                     }
+                    val baseLabel = stringResource(filter.labelRes)
                     val label = if (filter == LiveSessionsFilter.WAITING_ONLY && waitingCount > 0) {
-                        "${filter.label} ($waitingCount)"
+                        "$baseLabel ($waitingCount)"
                     } else {
-                        filter.label
+                        baseLabel
                     }
                     PqActionButton(
                         label = label,
@@ -262,31 +231,81 @@ fun LiveDesktopSessionsScreen(
                 }
             }
         }
+    }
 
-        val listPane: @Composable (Modifier) -> Unit = { listModifier ->
-            if (projectedRows.isEmpty()) {
-                Surface(
-                    modifier = listModifier.fillMaxWidth(),
-                    color = palette.surfaceRaised,
-                    border = BorderStroke(metrics.borderWidth, palette.border),
-                    shape = RoundedCornerShape(metrics.cornerRadius),
-                ) {
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (!sessionFocused) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PqActionButton(
+                    label = stringResource(R.string.triage_action_back),
+                    behavior = ButtonBehavior.CHILD_NAVIGATION,
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    onClick = onClose,
+                )
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (panelState.sessions.isEmpty()) {
-                            stringResource(R.string.sessions_empty_active)
-                        } else {
-                            stringResource(R.string.sessions_empty_filtered)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textMuted,
-                        modifier = Modifier.padding(14.dp),
+                        text = stringResource(R.string.sessions_screen_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.textPrimary,
+                    )
+                    val projectFilterKey = panelState.projectFilterKey
+                    if (!projectFilterKey.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.sessions_filter_project_label, projectFilterKey),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted,
+                        )
+                    }
+                }
+                if (waitingCount > 0) {
+                    WaitingAmberBadge(
+                        text = stringResource(R.string.sessions_waiting_count_pill, waitingCount),
+                        contentDesc = stringResource(R.string.sessions_waiting_count_a11y, waitingCount),
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier = listModifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+            }
+        }
+
+        if (paneMode == SessionsPaneMode.TWO_PANE) {
+            controlsBlock()
+        }
+
+        val listPane: @Composable (Modifier, (@Composable () -> Unit)?) -> Unit = { listModifier, scrollingControls ->
+            LazyColumn(
+                modifier = listModifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (scrollingControls != null) {
+                    item(key = "controls") { scrollingControls() }
+                }
+                if (projectedRows.isEmpty()) {
+                    item(key = "empty") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = palette.surfaceRaised,
+                            border = BorderStroke(metrics.borderWidth, palette.border),
+                            shape = RoundedCornerShape(metrics.cornerRadius),
+                        ) {
+                            Text(
+                                text = if (panelState.sessions.isEmpty()) {
+                                    stringResource(R.string.sessions_empty_active)
+                                } else {
+                                    stringResource(R.string.sessions_empty_filtered)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textMuted,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    }
+                } else {
                     items(projectedRows, key = { it.session.sessionId }) { row ->
                         LiveDesktopSessionCard(
                             row = row,
@@ -305,7 +324,7 @@ fun LiveDesktopSessionsScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    listPane(Modifier.weight(0.48f).fillMaxHeight())
+                    listPane(Modifier.weight(0.48f).fillMaxHeight(), null)
                     Box(modifier = Modifier.weight(0.52f).fillMaxHeight()) {
                         val draft = panelState.launcherDraft
                         when {
@@ -378,7 +397,7 @@ fun LiveDesktopSessionsScreen(
                             onDetachLocalView = onDetachLocalView,
                         )
                     }
-                    listPane(Modifier.weight(1f))
+                    listPane(Modifier.weight(1f), controlsBlock)
                 }
                 val draft = panelState.launcherDraft
                 if (draft != null) {
@@ -575,7 +594,11 @@ private fun AttachedSessionPreviewPane(
             }
 
             Text(
-                text = "Синхронизация: ${sessionSyncStatusLabel(attached.syncStatus)} | seq: ${attached.lastAppliedSeq}",
+                text = stringResource(
+                    R.string.sessions_sync_status_line,
+                    sessionSyncStatusLabel(attached.syncStatus),
+                    attached.lastAppliedSeq,
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textMuted,
             )
@@ -626,16 +649,19 @@ private fun AttachedSessionPreviewPane(
     }
 }
 
-private fun sessionSyncStatusLabel(status: SessionSyncStatus): String = when (status) {
-    SessionSyncStatus.IDLE -> "Ожидание"
-    SessionSyncStatus.ATTACHING -> "Подключение"
-    SessionSyncStatus.LIVE -> "В сети"
-    SessionSyncStatus.RECONNECTING_CATCH_UP -> "Дозагрузка"
-    SessionSyncStatus.RESYNC_GAP_DETECTED -> "Разрыв буфера"
-    SessionSyncStatus.OFFLINE_DESKTOP_ALIVE -> "Офлайн (жива на ПК)"
-    SessionSyncStatus.AUTH_REJECTED -> "Ошибка доступа"
-    SessionSyncStatus.MISSING_GRANT -> "Нет разрешения"
-}
+@Composable
+private fun sessionSyncStatusLabel(status: SessionSyncStatus): String = stringResource(
+    when (status) {
+        SessionSyncStatus.IDLE -> R.string.sessions_sync_idle
+        SessionSyncStatus.ATTACHING -> R.string.sessions_sync_attaching
+        SessionSyncStatus.LIVE -> R.string.sessions_sync_live
+        SessionSyncStatus.RECONNECTING_CATCH_UP -> R.string.sessions_sync_catching_up
+        SessionSyncStatus.RESYNC_GAP_DETECTED -> R.string.sessions_sync_gap
+        SessionSyncStatus.OFFLINE_DESKTOP_ALIVE -> R.string.sessions_sync_offline_alive
+        SessionSyncStatus.AUTH_REJECTED -> R.string.sessions_sync_auth_rejected
+        SessionSyncStatus.MISSING_GRANT -> R.string.sessions_sync_missing_grant
+    },
+)
 
 @Composable
 private fun SessionMetaChip(

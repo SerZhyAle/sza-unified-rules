@@ -59,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.lab.AdaptiveLabLayoutResolver
@@ -131,18 +132,15 @@ fun TestLabAndStageViewerScreen(
             ?: rows.firstOrNull()
     }
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
+    val headerRow: @Composable () -> Unit = {
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 IconButton(onClick = onClose) {
                     Icon(
@@ -151,163 +149,280 @@ fun TestLabAndStageViewerScreen(
                         tint = palette.textPrimary,
                     )
                 }
-                Text(
-                    text = stringResource(R.string.lab_screen_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
+                PqActionButton(
+                    label = if (panelState.isRefreshing) {
+                        stringResource(R.string.lab_action_refreshing)
+                    } else {
+                        stringResource(R.string.lab_action_refresh)
+                    },
+                    enabled = isOnline && !panelState.isRefreshing,
+                    icon = Icons.Outlined.Refresh,
+                    onClick = onRefresh,
                 )
             }
-            PqActionButton(
-                label = if (panelState.isRefreshing) {
-                    stringResource(R.string.lab_action_refreshing)
-                } else {
-                    stringResource(R.string.lab_action_refresh)
-                },
-                enabled = isOnline && !panelState.isRefreshing,
-                icon = Icons.Outlined.Refresh,
-                onClick = onRefresh,
+            Text(
+                text = stringResource(R.string.lab_screen_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+    }
 
-        LabAccessGateBanner(gate = accessGate)
+    val controlsBlock: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LabAccessGateBanner(gate = accessGate)
 
-        panelState.feedback?.let { feedback ->
-            LabFeedbackBanner(feedback = feedback, onDismiss = onDismissFeedback)
-        }
+            panelState.feedback?.let { feedback ->
+                LabFeedbackBanner(feedback = feedback, onDismiss = onDismissFeedback)
+            }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = palette.surfaceRaised,
-            border = BorderStroke(metrics.borderWidth, palette.border),
-            shape = RoundedCornerShape(metrics.cornerRadius),
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.surfaceRaised,
+                border = BorderStroke(metrics.borderWidth, palette.border),
+                shape = RoundedCornerShape(metrics.cornerRadius),
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LabSummaryChip(
-                        text = stringResource(R.string.lab_summary_awake, summary.awakeStages),
-                        borderColor = if (summary.awakeStages > 0) palette.success else palette.border,
-                    )
-                    LabSummaryChip(
-                        text = stringResource(R.string.lab_summary_sleeping, summary.sleepingStages),
-                        borderColor = palette.border,
-                    )
-                    LabSummaryChip(
-                        text = stringResource(R.string.lab_summary_leased, summary.leasedCount),
-                        borderColor = if (summary.leasedCount > 0) palette.info else palette.border,
-                    )
-                    LabSummaryChip(
-                        text = stringResource(R.string.lab_summary_held, summary.ownerHeldCount),
-                        borderColor = if (summary.ownerHeldCount > 0) palette.warning else palette.border,
-                    )
-                }
-                if (panelState.snapshot.resourceUsage.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        panelState.snapshot.resourceUsage.forEach { pool ->
-                            LabResourceUsageChip(usage = pool)
+                        LabSummaryChip(
+                            text = stringResource(R.string.lab_summary_awake, summary.awakeStages),
+                            borderColor = if (summary.awakeStages > 0) palette.success else palette.border,
+                        )
+                        LabSummaryChip(
+                            text = stringResource(R.string.lab_summary_sleeping, summary.sleepingStages),
+                            borderColor = palette.border,
+                        )
+                        LabSummaryChip(
+                            text = stringResource(R.string.lab_summary_leased, summary.leasedCount),
+                            borderColor = if (summary.leasedCount > 0) palette.info else palette.border,
+                        )
+                        LabSummaryChip(
+                            text = stringResource(R.string.lab_summary_held, summary.ownerHeldCount),
+                            borderColor = if (summary.ownerHeldCount > 0) palette.warning else palette.border,
+                        )
+                    }
+                    if (panelState.snapshot.resourceUsage.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            panelState.snapshot.resourceUsage.forEach { pool ->
+                                LabResourceUsageChip(usage = pool)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        OutlinedTextField(
-            value = panelState.searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text(stringResource(R.string.lab_search_hint)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = palette.textMuted,
-                )
-            },
-            trailingIcon = {
-                if (panelState.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Clear,
-                            contentDescription = stringResource(R.string.action_close),
-                            tint = palette.textMuted,
-                        )
+            OutlinedTextField(
+                value = panelState.searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text(stringResource(R.string.lab_search_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                    )
+                },
+                trailingIcon = {
+                    if (panelState.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Clear,
+                                contentDescription = stringResource(R.string.action_close),
+                                tint = palette.textMuted,
+                            )
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-            verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-        ) {
-            LabTargetFilter.entries.forEach { filter ->
-                PqActionButton(
-                    label = stringResource(filter.labelRes),
-                    behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
-                    isSelected = panelState.filter == filter,
-                    onClick = { onSelectFilter(filter) },
-                )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+            ) {
+                LabTargetFilter.entries.forEach { filter ->
+                    PqActionButton(
+                        label = stringResource(filter.labelRes),
+                        behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                        isSelected = panelState.filter == filter,
+                        onClick = { onSelectFilter(filter) },
+                    )
+                }
             }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (paneMode == LabPaneMode.TWO_PANE) {
+            headerRow()
+            controlsBlock()
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (rows.isEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = palette.surfaceRaised,
-                    border = BorderStroke(metrics.borderWidth, palette.border),
-                    shape = RoundedCornerShape(metrics.cornerRadius),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+            if (paneMode == LabPaneMode.TWO_PANE) {
+                if (rows.isEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = palette.surfaceRaised,
+                        border = BorderStroke(metrics.borderWidth, palette.border),
+                        shape = RoundedCornerShape(metrics.cornerRadius),
                     ) {
-                        Text(
-                            text = if (panelState.snapshot.targets.isEmpty()) {
-                                stringResource(R.string.lab_empty_targets)
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = if (panelState.snapshot.targets.isEmpty()) {
+                                    stringResource(R.string.lab_empty_targets)
+                                } else {
+                                    stringResource(R.string.lab_empty_filtered)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textMuted,
+                            )
+                            Text(
+                                text = stringResource(R.string.lab_safety_footer_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textMuted,
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.weight(0.48f).fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(rows, key = { it.targetId }) { target ->
+                                val isSelected = selectedTarget?.targetId.equals(target.targetId, ignoreCase = true)
+                                LabTargetCard(
+                                    target = target,
+                                    isOnline = isOnline,
+                                    isBusy = target.targetId in panelState.busyTargetIds,
+                                    isSelected = isSelected,
+                                    highRiskGrantStatus = panelState.highRiskGrantStatus,
+                                    everydayGrantStatus = panelState.everydayGrantStatus,
+                                    nowEpochMs = nowEpochMs,
+                                    compact = true,
+                                    onSelect = { onSelectTarget(target.targetId) },
+                                    onToggleOwnerHold = { onToggleOwnerHold(target) },
+                                    onWakeStage = { onWakeStage(target) },
+                                    onSleepStage = { onSleepStage(target) },
+                                    onCaptureScreenshot = { onCaptureScreenshot(target) },
+                                )
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(0.52f).fillMaxHeight()) {
+                            if (selectedTarget != null) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    LabTargetCard(
+                                        target = selectedTarget,
+                                        isOnline = isOnline,
+                                        isBusy = selectedTarget.targetId in panelState.busyTargetIds,
+                                        isSelected = true,
+                                        highRiskGrantStatus = panelState.highRiskGrantStatus,
+                                        everydayGrantStatus = panelState.everydayGrantStatus,
+                                        nowEpochMs = nowEpochMs,
+                                        compact = false,
+                                        onSelect = {},
+                                        onToggleOwnerHold = { onToggleOwnerHold(selectedTarget) },
+                                        onWakeStage = { onWakeStage(selectedTarget) },
+                                        onSleepStage = { onSleepStage(selectedTarget) },
+                                        onCaptureScreenshot = { onCaptureScreenshot(selectedTarget) },
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.lab_safety_footer_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textMuted,
+                                    )
+                                }
                             } else {
-                                stringResource(R.string.lab_empty_filtered)
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textMuted,
-                        )
-                        Text(
-                            text = stringResource(R.string.lab_safety_footer_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted,
-                        )
+                                Text(
+                                    text = stringResource(R.string.lab_two_pane_hint),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textMuted,
+                                )
+                            }
+                        }
                     }
                 }
-            } else if (paneMode == LabPaneMode.TWO_PANE) {
-                Row(
+            } else {
+                // On a phone the header, summary, search and filters scroll with the list so cards fit cleanly.
+                LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LazyColumn(
-                        modifier = Modifier.weight(0.48f).fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    item(key = "controls") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            headerRow()
+                            controlsBlock()
+                        }
+                    }
+                    if (rows.isEmpty()) {
+                        item(key = "empty") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = palette.surfaceRaised,
+                                border = BorderStroke(metrics.borderWidth, palette.border),
+                                shape = RoundedCornerShape(metrics.cornerRadius),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = if (panelState.snapshot.targets.isEmpty()) {
+                                            stringResource(R.string.lab_empty_targets)
+                                        } else {
+                                            stringResource(R.string.lab_empty_filtered)
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textMuted,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.lab_safety_footer_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textMuted,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                         items(rows, key = { it.targetId }) { target ->
-                            val isSelected = selectedTarget?.targetId.equals(target.targetId, ignoreCase = true)
                             LabTargetCard(
                                 target = target,
                                 isOnline = isOnline,
                                 isBusy = target.targetId in panelState.busyTargetIds,
-                                isSelected = isSelected,
+                                isSelected = target.targetId.equals(panelState.selectedTargetId, ignoreCase = true),
                                 highRiskGrantStatus = panelState.highRiskGrantStatus,
                                 everydayGrantStatus = panelState.everydayGrantStatus,
                                 nowEpochMs = nowEpochMs,
-                                compact = true,
+                                compact = false,
                                 onSelect = { onSelectTarget(target.targetId) },
                                 onToggleOwnerHold = { onToggleOwnerHold(target) },
                                 onWakeStage = { onWakeStage(target) },
@@ -315,75 +430,14 @@ fun TestLabAndStageViewerScreen(
                                 onCaptureScreenshot = { onCaptureScreenshot(target) },
                             )
                         }
-                    }
-
-                    Box(modifier = Modifier.weight(0.52f).fillMaxHeight()) {
-                        if (selectedTarget != null) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                LabTargetCard(
-                                    target = selectedTarget,
-                                    isOnline = isOnline,
-                                    isBusy = selectedTarget.targetId in panelState.busyTargetIds,
-                                    isSelected = true,
-                                    highRiskGrantStatus = panelState.highRiskGrantStatus,
-                                    everydayGrantStatus = panelState.everydayGrantStatus,
-                                    nowEpochMs = nowEpochMs,
-                                    compact = false,
-                                    onSelect = {},
-                                    onToggleOwnerHold = { onToggleOwnerHold(selectedTarget) },
-                                    onWakeStage = { onWakeStage(selectedTarget) },
-                                    onSleepStage = { onSleepStage(selectedTarget) },
-                                    onCaptureScreenshot = { onCaptureScreenshot(selectedTarget) },
-                                )
-                                Text(
-                                    text = stringResource(R.string.lab_safety_footer_note),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textMuted,
-                                )
-                            }
-                        } else {
+                        item(key = "footer") {
                             Text(
-                                text = stringResource(R.string.lab_two_pane_hint),
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = stringResource(R.string.lab_safety_footer_note),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = palette.textMuted,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
                             )
                         }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(rows, key = { it.targetId }) { target ->
-                        LabTargetCard(
-                            target = target,
-                            isOnline = isOnline,
-                            isBusy = target.targetId in panelState.busyTargetIds,
-                            isSelected = target.targetId.equals(panelState.selectedTargetId, ignoreCase = true),
-                            highRiskGrantStatus = panelState.highRiskGrantStatus,
-                            everydayGrantStatus = panelState.everydayGrantStatus,
-                            nowEpochMs = nowEpochMs,
-                            compact = false,
-                            onSelect = { onSelectTarget(target.targetId) },
-                            onToggleOwnerHold = { onToggleOwnerHold(target) },
-                            onWakeStage = { onWakeStage(target) },
-                            onSleepStage = { onSleepStage(target) },
-                            onCaptureScreenshot = { onCaptureScreenshot(target) },
-                        )
-                    }
-                    item {
-                        Text(
-                            text = stringResource(R.string.lab_safety_footer_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                        )
                     }
                 }
             }
@@ -675,7 +729,7 @@ private fun LabTargetCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(

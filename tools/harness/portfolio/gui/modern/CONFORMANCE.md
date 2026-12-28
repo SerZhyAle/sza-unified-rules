@@ -1,6 +1,6 @@
 # PQShell.Modern - UI kit conformance record (`UI-01`..`UI-54`)
 
-Companion conformance record for `PQShellModern.exe` (`tools/harness/portfolio/gui/modern/`), consuming pinned `Sza.UiKit` `0.19.1` (`net10.0-windows`, WPF). Cites binding contracts by id and section only (zero catalog filesystem paths).
+Companion conformance record for `PQShellModern.exe` (`tools/harness/portfolio/gui/modern/`), consuming pinned `Sza.UiKit` `26.1227.1748` (`net10.0-windows`, WPF). Cites binding contracts by id and section only (zero catalog filesystem paths).
 
 ## Checklist
 
@@ -24,7 +24,7 @@ Companion conformance record for `PQShellModern.exe` (`tools/harness/portfolio/g
 | `UI-16` Number editor | `WINDOWS-UI 0.16` §19.3 Q-U, §19.9 | [x] | `NumberSetting` for 0-100 exact grade, scrollback lines, and reserve percent |
 | `UI-17` Shortcut editor | `INPUT-CHORD 0.7` Q-R; `WINDOWS-UI 0.16` §19.3 X-Y | N/A | No customizable shortcut-binding editor UI in PQShell.Modern |
 | `UI-18` Secret editor | `WINDOWS-UI 0.16` §19.3 V-W | N/A | PQShell.Modern stores no secrets, tokens, or passwords |
-| `UI-19` Editor states | `WINDOWS-UI 0.16` §19.3 B, E-G | [x] | Supplied by `Sza.UiKit` `0.19.1` dictionaries; verified in Light/Dark on `STAGING2` |
+| `UI-19` Editor states | `WINDOWS-UI 0.16` §19.3 B, E-G | [x] | Supplied by `Sza.UiKit` `26.1227.1748` dictionaries; verified in Light/Dark on `STAGING2` / `HW11` |
 | `UI-20` Buttons | `BUTTONS 2.5` §13 O, T-Y | [x] | `KitCommand` variants (`Primary`, standard, `Submenu`, `DisabledReason`) across bar/dialog rows |
 | `UI-21` Glyph-only controls and names | `BUTTONS 2.5`; `ICON-RENDER 0.29` | [x] | `PqKitStrings` tooltips + `AutomationProperties.SetName` / `PageHelpTip` |
 | `UI-22` Command bar | `BUTTONS 2.5` §13 Q-S | [x] | Compact header `KitCommandBar` with `shell.menu` grouping preventing overflow at 100/125/150% DPI |
@@ -46,24 +46,24 @@ Companion conformance record for `PQShellModern.exe` (`tools/harness/portfolio/g
 | `UI-38` The nine dialog frames | `WINDOWS-UI 0.16` §19.7 H-J | [x] | Reuses `ReportDialog` and `EditorDialog` from `Sza.UiKit.Dialogs`; zero raw `Form`/`Window` subclasses |
 | `UI-39` Message inside a dialog | `WINDOWS-UI 0.16` §19.7 K-M | [x] | Status glyph, headline, and plain-language guidance in `Doctor`, `Reports`, `About`, and `New Spec` errors |
 | `UI-40` Opening a window | `WINDOWS-UI 0.16` §19.1 S-V | [x] | `KitApp.OpenWindow` via `ModernShellWindow` / `OperationalDialogCoordinator` single-instance registry |
-| `UI-41` Glyph set | `ICON-SET 0.51`; `ICON-RENDER 0.29` | [x] | `PqKitGlyphs` (`IKitGlyphProvider`) frozen monochrome silhouettes; zero private icon files |
+| `UI-41` Glyph set | `ICON-SET 0.55`; `ICON-RENDER 0.29` | [x] | `KitGlyphPack.Default` embedded icons plus `PqKitGlyphs` (`IKitGlyphProvider`) frozen product silhouettes; zero private icon files |
 | `UI-42` Glyphs in the tree | `SETTINGS-NAVIGATION 2.8` AB-AC | [x] | 16-unit monochrome glyphs rendered across `NavTree` rows |
 | `UI-43` Glyph in a page header | `ICON-RENDER 0.29` | [x] | 20-unit page header glyph tinted by `PqThemePalette.IdentityInk` |
 | `UI-44` Status glyphs and tones | `ICON-RENDER 0.29` §43; `APP-STYLE 0.16` M-N | [x] | Status glyph + tone + literal word (`Active`, `[HELD]`, `[PIN]`, `[OK]`, `[OFF]`) paired together |
 | `UI-45` Glyph direction | `ICON-RENDER 0.29` | N/A | English-only LTR build; RTL mirroring is not shipped |
-| `UI-46` Colour roles and themes | `APP-STYLE 0.16` H-I, O-Q; `WINDOWS-UI 0.16` §19.5 O, §19.8 K | [ ] | Light & Dark verified live on `STAGING2` + WCAG AA `>= 4.5:1` static guard (`PqThemePalette.cs` sole colour file). Open hardware item: live OS High Contrast theme toggle |
+| `UI-46` Colour roles and themes | `APP-STYLE 0.17` H-I, O-Q; `WINDOWS-UI 0.16` §19.5 O, §19.8 K | [ ] | `KitPaletteBridge` with WCAG AA `>= 4.5:1` Light/Dark overrides (`PqThemePalette.cs` sole colour file); Light & Dark verified live on `STAGING2` / `HW11`. Open hardware item: live OS High Contrast theme toggle |
 | `UI-47` Sizes, type and spacing | `UI-SIZING 1.5`; `WINDOWS-UI 0.16` §19.8 H-J, §19.9 | [x] | `KitMetrics.ForProfile` (`Compact` default / `Ordinary` toggle) with live `ScaleChanged` |
 | `UI-48` Scale | `WINDOWS-SCALE 0.4` §11 E | [ ] | `PerMonitorV2` manifest; verified live on `STAGING2` at 100%, 125%, and 150% DPI (`layoutIssues=0`). Open hardware item: physical multi-monitor mixed DPI & 175% |
 | `UI-49` Right-to-left | `WINDOWS-UI 0.16` §19.8 E-G | N/A | PQShell ships English-only (`IsRightToLeft => false`); paths/targets enforce LTR |
 | `UI-50` Keyboard and focus | `WINDOWS-UI 0.16` §19.8 B-D, §19.9 | [x] | `F1` help, `F5` refresh, `Ctrl+F` search, `Esc` close/clear, `Shift+F10`/`Apps` row menu, keyboard traversal |
 | `UI-51` Screen-reader names | `APP-BEHAVIOUR 0.16` rule 9 | [ ] | `AutomationProperties.Name` and `AutomationId` set on tables, search boxes, command bars, and icon controls. Open hardware item: spoken screen-reader output run |
-| `UI-52` Strings and languages | `APP-BEHAVIOUR 0.16` rule 7; `PRODUCT-IDENTITY 0.12` §13 | [x] | `PqKitStrings` English chrome table, two-dot ellipses (`..`), un-translated product name (`PQShell`) |
+| `UI-52` Strings and languages | `APP-BEHAVIOUR 0.16` rule 7; `PRODUCT-IDENTITY 0.12` §13 | [x] | `PqKitStrings` delegates matching English strings to `KitDefaultStrings("en")` with product wording overrides, two-dot ellipses (`..`), un-translated product name (`PQShell`) |
 | `UI-53` Window placement | `APP-BEHAVIOUR 0.16` rule 10 | [x] | `PqKitHost.LoadPlacement` / `SavePlacement` persisted in `modern-ui-state.json` |
-| `UI-54` Help route | `CONTEXT-HELP 0.9` §14 T | [x] | `F1` and header `?` route through `PqKitHost.HelpExists` / `OpenHelp` to `ContextHelpWindow` (`22` topics, offline HTML fallback); verified live on `STAGING2` for main window, Provider Limits, Doctor, and About |
+| `UI-54` Help route | `CONTEXT-HELP 0.11` §14 T | [x] | `F1` and header `?` route through `PqKitHost.HelpMap` (`KitHelpMap`) and `PqContextHelpCatalog` to `ContextHelpWindow` (`22`+ topics, offline HTML fallback); verified live on `STAGING2` / `HW11` for main window, Provider Limits, Doctor, and About |
 
 ## Sign-off
 
-- **Surface name & version:** `PQShellModern.exe` `2026.12.25.6` (from `CANON_VERSION`), `Sza.UiKit` `0.19.1` (`net10.0-windows`, WPF)
+- **Surface name & version:** `PQShellModern.exe` `2026.12.25.6` (from `CANON_VERSION`), `Sza.UiKit` `26.1227.1748` (`net10.0-windows`, WPF)
 - **Static & fast gates:** `pqshell-modern-shell`, `pqshell-state`, `pqshell-terminal`, `assert-portable.ps1`, `check-rules.ps1`, `check-documents.py` (all exit `0`)
 - **Stage verification:** `STAGING2` (`1920x1080`) at `100%`, `125%`, and `150%` display scaling in Light and Dark themes (`Phase 1` visual-tree audit + `F1` help + `Phase 2` column persistence restart check + DWM frame capture `dwm-frame-100.png`)
 - **Open hardware-only items:**

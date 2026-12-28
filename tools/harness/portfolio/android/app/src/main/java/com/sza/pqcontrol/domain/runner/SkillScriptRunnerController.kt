@@ -1,7 +1,9 @@
 package com.sza.pqcontrol.domain.runner
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.runner.SkillScriptRunnerRepository
 import com.sza.pqcontrol.domain.sessions.RemoteSessionOpResult
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +60,7 @@ object GuidedRunnerCatalogProjector {
 class SkillScriptRunnerController(
     private val repository: SkillScriptRunnerRepository,
     private val isOnlineProvider: () -> Boolean,
+    private val text: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
 ) {
@@ -134,7 +137,7 @@ class SkillScriptRunnerController(
                 it.copy(
                     isRefreshing = false,
                     feedback = RunnerUiFeedback(
-                        message = "Офлайн - каталог доступен только для чтения. Переподключитесь для обновления навыков и скриптов.",
+                        message = text.get(R.string.runner_refresh_offline),
                         tone = RunnerFeedbackTone.WARNING,
                     ),
                 )
@@ -150,7 +153,7 @@ class SkillScriptRunnerController(
                         isRefreshing = false,
                         catalog = result.data,
                         feedback = RunnerUiFeedback(
-                            message = "Загружено навыков: ${result.data.skills.size}, скриптов проекта: ${result.data.scripts.size}.",
+                            message = text.get(R.string.runner_refresh_loaded, result.data.skills.size, result.data.scripts.size),
                             tone = RunnerFeedbackTone.INFO,
                         ),
                     )
@@ -180,7 +183,7 @@ class SkillScriptRunnerController(
                     current.copy(
                         isRefreshing = false,
                         feedback = RunnerUiFeedback(
-                            message = result.detail ?: "Офлайн - показан последний синхронизированный каталог только для чтения.",
+                            message = result.detail ?: text.get(R.string.runner_offline_cached_readonly),
                             tone = RunnerFeedbackTone.WARNING,
                         ),
                     )
@@ -307,6 +310,7 @@ class SkillScriptRunnerController(
             projectKey = draft.selectedProjectKey,
             ticketId = draft.selectedTicketId,
             values = draft.parameterValues,
+            text = text,
         )
         if (paramError != null) {
             _state.update { it.copy(selectedDraft = draft.copy(validationError = paramError)) }
@@ -320,10 +324,10 @@ class SkillScriptRunnerController(
             parameterValues = draft.parameterValues,
             doubleConfirmation = null,
         )
-        when (val verdict = SkillScriptSafetyPolicy.validateRunRequest(draft.item, snapshot.catalog, wireArgs)) {
+        when (val verdict = SkillScriptSafetyPolicy.validateRunRequest(draft.item, snapshot.catalog, wireArgs, text)) {
             RunnerSafetyVerdict.Allowed -> Unit
             is RunnerSafetyVerdict.RefusedOneWayRelease -> {
-                val msg = "Заблокировано: односторонние публичные релизы всегда запрещены (${verdict.reason})."
+                val msg = text.get(R.string.runner_blocked_one_way_release, verdict.reason)
                 _state.update {
                     it.copy(
                         selectedDraft = draft.copy(validationError = msg),
@@ -334,7 +338,7 @@ class SkillScriptRunnerController(
             }
 
             is RunnerSafetyVerdict.RefusedArbitraryShell -> {
-                val msg = "Заблокировано: произвольные команды оболочки отключены по умолчанию (${verdict.reason})."
+                val msg = text.get(R.string.runner_blocked_arbitrary_shell, verdict.reason)
                 _state.update {
                     it.copy(
                         selectedDraft = draft.copy(validationError = msg),
@@ -345,7 +349,7 @@ class SkillScriptRunnerController(
             }
 
             is RunnerSafetyVerdict.RefusedUndiscoveredTarget -> {
-                val msg = "Заблокировано: '${draft.item.id}' отсутствует в загруженном каталоге (${verdict.reason})."
+                val msg = text.get(R.string.runner_blocked_undiscovered, draft.item.id, verdict.reason)
                 _state.update {
                     it.copy(
                         selectedDraft = draft.copy(validationError = msg),
@@ -362,7 +366,7 @@ class SkillScriptRunnerController(
         }
 
         if (!isOnlineProvider()) {
-            val msg = "Офлайн - каталог доступен только для чтения. Переподключитесь для запуска навыков и скриптов."
+            val msg = text.get(R.string.runner_run_offline_readonly)
             _state.update {
                 it.copy(
                     selectedDraft = draft.copy(validationError = msg),
@@ -378,9 +382,9 @@ class SkillScriptRunnerController(
 
         if (SkillScriptSafetyPolicy.isHighImpact(draft.item, wireArgs)) {
             val actionLabel = if (draft.item.kind == RunnerEntryKind.SAFE_SKILL) {
-                "Запуск навыка высокого риска"
+                text.get(R.string.runner_action_label_high_skill)
             } else {
-                "Запуск скрипта высокого риска"
+                text.get(R.string.runner_action_label_high_script)
             }
             val summary = formatParameterSummary(draft)
             _state.update { current ->
@@ -430,7 +434,7 @@ class SkillScriptRunnerController(
             secondId = idFactory(),
         )
         if (error != null || proof == null) {
-            val msg = "Подтверждение заблокировано ($error). Пройдите оба шага заново для '${step.targetId}'."
+            val msg = text.get(R.string.runner_confirm_blocked_restart, error.orEmpty(), step.targetId)
             _state.update {
                 it.copy(
                     feedback = RunnerUiFeedback(msg, RunnerFeedbackTone.WARNING),
@@ -508,7 +512,7 @@ class SkillScriptRunnerController(
             }
 
             is RemoteSessionOpResult.Offline -> {
-                val msg = result.detail ?: "Офлайн - переподключитесь для запуска '${draft.item.displayName}'."
+                val msg = result.detail ?: text.get(R.string.runner_offline_reconnect_run, draft.item.displayName)
                 _state.update { current ->
                     current.copy(
                         selectedDraft = draft.copy(isSubmitting = false, validationError = msg),
@@ -546,6 +550,6 @@ class SkillScriptRunnerController(
             .sortedBy { it.key }
             .filter { it.value.isNotBlank() && it.key != "project" && it.key != "ticket" }
             .forEach { (k, v) -> parts.add("$k=$v") }
-        return if (parts.isEmpty()) "параметры по умолчанию" else parts.joinToString(", ")
+        return if (parts.isEmpty()) text.get(R.string.runner_params_default_summary) else parts.joinToString(", ")
     }
 }

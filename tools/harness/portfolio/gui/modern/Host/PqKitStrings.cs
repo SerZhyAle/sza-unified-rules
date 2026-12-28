@@ -1,87 +1,101 @@
-using System.Globalization;
+using System;
+using System.Collections.Generic;
 using Sza.UiKit.Host;
 
 namespace PQShell.Modern.Host
 {
     /// <summary>
-    /// English chrome strings for <see cref="Sza.UiKit"/> inside PQShell.Modern.
+    /// English chrome strings for <see cref="Sza.UiKit"/> inside PQShell.Modern, delegating
+    /// matching strings to <see cref="KitDefaultStrings"/> while retaining PQShell product wording
+    /// overrides and the dynamic dated log-path <see cref="CommandFailed"/> message.
     /// House text style uses two-dot ellipses (<c>..</c>) in UI prose.
     /// </summary>
     public sealed class PqKitStrings : IKitStrings, IKitRailStrings, IKitDetailsStrings
     {
-        public string Search => "Search";
-        public string Help => "Help";
-        public string More => "More";
-        public string Loading => "Loading..";
-        public string Close => "Close";
-        public string Cancel => "Cancel";
-        public string Ok => "OK";
-        public string Apply => "Apply";
-        public string Retry => "Retry";
-        public string Reset => "Reset";
-        public string ExpandAll => "Expand all";
-        public string CollapseAll => "Collapse all";
-        public string Browse => "Browse..";
-        public string Copy => "Copy";
-        public string Columns => "Columns..";
-        public string NothingFound => "Nothing found";
-        public string OpensWindow => "Opens a window";
-        public string Pending => "Not applied";
+        private static readonly IReadOnlyDictionary<string, string> ProductOverrides =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["OpensWindow"] = "Opens a window",
+                ["PageHelpTip"] = "Page help (F1)",
+                ["ChangeShortcut"] = "Change..",
+                ["PressChord"] = "Press key combination..",
+                ["OpenInExplorer"] = "Open folder",
+                ["ValueNotUnderstood"] = "Value not understood",
+                ["NothingSelected"] = "Select an item to view its details.",
+                ["LoadFailed"] = "Could not load the list.",
+                ["SecretRepeat"] = "Repeat value",
+                ["SecretMismatch"] = "Values do not match.",
+                ["RailResizeName"] = "Resize navigation rail",
+                ["DetailsResizeName"] = "Resize details pane",
+                ["OpensWindowTip"] = "Opens window \"{0}\"",
+                ["SelectedItems"] = "Selected items: {0}",
+                ["ExpiresIn"] = "Valid for {0}"
+            };
+
+        private readonly KitDefaultStrings _defaults = new KitDefaultStrings("en", ProductOverrides);
+
+        public string Search => _defaults.Search;
+        public string Help => _defaults.Help;
+        public string More => _defaults.More;
+        public string Loading => _defaults.Loading;
+        public string Close => _defaults.Close;
+        public string Cancel => _defaults.Cancel;
+        public string Ok => _defaults.Ok;
+        public string Apply => _defaults.Apply;
+        public string Retry => _defaults.Retry;
+        public string Reset => _defaults.Reset;
+        public string ExpandAll => _defaults.ExpandAll;
+        public string CollapseAll => _defaults.CollapseAll;
+        public string Browse => _defaults.Browse;
+        public string Copy => _defaults.Copy;
+        public string Columns => _defaults.Columns;
+        public string NothingFound => _defaults.NothingFound;
+        public string OpensWindow => _defaults.OpensWindow;
+        public string Pending => _defaults.Pending;
         public string CommandFailed => PqTraceLogListener.FormatCommandFailedMessage();
-        public string PageHelpTip => "Page help (F1)";
-        public string SearchPrompt => "Search (Ctrl+F)";
-        public string ClearSearch => "Clear search";
-        public string NavigationName => "Sections";
-        public string OptionalStep => "optional";
-        public string ChangeShortcut => "Change..";
-        public string PressChord => "Press key combination..";
-        public string SecretSet => "set";
-        public string Clear => "Clear";
-        public string OpenInExplorer => "Open folder";
-        public string PathNotFound => "Path not found";
-        public string ValueNotUnderstood => "Value not understood";
-        public string RevertDraft => "Discard changes";
-        public string StateOff => "Off";
-        public string StateBroken => "Error";
-        public string StateRestricted => "Restricted";
-        public string Refresh => "Refresh";
-        public string Filter => "Filter";
-        public string NothingSelected => "Select an item to view its details.";
-        public string LoadFailed => "Could not load the list.";
-        public string DetailsPane => "Details";
-        public string ViewDetails => "Table";
-        public string ViewCompact => "List";
-        public string ViewTiles => "Tiles";
-        public string Save => "Save";
-        public string Back => "Back";
-        public string Next => "Next";
-        public string Finish => "Finish";
-        public string Skip => "Skip";
-        public string SaveToFile => "Save to file..";
-        public string Checking => "Checking..";
-        public string SecretRepeat => "Repeat value";
-        public string SecretMismatch => "Values do not match.";
-        public string Copied => "Copied";
+        public string PageHelpTip => _defaults.PageHelpTip;
+        public string SearchPrompt => _defaults.SearchPrompt;
+        public string ClearSearch => _defaults.ClearSearch;
+        public string NavigationName => _defaults.NavigationName;
+        public string OptionalStep => _defaults.OptionalStep;
+        public string ChangeShortcut => _defaults.ChangeShortcut;
+        public string PressChord => _defaults.PressChord;
+        public string SecretSet => _defaults.SecretSet;
+        public string Clear => _defaults.Clear;
+        public string OpenInExplorer => _defaults.OpenInExplorer;
+        public string PathNotFound => _defaults.PathNotFound;
+        public string ValueNotUnderstood => _defaults.ValueNotUnderstood;
+        public string RevertDraft => _defaults.RevertDraft;
+        public string StateOff => _defaults.StateOff;
+        public string StateBroken => _defaults.StateBroken;
+        public string StateRestricted => _defaults.StateRestricted;
+        public string Refresh => _defaults.Refresh;
+        public string Filter => _defaults.Filter;
+        public string NothingSelected => _defaults.NothingSelected;
+        public string LoadFailed => _defaults.LoadFailed;
+        public string DetailsPane => _defaults.DetailsPane;
+        public string ViewDetails => _defaults.ViewDetails;
+        public string ViewCompact => _defaults.ViewCompact;
+        public string ViewTiles => _defaults.ViewTiles;
+        public string Save => _defaults.Save;
+        public string Back => _defaults.Back;
+        public string Next => _defaults.Next;
+        public string Finish => _defaults.Finish;
+        public string Skip => _defaults.Skip;
+        public string SaveToFile => _defaults.SaveToFile;
+        public string Checking => _defaults.Checking;
+        public string SecretRepeat => _defaults.SecretRepeat;
+        public string SecretMismatch => _defaults.SecretMismatch;
+        public string Copied => _defaults.Copied;
 
-        public string RailResizeName => "Resize navigation rail";
-        public string DetailsResizeName => "Resize details pane";
+        public string RailResizeName => _defaults.RailResizeName;
+        public string DetailsResizeName => _defaults.DetailsResizeName;
 
-        public string OpensWindowTip(string windowTitle) =>
-            string.Format(CultureInfo.InvariantCulture, "Opens window \"{0}\"", windowTitle);
-
-        public string SelectedCount(int selected, int total) =>
-            string.Format(CultureInfo.InvariantCulture, "Selected {0} of {1}", selected, total);
-
-        public string SelectedItems(int count) =>
-            string.Format(CultureInfo.InvariantCulture, "Selected items: {0}", count);
-
-        public string StepOf(int index, int count) =>
-            string.Format(CultureInfo.InvariantCulture, "Step {0} of {1}", index, count);
-
-        public string SecretTooShort(int minLength) =>
-            string.Format(CultureInfo.InvariantCulture, "Minimum length: {0}.", minLength);
-
-        public string ExpiresIn(string remaining) =>
-            string.Format(CultureInfo.InvariantCulture, "Valid for {0}", remaining);
+        public string OpensWindowTip(string windowTitle) => _defaults.OpensWindowTip(windowTitle);
+        public string SelectedCount(int selected, int total) => _defaults.SelectedCount(selected, total);
+        public string SelectedItems(int count) => _defaults.SelectedItems(count);
+        public string StepOf(int index, int count) => _defaults.StepOf(index, count);
+        public string SecretTooShort(int minLength) => _defaults.SecretTooShort(minLength);
+        public string ExpiresIn(string remaining) => _defaults.ExpiresIn(remaining);
     }
 }

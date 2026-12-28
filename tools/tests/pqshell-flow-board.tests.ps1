@@ -183,7 +183,9 @@ try {
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $tmp
-    Add-Type -Path ($sourcePaths + @($feSupport.BridgeSourcePath, $helperCsPath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -CompilerOptions @('/nullable:enable', '/define:PQSHELL_FLOWBOARD_CORE_ONLY', '/warnaserror:CS0108,CS0162,CS0164,CS0168,CS0219,CS0414,CS0649,CS1998') -IgnoreWarnings
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
+    Add-Type -Path ($sourcePaths + @($feSupport.BridgeSourcePath, $helperCsPath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs) -CompilerOptions @('/nullable:enable', '/define:PQSHELL_FLOWBOARD_CORE_ONLY', '/warnaserror:CS0108,CS0162,CS0164,CS0168,CS0219,CS0414,CS0649,CS1998') -IgnoreWarnings
 
     $nowUtc = [DateTimeOffset]::Parse('2026-12-26T14:00:00Z', [Globalization.CultureInfo]::InvariantCulture)
     $utf8NoBom = [Text.UTF8Encoding]::new($false)
@@ -773,16 +775,9 @@ alpha:A-13 Draft
     ) "calls=$($fx.Recorder.Calls -join '; ') wb=$($fx.Workbench.Opened -join ';') obs=$($fx.Observatory.Opened -join ';')"
 
     # --- 6. CANONR-1149: theme adapter WCAG AA + glyphs ---
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $nugZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $modernRoot 'packages/uikit/Sza.UiKit.0.19.1.nupkg'))
-    try {
-        $nugReader = [IO.StreamReader]::new($nugZip.GetEntry('content/uikit-tokens.json').Open())
-        $uiTokens = $nugReader.ReadToEnd() | ConvertFrom-Json
-        $nugReader.Dispose()
-    }
-    finally {
-        $nugZip.Dispose()
-    }
+    . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+    $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $root
+    $uiTokens = $uikitSupport.Tokens
 
     function Get-HexLuminance([string]$Hex) {
         $h = $Hex.TrimStart('#')
@@ -815,7 +810,7 @@ alpha:A-13 Draft
         }
     }
     $glyphFileText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Host/PqKitGlyphs.cs'))
-    $missingGlyphs = @($FlowTheme::AllGlyphsUsed() | Where-Object { $glyphFileText -notmatch "\[`"$([regex]::Escape($_))`"\]" })
+    $missingGlyphs = @($FlowTheme::AllGlyphsUsed() | Where-Object { -not (Test-PqGlyphAvailable -GlyphId $_ -PqKitGlyphsText $glyphFileText -UiKitSupport $uikitSupport) })
     $badgesOk = ($FlowTheme::GetStageBadge([PQShell.Modern.FlowBoard.TicketFlowStage]::Draft) -ceq '[DRAFT]') `
         -and ($FlowTheme::GetStageBadge([PQShell.Modern.FlowBoard.TicketFlowStage]::Verified) -ceq '[DONE]') `
         -and ($FlowTheme::ForOverlay([PQShell.Modern.FlowBoard.TicketFlowOverlayState]::BlockByOtherTask).Badge -ceq '[BLOCKED]') `

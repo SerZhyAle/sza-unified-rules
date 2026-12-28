@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoFixHigh
@@ -47,13 +49,21 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import java.util.Locale
+import kotlinx.coroutines.delay
 import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.build.AndroidProjectEligibilityPolicy
 import com.sza.pqcontrol.domain.build.BuildStage
@@ -332,6 +342,31 @@ private fun ProjectDirectoryRowCard(
     }
 }
 
+private data class QueueSectionFilterOption(
+    val key: String,
+    val labelRes: Int,
+)
+
+private val QUEUE_SECTION_FILTER_OPTIONS = listOf(
+    QueueSectionFilterOption("all", R.string.queue_filter_all),
+    QueueSectionFilterOption("packages", R.string.queue_filter_packages),
+    QueueSectionFilterOption("release-ready", R.string.queue_filter_release_ready),
+    QueueSectionFilterOption("waiting", R.string.queue_filter_waiting),
+)
+
+private fun ticketMatchesQueueQuery(
+    ticket: PrivateQueueTicket,
+    packageLabel: String,
+    needle: String,
+): Boolean {
+    if (needle.isEmpty()) return true
+    return ticket.id.contains(needle, ignoreCase = true) ||
+        ticket.title.contains(needle, ignoreCase = true) ||
+        ticket.status.contains(needle, ignoreCase = true) ||
+        packageLabel.contains(needle, ignoreCase = true) ||
+        ticket.blockerSummary?.contains(needle, ignoreCase = true) == true
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectPrivateQueuePane(
@@ -349,6 +384,12 @@ fun ProjectPrivateQueuePane(
     onDismissFeedback: () -> Unit,
     activeBuildState: RemoteBuildSessionState? = null,
     onOpenBuildSheet: () -> Unit = {},
+    queueSectionFilter: String = "all",
+    queueSearchQuery: String = "",
+    isLoadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
+    onLoadAll: () -> Unit = {},
+    onUpdateQueueFilter: (section: String, query: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPqPalette.current
@@ -359,6 +400,70 @@ fun ProjectPrivateQueuePane(
     val normalizedQueue = remember(queue) {
         queue?.let { PrivateQueueGrouper.normalizeQueue(it) }
     }
+    val activeSectionFilter = queueSectionFilter.trim().lowercase(Locale.ROOT).ifEmpty { "all" }
+    val isPagingOnline = normalizedQueue?.pagingSupported == true && isOnline
+    val isLocalFilterActive = normalizedQueue != null && !isPagingOnline
+    var searchDraft by rememberSaveable(projectKey) { mutableStateOf(queueSearchQuery) }
+    LaunchedEffect(projectKey, queueSearchQuery) {
+        if (searchDraft.trim() != queueSearchQuery) {
+            searchDraft = queueSearchQuery
+        }
+    }
+    LaunchedEffect(projectKey, searchDraft, isPagingOnline, activeSectionFilter, queueSearchQuery) {
+        if (isPagingOnline && searchDraft.trim() != queueSearchQuery) {
+            delay(300L)
+            onUpdateQueueFilter(activeSectionFilter, searchDraft)
+        }
+    }
+    val effectiveQuery = (if (isLocalFilterActive) searchDraft else queueSearchQuery).trim()
+    val isFilterActive = activeSectionFilter != "all" || effectiveQuery.isNotEmpty()
+    val applySectionFilterLocally = normalizedQueue != null &&
+        activeSectionFilter != "all" &&
+        (isLocalFilterActive || normalizedQueue.activeSectionFilter != activeSectionFilter)
+    val applyQueryFilterLocally = isLocalFilterActive && effectiveQuery.isNotEmpty()
+    val filteredPackages = remember(normalizedQueue, activeSectionFilter, applySectionFilterLocally, applyQueryFilterLocally, effectiveQuery) {
+        if (normalizedQueue == null) {
+            emptyList()
+        } else if (applySectionFilterLocally && activeSectionFilter != "packages") {
+            emptyList()
+        } else if (!applyQueryFilterLocally) {
+            normalizedQueue.packages
+        } else {
+            normalizedQueue.packages.mapNotNull { pkg ->
+                val matches = pkg.tickets.filter { ticketMatchesQueueQuery(it, pkg.label, effectiveQuery) }
+                if (matches.isEmpty()) null else pkg.copy(tickets = matches)
+            }
+        }
+    }
+    val filteredReleaseReady = remember(normalizedQueue, activeSectionFilter, applySectionFilterLocally, applyQueryFilterLocally, effectiveQuery) {
+        if (normalizedQueue == null) {
+            emptyList()
+        } else if (applySectionFilterLocally && activeSectionFilter != "release-ready") {
+            emptyList()
+        } else if (!applyQueryFilterLocally) {
+            normalizedQueue.releaseReady
+        } else {
+            normalizedQueue.releaseReady.filter { ticketMatchesQueueQuery(it, "release-ready", effectiveQuery) }
+        }
+    }
+    val filteredWaiting = remember(normalizedQueue, activeSectionFilter, applySectionFilterLocally, applyQueryFilterLocally, effectiveQuery) {
+        if (normalizedQueue == null) {
+            emptyList()
+        } else if (applySectionFilterLocally && activeSectionFilter != "waiting") {
+            emptyList()
+        } else if (!applyQueryFilterLocally) {
+            normalizedQueue.waiting
+        } else {
+            normalizedQueue.waiting.filter { ticketMatchesQueueQuery(it, "waiting", effectiveQuery) }
+        }
+    }
+    val loadedCount = normalizedQueue?.let { q ->
+        q.loadedRowCount.takeIf { it > 0 }
+            ?: (q.packages.sumOf { it.tickets.size } + q.releaseReady.size + q.waiting.size)
+    } ?: 0
+    val visibleCount = filteredPackages.sumOf { it.tickets.size } +
+        filteredReleaseReady.size +
+        filteredWaiting.size
     val relevantFeedback = steeringFeedback?.takeIf {
         it.projectKey.equals(projectKey, ignoreCase = true)
     }
@@ -391,14 +496,50 @@ fun ProjectPrivateQueuePane(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = palette.textPrimary,
                             )
-                            val pkgCount = normalizedQueue?.packages?.sumOf { it.tickets.size } ?: 0
-                            val readyCount = normalizedQueue?.releaseReady?.size ?: 0
-                            val waitCount = normalizedQueue?.waiting?.size ?: 0
+                            val pkgCount = normalizedQueue?.serverPackageCount
+                                ?: normalizedQueue?.packages?.sumOf { it.tickets.size }
+                                ?: 0
+                            val readyCount = normalizedQueue?.serverReleaseReadyCount
+                                ?: normalizedQueue?.releaseReady?.size
+                                ?: 0
+                            val waitCount = normalizedQueue?.serverWaitingCount
+                                ?: normalizedQueue?.waiting?.size
+                                ?: 0
                             Text(
                                 text = stringResource(R.string.projects_queue_summary, pkgCount, readyCount, waitCount),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textMuted,
                             )
+                            if (normalizedQueue != null) {
+                                val expectedTotal = normalizedQueue.totalCount
+                                val expectedFiltered = normalizedQueue.filteredCount
+                                val shownSummary = when {
+                                    !isLocalFilterActive && isFilterActive &&
+                                        expectedFiltered != null && expectedTotal != null && expectedFiltered < expectedTotal ->
+                                        stringResource(R.string.queue_filtered_loaded_summary, loadedCount, expectedFiltered, expectedTotal)
+                                    expectedTotal != null && (
+                                        normalizedQueue.truncated ||
+                                            normalizedQueue.hasMore ||
+                                            loadedCount < expectedTotal ||
+                                            (isLocalFilterActive && isFilterActive)
+                                        ) ->
+                                        stringResource(
+                                            R.string.queue_loaded_summary,
+                                            if (isLocalFilterActive && isFilterActive) visibleCount else loadedCount,
+                                            expectedTotal,
+                                        )
+                                    isLocalFilterActive && isFilterActive ->
+                                        stringResource(R.string.queue_loaded_summary, visibleCount, loadedCount)
+                                    else -> null
+                                }
+                                if (shownSummary != null) {
+                                    Text(
+                                        text = shownSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textMuted,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -461,6 +602,16 @@ fun ProjectPrivateQueuePane(
                     )
                 }
             }
+
+        if (normalizedQueue != null && !normalizedQueue.pagingSupported && normalizedQueue.truncated) {
+            item(key = "queue-older-panel-truncated") {
+                NoticeBannerCard(
+                    text = stringResource(R.string.queue_older_panel_truncated_notice),
+                    accentColor = palette.warning,
+                    icon = Icons.Outlined.WarningAmber,
+                )
+            }
+        }
 
             if (activeBuildState != null && activeBuildState.stage != BuildStage.IDLE) {
             item {
@@ -551,23 +702,97 @@ fun ProjectPrivateQueuePane(
                     }
             }
         } else {
-            val hasAnyTickets = normalizedQueue.packages.any { it.tickets.isNotEmpty() } ||
-                normalizedQueue.releaseReady.isNotEmpty() ||
-                normalizedQueue.waiting.isNotEmpty()
-
-            if (!hasAnyTickets) {
-                item {
-                    QueueCardSurface {
-                        Text(
-                            text = stringResource(R.string.queue_empty_tickets),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textMuted,
-                        )
+            item(key = "queue-controls") {
+                QueueCardSurface {
+                    OutlinedTextField(
+                        value = searchDraft,
+                        onValueChange = { next ->
+                            searchDraft = next
+                            if (!isPagingOnline) {
+                                onUpdateQueueFilter(activeSectionFilter, next)
+                            }
+                        },
+                        placeholder = { Text(stringResource(R.string.queue_search_hint)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = stringResource(R.string.queue_search_hint),
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchDraft.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        searchDraft = ""
+                                        onUpdateQueueFilter(activeSectionFilter, "")
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Clear,
+                                        contentDescription = stringResource(R.string.queue_filter_clear),
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { onUpdateQueueFilter(activeSectionFilter, searchDraft) },
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        QUEUE_SECTION_FILTER_OPTIONS.forEach { option ->
+                            PqActionButton(
+                                label = stringResource(option.labelRes),
+                                behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                                isSelected = activeSectionFilter == option.key,
+                                onClick = { onUpdateQueueFilter(option.key, searchDraft) },
+                            )
+                        }
                     }
                 }
             }
 
-            normalizedQueue.packages.forEach { pkg ->
+            val hasVisibleTickets = filteredPackages.any { it.tickets.isNotEmpty() } ||
+                filteredReleaseReady.isNotEmpty() ||
+                filteredWaiting.isNotEmpty()
+
+            if (!hasVisibleTickets) {
+                if (isFilterActive && (normalizedQueue.totalCount ?: loadedCount) > 0) {
+                    item(key = "queue-empty-filtered") {
+                        QueueCardSurface {
+                            Text(
+                                text = stringResource(R.string.queue_empty_filtered),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textMuted,
+                            )
+                            PqActionButton(
+                                label = stringResource(R.string.queue_filter_clear),
+                                onClick = {
+                                    searchDraft = ""
+                                    onUpdateQueueFilter("all", "")
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    item {
+                        QueueCardSurface {
+                            Text(
+                                text = stringResource(R.string.queue_empty_tickets),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textMuted,
+                            )
+                        }
+                    }
+                }
+            }
+
+            filteredPackages.forEach { pkg ->
                 item(key = "pkg-header-${pkg.packageNumber}-${pkg.label}") {
                     QueueSectionHeader(
                         title = "${stringResource(R.string.section_packages)} - ${packageTitle(pkg.label, pkg.packageNumber)} (${pkg.tickets.size})",
@@ -593,13 +818,13 @@ fun ProjectPrivateQueuePane(
                 }
             }
 
-            if (normalizedQueue.releaseReady.isNotEmpty()) {
+            if (filteredReleaseReady.isNotEmpty()) {
                 item(key = "section-release-ready") {
                     QueueSectionHeader(
-                        title = "${stringResource(R.string.section_release_ready)} (${normalizedQueue.releaseReady.size})",
+                        title = "${stringResource(R.string.section_release_ready)} (${filteredReleaseReady.size})",
                     )
                 }
-                items(normalizedQueue.releaseReady, key = { "ready-${it.id}" }) { ticket ->
+                items(filteredReleaseReady, key = { "ready-${it.id}" }) { ticket ->
                     PrivateQueueTicketCard(
                         ticket = ticket,
                         isOnline = isOnline,
@@ -619,13 +844,13 @@ fun ProjectPrivateQueuePane(
                 }
             }
 
-            if (normalizedQueue.waiting.isNotEmpty()) {
+            if (filteredWaiting.isNotEmpty()) {
                 item(key = "section-waiting") {
                     QueueSectionHeader(
-                        title = "${stringResource(R.string.section_waiting)} (${normalizedQueue.waiting.size})",
+                        title = "${stringResource(R.string.section_waiting)} (${filteredWaiting.size})",
                     )
                 }
-                items(normalizedQueue.waiting, key = { "wait-${it.id}" }) { ticket ->
+                items(filteredWaiting, key = { "wait-${it.id}" }) { ticket ->
                     PrivateQueueTicketCard(
                         ticket = ticket,
                         isOnline = isOnline,
@@ -642,6 +867,32 @@ fun ProjectPrivateQueuePane(
                             null
                         },
                     )
+                }
+            }
+
+            if (normalizedQueue.pagingSupported && normalizedQueue.hasMore) {
+                item(key = "queue-paging-controls") {
+                    QueueCardSurface {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                            verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                        ) {
+                            PqActionButton(
+                                label = stringResource(
+                                    if (isLoadingMore) R.string.queue_loading_more else R.string.queue_action_load_more,
+                                ),
+                                rank = ButtonRank.PRIMARY,
+                                enabled = isOnline && !isLoadingMore,
+                                onClick = onLoadMore,
+                            )
+                            PqActionButton(
+                                label = stringResource(R.string.queue_action_load_all),
+                                rank = ButtonRank.ORDINARY,
+                                enabled = isOnline && !isLoadingMore,
+                                onClick = onLoadAll,
+                            )
+                        }
+                    }
                 }
             }
         }

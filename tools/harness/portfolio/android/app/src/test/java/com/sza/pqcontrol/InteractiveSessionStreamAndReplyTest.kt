@@ -77,13 +77,16 @@ private class FakeInteractiveSessionTransport : RemoteSessionsTransport {
 }
 
 class InteractiveSessionStreamAndReplyTest {
+    private val ruText = XmlAppText("values-ru")
+
     @Test
     fun retainsViewModeToggleExpandedToolPillsAutoScrollAndReplyDraft() = runTest {
         val transport = FakeInteractiveSessionTransport()
-        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-25T19:00:00Z" })
+        val repo = RemoteSessionsRepository(transport, text = ruText, clockUtc = { "2026-12-25T19:00:00Z" })
         val controller = InteractiveSessionController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
         )
 
         transport.handler = { verb, _ ->
@@ -175,10 +178,11 @@ class InteractiveSessionStreamAndReplyTest {
     @Test
     fun togglesToolCallPillExpandCollapseAcrossLiveChunks() = runTest {
         val transport = FakeInteractiveSessionTransport()
-        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-25T19:01:00Z" })
+        val repo = RemoteSessionsRepository(transport, text = ruText, clockUtc = { "2026-12-25T19:01:00Z" })
         val controller = InteractiveSessionController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
         )
 
         val pill = SessionChatItem.ToolCallPill(
@@ -241,10 +245,11 @@ class InteractiveSessionStreamAndReplyTest {
     @Test
     fun dispatchesAllEightSpecialKeysAndQuickPromptChipsWithExactWireMapping() = runTest {
         val transport = FakeInteractiveSessionTransport()
-        val repo = RemoteSessionsRepository(transport)
+        val repo = RemoteSessionsRepository(transport, text = ruText)
         val controller = InteractiveSessionController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
         )
         transport.handler = { _, _ -> BridgeCommandOutcome.Done("req-ok", "{}", "ok") }
 
@@ -258,17 +263,17 @@ class InteractiveSessionStreamAndReplyTest {
             RemoteSessionSpecialKey.RIGHT to "right",
             RemoteSessionSpecialKey.ENTER to "enter",
         )
-        assertEquals(expectedOrder.map { it.first }, SessionSpecialKeyBarOrder.KEYS.map { it.key })
+        assertEquals(expectedOrder.map { it.first }, SessionSpecialKeyBarOrder.keys(ruText).map { it.key })
 
         for ((key, wireName) in expectedOrder) {
             val result = controller.sendSpecialKey("s-keys", key)
             assertTrue(result is RemoteSessionOpResult.Success)
-            assertEquals(wireName, SessionSpecialKeyBarOrder.mapKey(key).wireName)
+            assertEquals(wireName, SessionSpecialKeyBarOrder.mapKey(key, ruText).wireName)
         }
         val dispatchedKeys = transport.recordedCalls.map { it.second["key"] }
         assertEquals(expectedOrder.map { it.second }, dispatchedKeys)
-        assertTrue(SessionSpecialKeyBarOrder.mapKey(RemoteSessionSpecialKey.CTRL_C).isInterruptKey)
-        assertFalse(SessionSpecialKeyBarOrder.mapKey(RemoteSessionSpecialKey.TAB).isInterruptKey)
+        assertTrue(SessionSpecialKeyBarOrder.mapKey(RemoteSessionSpecialKey.CTRL_C, ruText).isInterruptKey)
+        assertFalse(SessionSpecialKeyBarOrder.mapKey(RemoteSessionSpecialKey.TAB, ruText).isInterruptKey)
 
         val yesChip = SessionChatItem.QuickPromptChip(
             id = "chip-yes",
@@ -288,10 +293,11 @@ class InteractiveSessionStreamAndReplyTest {
     @Test
     fun enforcesSafeInterruptAndExplicitStopConfirmationFlow() = runTest {
         val transport = FakeInteractiveSessionTransport()
-        val repo = RemoteSessionsRepository(transport)
+        val repo = RemoteSessionsRepository(transport, text = ruText)
         val controller = InteractiveSessionController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
         )
         transport.handler = { _, _ -> BridgeCommandOutcome.Done("req-stop", "{}", "ok") }
 
@@ -339,11 +345,12 @@ class InteractiveSessionStreamAndReplyTest {
     @Test
     fun handlesLifecycleLockUnlockAndNetworkDropReconnectCatchUpWithoutStoppingPcSession() = runTest {
         val transport = FakeInteractiveSessionTransport()
-        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-25T19:03:00Z" })
+        val repo = RemoteSessionsRepository(transport, text = ruText, clockUtc = { "2026-12-25T19:03:00Z" })
         var reconnectTriggeredCount = 0
         val controller = InteractiveSessionController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
             onTriggerBridgeReconnect = { reconnectTriggeredCount++ },
         )
 
@@ -394,6 +401,7 @@ class InteractiveSessionStreamAndReplyTest {
             syncStatus = repo.attachedSessions.value["s-life"]!!.syncStatus,
             isCatchingUpOnResume = false,
             connectionState = transport.connectionState.value,
+            text = ruText,
         )
         assertEquals(ReconnectBannerKind.OFFLINE_DESKTOP_ALIVE, offlineBanner.kind)
         assertFalse(offlineBanner.isBlocking)
@@ -407,6 +415,7 @@ class InteractiveSessionStreamAndReplyTest {
             syncStatus = SessionSyncStatus.LIVE,
             isCatchingUpOnResume = true,
             connectionState = ConnectionState.Connected(EndpointKind.WAN, "203.0.113.1", 8443, 3_000L),
+            text = ruText,
         )
         assertEquals(ReconnectBannerKind.RECONNECTING_CATCH_UP, resumeBanner.kind)
         assertFalse(resumeBanner.isBlocking)

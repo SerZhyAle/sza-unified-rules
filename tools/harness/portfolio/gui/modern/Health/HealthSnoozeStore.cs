@@ -10,6 +10,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using Sza.AtomicFile;
 
 namespace PQShell.Modern.Health
 {
@@ -111,7 +112,6 @@ namespace PQShell.Modern.Health
         public const int CurrentSchemaVersion = 1;
         public const double MaxSnoozeDurationHours = 26.0;
 
-        private const int MoveRetryCount = 3;
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         private static readonly JsonWriterOptions IndentedWriterOptions = new JsonWriterOptions { Indented = true };
 
@@ -460,16 +460,7 @@ namespace PQShell.Modern.Health
             }
 
             string json = SerializeDocument(entries, updatedAtLocal);
-            string tempPath = string.Concat(StorePath, ".", Guid.NewGuid().ToString("N"), ".tmp");
-            try
-            {
-                File.WriteAllText(tempPath, json, Utf8NoBom);
-                MoveWithRetry(tempPath, StorePath);
-            }
-            finally
-            {
-                TryDeleteTemp(tempPath);
-            }
+            AtomicFile.WriteAllBytes(StorePath, Utf8NoBom.GetBytes(json));
         }
 
         private static string SerializeDocument(Dictionary<string, HealthSnoozeEntry> entries, DateTimeOffset updatedAtLocal)
@@ -496,45 +487,6 @@ namespace PQShell.Modern.Health
                 }
 
                 return Utf8NoBom.GetString(ms.ToArray());
-            }
-        }
-
-        private static void MoveWithRetry(string tempPath, string destinationPath)
-        {
-            for (int attempt = 1; ; attempt++)
-            {
-                try
-                {
-                    File.Move(tempPath, destinationPath, overwrite: true);
-                    return;
-                }
-                catch (IOException) when (attempt < MoveRetryCount)
-                {
-                    Thread.Sleep(15 * attempt);
-                }
-                catch (UnauthorizedAccessException) when (attempt < MoveRetryCount)
-                {
-                    Thread.Sleep(15 * attempt);
-                }
-            }
-        }
-
-        private static void TryDeleteTemp(string tempPath)
-        {
-            try
-            {
-                if (File.Exists(tempPath))
-                {
-                    File.Delete(tempPath);
-                }
-            }
-            catch (IOException)
-            {
-                // Best-effort cleanup of orphaned temp file.
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // Best-effort cleanup of orphaned temp file.
             }
         }
 

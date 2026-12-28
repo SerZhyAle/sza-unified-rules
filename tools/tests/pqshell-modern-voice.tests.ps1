@@ -447,9 +447,11 @@ namespace PQShell.Modern.Voice.Tests
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $repoRoot
     $compilePaths.Add($feSupport.BridgeSourcePath)
 
-    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath, $atomicSupport.AssemblyPath)
     $dllOut = Join-Path $compileDir ('pqmodern-voice-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.dll')
     Add-Type -Path $compilePaths.ToArray() -ReferencedAssemblies $refDlls -IgnoreWarnings -OutputAssembly $dllOut -ErrorAction Stop
     $null = [System.Reflection.Assembly]::LoadFrom($dllOut)

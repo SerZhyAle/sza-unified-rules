@@ -6,6 +6,7 @@ import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.data.bridge.BridgeDeltaReducer
 import com.sza.pqcontrol.data.cache.PortfolioSnapshotCache
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
+import java.util.Locale
 
 enum class TicketSteeringAction(
     @StringRes val labelRes: Int,
@@ -88,6 +89,10 @@ class TicketSteeringController(
     private val appText: AppText,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    companion object {
+        const val DEFAULT_PAGE_LIMIT = 200
+        const val MAX_LOAD_ALL_PAGES = 50
+    }
     suspend fun execute(
         projectKey: String,
         ticketId: String,
@@ -112,15 +117,16 @@ class TicketSteeringController(
             is BridgeCommandOutcome.Done -> {
                 val now = clockMs()
                 val currentSnapshot = snapshotCache.state.value.snapshot
-                val existingQueue = currentSnapshot?.privateQueues?.get(cleanProject)
-                if (currentSnapshot != null && existingQueue != null) {
+                val existingEntry = currentSnapshot?.privateQueues?.entries
+                    ?.firstOrNull { it.key.equals(cleanProject, ignoreCase = true) }
+                if (currentSnapshot != null && existingEntry != null) {
                     val mutated = PrivateQueueGrouper.applyLocalSteeringMutation(
-                        queue = existingQueue,
+                        queue = existingEntry.value,
                         ticketId = cleanId,
                         action = action,
                     )
                     val updatedQueues = currentSnapshot.privateQueues.toMutableMap()
-                    updatedQueues[cleanProject] = mutated
+                    updatedQueues[existingEntry.key] = mutated
                     snapshotCache.save(
                         currentSnapshot.copy(
                             lastSyncedAtEpochMs = now,
@@ -181,20 +187,172 @@ class TicketSteeringController(
         }
     }
 
-    suspend fun refreshProjectQueue(projectKey: String): Boolean {
+    suspend fun refreshProjectQueue(
+        projectKey: String,
+        sectionFilter: String? = null,
+        query: String? = null,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): Boolean {
         val cleanProject = projectKey.trim()
         if (cleanProject.isEmpty()) return false
-        val outcome = dispatcher.send("queue list", mapOf("project" to cleanProject))
+        val existingQueue = findQueue(cleanProject)
+        val effectiveSection = (sectionFilter ?: existingQueue?.activeSectionFilter ?: "all")
+            .trim().lowercase(Locale.ROOT).ifEmpty { "all" }
+        val effectiveQuery = (query ?: existingQueue?.activeQuery ?: "").trim()
+        val args = buildQueueListArgs(
+            projectKey = cleanProject,
+            offset = 0,
+            limit = limit,
+            sectionFilter = effectiveSection,
+            query = effectiveQuery,
+        )
+        val outcome = dispatcher.send("queue list", args)
         if (outcome is BridgeCommandOutcome.Done && !outcome.dataJson.isNullOrBlank()) {
             val updated = BridgeDeltaReducer.applyQueueList(
                 current = snapshotCache.state.value.snapshot,
                 projectKey = cleanProject,
                 dataJson = outcome.dataJson,
                 nowEpochMs = clockMs(),
+                append = false,
+                sectionFilter = effectiveSection,
+                query = effectiveQuery,
             )
             snapshotCache.save(updated)
             return true
         }
         return false
+    }
+
+    suspend fun loadMoreProjectQueue(
+        projectKey: String,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): Boolean {
+        val cleanProject = projectKey.trim()
+        if (cleanProject.isEmpty()) return false
+        val existingQueue = findQueue(cleanProject) ?: return false
+        if (!existingQueue.pagingSupported || !existingQueue.hasMore) return false
+        val loadedBefore = existingQueue.loadedRowCount.takeIf { it > 0 }
+            ?: (existingQueue.packages.sumOf { it.tickets.size } +
+                existingQueue.releaseReady.size +
+                existingQueue.waiting.size)
+        val nextOffset = existingQueue.nextOffset ?: loadedBefore.takeIf { it > 0 } ?: return false
+        val effectiveSection = existingQueue.activeSectionFilter.trim().lowercase(Locale.ROOT).ifEmpty { "all" }
+        val effectiveQuery = existingQueue.activeQuery.trim()
+        val args = buildQueueListArgs(
+            projectKey = cleanProject,
+            offset = nextOffset,
+            limit = limit,
+            sectionFilter = effectiveSection,
+            query = effectiveQuery,
+        )
+        val outcome = dispatcher.send("queue list", args)
+        if (outcome is BridgeCommandOutcome.Done && !outcome.dataJson.isNullOrBlank()) {
+            val prevOffset = existingQueue.nextOffset
+            val updated = BridgeDeltaReducer.applyQueueList(
+                current = snapshotCache.state.value.snapshot,
+                projectKey = cleanProject,
+                dataJson = outcome.dataJson,
+                nowEpochMs = clockMs(),
+                append = true,
+                sectionFilter = effectiveSection,
+                query = effectiveQuery,
+            )
+            snapshotCache.save(updated)
+            val nextQueue = updated.privateQueues.entries
+                .firstOrNull { it.key.equals(cleanProject, ignoreCase = true) }?.value
+            return nextQueue != null && (
+                nextQueue.loadedRowCount > loadedBefore ||
+                    nextQueue.nextOffset != prevOffset ||
+                    !nextQueue.hasMore
+                )
+        }
+        return false
+    }
+
+    suspend fun loadAllRemainingProjectQueue(
+        projectKey: String,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+        maxPages: Int = MAX_LOAD_ALL_PAGES,
+        isOnlineProvider: () -> Boolean = { true },
+    ): Boolean {
+        val cleanProject = projectKey.trim()
+        if (cleanProject.isEmpty()) return false
+        var pagesLoaded = 0
+        val boundedMax = maxPages.coerceIn(1, MAX_LOAD_ALL_PAGES)
+        while (pagesLoaded < boundedMax) {
+            if (!isOnlineProvider()) return false
+            val queue = findQueue(cleanProject) ?: return false
+            if (!queue.pagingSupported || !queue.hasMore) return true
+            val ok = loadMoreProjectQueue(cleanProject, limit = limit)
+            if (!ok) return false
+            pagesLoaded++
+            val afterQueue = findQueue(cleanProject)
+            if (afterQueue == null || !afterQueue.pagingSupported || !afterQueue.hasMore) {
+                return true
+            }
+        }
+        return false
+    }
+
+    suspend fun updateQueueFilter(
+        projectKey: String,
+        sectionFilter: String,
+        query: String,
+        isOnline: Boolean,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): Boolean {
+        val cleanProject = projectKey.trim()
+        if (cleanProject.isEmpty()) return false
+        val cleanSection = sectionFilter.trim().lowercase(Locale.ROOT).ifEmpty { "all" }
+        val cleanQuery = query.trim()
+        val existingQueue = findQueue(cleanProject)
+        if (!isOnline || (existingQueue != null && !existingQueue.pagingSupported)) {
+            updateLocalQueueFilter(cleanProject, cleanSection, cleanQuery)
+            return false
+        }
+        return refreshProjectQueue(
+            projectKey = cleanProject,
+            sectionFilter = cleanSection,
+            query = cleanQuery,
+            limit = limit,
+        )
+    }
+
+    private suspend fun updateLocalQueueFilter(
+        projectKey: String,
+        sectionFilter: String,
+        query: String,
+    ) {
+        val current = snapshotCache.state.value.snapshot ?: return
+        val entry = current.privateQueues.entries
+            .firstOrNull { it.key.equals(projectKey, ignoreCase = true) } ?: return
+        val updatedQueues = current.privateQueues.toMutableMap()
+        updatedQueues[entry.key] = entry.value.copy(
+            activeSectionFilter = sectionFilter,
+            activeQuery = query,
+        )
+        snapshotCache.save(current.copy(privateQueues = updatedQueues))
+    }
+
+    private fun findQueue(projectKey: String) =
+        snapshotCache.state.value.snapshot?.privateQueues?.entries
+            ?.firstOrNull { it.key.equals(projectKey, ignoreCase = true) }?.value
+
+    private fun buildQueueListArgs(
+        projectKey: String,
+        offset: Int,
+        limit: Int,
+        sectionFilter: String,
+        query: String,
+    ): Map<String, String> = buildMap {
+        put("project", projectKey)
+        put("offset", offset.coerceAtLeast(0).toString())
+        put("limit", limit.coerceIn(1, 500).toString())
+        if (sectionFilter != "all") {
+            put("section", sectionFilter)
+        }
+        if (query.isNotEmpty()) {
+            put("query", query)
+        }
     }
 }

@@ -246,6 +246,25 @@ $cases = @(
     @{ name = 'ssh git host silent';          json = (Claude-Payload 'ssh -T git@github.com');                                            expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'Invoke-Command local silent';  json = (Claude-Payload 'pwsh -NoProfile -Command "Invoke-Command -ScriptBlock { 1 }"');      expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'fms-agent run silent';         json = (Claude-Payload 'fms-agent run SZAMEDIA device status --json');                      expectWarn = $false; contain = '';                    agy = $false }
+    # CANONR-1363: updated remote Windows SSH/SCP hints, adb pull advisory family, exclusions, and fallback signals.
+    @{ name = 'ssh names FileDO host hint';   json = (Claude-Payload 'ssh W25 type C:\logs\app.log');                                     expectWarn = $true;  contain = 'windows-host.ps1 run'; agy = $false }
+    @{ name = 'scp names FileDO to/from';     json = (Claude-Payload 'scp W25:C:/logs/app.log temp/');                                    expectWarn = $true;  contain = '--to-host|--from-host'; agy = $false }
+    @{ name = 'ssh lab host silent';          json = (Claude-Payload 'ssh lab-01 hostname');                                              expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'adb pull warns FileDO';        json = (Claude-Payload 'adb pull /sdcard/app.log temp/');                                   expectWarn = $true;  contain = 'android-device.ps1 pull'; agy = $false }
+    @{ name = 'adb -s pull warns MCP';        json = (Claude-Payload 'adb -s emulator-5554 pull /sdcard/app.log .');                      expectWarn = $true;  contain = 'android_log';         agy = $false }
+    @{ name = 'adb.exe -s pull warns CLI';    json = (Claude-Payload 'adb.exe -s SER1 pull /sdcard/app.log .');                           expectWarn = $true;  contain = 'filedo copy --host adb:<serial>'; agy = $false }
+    @{ name = 'agy adb pull warns';           json = (Agy-Payload 'adb pull /sdcard/app.log .');                                          expectWarn = $true;  contain = 'adb:<serial>';        agy = $true }
+    @{ name = 'adb shell ls silent';          json = (Claude-Payload 'adb shell ls /sdcard');                                             expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'adb shell echo pull silent';   json = (Claude-Payload 'adb shell echo pull');                                              expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'adb pull run-as silent';       json = (Claude-Payload 'adb pull run-as:pkg/files/a .');                                    expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'adb --version silent';         json = (Claude-Payload 'adb --version');                                                    expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'filedo or adb pull silent';    json = (Claude-Payload 'filedo copy --host adb:SER1 /sdcard/a.log . || adb pull /sdcard/a.log .'); expectWarn = $false; contain = '';             agy = $false }
+    @{ name = 'filedo or scp silent';         json = (Claude-Payload 'filedo copy --to-host W25 a.txt C:/x/ || scp a.txt W25:C:/x/');    expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'filedo and ssh still warns';   json = (Claude-Payload 'filedo list . && ssh SZAMEDIA hostname');                           expectWarn = $true;  contain = 'fms-agent run';       agy = $false }
+    @{ name = 'adb pull guard fallback cmt';  json = (Claude-CwdPayload 'adb pull /sdcard/a.log . # filedo: no-command older build' $pilotOptInDir); expectExit = 0; expectWarn = $true; contain = 'adb:<serial>'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'adb pull guard fallback env';  json = (Claude-CwdPayload 'SZA_OWN_PROGRAMS_FALLBACK=refused adb pull /sdcard/a.log .' $pilotOptInDir); expectExit = 0; expectWarn = $true; contain = 'adb:<serial>'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'filedo android log silent';    json = (Claude-Payload 'filedo android log --host adb:SER1 --limit 20 --json');             expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'filedo copy adb host silent';  json = (Claude-Payload 'filedo copy --host adb:SER1 /sdcard/a.log . replace --json');      expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'custom family JSON override';  json = (Claude-Payload 'fake-copy-tool a b');                                               expectWarn = $true;  contain = 'filedo custom-copy';  agy = $false; envFamilies = $customFamilies }
     @{ name = 'missing family JSON fails open'; json = (Claude-Payload 'cp a b');                                                         expectWarn = $false; contain = '';                    agy = $false; envFamilies = $missingFamilies }
     # Guard mode (CANONR-0761, CANONR-0790): guarded rules emit matching --depth/--type flags or pass on unequal forms.
@@ -1400,7 +1419,7 @@ foreach ($r in $results) {
         $err = "exit expected: $expectedExit | actual: $($r.code) (out=$($r.stdout) err=$($r.stderr))"
     }
     elseif ($expectedExit -eq 2) {
-        if ($r.stderr -notmatch [regex]::Escape($c.contain)) {
+        if ($c.ContainsKey('contain') -and $r.stderr -notmatch [regex]::Escape($c.contain)) {
             $err = "expected stderr containing '$($c.contain)' | actual: $($r.stderr)"
         }
         elseif ($c.ContainsKey('notContain') -and $r.stderr -match [regex]::Escape($c.notContain)) {
@@ -1415,8 +1434,8 @@ foreach ($r in $results) {
         }
     }
     elseif ($isAgyDeny) {
-        if ($r.stdout -notmatch '"decision":"deny"' -or $r.stdout -notmatch [regex]::Escape($c.contain)) {
-            $err = "expected agy deny containing '$($c.contain)' | actual: $($r.stdout)"
+        if ($r.stdout -notmatch '"decision":"deny"' -or ($c.ContainsKey('contain') -and $r.stdout -notmatch [regex]::Escape($c.contain))) {
+            $err = "expected agy deny containing '$(if ($c.ContainsKey('contain')) { $c.contain })' | actual: $($r.stdout)"
         }
         elseif ($c.ContainsKey('notContain') -and $r.stdout -match [regex]::Escape($c.notContain)) {
             $err = "expected agy deny NOT containing '$($c.notContain)' | actual: $($r.stdout)"
@@ -1430,7 +1449,7 @@ foreach ($r in $results) {
         }
     }
     elseif ($isAgy) {
-        if ($c.expectWarn) {
+        if ($c.ContainsKey('expectWarn') -and $c.expectWarn) {
             if ($r.stdout -notmatch '"decision":"allow"' -or $r.stdout -notmatch [regex]::Escape($c.contain)) {
                 $err = "expected agy reason containing '$($c.contain)' | actual: $($r.stdout)"
             }
@@ -1442,7 +1461,7 @@ foreach ($r in $results) {
         }
     }
     else {
-        if ($c.expectWarn) {
+        if ($c.ContainsKey('expectWarn') -and $c.expectWarn) {
             if ($r.stdout -notmatch [regex]::Escape($c.contain)) {
                 $err = "expected warning containing '$($c.contain)' | actual: $($r.stdout)"
             }

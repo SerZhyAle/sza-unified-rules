@@ -13,7 +13,9 @@
 #   Invoke-DeviceRest -Id <lease keys>   -> one line of text per target it put to rest or could not; never throws
 
 . (Join-Path $PSScriptRoot '_android-core.ps1')
-. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Resolve-SzaFileDoCli')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 # Hyper-V needs administrator rights, taken here; the elevated script answers through a file.
 function Invoke-StageVm {

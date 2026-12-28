@@ -1,10 +1,13 @@
 package com.sza.pqcontrol.domain.runner
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.ConnectionState
 import com.sza.pqcontrol.domain.sessions.HighRiskGrantStatus
 import com.sza.pqcontrol.domain.sessions.HighRiskRefusalInfo
 import com.sza.pqcontrol.domain.sessions.RequiredGrantTier
 import com.sza.pqcontrol.domain.sessions.SessionAccessGateResolver
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.ui.shell.AdaptiveShellLayoutResolver
 import com.sza.pqcontrol.ui.shell.WindowWidthBucket
 import java.util.Locale
@@ -16,9 +19,9 @@ const val RUNNER_VERB_SCRIPT_RUN = "script run"
 const val MAX_RUN_OUTPUT_LINES = 250
 const val MAX_PARAM_VALUE_CHARS = 512
 
-enum class RunnerEntryKind(val sectionTitle: String) {
-    SAFE_SKILL("Безопасные навыки"),
-    PROJECT_SCRIPT("Скрипты сборки и проверок проекта"),
+enum class RunnerEntryKind(@StringRes val sectionTitleRes: Int) {
+    SAFE_SKILL(R.string.runner_kind_safe_skills),
+    PROJECT_SCRIPT(R.string.runner_kind_project_scripts),
 }
 
 enum class RunnerParameterKind {
@@ -41,27 +44,27 @@ enum class RunnerParameterKind {
     }
 }
 
-enum class RunnerImpactLevel(val label: String) {
-    SAFE("Безопасный пресет"),
-    HIGH_IMPACT("Высокий риск (2x подтверждение)"),
-    FORBIDDEN_ONE_WAY_RELEASE("Заблокировано - односторонний релиз"),
+enum class RunnerImpactLevel(@StringRes val labelRes: Int) {
+    SAFE(R.string.runner_impact_safe),
+    HIGH_IMPACT(R.string.runner_impact_high),
+    FORBIDDEN_ONE_WAY_RELEASE(R.string.runner_impact_forbidden_release),
 }
 
-enum class RunnerFilter(val label: String) {
-    ALL("Все"),
-    SKILLS_ONLY("Навыки"),
-    SCRIPTS_ONLY("Скрипты"),
-    CURRENT_PROJECT("Текущий проект"),
+enum class RunnerFilter(@StringRes val labelRes: Int) {
+    ALL(R.string.runner_filter_all),
+    SKILLS_ONLY(R.string.runner_filter_skills),
+    SCRIPTS_ONLY(R.string.runner_filter_scripts),
+    CURRENT_PROJECT(R.string.runner_filter_current_project),
 }
 
-enum class RunnerExecutionStatus(val label: String) {
-    QUEUED("В очереди"),
-    AWAITING_PC_CONFIRM("Ожидает подтверждения на ПК"),
-    CONSOLE_OPENED("Консоль открыта"),
-    RUNNING("Выполняется"),
-    SUCCEEDED("Успешно"),
-    FAILED("Ошибка"),
-    REFUSED("Отклонено");
+enum class RunnerExecutionStatus(@StringRes val labelRes: Int) {
+    QUEUED(R.string.runner_status_queued),
+    AWAITING_PC_CONFIRM(R.string.runner_status_awaiting_pc),
+    CONSOLE_OPENED(R.string.runner_status_console_opened),
+    RUNNING(R.string.runner_status_running),
+    SUCCEEDED(R.string.runner_status_succeeded),
+    FAILED(R.string.runner_status_failed),
+    REFUSED(R.string.runner_status_refused);
 
     val isTerminal: Boolean
         get() = this == SUCCEEDED || this == FAILED || this == REFUSED
@@ -203,26 +206,27 @@ object RunnerAccessGateResolver {
         connectionState: ConnectionState,
         highRiskGrantStatus: HighRiskGrantStatus,
         lastHighRiskRefusal: HighRiskRefusalInfo?,
+        text: AppText,
     ): RunnerAccessGate = when (connectionState) {
         is ConnectionState.Offline -> RunnerAccessGate.Offline(
             reason = connectionState.detail?.takeIf { it.isNotBlank() }
-                ?: "Мост ПК не в сети. Показаны кэшированные навыки и скрипты только для чтения.",
+                ?: text.get(R.string.runner_gate_offline_default),
             isReadOnly = true,
         )
 
         is ConnectionState.Connecting -> RunnerAccessGate.Offline(
-            reason = "Подключение к мосту PQShell.. Показаны кэшированные навыки и скрипты только для чтения.",
+            reason = text.get(R.string.runner_gate_connecting),
             isReadOnly = true,
         )
 
         ConnectionState.Unpaired -> RunnerAccessGate.Offline(
-            reason = "Свяжите PQShell по прямому TLS в Настройках, чтобы просматривать и запускать навыки или скрипты.",
+            reason = text.get(R.string.runner_gate_unpaired),
             isReadOnly = true,
         )
 
         is ConnectionState.AuthRejected -> RunnerAccessGate.AuthRejected(
             reason = connectionState.reason.ifBlank {
-                "PQShell отклонил аутентификацию устройства. Повторите привязку в External Control на ПК."
+                text.get(R.string.runner_gate_auth_rejected_default)
             },
         )
 
@@ -234,12 +238,12 @@ object RunnerAccessGateResolver {
                     httpEquivalentCode = 403,
                     requiredTier = RequiredGrantTier.HIGH_RISK,
                     requiresPcGrant = true,
-                    userGuidance = "В PQShell External Control на ПК нет разрешения High-Risk Control. Свяжите телефон заново или смените режим доступа на ПК.",
+                    userGuidance = text.get(R.string.runner_gate_missing_high_risk),
                     canSelfWiden = false,
                 )
                 RunnerAccessGate.MissingHighRiskGrant(
                     refusal = refusal.copy(canSelfWiden = false),
-                    guidanceSteps = SessionAccessGateResolver.HIGH_RISK_PC_GUIDANCE_STEPS,
+                    guidanceSteps = SessionAccessGateResolver.highRiskPcGuidanceSteps(text),
                 )
             } else {
                 RunnerAccessGate.Ready

@@ -1,13 +1,17 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Pre-pack and release gate for shared library packages (contract LIBRARY-PACKAGE 0.1).
+    Pre-pack and release gate for shared library packages (contract LIBRARY-PACKAGE 0.2).
 
 .DESCRIPTION
     Validates a candidate library archive (.nupkg, .jar, or .aar) against the three checks of
     the shared-library operating model:
       1. Package manifest (L1): requires a single UTF-8 JSON manifest inside the archive -
-         sza-library.json at the root of a .nupkg, or META-INF/sza-library.json in a .jar/.aar -
+         sza-library.json at the root of a .nupkg, or per-module
+         META-INF/sza-library/<group>_<artifact>.json (exact case, matching Maven group:artifact
+         libraryId; AAR root zip entry, never inside classes.jar) in a .jar/.aar, while still
+         accepting legacy META-INF/sza-library.json on existing archives when no per-module
+         manifest is present -
          carrying schemaVersion 1, libraryId, date-time version (YY.MMDD.HHmm), full commit SHA
          sourceCommit, and a contracts array (empty allowed). Unknown members are ignored.
          For .nupkg, a root *.nuspec (when present) must agree on id and version. Versions are
@@ -19,7 +23,9 @@
       3. Catalog contract vectors (L3): when contracts is non-empty, reads _meta/REGISTRY.md and
          each contract's header block under -CatalogRoot (default: SZA_CONTRACTS_ROOT). Fails on
          unknown contract ids, version mismatches against the catalog copy, or any vector-publishing
-         contract without a passing run in -VectorResults. Contracts that publish no vectors are
+         contract without a passing run in -VectorResults. A contract publishes vectors when its
+         artifacts name a file in a vectors/ or conformance/ folder, or elsewhere a JSON file that is
+         called (*-)vectors.json or carries "contract": <its id> and "check". Contracts that publish no vectors are
          reported (NO_VECTORS) and are not counted as passed. Any failed or skipped entry in
          -VectorResults fails the gate.
 
@@ -153,46 +159,157 @@ function Get-FullPath([string]$Path) {
     return [IO.Path]::GetFullPath((Join-Path $PWD.ProviderPath $Path))
 }
 
-function Get-ManifestEntryPath([string]$Extension) {
-    switch ($Extension.ToLowerInvariant()) {
-        '.nupkg' { return 'sza-library.json' }
-        '.jar'   { return 'META-INF/sza-library.json' }
-        '.aar'   { return 'META-INF/sza-library.json' }
-        default  { return $null }
-    }
+function Get-ExpectedPerModuleManifestPath([string]$LibraryId) {
+    if ($LibraryId -cnotmatch '^([^/\\:\s]+):([^/\\:\s]+)$') { return $null }
+    $group = $Matches[1]
+    $artifact = $Matches[2]
+    if ($group -ceq '.' -or $group -ceq '..' -or $artifact -ceq '.' -or $artifact -ceq '..') { return $null }
+    return "META-INF/sza-library/${group}_${artifact}.json"
 }
 
 function Get-NormalizedEntryName([string]$Name) {
     return $Name.Replace('\', '/')
 }
 
+function Get-NestedZipEntries {
+    param(
+        [string]$ArchivePath,
+        [string]$EntryName
+    )
+    if (Test-SzaFileDoCliOperation 'archive extract') {
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('sza-nested-jar-' + [guid]::NewGuid().ToString('N') + '.jar')
+        try {
+            $argsList = @('archive', 'extract', $ArchivePath, '--entry', $EntryName, '--out', $tmp)
+            if (Test-SzaFileDoCliOption -Operation 'archive extract' -Option '--permanent') {
+                $argsList += '--permanent'
+            }
+            $res = Invoke-SzaFileDoJson -Operation 'archive extract' -Arguments $argsList -NoStat
+            if (-not $res.Ok) {
+                throw "filedo archive extract failed for '$EntryName' (exit $($res.ExitCode)): $($res.Friction)"
+            }
+            return @(Get-SzaFileDoZipEntry -Path $tmp)
+        } finally {
+            if (Test-Path -LiteralPath $tmp -PathType Leaf) {
+                Remove-SzaFileDoItem -Path $tmp -Permanent -NoUndo -IgnoreErrors
+            }
+        }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $outer = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $found = @($outer.Entries | Where-Object { $_.FullName -ceq $EntryName }) | Select-Object -First 1
+        if ($null -eq $found) { return @() }
+        $stream = $found.Open()
+        try {
+            $inner = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
+            try {
+                return @($inner.Entries | ForEach-Object { [pscustomobject]@{ Name = $_.FullName; Length = [long]$_.Length } })
+            } finally {
+                $inner.Dispose()
+            }
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $outer.Dispose()
+    }
+}
+
+function Test-AarClassesJarClean {
+    param(
+        [string]$ArchivePath,
+        [object[]]$Entries,
+        [Collections.Generic.List[string]]$Failures
+    )
+    $classJars = @($Entries | Where-Object { (Get-NormalizedEntryName $_.Name) -ieq 'classes.jar' })
+    foreach ($cj in $classJars) {
+        try {
+            $nested = @(Get-NestedZipEntries -ArchivePath $ArchivePath -EntryName $cj.Name)
+        } catch {
+            $Failures.Add("MANIFEST: could not inspect '$($cj.Name)' in AAR: $($_.Exception.Message)")
+            continue
+        }
+        foreach ($ne in $nested) {
+            $nName = Get-NormalizedEntryName ([string]$ne.Name)
+            if ($nName -imatch '^META-INF/sza-library(?:\.json|/.+\.json)$') {
+                $Failures.Add("MANIFEST: AAR must keep sza-library manifest at the AAR root zip entry, never inside classes.jar (found '$nName')")
+            }
+        }
+    }
+}
+
 function Read-ManifestFromArchive {
     param(
         [string]$ArchivePath,
-        [string]$ExpectedEntry,
+        [string]$Extension,
         [object[]]$Entries
     )
-    $hits = @($Entries | Where-Object { (Get-NormalizedEntryName $_.Name) -ieq $ExpectedEntry })
-    if ($hits.Count -eq 0) {
-        return [pscustomobject]@{ Ok = $false; Error = "missing required manifest '$ExpectedEntry'"; Object = $null }
+    $ext = $Extension.ToLowerInvariant()
+    if ($ext -eq '.nupkg') {
+        $expected = 'sza-library.json'
+        $hits = @($Entries | Where-Object { (Get-NormalizedEntryName $_.Name) -ieq $expected })
+        if ($hits.Count -eq 0) {
+            return [pscustomobject]@{ Ok = $false; Error = "missing required manifest '$expected'"; Object = $null; EntryPath = ''; Format = '' }
+        }
+        if ($hits.Count -gt 1) {
+            return [pscustomobject]@{ Ok = $false; Error = "duplicate manifest entries for '$expected' ($($hits.Count) found)"; Object = $null; EntryPath = ''; Format = '' }
+        }
+        $normName = Get-NormalizedEntryName $hits[0].Name
+        if ($normName -cne $expected) {
+            return [pscustomobject]@{ Ok = $false; Error = "manifest entry '$normName' must be cased '$expected'"; Object = $null; EntryPath = ''; Format = '' }
+        }
+        $format = 'root'
+        $targetEntry = $hits[0].Name
+        $entryPath = $normName
+    } elseif ($ext -in '.jar', '.aar') {
+        $perModuleAll = @($Entries | Where-Object { (Get-NormalizedEntryName $_.Name) -imatch '^META-INF/sza-library/.+\.json$' })
+        $legacyHits = @($Entries | Where-Object { (Get-NormalizedEntryName $_.Name) -ieq 'META-INF/sza-library.json' })
+        if ($perModuleAll.Count -eq 0 -and $legacyHits.Count -eq 0) {
+            return [pscustomobject]@{ Ok = $false; Error = "missing required manifest 'META-INF/sza-library/<group>_<artifact>.json' (or legacy 'META-INF/sza-library.json')"; Object = $null; EntryPath = ''; Format = '' }
+        }
+        if ($perModuleAll.Count -gt 0 -and $legacyHits.Count -gt 0) {
+            return [pscustomobject]@{ Ok = $false; Error = "multiple library manifests found (both per-module under 'META-INF/sza-library/' and legacy 'META-INF/sza-library.json')"; Object = $null; EntryPath = ''; Format = '' }
+        }
+        if ($perModuleAll.Count -gt 1) {
+            $names = ($perModuleAll | ForEach-Object { Get-NormalizedEntryName $_.Name }) -join ', '
+            return [pscustomobject]@{ Ok = $false; Error = "duplicate/multiple manifest entries under 'META-INF/sza-library/' ($($perModuleAll.Count) found: $names)"; Object = $null; EntryPath = ''; Format = '' }
+        }
+        if ($legacyHits.Count -gt 1) {
+            return [pscustomobject]@{ Ok = $false; Error = "duplicate manifest entries for 'META-INF/sza-library.json' ($($legacyHits.Count) found)"; Object = $null; EntryPath = ''; Format = '' }
+        }
+        if ($perModuleAll.Count -eq 1) {
+            $normName = Get-NormalizedEntryName $perModuleAll[0].Name
+            if ($normName -inotmatch '^META-INF/sza-library/[^/]+\.json$') {
+                return [pscustomobject]@{ Ok = $false; Error = "misplaced manifest entry '$normName' (expected 'META-INF/sza-library/<group>_<artifact>.json')"; Object = $null; EntryPath = ''; Format = '' }
+            }
+            if ($normName -cnotmatch '^META-INF/sza-library/[^/]+\.json$') {
+                return [pscustomobject]@{ Ok = $false; Error = "manifest entry '$normName' must use exact casing 'META-INF/sza-library/<group>_<artifact>.json'"; Object = $null; EntryPath = ''; Format = '' }
+            }
+            $format = 'per-module'
+            $targetEntry = $perModuleAll[0].Name
+            $entryPath = $normName
+        } else {
+            $normName = Get-NormalizedEntryName $legacyHits[0].Name
+            if ($normName -cne 'META-INF/sza-library.json') {
+                return [pscustomobject]@{ Ok = $false; Error = "manifest entry '$normName' must be cased 'META-INF/sza-library.json'"; Object = $null; EntryPath = ''; Format = '' }
+            }
+            $format = 'legacy'
+            $targetEntry = $legacyHits[0].Name
+            $entryPath = $normName
+        }
+    } else {
+        return [pscustomobject]@{ Ok = $false; Error = "unsupported archive extension '$Extension'"; Object = $null; EntryPath = ''; Format = '' }
     }
-    if ($hits.Count -gt 1) {
-        return [pscustomobject]@{ Ok = $false; Error = "duplicate manifest entries for '$ExpectedEntry' ($($hits.Count) found)"; Object = $null }
-    }
-    $normName = Get-NormalizedEntryName $hits[0].Name
-    if ($normName -cne $ExpectedEntry) {
-        return [pscustomobject]@{ Ok = $false; Error = "manifest entry '$normName' must be cased '$ExpectedEntry'"; Object = $null }
-    }
-    $text = Get-SzaFileDoZipEntryText -Path $ArchivePath -Entry $hits[0].Name -Listed $Entries
+    $text = Get-SzaFileDoZipEntryText -Path $ArchivePath -Entry $targetEntry -Listed $Entries
     if ($null -eq $text) {
-        return [pscustomobject]@{ Ok = $false; Error = "could not extract manifest '$ExpectedEntry'"; Object = $null }
+        return [pscustomobject]@{ Ok = $false; Error = "could not extract manifest '$entryPath'"; Object = $null; EntryPath = ''; Format = '' }
     }
     try {
         $obj = $text | ConvertFrom-Json -Depth 20 -DateKind String
     } catch {
-        return [pscustomobject]@{ Ok = $false; Error = "invalid JSON in '$ExpectedEntry': $($_.Exception.Message)"; Object = $null }
+        return [pscustomobject]@{ Ok = $false; Error = "invalid JSON in '$entryPath': $($_.Exception.Message)"; Object = $null; EntryPath = ''; Format = '' }
     }
-    return [pscustomobject]@{ Ok = $true; Error = ''; Object = $obj }
+    return [pscustomobject]@{ Ok = $true; Error = ''; Object = $obj; EntryPath = $entryPath; Format = $format }
 }
 
 function Test-LibraryManifest {
@@ -469,20 +586,17 @@ function Test-VersionImmutability {
             if (Test-ArtifactNameMatch -FileName $leaf -LibraryId $LibraryId -Version $Version -Extension $Extension) {
                 $isMatch = $true
             } elseif ($leaf -match "(?<![0-9])$(Get-VersionPattern $Version)(?![0-9])") {
-                $otherEntry = Get-ManifestEntryPath $fExt
-                if ($otherEntry) {
-                    try {
-                        $otherEntries = @(Get-SzaFileDoZipEntry -Path $full)
-                        $otherMf = Read-ManifestFromArchive -ArchivePath $full -ExpectedEntry $otherEntry -Entries $otherEntries
-                        if ($otherMf.Ok -and $otherMf.Object -is [pscustomobject] -and
-                            (Test-HasProp $otherMf.Object 'libraryId') -and (Test-HasProp $otherMf.Object 'version') -and
-                            ($otherMf.Object.libraryId -is [string]) -and ($otherMf.Object.version -is [string])) {
-                            $idEq = if ($isNuget) { $otherMf.Object.libraryId -ieq $LibraryId } else { $otherMf.Object.libraryId -ceq $LibraryId }
-                            if ($idEq -and (Test-SameVersion $otherMf.Object.version $Version)) { $isMatch = $true }
-                        }
-                    } catch {
-                        # Ignore unrelated archives that cannot be inspected as a library package.
+                try {
+                    $otherEntries = @(Get-SzaFileDoZipEntry -Path $full)
+                    $otherMf = Read-ManifestFromArchive -ArchivePath $full -Extension $fExt -Entries $otherEntries
+                    if ($otherMf.Ok -and $otherMf.Object -is [pscustomobject] -and
+                        (Test-HasProp $otherMf.Object 'libraryId') -and (Test-HasProp $otherMf.Object 'version') -and
+                        ($otherMf.Object.libraryId -is [string]) -and ($otherMf.Object.version -is [string])) {
+                        $idEq = if ($isNuget) { $otherMf.Object.libraryId -ieq $LibraryId } else { $otherMf.Object.libraryId -ceq $LibraryId }
+                        if ($idEq -and (Test-SameVersion $otherMf.Object.version $Version)) { $isMatch = $true }
                     }
+                } catch {
+                    # Ignore unrelated archives that cannot be inspected as a library package.
                 }
             }
             if (-not $isMatch) { continue }
@@ -552,8 +666,22 @@ function Read-RegistryContracts([string]$RegistryPath) {
     return $map
 }
 
+# Outside a vectors/conformance folder a file counts only when it says it is a vector file: by its name, or by
+# naming this contract and stating a pass rule. A file that names another contract never counts.
+function Test-SelfDescribedVector([string]$Path, [string]$ContractId) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    if ([IO.Path]::GetExtension($leaf) -ine '.json') { return $false }
+    $doc = $null
+    try { $doc = Get-SzaFileDoText -Path $Path -PreserveEol | ConvertFrom-Json -Depth 100 -DateKind String } catch { $doc = $null }
+    $named = if ((Test-HasProp $doc 'contract') -and $doc.contract -is [string]) { [string]$doc.contract } else { '' }
+    if ($named -and $named -cne $ContractId) { return $false }
+    if ($leaf -imatch '^(?:.+-)?vectors\.json$') { return $true }
+    return ($named -ne '') -and (Test-HasProp $doc 'check')
+}
+
 function Get-CatalogVectorPaths {
     param(
+        [string]$ContractId,
         [string]$MetaDir,
         [string]$DomainDir,
         [string]$ArtifactsField,
@@ -568,12 +696,27 @@ function Get-CatalogVectorPaths {
         if (-not $clean) { return }
         if ($clean -match '^https?://') { return }
         if ($clean -match '(?:^|/)proposed-vectors(?:/|$)') { return }
-        if ($clean -notmatch '(?:^|/)(vectors|conformance)(?:/|$)') { return }
+        $inVectorFolder = $clean -match '(?:^|/)(vectors|conformance)(?:/|$)'
+        # The field is prose: outside a vector folder only a path-shaped token is looked at.
+        if (-not $inVectorFolder -and ($clean -notmatch '/|\.json$' -or $clean -notmatch '[A-Za-z0-9]' -or $clean -match '[*?<>|"]')) { return }
         try {
             $full = [IO.Path]::GetFullPath((Join-Path $BaseDir ($clean.Replace('/', [IO.Path]::DirectorySeparatorChar))))
         } catch { return }
         if (-not $seen.Add($full)) { return }
-        if ($clean.EndsWith('/')) {
+        if (-not $inVectorFolder) {
+            if (Test-SzaFileDoPath -Path $full -PathType Leaf) {
+                if (Test-SelfDescribedVector $full $ContractId) { $candidates.Add($full) }
+            } elseif (Test-SzaFileDoPath -Path $full -PathType Container) {
+                foreach ($file in @(Get-SzaFileDoChildFiles -Path $full -Filter '*.json' -Recurse)) {
+                    $rel = $file.FullName.Substring($full.Length).Replace('\', '/').TrimStart('/')
+                    if ($rel -match '(?:^|/)proposed-vectors/') { continue }
+                    if ($rel -match '(?:^|/)(vectors|conformance)/' -or (Test-SelfDescribedVector $file.FullName $ContractId)) {
+                        $candidates.Add($full)
+                        break
+                    }
+                }
+            }
+        } elseif ($clean.EndsWith('/')) {
             if (Test-SzaFileDoPath -Path $full -PathType Container) {
                 $files = @(Get-SzaFileDoChildFiles -Path $full -Filter '*' -Recurse |
                     Where-Object { [IO.Path]::GetFileName($_.FullName) -notin 'PROVENANCE.txt', 'README.md' })
@@ -680,8 +823,9 @@ if (-not $PackagePath) { Write-GateError 'missing required parameter -PackagePat
 if (-not (Test-SzaFileDoPath -Path $PackagePath -PathType Leaf)) { Write-GateError "package file not found: $PackagePath" }
 $pkgFull = Get-FullPath $PackagePath
 $pkgExt = [IO.Path]::GetExtension($pkgFull)
-$manifestEntry = Get-ManifestEntryPath $pkgExt
-if (-not $manifestEntry) { Write-GateError "unsupported package extension '$pkgExt' (expected .nupkg, .jar, or .aar)" }
+if ($pkgExt.ToLowerInvariant() -notin '.nupkg', '.jar', '.aar') {
+    Write-GateError "unsupported package extension '$pkgExt' (expected .nupkg, .jar, or .aar)"
+}
 
 if (-not $PublishedDir -and -not $PublishedIndex) {
     Write-GateError 'pass -PublishedDir <dir> and/or -PublishedIndex <file> to check version immutability'
@@ -722,17 +866,28 @@ try {
     Write-GateError "cannot open package archive '$PackagePath': $($_.Exception.Message)"
 }
 
-$mfRead = Read-ManifestFromArchive -ArchivePath $pkgFull -ExpectedEntry $manifestEntry -Entries $archiveEntries
+$mfRead = Read-ManifestFromArchive -ArchivePath $pkgFull -Extension $pkgExt -Entries $archiveEntries
 if (-not $mfRead.Ok) {
     $failures.Add("MANIFEST: $($mfRead.Error)")
 } else {
     $manifest = Test-LibraryManifest -Obj $mfRead.Object -Extension $pkgExt `
         -ExpLibId $ExpectedLibraryId -ExpVersion $ExpectedVersion -ExpCommit $ExpectedSourceCommit `
         -Failures $failures
+    if ($mfRead.Format -eq 'per-module' -and $manifest -and $manifest.libraryId) {
+        $expectedPerMod = Get-ExpectedPerModuleManifestPath $manifest.libraryId
+        if ($null -eq $expectedPerMod) {
+            $failures.Add("MANIFEST: per-module manifest requires Maven 'group:artifact' libraryId (got '$($manifest.libraryId)')")
+        } elseif ($mfRead.EntryPath -cne $expectedPerMod) {
+            $failures.Add("MANIFEST: per-module manifest path '$($mfRead.EntryPath)' does not match libraryId '$($manifest.libraryId)' (expected '$expectedPerMod')")
+        }
+    }
     if ($manifest -and $pkgExt.Equals('.nupkg', [StringComparison]::OrdinalIgnoreCase)) {
         Test-NuspecParity -ArchivePath $pkgFull -Entries $archiveEntries `
             -LibraryId $manifest.libraryId -Version $manifest.version -Failures $failures
     }
+}
+if ($pkgExt.Equals('.aar', [StringComparison]::OrdinalIgnoreCase)) {
+    Test-AarClassesJarClean -ArchivePath $pkgFull -Entries $archiveEntries -Failures $failures
 }
 
 # --- 2. Version immutability (L2) ---
@@ -803,7 +958,7 @@ if ($declaredContracts.Count -gt 0) {
             continue
         }
         $artField = if ($header) { $header.artifacts } else { '' }
-        $vecPaths = @(Get-CatalogVectorPaths -MetaDir $metaDir -DomainDir $domainDir -ArtifactsField $artField -ArtifactsCell $regRow.artifactsCell)
+        $vecPaths = @(Get-CatalogVectorPaths -ContractId $c.id -MetaDir $metaDir -DomainDir $domainDir -ArtifactsField $artField -ArtifactsCell $regRow.artifactsCell)
         if ($vecPaths.Count -eq 0) {
             $noVectors.Add([pscustomobject]@{ id = $c.id; version = $c.version; reason = 'no published catalog vectors' })
             continue
@@ -837,6 +992,8 @@ $report = [ordered]@{
     sourceCommit     = if ($manifest) { $manifest.sourceCommit } else { '' }
     packagePath      = $pkgFull
     packageSha256    = $pkgSha256
+    manifestPath     = if ($mfRead.Ok) { $mfRead.EntryPath } else { '' }
+    manifestFormat   = if ($mfRead.Ok) { $mfRead.Format } else { '' }
     immutability     = $immutability
     contractsChecked = $declaredContracts.Count
     vectorsPassed    = $vectorsPassed.ToArray()
@@ -847,6 +1004,9 @@ $report = [ordered]@{
 if ($Json) {
     $report | ConvertTo-Json -Depth 10 | Write-Output
 } else {
+    if ($mfRead.Ok -and $mfRead.Format -eq 'legacy') {
+        Write-Host "LEGACY      manifest '$($mfRead.EntryPath)' uses LIBRARY-PACKAGE 0.1 shared path (prefer META-INF/sza-library/<group>_<artifact>.json)" -ForegroundColor Yellow
+    }
     foreach ($vp in $vectorsPassed) {
         Write-Host "OK          VECTORS $($vp.id) $($vp.version) ($($vp.ran) ran, 0 failed)"
     }

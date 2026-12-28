@@ -1,5 +1,7 @@
 package com.sza.pqcontrol.domain.sessions
 
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import java.util.Locale
 
 data class ParsedSessionOutputSnapshot(
@@ -16,6 +18,7 @@ data class ParsedSessionOutputSnapshot(
  * Preserves exact interactive prompt text across split chunks and partial lines without newlines.
  */
 class SessionOutputStreamParser(
+    private val text: AppText,
     private val maxTerminalLines: Int = DEFAULT_MAX_TERMINAL_LINES,
     private val maxChatItems: Int = DEFAULT_MAX_CHAT_ITEMS,
     private val maxToolDetailLines: Int = DEFAULT_MAX_TOOL_DETAIL_LINES,
@@ -755,14 +758,15 @@ class SessionOutputStreamParser(
         hasDangerColor: Boolean,
     ): Pair<String, SessionErrorSeverity>? {
         if (WARNING_LINE_REGEX.containsMatchIn(trimmed)) {
-            val title = trimmed.substringBefore(':').ifBlank { "Предупреждение" }.take(64)
+            val title = trimmed.substringBefore(':').ifBlank { text.get(R.string.sessions_parser_warning) }.take(64)
             return title to SessionErrorSeverity.WARNING
         }
         if (ERROR_LINE_REGEX.containsMatchIn(trimmed) || hasDangerColor) {
+            val errorLabel = text.get(R.string.sessions_parser_error)
             val title = when {
-                trimmed.startsWith("[ERR]") -> "Ошибка"
-                trimmed.contains(':') -> trimmed.substringBefore(':').trim().ifBlank { "Ошибка" }.take(64)
-                else -> "Ошибка"
+                trimmed.startsWith("[ERR]") -> errorLabel
+                trimmed.contains(':') -> trimmed.substringBefore(':').trim().ifBlank { errorLabel }.take(64)
+                else -> errorLabel
             }
             return title to SessionErrorSeverity.ERROR
         }
@@ -786,19 +790,19 @@ class SessionOutputStreamParser(
         val lower = trimmed.lowercase(Locale.US)
         return when {
             lower.contains("[y/n/a]") || lower.contains("(y/n/a)") -> listOf(
-                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, "Да", "y"),
-                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, "Нет", "n"),
-                SessionChatItem.QuickPromptChip("$idPrefix-a", seq, timestampUtc, "Все", "a"),
+                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, text.get(R.string.sessions_parser_chip_yes), "y"),
+                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, text.get(R.string.sessions_parser_chip_no), "n"),
+                SessionChatItem.QuickPromptChip("$idPrefix-a", seq, timestampUtc, text.get(R.string.sessions_parser_chip_all), "a"),
             )
 
             lower.contains("[y/n]") || lower.contains("(y/n)") -> listOf(
-                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, "Да", "y"),
-                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, "Нет", "n"),
+                SessionChatItem.QuickPromptChip("$idPrefix-y", seq, timestampUtc, text.get(R.string.sessions_parser_chip_yes), "y"),
+                SessionChatItem.QuickPromptChip("$idPrefix-n", seq, timestampUtc, text.get(R.string.sessions_parser_chip_no), "n"),
             )
 
             lower.contains("(yes/no)") || lower.contains("[yes/no]") -> listOf(
-                SessionChatItem.QuickPromptChip("$idPrefix-yes", seq, timestampUtc, "Да", "yes"),
-                SessionChatItem.QuickPromptChip("$idPrefix-no", seq, timestampUtc, "Нет", "no"),
+                SessionChatItem.QuickPromptChip("$idPrefix-yes", seq, timestampUtc, text.get(R.string.sessions_parser_chip_yes), "yes"),
+                SessionChatItem.QuickPromptChip("$idPrefix-no", seq, timestampUtc, text.get(R.string.sessions_parser_chip_no), "no"),
             )
 
             lower.contains("press enter") || lower.contains("hit enter") -> listOf(

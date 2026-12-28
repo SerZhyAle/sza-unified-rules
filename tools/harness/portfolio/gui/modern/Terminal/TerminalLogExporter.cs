@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using Sza.AtomicFile;
 
 namespace PQShell.Modern.Terminal
 {
@@ -359,9 +360,7 @@ namespace PQShell.Modern.Terminal
                 Directory.CreateDirectory(directory);
             }
 
-            string tempPath = fullPath + ".tmp";
-            File.WriteAllText(tempPath, content, Utf8NoBom);
-            File.Move(tempPath, fullPath, overwrite: true);
+            AtomicFile.WriteAllBytes(fullPath, Utf8NoBom.GetBytes(content));
         }
 
         public static void ExportToFile(

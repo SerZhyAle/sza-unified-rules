@@ -80,30 +80,32 @@ private class FakeSessionsLauncherTransport : RemoteSessionsTransport {
 }
 
 class SessionLauncherAndDeckUiTest {
+    private val ruText = XmlAppText("values-ru")
+
     @Test
     fun validatesLauncherDraftAndBuildsPayloadsForAllFiveRuntimesAndPresets() {
         val emptyProject = SessionLauncherDraft(projectKey = " ")
-        assertNotNull(emptyProject.validate())
+        assertNotNull(emptyProject.validate(ruText))
 
         val wildcardProject = SessionLauncherDraft(projectKey = "*")
-        assertNotNull(wildcardProject.validate())
+        assertNotNull(wildcardProject.validate(ruText))
 
         val unsafeTicket = SessionLauncherDraft(projectKey = "canon", ticketId = "../bad")
-        assertNotNull(unsafeTicket.validate())
+        assertNotNull(unsafeTicket.validate(ruText))
 
         val customWithoutPrompt = SessionLauncherDraft(
             projectKey = "canon",
             selectedPreset = SessionWorkflowPreset.CUSTOM,
             customPrompt = "   ",
         )
-        assertNotNull(customWithoutPrompt.validate())
+        assertNotNull(customWithoutPrompt.validate(ruText))
 
         val oversizedPrompt = SessionLauncherDraft(
             projectKey = "canon",
             selectedPreset = SessionWorkflowPreset.CUSTOM,
             customPrompt = "a".repeat(MAX_LAUNCH_PROMPT_CHARS + 1),
         )
-        assertNotNull(oversizedPrompt.validate())
+        assertNotNull(oversizedPrompt.validate(ruText))
 
         val expectedRuntimes = listOf(
             RemoteAgentRuntime.CLAUDE to "claude",
@@ -120,7 +122,7 @@ class SessionLauncherAndDeckUiTest {
                 selectedPreset = SessionWorkflowPreset.IMPLEMENT,
                 customPrompt = " Run checks ",
             )
-            assertNull(draft.validate())
+            assertNull(draft.validate(ruText))
             val args = draft.toLaunchRequest().toWireArgs()
             assertEquals("canon", args["project"])
             assertEquals("CANONR-1067", args["ticket"])
@@ -135,7 +137,7 @@ class SessionLauncherAndDeckUiTest {
             selectedPreset = SessionWorkflowPreset.CUSTOM,
             customPrompt = "Inspect tests",
         )
-        assertNull(customValid.validate())
+        assertNull(customValid.validate(ruText))
         val customArgs = customValid.toLaunchRequest().toWireArgs()
         assertFalse(customArgs.containsKey("preset"))
         assertEquals("Inspect tests", customArgs["prompt"])
@@ -189,15 +191,16 @@ class SessionLauncherAndDeckUiTest {
             searchQuery = "",
             nowEpochMs = nowMs,
             isOnline = true,
+            text = ruText,
         )
         assertEquals(listOf("s-wait", "s-run"), allActive.map { it.session.sessionId })
         assertTrue(allActive[0].isWaitingForInput)
-        assertEquals("Ожидает ввода", allActive[0].statusBadgeText)
-        assertTrue(allActive[0].accessibleStatusCue.contains("Ожидает ввода"))
-        assertEquals("Однопроходной робот", allActive[0].runtimeLabel)
-        assertEquals("Спека до аудита", allActive[0].presetLabel)
-        assertEquals("2 мин", allActive[0].elapsedLabel)
-        assertEquals("1 ч 6 мин", allActive[1].elapsedLabel)
+        assertEquals(ruText.get(R.string.sessions_status_waiting), allActive[0].statusBadgeText)
+        assertTrue(allActive[0].accessibleStatusCue.contains(ruText.get(R.string.sessions_status_waiting)))
+        assertEquals(ruText.get(R.string.session_runtime_single_pass_robot), allActive[0].runtimeLabel)
+        assertEquals(ruText.get(R.string.session_preset_spec_to_audit), allActive[0].presetLabel)
+        assertEquals(ruText.get(R.string.sessions_elapsed_minutes, 2L), allActive[0].elapsedLabel)
+        assertEquals(ruText.get(R.string.sessions_elapsed_hours_minutes, 1L, 6L), allActive[1].elapsedLabel)
 
         val waitingOnly = LiveDesktopSessionsProjector.project(
             sessions = sessions,
@@ -206,6 +209,7 @@ class SessionLauncherAndDeckUiTest {
             searchQuery = "",
             nowEpochMs = nowMs,
             isOnline = true,
+            text = ruText,
         )
         assertEquals(listOf("s-wait"), waitingOnly.map { it.session.sessionId })
 
@@ -216,6 +220,7 @@ class SessionLauncherAndDeckUiTest {
             searchQuery = "",
             nowEpochMs = nowMs,
             isOnline = true,
+            text = ruText,
         )
         assertEquals(listOf("s-run"), currentProject.map { it.session.sessionId })
 
@@ -226,9 +231,10 @@ class SessionLauncherAndDeckUiTest {
             searchQuery = "audit",
             nowEpochMs = nowMs,
             isOnline = true,
+            text = ruText,
         )
         assertEquals(listOf("s-wait", "s-done"), includeFinished.map { it.session.sessionId })
-        assertEquals("1 д 1 ч", includeFinished[1].elapsedLabel)
+        assertEquals(ruText.get(R.string.sessions_elapsed_days_hours, 1L, 1L), includeFinished[1].elapsedLabel)
         assertEquals(1, LiveDesktopSessionsProjector.waitingCount(sessions))
         assertEquals(2, LiveDesktopSessionsProjector.activeCount(sessions))
     }
@@ -236,10 +242,11 @@ class SessionLauncherAndDeckUiTest {
     @Test
     fun gatesOfflineAndMissingHighRiskGrantWithoutSelfWideningOrRetries() = runTest {
         val transport = FakeSessionsLauncherTransport()
-        val repo = RemoteSessionsRepository(transport)
+        val repo = RemoteSessionsRepository(transport, text = ruText)
         val controller = SessionLauncherController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
         )
 
         transport.handler = { verb, _ ->
@@ -268,6 +275,7 @@ class SessionLauncherAndDeckUiTest {
             connectionState = transport.connectionState.value,
             highRiskGrantStatus = controller.state.value.highRiskGrantStatus,
             lastHighRiskRefusal = controller.state.value.lastHighRiskRefusal,
+            text = ruText,
         )
         assertTrue(grantGate is SessionAccessGate.MissingHighRiskGrant)
         val missingGate = grantGate as SessionAccessGate.MissingHighRiskGrant
@@ -286,6 +294,7 @@ class SessionLauncherAndDeckUiTest {
             connectionState = transport.connectionState.value,
             highRiskGrantStatus = HighRiskGrantStatus.UNKNOWN,
             lastHighRiskRefusal = null,
+            text = ruText,
         )
         assertTrue(offlineGate is SessionAccessGate.Offline)
         assertTrue((offlineGate as SessionAccessGate.Offline).desktopSessionsPreserved)
@@ -303,6 +312,7 @@ class SessionLauncherAndDeckUiTest {
             ),
             highRiskGrantStatus = HighRiskGrantStatus.AUTH_REJECTED,
             lastHighRiskRefusal = null,
+            text = ruText,
         )
         assertTrue(authGate is SessionAccessGate.AuthRejected)
     }
@@ -310,11 +320,12 @@ class SessionLauncherAndDeckUiTest {
     @Test
     fun wiresInlineVoiceDictationSeamHidesWhenUnavailableAndResolvesAdaptiveLayout() = runTest {
         val transport = FakeSessionsLauncherTransport()
-        val repo = RemoteSessionsRepository(transport)
+        val repo = RemoteSessionsRepository(transport, text = ruText)
         var openedSessionId: String? = null
         val controller = SessionLauncherController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
             onAttachedSessionOpened = { openedSessionId = it },
         )
 

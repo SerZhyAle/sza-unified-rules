@@ -1,6 +1,6 @@
 ---
 name: app-commands
-description: 'Discover and run a product CLI, also on another of the owner''s devices via the exchange server. Triggers: list commands, «какие команды есть у программы», «достань файл с SZAMEDIA», «расшарь папку».'
+description: 'Discover and run a product CLI, or work on another of the owner''s computers. Triggers: «какие команды есть у программы», «достань файл с SZAMEDIA», «расшарь папку», «зайди на W25», «выполни на HW11».'
 ---
 
 # Use a product's commands
@@ -75,6 +75,26 @@ script ([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §8 lists the
    grant); a folder is shared by `"share add"`, which the far PC confirms once.
 4. Read the verdict: `not-permitted`, `declined`, `unavailable` and `unsupported` are reported to the owner with
    the setting the client names; never change grants or switches yourself, and never retry through `ssh`.
+
+**Development work on the owner's Windows computers** (`W25`, `SZAMEDIA`, `HW11`: a command, an install, a service, a log,
+a build to try) is not an exchange request. It goes over SSH, as administrator, without asking the owner for anything:
+for **file steps**, prefer FileDO MCP (`host`, `from-host`, `to-host`) or `filedo` CLI (`--host`, `--to-host`,
+`--from-host`, key sign-in over system `ssh`, no listening port; `guard-filedo-mcp-lease.ps1` checks mutating remote
+MCP calls against `device-lease.ps1` / `owner-hold`, and FileDO enforces `readOnly` unconditionally). Use
+`windows-host.ps1` for `list`, `check`, `sync-settings` (keeps FileDO `cli-settings.json` synced from `stage.json`),
+arbitrary PowerShell `run`, `push`/`pull` (FileDO-backed with automatic `scp` fallback and a one-line stderr reason),
+device leases, and restart refusal:
+
+```powershell
+pwsh -NoProfile -File "$sza/tools/harness/devices/windows-host.ps1" list
+pwsh -NoProfile -File "$sza/tools/harness/devices/windows-host.ps1" sync-settings
+pwsh -NoProfile -File "$sza/tools/harness/devices/windows-host.ps1" run -Name W25 -NoLease -Command "Get-Service sshd"
+pwsh -NoProfile -File "$sza/tools/harness/devices/windows-host.ps1" push -Name W25 -Path bin\app.exe -To C:/ExchangeLab/app
+```
+
+Read the `note` that `list` prints before a change; `check` answers who is reachable. A multi-line script goes as
+`-File`. `-NoLease` is for a step that only reads. Exit 1 is the command's own failure, 2 not done, 3 busy with another session.
+A window or a screenshot is [windows-stage](../windows-stage/SKILL.md), never one of these computers' desktops.
 
 ## Execute
 

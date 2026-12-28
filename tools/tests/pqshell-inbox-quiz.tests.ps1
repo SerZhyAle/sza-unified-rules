@@ -450,12 +450,14 @@ public sealed class TestPortfolioDataService : IPortfolioDataService
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $repoRoot
     $refs = @(
         'System.Text.Json', 'System.Text.RegularExpressions', 'System.Collections', 'System.Linq',
         'System.Runtime', 'System.Memory', 'System.Text.Encoding.Extensions', 'System.Security.Cryptography',
         'System.Threading', 'System.Threading.Thread', 'System.Threading.Tasks', 'System.Diagnostics.Process', 'System.ComponentModel.Primitives',
         'System.Runtime.Extensions', 'System.IO.FileSystem', 'System.ObjectModel', 'netstandard'
-    ) + $feSupport.ExtraRefs
+    ) + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs
     $srcPaths = @(
         $modernStatePath,
         $portfolioModelsPath, $portfolioServiceIfacePath,

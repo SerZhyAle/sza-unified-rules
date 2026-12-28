@@ -211,7 +211,9 @@ try {
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratch
-    Add-Type -Path ($seamSources + $rbSources + @($feSupport.BridgeSourcePath, $fakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -IgnoreWarnings
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
+    Add-Type -Path ($seamSources + $rbSources + @($feSupport.BridgeSourcePath, $fakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs) -IgnoreWarnings
 
     $Catalog = [PQShell.Modern.RemoteBridge.RemoteCommandCatalog]
     $Config = [PQShell.Modern.RemoteBridge.RemoteBridgeConfig]

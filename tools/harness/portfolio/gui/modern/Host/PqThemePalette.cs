@@ -6,12 +6,14 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using PQShell.Modern.State;
 using Sza.UiKit.Host;
+using Sza.UiKit.Theme;
 
 namespace PQShell.Modern.Host
 {
     /// <summary>
     /// Sole module in PQShell.Modern permitted to construct <see cref="Color"/> or read <see cref="SystemColors"/>.
-    /// Builds Light, Dark, and High Contrast <see cref="KitPalette"/> instances per APP-STYLE and WCAG AA.
+    /// Configures <see cref="KitPaletteBridge"/> with PQShell's WCAG AA-audited Light and Dark role overrides,
+    /// live OS High Contrast system colors via <see cref="KitPalette.HighContrastBase"/>, and Held/Identity accents.
     /// </summary>
     public static class PqThemePalette
     {
@@ -40,6 +42,9 @@ namespace PQShell.Modern.Host
         public static readonly Color HeldDarkFore = Color.FromRgb(255, 206, 86);
         public static readonly Color HeldDarkSelBack = Color.FromRgb(92, 65, 16);
         public static readonly Color HeldDarkSelFore = Color.FromRgb(255, 218, 117);
+
+        private static readonly IReadOnlyDictionary<string, Color> DarkRoleOverrides = BuildDarkRoleOverrides();
+        private static readonly IReadOnlyDictionary<string, Color> LightRoleOverrides = BuildLightRoleOverrides();
 
         public static (Color Back, Color Fore, Color SelBack, Color SelFore) GetHeldColors(bool isDark, bool isHighContrast)
         {
@@ -76,124 +81,106 @@ namespace PQShell.Modern.Host
 
         public static bool ResolveIsDark(string? themeMode)
         {
+            KitThemeMode mode = ParseKitThemeMode(themeMode);
+            string resolved = KitPaletteBridge.ResolveThemeName(mode, !SystemPrefersDark(), highContrast: false);
+            return string.Equals(resolved, "dark", StringComparison.Ordinal);
+        }
+
+        public static KitThemeMode ParseKitThemeMode(string? themeMode)
+        {
             string normalized = ModernUiStateStore.NormalizeTheme(themeMode);
             if (string.Equals(normalized, ModernUiStateStore.ThemeDark, StringComparison.Ordinal))
             {
-                return true;
+                return KitThemeMode.Dark;
             }
             if (string.Equals(normalized, ModernUiStateStore.ThemeLight, StringComparison.Ordinal))
             {
-                return false;
+                return KitThemeMode.Light;
             }
-            return SystemPrefersDark();
+            return KitThemeMode.System;
+        }
+
+        public static KitPaletteBridge CreateBridge(Action<KitPalette, ResourceDictionary>? extraResources = null)
+        {
+            var themeOverrides = new Dictionary<string, IReadOnlyDictionary<string, Color>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["dark"] = DarkRoleOverrides,
+                ["light"] = LightRoleOverrides
+            };
+            return new KitPaletteBridge(
+                keyMap: null,
+                roleOverrides: null,
+                themeRoleOverrides: themeOverrides,
+                extraResources: extraResources ?? PopulateExtraResources,
+                includeAppStyleAliases: false);
+        }
+
+        public static void PopulateExtraResources(KitPalette palette, ResourceDictionary target)
+        {
+            if (palette == null || target == null)
+            {
+                return;
+            }
+
+            (Color heldBack, Color heldFore, Color heldSelBack, Color heldSelFore) =
+                GetHeldColors(palette.IsDark, palette.IsHighContrast);
+            target["Theme.HeldSurface"] = CreateFrozenBrush(heldBack);
+            target["Theme.HeldSurface.Color"] = heldBack;
+            target["Theme.HeldInk"] = CreateFrozenBrush(heldFore);
+            target["Theme.HeldInk.Color"] = heldFore;
+            target["Theme.HeldSelectedSurface"] = CreateFrozenBrush(heldSelBack);
+            target["Theme.HeldSelectedSurface.Color"] = heldSelBack;
+            target["Theme.HeldSelectedInk"] = CreateFrozenBrush(heldSelFore);
+            target["Theme.HeldSelectedInk.Color"] = heldSelFore;
+
+            if (!palette.IsHighContrast)
+            {
+                return;
+            }
+            Color gray = palette.ColorOf("TextDisabled");
+            target["Theme.BorderDim"] = CreateFrozenBrush(gray);
+            target["Theme.BorderDim.Color"] = gray;
         }
 
         public static KitPalette Build(bool isDark, bool isHighContrast)
         {
             if (isHighContrast)
             {
-                Color hcWin = SystemColors.WindowColor;
-                Color hcText = SystemColors.WindowTextColor;
-                Color hcCtrl = SystemColors.ControlColor;
-                var hcBase = new Dictionary<string, Color>(18, StringComparer.Ordinal)
-                {
-                    ["SurfaceWindow"] = hcWin,
-                    ["SurfaceRaised"] = hcWin,
-                    ["SurfaceSunken"] = hcWin,
-                    ["SurfaceSelected"] = SystemColors.HighlightColor,
-                    ["Control"] = hcCtrl,
-                    ["ControlHover"] = hcCtrl,
-                    ["ControlPressed"] = hcCtrl,
-                    ["Border"] = hcText,
-                    ["TextPrimary"] = hcText,
-                    ["TextMuted"] = hcText,
-                    ["TextDisabled"] = SystemColors.GrayTextColor,
-                    ["Accent"] = SystemColors.HighlightColor,
-                    ["AccentInk"] = SystemColors.HighlightTextColor,
-                    ["Link"] = SystemColors.HotTrackColor,
-                    ["Info"] = hcText,
-                    ["Success"] = hcText,
-                    ["Warning"] = hcText,
-                    ["Danger"] = hcText
-                };
-                bool hcIsDark = RelativeLuminance(hcWin) < 0.5;
-                return new KitPalette(hcIsDark, true, KitPalette.HighContrastBase(hcBase));
+                return BuildSystemHighContrastPalette();
             }
 
-            if (isDark)
+            KitPaletteBridge bridge = CreateBridge();
+            return bridge.PaletteFor(isDark ? "dark" : "light");
+        }
+
+        public static KitPalette BuildSystemHighContrastPalette()
+        {
+            Color hcWin = SystemColors.WindowColor;
+            Color hcText = SystemColors.WindowTextColor;
+            Color hcCtrl = SystemColors.ControlColor;
+            var hcBase = new Dictionary<string, Color>(18, StringComparer.Ordinal)
             {
-                Color surfaceWindow = Color.FromRgb(18, 21, 26);
-                Color surfaceRaised = Color.FromRgb(26, 31, 38);
-                Color surfaceSunken = Color.FromRgb(33, 38, 45);
-                Color border = Color.FromRgb(48, 54, 61);
-                Color textPrimary = Color.FromRgb(240, 246, 252);
-                Color textMuted = Color.FromRgb(155, 164, 174);
-                Color textDisabled = Color.FromRgb(134, 144, 156);
-                Color accent = Color.FromRgb(31, 111, 235);
-                Color accentInk = Color.FromRgb(255, 255, 255);
-                Color control = Color.FromRgb(33, 38, 45);
-                Color controlHover = Color.FromRgb(48, 54, 61);
-                Color controlPressed = Color.FromRgb(64, 72, 82);
-
-                var darkBase = new Dictionary<string, Color>(18, StringComparer.Ordinal)
-                {
-                    ["SurfaceWindow"] = surfaceWindow,
-                    ["SurfaceRaised"] = surfaceRaised,
-                    ["SurfaceSunken"] = surfaceSunken,
-                    ["SurfaceSelected"] = KitPalette.Blend(accent, surfaceSunken, 0.28),
-                    ["Control"] = control,
-                    ["ControlHover"] = controlHover,
-                    ["ControlPressed"] = controlPressed,
-                    ["Border"] = border,
-                    ["TextPrimary"] = textPrimary,
-                    ["TextMuted"] = textMuted,
-                    ["TextDisabled"] = textDisabled,
-                    ["Accent"] = accent,
-                    ["AccentInk"] = accentInk,
-                    ["Link"] = Color.FromRgb(88, 166, 255),
-                    ["Info"] = Color.FromRgb(88, 166, 255),
-                    ["Success"] = Color.FromRgb(63, 185, 80),
-                    ["Warning"] = Color.FromRgb(210, 153, 34),
-                    ["Danger"] = Color.FromRgb(248, 81, 73)
-                };
-                return new KitPalette(true, false, darkBase);
-            }
-
-            Color lWindow = Color.FromRgb(248, 249, 250);
-            Color lRaised = Color.FromRgb(255, 255, 255);
-            Color lSunken = Color.FromRgb(240, 243, 246);
-            Color lBorder = Color.FromRgb(218, 222, 229);
-            Color lText = Color.FromRgb(27, 31, 36);
-            Color lMuted = Color.FromRgb(87, 96, 106);
-            Color lDisabled = Color.FromRgb(110, 119, 129);
-            Color lAccent = Color.FromRgb(9, 105, 218);
-            Color lAccentInk = Color.FromRgb(255, 255, 255);
-            Color lControl = Color.FromRgb(243, 244, 246);
-            Color lControlHover = Color.FromRgb(229, 231, 235);
-            Color lControlPressed = Color.FromRgb(209, 213, 219);
-
-            var lightBase = new Dictionary<string, Color>(18, StringComparer.Ordinal)
-            {
-                ["SurfaceWindow"] = lWindow,
-                ["SurfaceRaised"] = lRaised,
-                ["SurfaceSunken"] = lSunken,
-                ["SurfaceSelected"] = KitPalette.LightSelectedSurface,
-                ["Control"] = lControl,
-                ["ControlHover"] = lControlHover,
-                ["ControlPressed"] = lControlPressed,
-                ["Border"] = lBorder,
-                ["TextPrimary"] = lText,
-                ["TextMuted"] = lMuted,
-                ["TextDisabled"] = lDisabled,
-                ["Accent"] = lAccent,
-                ["AccentInk"] = lAccentInk,
-                ["Link"] = lAccent,
-                ["Info"] = lAccent,
-                ["Success"] = Color.FromRgb(26, 127, 55),
-                ["Warning"] = Color.FromRgb(154, 103, 0),
-                ["Danger"] = Color.FromRgb(207, 34, 46)
+                ["SurfaceWindow"] = hcWin,
+                ["SurfaceRaised"] = hcWin,
+                ["SurfaceSunken"] = hcWin,
+                ["SurfaceSelected"] = SystemColors.HighlightColor,
+                ["Control"] = hcCtrl,
+                ["ControlHover"] = hcCtrl,
+                ["ControlPressed"] = hcCtrl,
+                ["Border"] = hcText,
+                ["TextPrimary"] = hcText,
+                ["TextMuted"] = hcText,
+                ["TextDisabled"] = SystemColors.GrayTextColor,
+                ["Accent"] = SystemColors.HighlightColor,
+                ["AccentInk"] = SystemColors.HighlightTextColor,
+                ["Link"] = SystemColors.HotTrackColor,
+                ["Info"] = hcText,
+                ["Success"] = hcText,
+                ["Warning"] = hcText,
+                ["Danger"] = hcText
             };
-            return new KitPalette(false, false, lightBase);
+            bool hcIsDark = RelativeLuminance(hcWin) < 0.5;
+            return new KitPalette(hcIsDark, true, KitPalette.HighContrastBase(hcBase));
         }
 
         public static void ApplyTitleBar(IntPtr hwnd, bool isDark)
@@ -238,6 +225,82 @@ namespace PQShell.Modern.Host
             SolidColorBrush brush = new SolidColorBrush(color);
             brush.Freeze();
             return brush;
+        }
+
+        private static IReadOnlyDictionary<string, Color> BuildDarkRoleOverrides()
+        {
+            Color surfaceWindow = Color.FromRgb(18, 21, 26);
+            Color surfaceRaised = Color.FromRgb(26, 31, 38);
+            Color surfaceSunken = Color.FromRgb(33, 38, 45);
+            Color border = Color.FromRgb(48, 54, 61);
+            Color textPrimary = Color.FromRgb(240, 246, 252);
+            Color textMuted = Color.FromRgb(155, 164, 174);
+            Color textDisabled = Color.FromRgb(134, 144, 156);
+            Color accent = Color.FromRgb(31, 111, 235);
+            Color accentInk = Color.FromRgb(255, 255, 255);
+            Color control = Color.FromRgb(33, 38, 45);
+            Color controlHover = Color.FromRgb(48, 54, 61);
+            Color controlPressed = Color.FromRgb(64, 72, 82);
+
+            return new Dictionary<string, Color>(18, StringComparer.Ordinal)
+            {
+                ["SurfaceWindow"] = surfaceWindow,
+                ["SurfaceRaised"] = surfaceRaised,
+                ["SurfaceSunken"] = surfaceSunken,
+                ["SurfaceSelected"] = KitPalette.Blend(accent, surfaceSunken, 0.28),
+                ["Control"] = control,
+                ["ControlHover"] = controlHover,
+                ["ControlPressed"] = controlPressed,
+                ["Border"] = border,
+                ["TextPrimary"] = textPrimary,
+                ["TextMuted"] = textMuted,
+                ["TextDisabled"] = textDisabled,
+                ["Accent"] = accent,
+                ["AccentInk"] = accentInk,
+                ["Link"] = Color.FromRgb(88, 166, 255),
+                ["Info"] = Color.FromRgb(88, 166, 255),
+                ["Success"] = Color.FromRgb(63, 185, 80),
+                ["Warning"] = Color.FromRgb(210, 153, 34),
+                ["Danger"] = Color.FromRgb(248, 81, 73)
+            };
+        }
+
+        private static IReadOnlyDictionary<string, Color> BuildLightRoleOverrides()
+        {
+            Color lWindow = Color.FromRgb(248, 249, 250);
+            Color lRaised = Color.FromRgb(255, 255, 255);
+            Color lSunken = Color.FromRgb(240, 243, 246);
+            Color lBorder = Color.FromRgb(218, 222, 229);
+            Color lText = Color.FromRgb(27, 31, 36);
+            Color lMuted = Color.FromRgb(87, 96, 106);
+            Color lDisabled = Color.FromRgb(110, 119, 129);
+            Color lAccent = Color.FromRgb(9, 105, 218);
+            Color lAccentInk = Color.FromRgb(255, 255, 255);
+            Color lControl = Color.FromRgb(243, 244, 246);
+            Color lControlHover = Color.FromRgb(229, 231, 235);
+            Color lControlPressed = Color.FromRgb(209, 213, 219);
+
+            return new Dictionary<string, Color>(18, StringComparer.Ordinal)
+            {
+                ["SurfaceWindow"] = lWindow,
+                ["SurfaceRaised"] = lRaised,
+                ["SurfaceSunken"] = lSunken,
+                ["SurfaceSelected"] = KitPalette.LightSelectedSurface,
+                ["Control"] = lControl,
+                ["ControlHover"] = lControlHover,
+                ["ControlPressed"] = lControlPressed,
+                ["Border"] = lBorder,
+                ["TextPrimary"] = lText,
+                ["TextMuted"] = lMuted,
+                ["TextDisabled"] = lDisabled,
+                ["Accent"] = lAccent,
+                ["AccentInk"] = lAccentInk,
+                ["Link"] = lAccent,
+                ["Info"] = lAccent,
+                ["Success"] = Color.FromRgb(26, 127, 55),
+                ["Warning"] = Color.FromRgb(154, 103, 0),
+                ["Danger"] = Color.FromRgb(207, 34, 46)
+            };
         }
 
         private static double RelativeLuminance(Color c)

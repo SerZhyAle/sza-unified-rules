@@ -337,7 +337,8 @@ Public Class WindowLayoutStore
             Dim options As New JsonSerializerOptions With {.WriteIndented = True}
             Dim json = JsonSerializer.Serialize(toWrite, options)
             FileDoCli.WriteAllText(filePath, json, replace:=True)
-        Catch
+        Catch ex As Exception
+            Diagnostics.Trace.TraceWarning("WindowLayoutStore.SaveCatalog failed: " & ex.Message)
         End Try
     End Sub
 

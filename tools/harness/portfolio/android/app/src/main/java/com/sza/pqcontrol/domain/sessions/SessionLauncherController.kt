@@ -1,6 +1,8 @@
 package com.sza.pqcontrol.domain.sessions
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.sessions.RemoteSessionsRepository
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.triage.InlineDictationRequest
 import com.sza.pqcontrol.triage.InlineDictationResult
 import com.sza.pqcontrol.triage.InlineDictationTarget
@@ -19,6 +21,7 @@ import kotlinx.coroutines.launch
 class SessionLauncherController(
     private val repository: RemoteSessionsRepository,
     private val isOnlineProvider: () -> Boolean,
+    private val text: AppText,
     private val onAttachedSessionOpened: (String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LiveSessionsPanelState())
@@ -183,7 +186,7 @@ class SessionLauncherController(
             inlineVoiceSeam.startDictation(
                 request = InlineDictationRequest(
                     target = InlineDictationTarget.SESSION_LAUNCH_PROMPT,
-                    fieldLabel = "Запрос сессии",
+                    fieldLabel = text.get(R.string.session_prompt_field_label),
                     existingText = draft.customPrompt,
                     projectKey = draft.projectKey,
                     ticketId = draft.ticketId,
@@ -236,7 +239,7 @@ class SessionLauncherController(
         if (!isOnlineProvider()) {
             val offlineResult = RemoteSessionOpResult.Offline(
                 reason = com.sza.pqcontrol.domain.model.OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                detail = "Офлайн - переподключитесь, чтобы обновить живые сессии. Сессии на ПК продолжают работать.",
+                detail = text.get(R.string.sessions_refresh_offline),
                 desktopSessionPreserved = true,
             )
             _state.update {
@@ -266,7 +269,7 @@ class SessionLauncherController(
                     tone = SessionsFeedbackTone.ERROR,
                 )
                 is RemoteSessionOpResult.Offline -> SessionsUiFeedback(
-                    message = result.detail ?: "Офлайн - активные сессии продолжают работать на ПК.",
+                    message = result.detail ?: text.get(R.string.sessions_active_offline_short),
                     tone = SessionsFeedbackTone.WARNING,
                 )
                 is RemoteSessionOpResult.InvalidInput -> SessionsUiFeedback(
@@ -285,9 +288,9 @@ class SessionLauncherController(
 
     suspend fun submitLaunch(): RemoteSessionOpResult<LiveDesktopSession> {
         val draft = _state.value.launcherDraft
-            ?: return RemoteSessionOpResult.InvalidInput("Сначала откройте окно запуска сессии.")
+            ?: return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_launcher_open_first))
 
-        val validationError = draft.validate()
+        val validationError = draft.validate(text)
         if (validationError != null) {
             _state.update { current ->
                 current.copy(
@@ -301,7 +304,7 @@ class SessionLauncherController(
         }
 
         if (!isOnlineProvider()) {
-            val message = "Мост ПК не в сети. Переподключитесь, чтобы запустить сессию на ПК."
+            val message = text.get(R.string.sessions_launch_offline)
             _state.update { current ->
                 current.copy(
                     launcherDraft = current.launcherDraft?.copy(
@@ -336,7 +339,7 @@ class SessionLauncherController(
                         projectFilterKey = launched.projectKey.ifBlank { draft.projectKey },
                         activeAttachedSessionId = launched.sessionId,
                         feedback = SessionsUiFeedback(
-                            message = "Запущена сессия ${draft.selectedRuntime.displayName} ${launched.sessionId} в PQShell Session Deck.",
+                            message = text.get(R.string.sessions_launch_started, draft.selectedRuntime.displayName(text), launched.sessionId),
                             tone = SessionsFeedbackTone.SUCCESS,
                         ),
                     )
@@ -377,7 +380,7 @@ class SessionLauncherController(
             }
 
             is RemoteSessionOpResult.Offline -> {
-                val message = result.detail ?: "Мост ПК не в сети. Переподключитесь, чтобы запустить сессию на ПК."
+                val message = result.detail ?: text.get(R.string.sessions_launch_offline)
                 _state.update { current ->
                     current.copy(
                         launcherDraft = current.launcherDraft?.copy(
@@ -420,10 +423,10 @@ class SessionLauncherController(
     suspend fun attachToSession(sessionId: String): RemoteSessionOpResult<AttachedSessionState> {
         val cleanId = sessionId.trim()
         if (cleanId.isEmpty()) {
-            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
+            return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_session_id_required))
         }
         if (!isOnlineProvider()) {
-            val message = "Офлайн - переподключитесь для подключения к сессии. Активные сессии продолжают работать на ПК."
+            val message = text.get(R.string.sessions_attach_offline)
             _state.update {
                 it.copy(
                     attachingSessionId = null,
@@ -449,7 +452,7 @@ class SessionLauncherController(
                         attachingSessionId = null,
                         activeAttachedSessionId = cleanId,
                         feedback = SessionsUiFeedback(
-                            message = "Подключено к ${result.data.session.displayTitle}.",
+                            message = text.get(R.string.sessions_attach_connected, result.data.session.displayTitle),
                             tone = SessionsFeedbackTone.SUCCESS,
                         ),
                     )
@@ -479,7 +482,7 @@ class SessionLauncherController(
             }
 
             is RemoteSessionOpResult.Offline -> {
-                val message = result.detail ?: "Офлайн - активная сессия продолжает работать на ПК."
+                val message = result.detail ?: text.get(R.string.sessions_active_offline_short)
                 _state.update {
                     it.copy(
                         attachingSessionId = null,
@@ -519,7 +522,7 @@ class SessionLauncherController(
             it.copy(
                 activeAttachedSessionId = null,
                 feedback = SessionsUiFeedback(
-                    message = "Просмотр на телефоне отключён. Сессия продолжает работать в PQShell Session Deck.",
+                    message = text.get(R.string.sessions_detach_done),
                     tone = SessionsFeedbackTone.INFO,
                 ),
             )

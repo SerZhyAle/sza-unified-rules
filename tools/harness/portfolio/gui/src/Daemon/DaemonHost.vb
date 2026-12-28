@@ -6,6 +6,7 @@ Imports System.Globalization
 Imports System.Linq
 Imports System.Text.Json.Serialization
 Imports System.Threading
+Imports Sza.AtomicFile
 
 ''' <summary>
 ''' Persisted runtime metadata for the active PQShell control daemon (<portfolioRoot>/run/pqshell-daemon.json).
@@ -306,28 +307,7 @@ Public NotInheritable Class DaemonHost
         End If
 
         Dim json = JsonSerializer.Serialize(metadata, MetadataJsonOptions)
-        Dim tmpPath = metadataPath & "." & Environment.ProcessId.ToString(CultureInfo.InvariantCulture) & "." & Guid.NewGuid().ToString("N").Substring(0, 8) & ".tmp"
-        File.WriteAllText(tmpPath, json, Utf8NoBom)
-
-        Dim lastEx As Exception = Nothing
-        For attempt = 1 To 5
-            Try
-                File.Move(tmpPath, metadataPath, overwrite:=True)
-                Return
-            Catch ex As IOException
-                lastEx = ex
-                Thread.Sleep(25 * attempt)
-            Catch ex As UnauthorizedAccessException
-                lastEx = ex
-                Thread.Sleep(25 * attempt)
-            End Try
-        Next
-
-        Try
-            If File.Exists(tmpPath) Then File.Delete(tmpPath)
-        Catch
-        End Try
-        If lastEx IsNot Nothing Then Throw lastEx
+        AtomicFile.WriteAllBytes(metadataPath, Utf8NoBom.GetBytes(json))
     End Sub
 
     Public Shared Function DeleteMetadataIfOwned(metadataPath As String, ownerPid As Integer) As Boolean

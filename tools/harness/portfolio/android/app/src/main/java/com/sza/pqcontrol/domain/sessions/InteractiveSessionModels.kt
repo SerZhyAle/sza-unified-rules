@@ -1,6 +1,8 @@
 package com.sza.pqcontrol.domain.sessions
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.ConnectionState
+import com.sza.pqcontrol.domain.text.AppText
 
 data class InteractiveAutoScrollState(
     val isFollowingBottom: Boolean = true,
@@ -80,13 +82,14 @@ object SessionReconnectBannerResolver {
         syncStatus: SessionSyncStatus,
         isCatchingUpOnResume: Boolean,
         connectionState: ConnectionState,
+        text: AppText,
         lastErrorNotice: String? = null,
     ): SessionReconnectBanner {
         val detail = lastErrorNotice?.trim()?.takeIf { it.isNotEmpty() }
         if (connectionState is ConnectionState.AuthRejected || syncStatus == SessionSyncStatus.AUTH_REJECTED) {
             val message = detail
                 ?: (connectionState as? ConnectionState.AuthRejected)?.reason?.takeIf { it.isNotBlank() }
-                ?: "Аутентификация устройства отклонена. Повторите привязку в PQShell External Control."
+                ?: text.get(R.string.sessions_banner_auth_rejected)
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.AUTH_REJECTED,
                 message = message,
@@ -97,7 +100,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.MISSING_GRANT) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.MISSING_GRANT,
-                message = detail ?: "Для управления или остановки этой сессии на ПК нет разрешения High-Risk Control. Свяжите телефон заново или смените режим доступа на ПК.",
+                message = detail ?: text.get(R.string.sessions_banner_missing_grant),
                 isProgressIndeterminate = false,
                 isBlocking = false,
             )
@@ -108,7 +111,7 @@ object SessionReconnectBannerResolver {
         ) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.OFFLINE_DESKTOP_ALIVE,
-                message = detail ?: "Переподключение.. Сессия на ПК продолжает работу без перерыва.",
+                message = detail ?: text.get(R.string.sessions_banner_offline_alive),
                 isProgressIndeterminate = true,
                 isBlocking = false,
             )
@@ -119,7 +122,7 @@ object SessionReconnectBannerResolver {
         ) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.RECONNECTING_CATCH_UP,
-                message = "Дозагрузка пропущенного вывода сессии с ПК..",
+                message = text.get(R.string.sessions_banner_catching_up),
                 isProgressIndeterminate = true,
                 isBlocking = false,
             )
@@ -127,7 +130,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.ATTACHING) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.ATTACHING,
-                message = "Подключение к живой сессии на ПК..",
+                message = text.get(R.string.sessions_banner_attaching),
                 isProgressIndeterminate = true,
                 isBlocking = false,
             )
@@ -135,7 +138,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.RESYNC_GAP_DETECTED) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.RESYNC_GAP_NOTICE,
-                message = "Переподключено - старый вывод на ПК ротирован; показан свежий буфер.",
+                message = text.get(R.string.sessions_banner_resync_gap),
                 isProgressIndeterminate = false,
                 isBlocking = false,
             )
@@ -143,7 +146,7 @@ object SessionReconnectBannerResolver {
         if (syncStatus == SessionSyncStatus.IDLE && detail != null) {
             return SessionReconnectBanner(
                 kind = ReconnectBannerKind.ATTACH_FAILED,
-                message = "Не удалось подключиться к сессии на ПК: $detail",
+                message = text.get(R.string.sessions_banner_attach_failed, detail),
                 isProgressIndeterminate = false,
                 isBlocking = false,
             )
@@ -166,67 +169,67 @@ data class SpecialKeyDispatchSpec(
 )
 
 object SessionSpecialKeyBarOrder {
-    val KEYS: List<SpecialKeyDispatchSpec> = listOf(
+    fun keys(text: AppText): List<SpecialKeyDispatchSpec> = listOf(
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.TAB,
             wireName = RemoteSessionSpecialKey.TAB.wireName,
-            label = "Tab",
-            contentDescription = "Отправить клавишу Tab",
+            label = RemoteSessionSpecialKey.TAB.label(text),
+            contentDescription = text.get(R.string.session_key_cd_tab),
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.CTRL_C,
             wireName = RemoteSessionSpecialKey.CTRL_C.wireName,
-            label = "Ctrl+C",
-            contentDescription = "Отправить прерывание Ctrl+C",
+            label = RemoteSessionSpecialKey.CTRL_C.label(text),
+            contentDescription = text.get(R.string.session_key_cd_ctrl_c),
             isInterruptKey = true,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.ESC,
             wireName = RemoteSessionSpecialKey.ESC.wireName,
-            label = "Esc",
-            contentDescription = "Отправить клавишу Esc",
+            label = RemoteSessionSpecialKey.ESC.label(text),
+            contentDescription = text.get(R.string.session_key_cd_esc),
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.UP,
             wireName = RemoteSessionSpecialKey.UP.wireName,
-            label = "Вверх",
-            contentDescription = "Отправить стрелку вверх",
+            label = RemoteSessionSpecialKey.UP.label(text),
+            contentDescription = text.get(R.string.session_key_cd_up),
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.DOWN,
             wireName = RemoteSessionSpecialKey.DOWN.wireName,
-            label = "Вниз",
-            contentDescription = "Отправить стрелку вниз",
+            label = RemoteSessionSpecialKey.DOWN.label(text),
+            contentDescription = text.get(R.string.session_key_cd_down),
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.LEFT,
             wireName = RemoteSessionSpecialKey.LEFT.wireName,
-            label = "Влево",
-            contentDescription = "Отправить стрелку влево",
+            label = RemoteSessionSpecialKey.LEFT.label(text),
+            contentDescription = text.get(R.string.session_key_cd_left),
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.RIGHT,
             wireName = RemoteSessionSpecialKey.RIGHT.wireName,
-            label = "Вправо",
-            contentDescription = "Отправить стрелку вправо",
+            label = RemoteSessionSpecialKey.RIGHT.label(text),
+            contentDescription = text.get(R.string.session_key_cd_right),
             isInterruptKey = false,
         ),
         SpecialKeyDispatchSpec(
             key = RemoteSessionSpecialKey.ENTER,
             wireName = RemoteSessionSpecialKey.ENTER.wireName,
-            label = "Enter",
-            contentDescription = "Отправить клавишу Enter",
+            label = RemoteSessionSpecialKey.ENTER.label(text),
+            contentDescription = text.get(R.string.session_key_cd_enter),
             isInterruptKey = false,
         ),
     )
 
-    fun mapKey(key: RemoteSessionSpecialKey): SpecialKeyDispatchSpec =
-        KEYS.first { it.key == key }
+    fun mapKey(key: RemoteSessionSpecialKey, text: AppText): SpecialKeyDispatchSpec =
+        keys(text).first { it.key == key }
 }
 
 data class InteractiveSessionPerSessionUi(

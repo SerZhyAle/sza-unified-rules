@@ -57,6 +57,8 @@ function Run-Case([string]$Name, [scriptblock]$Body) {
 try {
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $repoRoot
 
     $pureRels = @(
         'State\ModernUiState.cs',
@@ -77,7 +79,7 @@ try {
         $tempCs.Add($destPath)
     }
     $tempCs.Add($feSupport.BridgeSourcePath)
-    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath, $atomicSupport.AssemblyPath)
 
     if (-not ('PQShell.Modern.Host.PqTraceLogListener' -as [type])) {
         Add-Type -Path $tempCs.ToArray() -ReferencedAssemblies $refDlls -IgnoreWarnings -WarningAction SilentlyContinue -ErrorAction Stop

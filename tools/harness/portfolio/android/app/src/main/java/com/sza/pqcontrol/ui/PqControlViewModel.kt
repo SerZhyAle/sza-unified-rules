@@ -206,6 +206,10 @@ class PqControlViewModel(
     private val isQueueDetailOpenFlow = MutableStateFlow(false)
     private val steeringBusyTicketFlow = MutableStateFlow<String?>(null)
     private val steeringFeedbackFlow = MutableStateFlow<TicketSteeringFeedback?>(null)
+    private val queueLoadingMoreProjectFlow = MutableStateFlow<String?>(null)
+    private val queueSectionFiltersByProjectFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val queueSearchQueriesByProjectFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+    private var activeQueueLoadingSeq = 0L
     private val homeSteeringNoticeFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val workerFeedStore = LiveWorkerFeedStore(appText)
     private val workerFeedStateFlow = MutableStateFlow(LiveWorkerFeedState())
@@ -435,16 +439,19 @@ class PqControlViewModel(
 
     val remoteSessionsRepository: RemoteSessionsRepository = RemoteSessionsRepository(
         transport = remoteSessionsTransport,
+        text = appText,
     )
 
     private val sessionLauncherController: SessionLauncherController = SessionLauncherController(
         repository = remoteSessionsRepository,
         isOnlineProvider = { connectionStateFlow.value is ConnectionState.Connected },
+        text = appText,
     )
 
     val interactiveSessionController: InteractiveSessionController = InteractiveSessionController(
         repository = remoteSessionsRepository,
         isOnlineProvider = { connectionStateFlow.value is ConnectionState.Connected },
+        text = appText,
         onTriggerBridgeReconnect = { bridgeManager?.triggerReconnect() },
     )
 
@@ -468,11 +475,13 @@ class PqControlViewModel(
 
     val skillScriptRunnerRepository: SkillScriptRunnerRepository = SkillScriptRunnerRepository(
         transport = runnerTransport,
+        text = appText,
     )
 
     private val skillScriptRunnerController: SkillScriptRunnerController = SkillScriptRunnerController(
         repository = skillScriptRunnerRepository,
         isOnlineProvider = { connectionStateFlow.value is ConnectionState.Connected },
+        text = appText,
     )
 
     private val testLabTransport: TestLabTransport = bridgeManager?.let { manager ->
@@ -613,11 +622,30 @@ class PqControlViewModel(
         PairingUiMeta(showDialog = show, inProgress = inProgress, error = error)
     }
 
+    private data class QueuePagingUiMeta(
+        val loadingMoreProjectKey: String? = null,
+        val sectionFiltersByProject: Map<String, String> = emptyMap(),
+        val searchQueriesByProject: Map<String, String> = emptyMap(),
+    )
+
+    private val queuePagingUiFlow = combine(
+        queueLoadingMoreProjectFlow,
+        queueSectionFiltersByProjectFlow,
+        queueSearchQueriesByProjectFlow,
+    ) { loadingMoreKey, sectionFilters, searchQueries ->
+        QueuePagingUiMeta(
+            loadingMoreProjectKey = loadingMoreKey,
+            sectionFiltersByProject = sectionFilters,
+            searchQueriesByProject = searchQueries,
+        )
+    }
+
     private data class ProjectsUiMeta(
         val query: ProjectDirectoryQuery,
         val isQueueDetailOpen: Boolean,
         val steeringBusyTicketId: String?,
         val steeringFeedback: TicketSteeringFeedback?,
+        val queuePaging: QueuePagingUiMeta,
     )
 
     private val projectsUiFlow = combine(
@@ -625,12 +653,14 @@ class PqControlViewModel(
         isQueueDetailOpenFlow,
         steeringBusyTicketFlow,
         steeringFeedbackFlow,
-    ) { query, detailOpen, busyTicket, feedback ->
+        queuePagingUiFlow,
+    ) { query, detailOpen, busyTicket, feedback, queuePaging ->
         ProjectsUiMeta(
             query = query,
             isQueueDetailOpen = detailOpen,
             steeringBusyTicketId = busyTicket,
             steeringFeedback = feedback,
+            queuePaging = queuePaging,
         )
     }
 
@@ -878,11 +908,22 @@ class PqControlViewModel(
             queuedCaptureCount = queuedItems.size,
             text = appText,
         )
+        val resolvedSelectedProjectKey = meta.selectedProject ?: cacheState.snapshot?.projects?.firstOrNull()?.key
+        val activeQueue = resolvedSelectedProjectKey?.let { key ->
+            cacheState.snapshot?.privateQueues?.entries
+                ?.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+        }
+        val activeQueueSectionFilter = resolvedSelectedProjectKey?.let { key ->
+            meta.projectsUi.queuePaging.sectionFiltersByProject[key.lowercase()]
+        } ?: activeQueue?.activeSectionFilter ?: "all"
+        val activeQueueSearchQuery = resolvedSelectedProjectKey?.let { key ->
+            meta.projectsUi.queuePaging.searchQueriesByProject[key.lowercase()]
+        } ?: activeQueue?.activeQuery.orEmpty()
         PqControlUiState(
             destination = destination,
             snapshot = cacheState.snapshot,
             banner = banner,
-            selectedProjectKey = meta.selectedProject ?: cacheState.snapshot?.projects?.firstOrNull()?.key,
+            selectedProjectKey = resolvedSelectedProjectKey,
             queuedItems = queuedItems,
             themeMode = prefs.themeMode,
             sizeProfile = prefs.uiSizeProfile,
@@ -896,6 +937,9 @@ class PqControlViewModel(
             isQueueDetailOpen = meta.projectsUi.isQueueDetailOpen,
             steeringBusyTicketId = meta.projectsUi.steeringBusyTicketId,
             steeringFeedback = meta.projectsUi.steeringFeedback,
+            queueLoadingMoreProjectKey = meta.projectsUi.queuePaging.loadingMoreProjectKey,
+            queueSectionFilter = activeQueueSectionFilter,
+            queueSearchQuery = activeQueueSearchQuery,
             homeSteeringInFlight = meta.homeSteering.inFlightAction,
             stopConfirmation = meta.homeSteering.stopConfirmation,
             homeSteeringFeedback = meta.homeSteering.feedbackMessage,
@@ -1069,6 +1113,7 @@ class PqControlViewModel(
                         val activeProject = selectedProjectFlow.value
                             ?: snapshotCache.state.value.snapshot?.projects?.firstOrNull()?.key
                         if (!activeProject.isNullOrBlank() &&
+                            queueLoadingMoreProjectFlow.value == null &&
                             (destinationFlow.value == PqDestination.PROJECTS || isQueueDetailOpenFlow.value)
                         ) {
                             refreshProjectQueue(activeProject)
@@ -1155,8 +1200,93 @@ class PqControlViewModel(
     fun refreshProjectQueue(projectKey: String) {
         val controller = steeringController ?: return
         if (connectionStateFlow.value !is ConnectionState.Connected) return
+        val cleanKey = projectKey.trim()
+        if (cleanKey.isEmpty()) return
+        val normKey = cleanKey.lowercase()
+        val activeQueue = snapshotCache.state.value.snapshot?.privateQueues?.entries
+            ?.firstOrNull { it.key.equals(cleanKey, ignoreCase = true) }?.value
+        val section = queueSectionFiltersByProjectFlow.value[normKey] ?: activeQueue?.activeSectionFilter ?: "all"
+        val query = queueSearchQueriesByProjectFlow.value[normKey] ?: activeQueue?.activeQuery.orEmpty()
         viewModelScope.launch {
-            controller.refreshProjectQueue(projectKey)
+            controller.refreshProjectQueue(
+                projectKey = cleanKey,
+                sectionFilter = section,
+                query = query,
+            )
+        }
+    }
+
+    fun loadMoreProjectQueue(projectKey: String) {
+        val controller = steeringController ?: return
+        if (connectionStateFlow.value !is ConnectionState.Connected) return
+        if (queueLoadingMoreProjectFlow.value != null) return
+        val cleanKey = projectKey.trim()
+        if (cleanKey.isEmpty()) return
+        val seq = ++activeQueueLoadingSeq
+        viewModelScope.launch {
+            queueLoadingMoreProjectFlow.value = cleanKey
+            try {
+                controller.loadMoreProjectQueue(cleanKey)
+            } finally {
+                if (activeQueueLoadingSeq == seq && queueLoadingMoreProjectFlow.value == cleanKey) {
+                    queueLoadingMoreProjectFlow.value = null
+                }
+            }
+        }
+    }
+
+    fun loadAllRemainingProjectQueue(projectKey: String) {
+        val controller = steeringController ?: return
+        if (connectionStateFlow.value !is ConnectionState.Connected) return
+        if (queueLoadingMoreProjectFlow.value != null) return
+        val cleanKey = projectKey.trim()
+        if (cleanKey.isEmpty()) return
+        val seq = ++activeQueueLoadingSeq
+        viewModelScope.launch {
+            queueLoadingMoreProjectFlow.value = cleanKey
+            try {
+                controller.loadAllRemainingProjectQueue(
+                    projectKey = cleanKey,
+                    isOnlineProvider = { connectionStateFlow.value is ConnectionState.Connected },
+                )
+            } finally {
+                if (activeQueueLoadingSeq == seq && queueLoadingMoreProjectFlow.value == cleanKey) {
+                    queueLoadingMoreProjectFlow.value = null
+                }
+            }
+        }
+    }
+
+    fun updateQueueFilter(projectKey: String, section: String, query: String) {
+        val cleanKey = projectKey.trim()
+        if (cleanKey.isEmpty()) return
+        val normKey = cleanKey.lowercase()
+        val cleanSection = section.trim().lowercase().ifEmpty { "all" }
+        val cleanQuery = query.trim()
+        queueSectionFiltersByProjectFlow.value = queueSectionFiltersByProjectFlow.value + (normKey to cleanSection)
+        queueSearchQueriesByProjectFlow.value = queueSearchQueriesByProjectFlow.value + (normKey to cleanQuery)
+        val controller = steeringController ?: return
+        val isOnline = connectionStateFlow.value is ConnectionState.Connected
+        val queueBefore = snapshotCache.state.value.snapshot?.privateQueues?.entries
+            ?.firstOrNull { it.key.equals(cleanKey, ignoreCase = true) }?.value
+        val needsServerFetch = isOnline && (queueBefore == null || queueBefore.pagingSupported)
+        val seq = if (needsServerFetch) ++activeQueueLoadingSeq else null
+        viewModelScope.launch {
+            if (needsServerFetch) {
+                queueLoadingMoreProjectFlow.value = cleanKey
+            }
+            try {
+                controller.updateQueueFilter(
+                    projectKey = cleanKey,
+                    sectionFilter = cleanSection,
+                    query = cleanQuery,
+                    isOnline = isOnline,
+                )
+            } finally {
+                if (seq != null && activeQueueLoadingSeq == seq && queueLoadingMoreProjectFlow.value == cleanKey) {
+                    queueLoadingMoreProjectFlow.value = null
+                }
+            }
         }
     }
 

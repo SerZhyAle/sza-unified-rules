@@ -292,13 +292,43 @@
       "name": "queue list",
       "aliases": [],
       "summary": "Read the private ticket queue of one project.",
-      "synopsis": "pqshell queue list --project <key>",
+      "synopsis": "pqshell queue list --project <key> [--offset <n>] [--limit <n>] [--section <all|packages|release-ready|waiting>] [--query <text>]",
       "args": [
         {
           "name": "project",
           "kind": "string",
           "required": true,
           "description": "The registered project key."
+        },
+        {
+          "name": "offset",
+          "kind": "int",
+          "required": false,
+          "description": "Zero-based row offset for paged queue reads (default 0)."
+        },
+        {
+          "name": "limit",
+          "kind": "int",
+          "required": false,
+          "description": "Maximum rows to return per page (default 200, range 1-500)."
+        },
+        {
+          "name": "section",
+          "kind": "enum",
+          "required": false,
+          "values": [
+            "all",
+            "packages",
+            "release-ready",
+            "waiting"
+          ],
+          "description": "Optional queue section filter (default all)."
+        },
+        {
+          "name": "query",
+          "kind": "string",
+          "required": false,
+          "description": "Optional case-insensitive substring filter over id, title, status, package, and blocker summary."
         }
       ],
       "returns": [],

@@ -138,12 +138,17 @@ object PrivateQueueGrouper {
                 )
             }
 
+        val sortedReleaseReady = releaseReady.sortedWith(ticketComparator)
+        val sortedWaiting = waiting.sortedWith(ticketComparator)
+        val loadedCount = sortedPackages.sumOf { it.tickets.size } + sortedReleaseReady.size + sortedWaiting.size
+
         return ProjectPrivateQueue(
             projectKey = projectKey,
             currentRelease = currentRelease,
             packages = sortedPackages,
-            releaseReady = releaseReady.sortedWith(ticketComparator),
-            waiting = waiting.sortedWith(ticketComparator),
+            releaseReady = sortedReleaseReady,
+            waiting = sortedWaiting,
+            loadedRowCount = loadedCount,
         )
     }
 
@@ -237,6 +242,20 @@ object PrivateQueueGrouper {
             tickets = allTickets,
             currentRelease = queue.currentRelease,
             packageByTicketId = packageById,
+        ).copy(
+            totalCount = queue.totalCount,
+            filteredCount = queue.filteredCount,
+            loadedRowCount = if (queue.loadedRowCount > 0) queue.loadedRowCount else allTickets.size,
+            truncated = queue.truncated,
+            hasMore = queue.hasMore,
+            nextOffset = queue.nextOffset,
+            pagingSupported = queue.pagingSupported,
+            serverPackageCount = queue.serverPackageCount,
+            serverReleaseReadyCount = queue.serverReleaseReadyCount,
+            serverWaitingCount = queue.serverWaitingCount,
+            serverRunnableCount = queue.serverRunnableCount,
+            activeSectionFilter = queue.activeSectionFilter,
+            activeQuery = queue.activeQuery,
         )
     }
 

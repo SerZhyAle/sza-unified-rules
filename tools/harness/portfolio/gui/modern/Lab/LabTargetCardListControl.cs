@@ -35,6 +35,7 @@ namespace PQShell.Modern.Lab
         AndroidDevices,
         Emulators,
         WindowsStages,
+        Computers,
         BrowserProfiles,
     }
 
@@ -47,6 +48,7 @@ namespace PQShell.Modern.Lab
             LabTargetFilter.AndroidDevices,
             LabTargetFilter.Emulators,
             LabTargetFilter.WindowsStages,
+            LabTargetFilter.Computers,
             LabTargetFilter.BrowserProfiles,
         };
 
@@ -58,6 +60,7 @@ namespace PQShell.Modern.Lab
                 "android" or "androiddevices" or "phones" => LabTargetFilter.AndroidDevices,
                 "emulators" or "emulator" or "avd" => LabTargetFilter.Emulators,
                 "stages" or "windowsstages" or "windows" => LabTargetFilter.WindowsStages,
+                "computers" or "computer" or "hosts" or "host" => LabTargetFilter.Computers,
                 "browsers" or "browserprofiles" or "browser" => LabTargetFilter.BrowserProfiles,
                 _ => LabTargetFilter.All,
             };
@@ -70,6 +73,7 @@ namespace PQShell.Modern.Lab
                 LabTargetFilter.AndroidDevices => "android",
                 LabTargetFilter.Emulators => "emulators",
                 LabTargetFilter.WindowsStages => "stages",
+                LabTargetFilter.Computers => "computers",
                 LabTargetFilter.BrowserProfiles => "browsers",
                 _ => "all",
             };
@@ -82,6 +86,7 @@ namespace PQShell.Modern.Lab
                 LabTargetFilter.AndroidDevices => "Android Phones & Watches",
                 LabTargetFilter.Emulators => "Emulators",
                 LabTargetFilter.WindowsStages => "Windows Stages",
+                LabTargetFilter.Computers => "Computers",
                 LabTargetFilter.BrowserProfiles => "Browser Profiles",
                 _ => "All",
             };
@@ -196,6 +201,7 @@ namespace PQShell.Modern.Lab
             LabTargetGroup.AndroidDevices,
             LabTargetGroup.Emulators,
             LabTargetGroup.WindowsStages,
+            LabTargetGroup.Computers,
             LabTargetGroup.BrowserProfiles,
         };
 
@@ -630,7 +636,7 @@ namespace PQShell.Modern.Lab
                     Ok = false,
                     Outcome = LabActionOutcome.Refused,
                     StageKey = targetKey ?? string.Empty,
-                    Message = "Select a Windows stage first.",
+                    Message = "Select a Windows stage or computer first.",
                 };
             }
 
@@ -649,9 +655,9 @@ namespace PQShell.Modern.Lab
                 };
             }
 
-            if (vm.Group != LabTargetGroup.WindowsStages)
+            if (vm.Group != LabTargetGroup.WindowsStages && vm.Group != LabTargetGroup.Computers)
             {
-                string msg = $"Health checks apply to Windows stages only ('{vm.DisplayName}').";
+                string msg = $"Health checks apply to Windows stages and computers only ('{vm.DisplayName}').";
                 SetFeedback(msg);
                 RaiseActionCompleted("check-health", vm.Key, false, msg);
                 return new LabStageHealthResult
@@ -667,7 +673,9 @@ namespace PQShell.Modern.Lab
             SetBusy(true);
             try
             {
-                LabStageHealthResult result = await feed.CheckStageHealthAsync(vm.DisplayName, ct).ConfigureAwait(false);
+                LabStageHealthResult result = vm.Group == LabTargetGroup.Computers
+                    ? await feed.CheckHostAsync(vm.DisplayName, ct).ConfigureAwait(false)
+                    : await feed.CheckStageHealthAsync(vm.DisplayName, ct).ConfigureAwait(false);
                 string message = !string.IsNullOrWhiteSpace(result.Message)
                     ? result.Message
                     : (result.Ok ? $"Health check passed for '{vm.DisplayName}'." : $"Health check failed for '{vm.DisplayName}'.");
@@ -940,10 +948,11 @@ namespace PQShell.Modern.Lab
                 ? "Disabled while under Owner Hold - turn off Owner Hold first."
                 : (!card.SupportsWakeSleep ? "Not supported for this target type." : string.Empty);
 
-            bool canCheckHealth = card.Group == LabTargetGroup.WindowsStages && !isOwnerHold && !isBusy;
+            bool isHealthTarget = card.Group == LabTargetGroup.WindowsStages || card.Group == LabTargetGroup.Computers;
+            bool canCheckHealth = isHealthTarget && !isOwnerHold && !isBusy;
             string healthReason = isOwnerHold
                 ? OwnerHoldCheckHealthReason
-                : (card.Group != LabTargetGroup.WindowsStages ? "Health checks apply to Windows stages only." : string.Empty);
+                : (!isHealthTarget ? "Health checks apply to Windows stages and computers only." : string.Empty);
 
             bool canCapture = card.SupportsScreenshot &&
                               card.Group != LabTargetGroup.BrowserProfiles &&
@@ -1089,6 +1098,7 @@ namespace PQShell.Modern.Lab
                 LabTargetFilter.AndroidDevices => LabTargetGroup.AndroidDevices,
                 LabTargetFilter.Emulators => LabTargetGroup.Emulators,
                 LabTargetFilter.WindowsStages => LabTargetGroup.WindowsStages,
+                LabTargetFilter.Computers => LabTargetGroup.Computers,
                 LabTargetFilter.BrowserProfiles => LabTargetGroup.BrowserProfiles,
                 _ => LabTargetGroup.AndroidDevices,
             };
@@ -1695,8 +1705,8 @@ namespace PQShell.Modern.Lab
                     Glyph = LabThemeAdapter.GlyphDoctor,
                     Place = CommandPlace.Bar,
                     CanRun = _ => this.controller.SelectedCard?.CanCheckHealth == true,
-                    DisabledReason = _ => this.controller.SelectedCard?.CheckHealthDisabledReason ?? "Select a Windows stage first.",
-                    Description = "Run a live health check on the selected Windows stage (disabled under Owner Hold).",
+                    DisabledReason = _ => this.controller.SelectedCard?.CheckHealthDisabledReason ?? "Select a Windows stage or computer first.",
+                    Description = "Run a live health check on the selected Windows stage or computer (disabled under Owner Hold).",
                 },
                 new KitCommand("lab.target.screenshot", "Capture Screenshot", ctx =>
                 {

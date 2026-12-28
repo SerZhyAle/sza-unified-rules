@@ -202,6 +202,10 @@ namespace PQShell.Modern.Lab
             string stageNameOrKey,
             CancellationToken ct = default);
 
+        Task<LabStageHealthResult> CheckHostAsync(
+            string hostNameOrKey,
+            CancellationToken ct = default);
+
         Task<LabRestAllResult> RestAllIdleTargetsAsync(
             CancellationToken ct = default);
 

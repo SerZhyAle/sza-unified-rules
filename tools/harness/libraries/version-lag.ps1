@@ -10,8 +10,10 @@
 
     Published releases are discovered from -PublishedIndex (JSON array, { "packages": [...] }, or
     JSONL with { libraryId, version, sha256? } records) and/or -PublishedDir (recursively scanning
-    .nupkg, .jar, and .aar archives; reads sza-library.json / META-INF/sza-library.json per
-    LIBRARY-PACKAGE 0.1, falling back to root *.nuspec for pre-manifest .nupkg archives). Pre-manifest
+    .nupkg, .jar, and .aar archives; reads sza-library.json (.nupkg root), per-module
+    META-INF/sza-library/<group>_<artifact>.json (.jar/.aar, verifying single manifest and
+    libraryId filename parity), or legacy META-INF/sza-library.json per LIBRARY-PACKAGE 0.2,
+    falling back to root *.nuspec for pre-manifest .nupkg archives). Pre-manifest
     .jar/.aar archives without a groupId are reported as warnings instead of guessed.
 
     When no explicit published source carries a library, the report falls back to the highest
@@ -294,21 +296,20 @@ function Read-PublishedIndexFile([string]$Path) {
 
 function Read-ArchivePackageIdentity([string]$ArchivePath) {
     $ext = [IO.Path]::GetExtension($ArchivePath).ToLowerInvariant()
-    $manifestName = if ($ext -eq '.nupkg') { 'sza-library.json' } else { 'META-INF/sza-library.json' }
     $entries = @(Get-SzaFileDoZipEntry -Path $ArchivePath)
-    $mfHits = @($entries | Where-Object { ([string]$_.Name).Replace('\', '/') -ceq $manifestName })
-    if ($mfHits.Count -eq 1) {
-        $text = Get-SzaFileDoZipEntryText -Path $ArchivePath -Entry $mfHits[0].Name -Listed $entries
-        if ($null -ne $text) {
-            $obj = $text | ConvertFrom-Json -Depth 10 -DateKind String
-            if ($obj -is [pscustomobject] -and (Test-DlHas $obj 'libraryId') -and (Test-DlHas $obj 'version') -and
-                $obj.libraryId -is [string] -and $obj.version -is [string] -and
-                -not [string]::IsNullOrWhiteSpace($obj.libraryId) -and -not [string]::IsNullOrWhiteSpace($obj.version)) {
-                return [pscustomobject]@{ Ok = $true; LibraryId = ([string]$obj.libraryId).Trim(); Version = ([string]$obj.version).Trim(); Reason = '' }
+    if ($ext -eq '.nupkg') {
+        $mfHits = @($entries | Where-Object { ([string]$_.Name).Replace('\', '/') -ceq 'sza-library.json' })
+        if ($mfHits.Count -eq 1) {
+            $text = Get-SzaFileDoZipEntryText -Path $ArchivePath -Entry $mfHits[0].Name -Listed $entries
+            if ($null -ne $text) {
+                $obj = $text | ConvertFrom-Json -Depth 10 -DateKind String
+                if ($obj -is [pscustomobject] -and (Test-DlHas $obj 'libraryId') -and (Test-DlHas $obj 'version') -and
+                    $obj.libraryId -is [string] -and $obj.version -is [string] -and
+                    -not [string]::IsNullOrWhiteSpace($obj.libraryId) -and -not [string]::IsNullOrWhiteSpace($obj.version)) {
+                    return [pscustomobject]@{ Ok = $true; LibraryId = ([string]$obj.libraryId).Trim(); Version = ([string]$obj.version).Trim(); Reason = '' }
+                }
             }
         }
-    }
-    if ($ext -eq '.nupkg') {
         $nuspecs = @($entries | Where-Object { ([string]$_.Name).Replace('\', '/') -match '^[^/]+\.nuspec$' })
         if ($nuspecs.Count -eq 1) {
             $xmlText = Get-SzaFileDoZipEntryText -Path $ArchivePath -Entry $nuspecs[0].Name -Listed $entries
@@ -325,7 +326,47 @@ function Read-ArchivePackageIdentity([string]$ArchivePath) {
         }
         return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = 'missing sza-library.json and usable .nuspec' }
     }
-    return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = 'missing META-INF/sza-library.json (groupId unknown)' }
+
+    $perModuleHits = @($entries | Where-Object { ([string]$_.Name).Replace('\', '/') -cmatch '^META-INF/sza-library/[^/]+\.json$' })
+    $legacyHits = @($entries | Where-Object { ([string]$_.Name).Replace('\', '/') -ceq 'META-INF/sza-library.json' })
+    if (($perModuleHits.Count + $legacyHits.Count) -gt 1) {
+        return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = 'multiple library manifests in archive (ambiguous identity)' }
+    }
+    if ($perModuleHits.Count -eq 1) {
+        $normPath = ([string]$perModuleHits[0].Name).Replace('\', '/')
+        $text = Get-SzaFileDoZipEntryText -Path $ArchivePath -Entry $perModuleHits[0].Name -Listed $entries
+        if ($null -eq $text) {
+            return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = "could not read manifest '$normPath'" }
+        }
+        $obj = $text | ConvertFrom-Json -Depth 10 -DateKind String
+        if (-not ($obj -is [pscustomobject] -and (Test-DlHas $obj 'libraryId') -and (Test-DlHas $obj 'version') -and
+            $obj.libraryId -is [string] -and $obj.version -is [string] -and
+            -not [string]::IsNullOrWhiteSpace($obj.libraryId) -and -not [string]::IsNullOrWhiteSpace($obj.version))) {
+            return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = "invalid manifest '$normPath'" }
+        }
+        $libId = ([string]$obj.libraryId).Trim()
+        $ver = ([string]$obj.version).Trim()
+        if ($libId -cnotmatch '^([^/\\:\s]+):([^/\\:\s]+)$' -or $Matches[1] -in '.', '..' -or $Matches[2] -in '.', '..') {
+            return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = "invalid Maven libraryId '$libId' in '$normPath'" }
+        }
+        $expectedPath = "META-INF/sza-library/$($Matches[1])_$($Matches[2]).json"
+        if ($normPath -cne $expectedPath) {
+            return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = "manifest path '$normPath' does not match libraryId '$libId' (expected '$expectedPath')" }
+        }
+        return [pscustomobject]@{ Ok = $true; LibraryId = $libId; Version = $ver; Reason = '' }
+    }
+    if ($legacyHits.Count -eq 1) {
+        $text = Get-SzaFileDoZipEntryText -Path $ArchivePath -Entry $legacyHits[0].Name -Listed $entries
+        if ($null -ne $text) {
+            $obj = $text | ConvertFrom-Json -Depth 10 -DateKind String
+            if ($obj -is [pscustomobject] -and (Test-DlHas $obj 'libraryId') -and (Test-DlHas $obj 'version') -and
+                $obj.libraryId -is [string] -and $obj.version -is [string] -and
+                -not [string]::IsNullOrWhiteSpace($obj.libraryId) -and -not [string]::IsNullOrWhiteSpace($obj.version)) {
+                return [pscustomobject]@{ Ok = $true; LibraryId = ([string]$obj.libraryId).Trim(); Version = ([string]$obj.version).Trim(); Reason = '' }
+            }
+        }
+    }
+    return [pscustomobject]@{ Ok = $false; LibraryId = ''; Version = ''; Reason = 'missing META-INF/sza-library/<group>_<artifact>.json or legacy META-INF/sza-library.json (groupId unknown)' }
 }
 
 function Read-ProjectDirectMap {

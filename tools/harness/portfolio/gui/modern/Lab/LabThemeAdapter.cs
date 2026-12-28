@@ -252,6 +252,7 @@ namespace PQShell.Modern.Lab
                 LabTargetGroup.AndroidDevices => "Android Phones & Watches",
                 LabTargetGroup.Emulators => "Emulators",
                 LabTargetGroup.WindowsStages => "Windows Stages",
+                LabTargetGroup.Computers => "Computers",
                 LabTargetGroup.BrowserProfiles => "Browser Profiles",
                 _ => group.ToString(),
             };
@@ -371,6 +372,38 @@ namespace PQShell.Modern.Lab
                 if (!string.IsNullOrWhiteSpace(card.DisplayScale))
                 {
                     parts.Add(card.DisplayScale);
+                }
+
+                if (!string.IsNullOrWhiteSpace(card.FreeDiskText))
+                {
+                    parts.Add("Free " + card.FreeDiskText);
+                }
+
+                if (parts.Count == 0 && !string.IsNullOrWhiteSpace(card.SshAlias))
+                {
+                    parts.Add("SSH " + card.SshAlias);
+                }
+            }
+            else if (card.Group == LabTargetGroup.Computers)
+            {
+                if (!string.IsNullOrWhiteSpace(card.Role))
+                {
+                    parts.Add(card.Role);
+                }
+
+                if (!card.AllowRestart)
+                {
+                    parts.Add("no restart");
+                }
+
+                if (card.ReadOnlyFolders != null && card.ReadOnlyFolders.Count > 0)
+                {
+                    parts.Add("read-only: " + string.Join(", ", card.ReadOnlyFolders));
+                }
+
+                if (!string.IsNullOrWhiteSpace(card.OsVersion))
+                {
+                    parts.Add(card.OsVersion);
                 }
 
                 if (!string.IsNullOrWhiteSpace(card.FreeDiskText))

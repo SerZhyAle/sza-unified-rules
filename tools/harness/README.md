@@ -281,6 +281,32 @@ and saved again when its lease ends (`-Hold` keeps it awake between calls, `-Kee
 Fast stubbed suite:
 `pwsh -NoProfile -File tools/tests/windows-stage.tests.ps1`.
 
+## Windows computers in real use
+
+`devices/windows-host.ps1` works on the owner's Windows computers over SSH: `list`, `check`, `run`, `push`, `pull`;
+`-Help` carries the parameters and exit codes ([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §8). They are the
+`hosts` list of the same `<portfolio root>\stage.json`: `name`, `ssh`, `leaseKey`, `role`, `restart`, `readOnly`, `note`.
+`windows-stage.ps1`, the queue and the panel read `stages` alone, so a host is never picked for a UI test, rescaled or
+rebooted, and it adds nothing to the `stage` capacity. A script travels as a file, so the remote default shell does not matter.
+Stubbed suite: `pwsh -NoProfile -File tools/tests/windows-host.tests.ps1`.
+
+`check` also probes the effective `filedo.exe` build on each computer (PE `ProductVersion`, falling back to
+`filedo version --json` for aliases without PE metadata) and compares it to the local build (`filedoOlder` in JSON,
+`(older than local <build>)` in text). A missing or unknown build leaves readiness intact. To keep versions in step
+without restarting a host or touching settings, history (`%LOCALAPPDATA%\FileDO`), or any Store package:
+
+1. Claim the computer's lease (`windows-host.ps1 push`/`run` claims automatically; pass `-Hold` for a sequence and
+   finish with `device-lease.ps1 -Verb Release -Id <leaseKey>`).
+2. `windows-host.ps1 push -Name <computer> -Path <local filedo.exe> -To C:/Users/<user>/AppData/Local/Temp/filedo-update`
+   (use a staging folder so an upload never half-writes the live executable).
+3. On the computer, confirm the staged SHA256 matches the local file, confirm no `filedo` process holds the target,
+   back up the current `filedo.exe` beside it, move the staged file into the existing CLI install folder, and remove
+   the staging folder. Where a Store alias in `WindowsApps` precedes the CLI folder on the user `Path`, keep the Store
+   package and prepend the dedicated per-user CLI folder ahead of `WindowsApps` in `HKCU\Environment` (preserving its
+   `REG_EXPAND_SZ`/`REG_SZ` kind).
+4. In a fresh session, run `windows-host.ps1 check -Name <computer>` (must match the local build with no drift) and
+   pipe one MCP `initialize` plus one `tools/list` request into `ssh <computer> filedo mcp`, then release the lease.
+
 ## Temp lifecycle
 
 `temp/clean-temp.ps1` implements the three-stage retention lifecycle for `paths.tempDir` (`REPO-LAYOUT` 0.13 rule 11,
@@ -292,11 +318,14 @@ suite: `pwsh -NoProfile -File tools/tests/temp-clean.tests.ps1`.
 
 ## Shared-library tools
 
-`libraries/pack-gate.ps1` is the portable pre-pack gate for shared library packages (`LIBRARY-PACKAGE` 0.1). It
-validates the in-package `sza-library.json` manifest (root of `.nupkg`, `META-INF/sza-library.json` of `.jar`/`.aar`),
+`libraries/pack-gate.ps1` is the portable pre-pack gate for shared library packages (`LIBRARY-PACKAGE` 0.2). It
+validates a single in-package manifest (`sza-library.json` at the root of `.nupkg`; per-module
+`META-INF/sza-library/<group>_<artifact>.json` exact case matching `libraryId` at the `.jar` or `.aar` root zip entry,
+never inside `classes.jar`, with backward compatibility for legacy `META-INF/sza-library.json` on existing archives),
 optional `.nuspec` and `-Expected*` parity, version immutability against `-PublishedDir` and/or `-PublishedIndex`, and
 catalog contract vector runs against `SZA_CONTRACTS_ROOT` (reporting contracts with no published vectors as `NO_VECTORS`
-without counting them as passed). Exit `0` pass, `1` gate failure, `2` bad arguments or unreadable input. Fast fixture
+without counting them as passed; vectors are the files in a `vectors/` or `conformance/` folder, or a listed JSON file
+that is called `(*-)vectors.json` or names the contract in `contract` and carries `check`). Exit `0` pass, `1` gate failure, `2` bad arguments or unreadable input. Fast fixture
 suite: `pwsh -NoProfile -File tools/tests/library-pack-gate.tests.ps1`.
 
 `libraries/version-lag.ps1` is the read-only portfolio version-lag report for shared libraries (NuGet `Sza.*` and

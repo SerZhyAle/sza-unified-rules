@@ -1,6 +1,9 @@
 package com.sza.pqcontrol.domain.sessions
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.ConnectionState
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.triage.InlineVoiceDictationSeam
 import com.sza.pqcontrol.ui.shell.AdaptiveShellLayoutResolver
 import com.sza.pqcontrol.ui.shell.VoiceCaptureSeam
@@ -11,39 +14,43 @@ import java.util.Locale
 
 enum class SessionWorkflowPreset(
     val wireName: String,
-    val displayName: String,
-    val description: String,
+    @StringRes val displayNameRes: Int,
+    @StringRes val descriptionRes: Int,
 ) {
     SPEC_TO_AUDIT(
         wireName = "spec-to-audit",
-        displayName = "Спека до аудита",
-        description = "Полный цикл от спецификации до самоаудита",
+        displayNameRes = R.string.session_preset_spec_to_audit,
+        descriptionRes = R.string.session_preset_spec_to_audit_desc,
     ),
     IMPLEMENT(
         wireName = "implement",
-        displayName = "Реализация",
-        description = "Выполнить запланированные шаги и быстрые проверки",
+        displayNameRes = R.string.session_preset_implement,
+        descriptionRes = R.string.session_preset_implement_desc,
     ),
     FIX_BUG(
         wireName = "fix-bug",
-        displayName = "Исправить баг",
-        description = "Разобраться и исправить точечную ошибку",
+        displayNameRes = R.string.session_preset_fix_bug,
+        descriptionRes = R.string.session_preset_fix_bug_desc,
     ),
     AUDIT(
         wireName = "audit",
-        displayName = "Только аудит",
-        description = "Выполнить статический аудит по критериям приёмки",
+        displayNameRes = R.string.session_preset_audit,
+        descriptionRes = R.string.session_preset_audit_desc,
     ),
     PRIVATE_CHAT(
         wireName = "private-chat",
-        displayName = "Чат по проекту",
-        description = "Открыть интерактивную сессию проекта без жёсткого сценария",
+        displayNameRes = R.string.session_preset_private_chat,
+        descriptionRes = R.string.session_preset_private_chat_desc,
     ),
     CUSTOM(
         wireName = "custom",
-        displayName = "Свой запрос",
-        description = "Отправить произвольную текстовую или надиктованную инструкцию",
+        displayNameRes = R.string.session_preset_custom,
+        descriptionRes = R.string.session_preset_custom_desc,
     );
+
+    fun displayName(text: AppText): String = text.get(displayNameRes)
+
+    fun description(text: AppText): String = text.get(descriptionRes)
 
     companion object {
         fun fromWire(raw: String?): SessionWorkflowPreset? {
@@ -52,10 +59,10 @@ enum class SessionWorkflowPreset(
             return entries.firstOrNull { it.wireName == normalized }
         }
 
-        fun displayLabel(raw: String?): String {
+        fun displayLabel(raw: String?, text: AppText): String {
             val trimmed = raw?.trim().orEmpty()
             if (trimmed.isEmpty()) return ""
-            return fromWire(trimmed)?.displayName ?: trimmed
+            return fromWire(trimmed)?.displayName(text) ?: trimmed
         }
     }
 }
@@ -83,21 +90,21 @@ data class SessionLauncherDraft(
         customPrompt = customPrompt.trim().takeIf { it.isNotEmpty() },
     )
 
-    fun validate(): String? {
-        val baseError = toLaunchRequest().validate()
+    fun validate(text: AppText): String? {
+        val baseError = toLaunchRequest().validate(text)
         if (baseError != null) return baseError
         if (isCustomPromptRequired && customPrompt.trim().isEmpty()) {
-            return "Введите свой запрос или выберите сценарий."
+            return text.get(R.string.session_validate_custom_prompt_required)
         }
         return null
     }
 }
 
-enum class LiveSessionsFilter(val label: String) {
-    ALL("Все активные"),
-    WAITING_ONLY("Ждут ответа"),
-    CURRENT_PROJECT("Текущий проект"),
-    INCLUDE_FINISHED("С завершёнными"),
+enum class LiveSessionsFilter(@StringRes val labelRes: Int) {
+    ALL(R.string.sessions_filter_all),
+    WAITING_ONLY(R.string.sessions_filter_waiting_only),
+    CURRENT_PROJECT(R.string.sessions_filter_current_project),
+    INCLUDE_FINISHED(R.string.sessions_filter_include_finished),
 }
 
 data class LiveSessionRowModel(
@@ -122,22 +129,22 @@ object LiveDesktopSessionsProjector {
             .getOrElse { runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull() }
     }
 
-    fun formatElapsed(sinceEpochMs: Long?, nowEpochMs: Long): String {
-        if (sinceEpochMs == null || sinceEpochMs <= 0L) return "активна"
+    fun formatElapsed(sinceEpochMs: Long?, nowEpochMs: Long, text: AppText): String {
+        if (sinceEpochMs == null || sinceEpochMs <= 0L) return text.get(R.string.sessions_elapsed_active)
         val deltaSec = ((nowEpochMs - sinceEpochMs) / 1_000L).coerceAtLeast(0L)
         return when {
-            deltaSec < 10L -> "только что"
-            deltaSec < 60L -> "${deltaSec} с"
-            deltaSec < 3_600L -> "${deltaSec / 60L} мин"
+            deltaSec < 10L -> text.get(R.string.sessions_elapsed_just_now)
+            deltaSec < 60L -> text.get(R.string.sessions_elapsed_seconds, deltaSec)
+            deltaSec < 3_600L -> text.get(R.string.sessions_elapsed_minutes, deltaSec / 60L)
             deltaSec < 86_400L -> {
                 val hours = deltaSec / 3_600L
                 val minutes = (deltaSec % 3_600L) / 60L
-                "${hours} ч ${minutes} мин"
+                text.get(R.string.sessions_elapsed_hours_minutes, hours, minutes)
             }
             else -> {
                 val days = deltaSec / 86_400L
                 val hours = (deltaSec % 86_400L) / 3_600L
-                "${days} д ${hours} ч"
+                text.get(R.string.sessions_elapsed_days_hours, days, hours)
             }
         }
     }
@@ -159,6 +166,7 @@ object LiveDesktopSessionsProjector {
         searchQuery: String,
         nowEpochMs: Long,
         isOnline: Boolean,
+        text: AppText,
     ): List<LiveSessionRowModel> {
         val normProject = projectFilterKey?.trim().orEmpty()
         val normSearch = searchQuery.trim().lowercase(Locale.US)
@@ -178,8 +186,8 @@ object LiveDesktopSessionsProjector {
                 if (normSearch.isEmpty()) {
                     true
                 } else {
-                    val runtimeText = session.runtime?.displayName ?: session.runtimeLabel
-                    val presetText = SessionWorkflowPreset.displayLabel(session.workflowPreset)
+                    val runtimeText = session.runtime?.displayName(text) ?: session.runtimeLabel
+                    val presetText = SessionWorkflowPreset.displayLabel(session.workflowPreset, text)
                     session.displayTitle.lowercase(Locale.US).contains(normSearch) ||
                         session.projectKey.lowercase(Locale.US).contains(normSearch) ||
                         session.ticketId.lowercase(Locale.US).contains(normSearch) ||
@@ -193,22 +201,22 @@ object LiveDesktopSessionsProjector {
             .sortedWith(LiveDesktopSessionOrder.WAITING_FIRST)
             .map { session ->
                 val waiting = isWaitingForInput(session)
-                val runtimeText = session.runtime?.displayName
-                    ?: session.runtimeLabel.trim().ifEmpty { "Агент" }
-                val presetText = SessionWorkflowPreset.displayLabel(session.workflowPreset)
-                val elapsed = formatElapsed(parseUtcEpochMs(session.updatedAtUtc), nowEpochMs)
+                val runtimeText = session.runtime?.displayName(text)
+                    ?: session.runtimeLabel.trim().ifEmpty { text.get(R.string.sessions_runtime_fallback_agent) }
+                val presetText = SessionWorkflowPreset.displayLabel(session.workflowPreset, text)
+                val elapsed = formatElapsed(parseUtcEpochMs(session.updatedAtUtc), nowEpochMs, text)
                 val statusText = when {
-                    waiting -> "Ожидает ввода"
-                    session.state == DesktopSessionState.STARTING -> "Запуск"
-                    session.state == DesktopSessionState.RUNNING -> "В работе"
-                    session.state == DesktopSessionState.STOPPING -> "Остановка"
-                    session.state == DesktopSessionState.EXITED -> "Завершена"
-                    session.state == DesktopSessionState.FAILED -> "Ошибка"
-                    session.state == DesktopSessionState.TERMINATED -> "Прервана"
-                    else -> "Активна"
+                    waiting -> text.get(R.string.sessions_status_waiting)
+                    session.state == DesktopSessionState.STARTING -> text.get(R.string.sessions_status_starting)
+                    session.state == DesktopSessionState.RUNNING -> text.get(R.string.sessions_status_running)
+                    session.state == DesktopSessionState.STOPPING -> text.get(R.string.sessions_status_stopping)
+                    session.state == DesktopSessionState.EXITED -> text.get(R.string.sessions_status_exited)
+                    session.state == DesktopSessionState.FAILED -> text.get(R.string.sessions_status_failed)
+                    session.state == DesktopSessionState.TERMINATED -> text.get(R.string.sessions_status_terminated)
+                    else -> text.get(R.string.sessions_status_active)
                 }
                 val accessibleCue = if (waiting) {
-                    "Ожидает ввода - нажмите, чтобы подключиться и ответить"
+                    text.get(R.string.sessions_row_a11y_waiting)
                 } else {
                     "$statusText - ${session.displayTitle}"
                 }
@@ -260,37 +268,38 @@ sealed interface SessionAccessGate {
 }
 
 object SessionAccessGateResolver {
-    val HIGH_RISK_PC_GUIDANCE_STEPS: List<String> = listOf(
-        "1. Откройте PQShell на ПК.",
-        "2. Свяжите телефон заново в личном режиме или переключите режим доступа на ПК на Личный.",
-        "3. Для строгого режима откройте External Control -> Device Grants и выберите этот телефон.",
-        "4. Включите High-Risk Control на ПК (телефон никогда не расширяет права сам).",
+    fun highRiskPcGuidanceSteps(text: AppText): List<String> = listOf(
+        text.get(R.string.sessions_high_risk_step_1),
+        text.get(R.string.sessions_high_risk_step_2),
+        text.get(R.string.sessions_high_risk_step_3),
+        text.get(R.string.sessions_high_risk_step_4),
     )
 
     fun resolve(
         connectionState: ConnectionState,
         highRiskGrantStatus: HighRiskGrantStatus,
         lastHighRiskRefusal: HighRiskRefusalInfo?,
+        text: AppText,
     ): SessionAccessGate = when (connectionState) {
         is ConnectionState.Offline -> SessionAccessGate.Offline(
             reason = connectionState.detail?.takeIf { it.isNotBlank() }
-                ?: "Мост ПК не в сети. Активные сессии продолжают работать на ПК.",
+                ?: text.get(R.string.sessions_gate_offline_default),
             desktopSessionsPreserved = true,
         )
 
         is ConnectionState.Connecting -> SessionAccessGate.Offline(
-            reason = "Подключение к мосту PQShell.. Активные сессии продолжают работать на ПК.",
+            reason = text.get(R.string.sessions_gate_connecting),
             desktopSessionsPreserved = true,
         )
 
         ConnectionState.Unpaired -> SessionAccessGate.Offline(
-            reason = "Свяжите PQShell по прямому TLS в Настройках перед запуском или подключением к удалённым сессиям.",
+            reason = text.get(R.string.sessions_gate_unpaired),
             desktopSessionsPreserved = true,
         )
 
         is ConnectionState.AuthRejected -> SessionAccessGate.AuthRejected(
             reason = connectionState.reason.ifBlank {
-                "PQShell отклонил аутентификацию устройства. Повторите привязку в External Control на ПК."
+                text.get(R.string.sessions_gate_auth_rejected_default)
             },
         )
 
@@ -302,12 +311,12 @@ object SessionAccessGateResolver {
                     httpEquivalentCode = 403,
                     requiredTier = RequiredGrantTier.HIGH_RISK,
                     requiresPcGrant = true,
-                    userGuidance = "В PQShell External Control на ПК нет разрешения High-Risk Control. Свяжите телефон заново или смените режим доступа на ПК.",
+                    userGuidance = text.get(R.string.sessions_gate_missing_high_risk),
                     canSelfWiden = false,
                 )
                 SessionAccessGate.MissingHighRiskGrant(
                     refusal = refusal.copy(canSelfWiden = false),
-                    guidanceSteps = HIGH_RISK_PC_GUIDANCE_STEPS,
+                    guidanceSteps = highRiskPcGuidanceSteps(text),
                 )
             } else {
                 SessionAccessGate.Ready

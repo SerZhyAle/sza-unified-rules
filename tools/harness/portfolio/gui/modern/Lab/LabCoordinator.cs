@@ -57,6 +57,8 @@ namespace PQShell.Modern.Lab
 
         private readonly Dictionary<string, LabStageProbeMetadata> cachedStageProbes =
             new Dictionary<string, LabStageProbeMetadata>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, LabStageProbeMetadata> cachedHostProbes =
+            new Dictionary<string, LabStageProbeMetadata>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> inFlightKeys =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -155,6 +157,27 @@ namespace PQShell.Modern.Lab
             lock (gate)
             {
                 cachedStageProbes[probe.StageKey] = probe;
+            }
+        }
+
+        public IReadOnlyDictionary<string, LabStageProbeMetadata> GetCachedHostProbes()
+        {
+            lock (gate)
+            {
+                return new Dictionary<string, LabStageProbeMetadata>(cachedHostProbes, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        public void UpdateCachedHostProbe(LabStageProbeMetadata probe)
+        {
+            if (probe == null || string.IsNullOrWhiteSpace(probe.StageKey))
+            {
+                return;
+            }
+
+            lock (gate)
+            {
+                cachedHostProbes[probe.StageKey] = probe;
             }
         }
 
@@ -330,6 +353,46 @@ namespace PQShell.Modern.Lab
                 }
 
                 SafeRefreshAfterAction("check-stage-health");
+                return result;
+            }
+            finally
+            {
+                ReleaseGuard(guardKey);
+            }
+        }
+
+        public async Task<LabStageHealthResult> CheckHostAsync(
+            string hostNameOrKey,
+            CancellationToken ct = default)
+        {
+            ThrowIfDisposed();
+            LabInventorySnapshot snap = LatestSnapshot;
+            string guardKey = TargetGuardKey(ResolveHostKeyOrRaw(snap, hostNameOrKey));
+            if (!TryAcquireGuard(guardKey))
+            {
+                return new LabStageHealthResult
+                {
+                    Ok = false,
+                    Outcome = LabActionOutcome.Refused,
+                    StageKey = hostNameOrKey ?? string.Empty,
+                    StageName = hostNameOrKey ?? string.Empty,
+                    AlreadyInFlight = true,
+                    Message = $"An operation for '{hostNameOrKey}' is already running.",
+                    ExecutedAt = clock(),
+                };
+            }
+
+            try
+            {
+                LabStageHealthResult result = await controlService
+                    .CheckHostAsync(hostNameOrKey, snap, ct)
+                    .ConfigureAwait(false);
+                if (!result.SkippedOwnerHold && result.Probe != null && !string.IsNullOrWhiteSpace(result.Probe.StageKey))
+                {
+                    UpdateCachedHostProbe(result.Probe);
+                }
+
+                SafeRefreshAfterAction("check-host");
                 return result;
             }
             finally
@@ -602,9 +665,11 @@ namespace PQShell.Modern.Lab
             Dictionary<string, StampEntry> currentStamp)
         {
             Dictionary<string, LabStageProbeMetadata> probeCopy;
+            Dictionary<string, LabStageProbeMetadata> hostProbeCopy;
             lock (gate)
             {
                 probeCopy = new Dictionary<string, LabStageProbeMetadata>(cachedStageProbes, StringComparer.OrdinalIgnoreCase);
+                hostProbeCopy = new Dictionary<string, LabStageProbeMetadata>(cachedHostProbes, StringComparer.OrdinalIgnoreCase);
             }
 
             LabAndroidPassiveInput? androidInput = options.ReadAndroidPassiveInput != null
@@ -619,6 +684,7 @@ namespace PQShell.Modern.Lab
                 CurrentHolder = options.CurrentHolder,
                 ConfiguredBrowserProfiles = options.ConfiguredBrowserProfiles,
                 CachedStageProbes = probeCopy,
+                CachedHostProbes = hostProbeCopy,
                 Now = evaluatedAt,
                 IsProcessAlive = options.IsProcessAlive,
                 GetTranscriptLastWrite = options.GetTranscriptLastWrite,
@@ -832,6 +898,22 @@ namespace PQShell.Modern.Lab
                  string.Equals(t.DisplayName, needle, StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(t.SshAlias, needle, StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(t.VmName, needle, StringComparison.OrdinalIgnoreCase)));
+            return match?.Key ?? needle;
+        }
+
+        private static string ResolveHostKeyOrRaw(LabInventorySnapshot snap, string? hostNameOrKey)
+        {
+            if (string.IsNullOrWhiteSpace(hostNameOrKey))
+            {
+                return string.Empty;
+            }
+
+            string needle = hostNameOrKey.Trim();
+            LabTargetCard? match = snap.Targets.FirstOrDefault(t =>
+                t.Group == LabTargetGroup.Computers &&
+                (string.Equals(t.Key, needle, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(t.DisplayName, needle, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(t.SshAlias, needle, StringComparison.OrdinalIgnoreCase)));
             return match?.Key ?? needle;
         }
 

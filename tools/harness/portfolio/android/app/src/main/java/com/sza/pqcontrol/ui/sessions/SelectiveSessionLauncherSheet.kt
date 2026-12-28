@@ -44,6 +44,7 @@ import com.sza.pqcontrol.domain.sessions.SessionWorkflowPreset
 import com.sza.pqcontrol.ui.components.ButtonBehavior
 import com.sza.pqcontrol.ui.components.ButtonRank
 import com.sza.pqcontrol.ui.components.PqActionButton
+import com.sza.pqcontrol.ui.text.rememberAppText
 import com.sza.pqcontrol.ui.theme.LocalPqMetrics
 import com.sza.pqcontrol.ui.theme.LocalPqPalette
 
@@ -54,6 +55,7 @@ fun SessionAccessGateBanner(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
 
     when (gate) {
         SessionAccessGate.Ready -> Unit
@@ -246,6 +248,7 @@ fun SelectiveSessionLauncherContent(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
 
     Column(
         modifier = modifier,
@@ -268,11 +271,22 @@ fun SelectiveSessionLauncherContent(
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
                 )
-                val targetLine = if (!draft.ticketId.isNullOrBlank()) {
+                val ticketId = draft.ticketId
+                val targetLine = if (!ticketId.isNullOrBlank()) {
                     val titleSuffix = draft.ticketTitle?.takeIf { it.isNotBlank() }?.let { " - $it" }.orEmpty()
-                    "Проект: ${draft.projectName} (${draft.projectKey}) | Тикет: ${draft.ticketId}$titleSuffix"
+                    stringResource(
+                        R.string.sessions_launcher_target_with_ticket,
+                        draft.projectName,
+                        draft.projectKey,
+                        ticketId,
+                        titleSuffix,
+                    )
                 } else {
-                    "Проект: ${draft.projectName} (${draft.projectKey})"
+                    stringResource(
+                        R.string.sessions_launcher_target_project,
+                        draft.projectName,
+                        draft.projectKey,
+                    )
                 }
                 Text(
                     text = targetLine,
@@ -297,7 +311,7 @@ fun SelectiveSessionLauncherContent(
         ) {
             RemoteAgentRuntime.entries.forEach { runtime ->
                 PqActionButton(
-                    label = runtime.displayName,
+                    label = runtime.displayName(appText),
                     behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
                     isSelected = draft.selectedRuntime == runtime,
                     enabled = !draft.isSubmitting,
@@ -317,7 +331,7 @@ fun SelectiveSessionLauncherContent(
         ) {
             SessionWorkflowPreset.entries.forEach { preset ->
                 PqActionButton(
-                    label = preset.displayName,
+                    label = stringResource(preset.displayNameRes),
                     behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
                     isSelected = draft.selectedPreset == preset,
                     enabled = !draft.isSubmitting,
@@ -326,7 +340,7 @@ fun SelectiveSessionLauncherContent(
             }
         }
         Text(
-            text = draft.selectedPreset.description,
+            text = stringResource(draft.selectedPreset.descriptionRes),
             style = MaterialTheme.typography.bodySmall,
             color = palette.textMuted,
         )
@@ -337,7 +351,16 @@ fun SelectiveSessionLauncherContent(
             enabled = !draft.isSubmitting,
             label = {
                 val baseLabel = stringResource(R.string.sessions_launcher_prompt_label)
-                Text(if (draft.isCustomPromptRequired) "$baseLabel (обязательно)" else "$baseLabel (необязательно)")
+                Text(
+                    stringResource(
+                        if (draft.isCustomPromptRequired) {
+                            R.string.sessions_launcher_label_required
+                        } else {
+                            R.string.sessions_launcher_label_optional
+                        },
+                        baseLabel,
+                    ),
+                )
             },
             placeholder = { Text(stringResource(R.string.sessions_launcher_prompt_hint)) },
             minLines = 3,

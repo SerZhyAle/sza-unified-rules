@@ -15,10 +15,13 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <FileEngineKitPackageFile>..\packages\fileenginekit\Sza.FileEngineKit.0.1.1.nupkg</FileEngineKitPackageFile>
     <FileEngineKitPackageSha256>12a452313adf5d668d35a9757d118fd2dd8c921e521841ee89b75cf4d8472635</FileEngineKitPackageSha256>
+    <AtomicFilePackageFile>..\packages\atomicfile\Sza.AtomicFile.26.1227.1405.nupkg</AtomicFilePackageFile>
+    <AtomicFilePackageSha256>26e76e1202172192c773c1ef67e202986acdb75803041d99afd90be1e2ed79e7</AtomicFilePackageSha256>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Sza.FileEngineKit" Version="0.1.1" />
+    <PackageReference Include="Sza.AtomicFile" Version="26.1227.1405" />
   </ItemGroup>
 
   <Target Name="VerifyFileEngineKitPackageHash" BeforeTargets="BeforeBuild">
@@ -28,6 +31,15 @@
     </GetFileHash>
     <Error Condition="!$([System.String]::Equals('$(ActualFileEngineKitPackageSha256)', '$(FileEngineKitPackageSha256)', System.StringComparison.OrdinalIgnoreCase))"
            Text="SHA-256 mismatch for $(FileEngineKitPackageFile): expected $(FileEngineKitPackageSha256), actual $(ActualFileEngineKitPackageSha256)." />
+  </Target>
+
+  <Target Name="VerifyAtomicFilePackageHash" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(AtomicFilePackageFile)')" Text="Vendored Sza.AtomicFile package is missing: $(AtomicFilePackageFile)" />
+    <GetFileHash Files="$(AtomicFilePackageFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ActualAtomicFilePackageSha256" />
+    </GetFileHash>
+    <Error Condition="!$([System.String]::Equals('$(ActualAtomicFilePackageSha256)', '$(AtomicFilePackageSha256)', System.StringComparison.OrdinalIgnoreCase))"
+           Text="SHA-256 mismatch for $(AtomicFilePackageFile): expected $(AtomicFilePackageSha256), actual $(ActualAtomicFilePackageSha256)." />
   </Target>
 
   <ItemGroup>

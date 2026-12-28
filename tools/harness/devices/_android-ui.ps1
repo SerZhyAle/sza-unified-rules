@@ -8,7 +8,9 @@
     and device id (or an AdbRunner scriptblock for unit tests). Contains no product-specific literals.
 #>
 
-. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Resolve-SzaFileDoCli')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 function Remove-AndroidInvisibleChars {
     param([AllowNull()][string]$Value)

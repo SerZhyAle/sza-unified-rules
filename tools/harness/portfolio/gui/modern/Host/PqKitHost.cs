@@ -8,7 +8,9 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using PQShell.Modern.Help;
 using PQShell.Modern.State;
+using Sza.UiKit.Help;
 using Sza.UiKit.Host;
+using Sza.UiKit.Theme;
 
 namespace PQShell.Modern.Host
 {
@@ -22,6 +24,8 @@ namespace PQShell.Modern.Host
         private readonly string? _rootOverride;
         private readonly PqKitStrings _strings = new PqKitStrings();
         private readonly PqKitGlyphs _glyphs = new PqKitGlyphs();
+        private readonly KitPaletteBridge _paletteBridge;
+        private readonly KitHelpMap _helpMap;
         private readonly IInstalledParts _parts = new AllInstalledParts();
         private readonly string _fontFamilyName;
         private ModernUiStateData _state;
@@ -36,6 +40,9 @@ namespace PQShell.Modern.Host
             _fontFamilyName = ResolveUiFontFamily();
             _lastHighContrast = SystemParameters.HighContrast;
             _lastTextScale = ReadTextScaleFactor();
+            _paletteBridge = PqThemePalette.CreateBridge(PopulateHeldAndHighContrastResources);
+            _helpMap = KitHelpMap.Parse(PqContextHelpCatalog.Default.ExportHelpMapJson());
+            SyncPaletteBridge();
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         }
 
@@ -178,6 +185,7 @@ namespace PQShell.Modern.Host
                 return;
             }
             _state.Theme = normalized;
+            SyncPaletteBridge();
             if (persist)
             {
                 ModernUiStateStore.Save(_state, _rootOverride);
@@ -873,37 +881,38 @@ namespace PQShell.Modern.Host
 
         public KitPalette Palette()
         {
-            bool isDark = PqThemePalette.ResolveIsDark(_state.Theme);
-            return PqThemePalette.Build(isDark, IsHighContrast);
+            SyncPaletteBridge();
+            if (IsHighContrast)
+            {
+                return PqThemePalette.BuildSystemHighContrastPalette();
+            }
+            return _paletteBridge.Palette();
         }
 
-        public IReadOnlyDictionary<string, string>? PaletteKeyMap() => null;
+        public IReadOnlyDictionary<string, string>? PaletteKeyMap() => _paletteBridge.PaletteKeyMap();
 
         public void PopulateExtraResources(KitPalette palette, ResourceDictionary target)
         {
-            if (palette == null || target == null)
-            {
-                return;
-            }
+            _paletteBridge.PopulateExtraResources(palette, target);
+        }
 
-            (Color heldBack, Color heldFore, Color heldSelBack, Color heldSelFore) =
-                PqThemePalette.GetHeldColors(palette.IsDark, palette.IsHighContrast);
-            target["Theme.HeldSurface"] = PqThemePalette.CreateFrozenBrush(heldBack);
-            target["Theme.HeldSurface.Color"] = heldBack;
-            target["Theme.HeldInk"] = PqThemePalette.CreateFrozenBrush(heldFore);
-            target["Theme.HeldInk.Color"] = heldFore;
-            target["Theme.HeldSelectedSurface"] = PqThemePalette.CreateFrozenBrush(heldSelBack);
-            target["Theme.HeldSelectedSurface.Color"] = heldSelBack;
-            target["Theme.HeldSelectedInk"] = PqThemePalette.CreateFrozenBrush(heldSelFore);
-            target["Theme.HeldSelectedInk.Color"] = heldSelFore;
+        private void SyncPaletteBridge()
+        {
+            _paletteBridge.SetState(
+                PqThemePalette.ParseKitThemeMode(_state.Theme),
+                !PqThemePalette.SystemPrefersDark(),
+                IsHighContrast);
+        }
 
-            if (!palette.IsHighContrast)
+        private static void PopulateHeldAndHighContrastResources(KitPalette palette, ResourceDictionary target)
+        {
+            PqThemePalette.PopulateExtraResources(palette, target);
+            if (palette != null && target != null && palette.IsHighContrast)
             {
-                return;
+                Color gray = palette.ColorOf("TextDisabled");
+                target["Theme.BorderDim"] = PqThemePalette.CreateFrozenBrush(gray);
+                target["Theme.BorderDim.Color"] = gray;
             }
-            Color gray = palette.ColorOf("TextDisabled");
-            target["Theme.BorderDim"] = PqThemePalette.CreateFrozenBrush(gray);
-            target["Theme.BorderDim.Color"] = gray;
         }
 
         public KitMetrics Metrics()
@@ -922,13 +931,37 @@ namespace PQShell.Modern.Host
 
         public PqContextHelpCatalog HelpCatalog => PqContextHelpCatalog.Default;
 
+        public KitHelpMap HelpMap => _helpMap;
+
         public Func<string, string?, bool>? HelpOpener { get; set; }
 
-        public bool HelpExists(string surfaceId, string anchor) => HelpCatalog.HelpExists(surfaceId, anchor);
+        public bool HelpExists(string surfaceId, string anchor)
+        {
+            if (_helpMap.IsLoaded && _helpMap.HasTarget(surfaceId, anchor))
+            {
+                return true;
+            }
+            return HelpCatalog.HelpExists(surfaceId, anchor);
+        }
 
         public void OpenHelp(string surfaceId, string anchor)
         {
-            PqHelpResolution resolution = HelpCatalog.Resolve(surfaceId, anchor);
+            string lookupSurface = surfaceId;
+            string lookupAnchor = anchor;
+            if (_helpMap.IsLoaded)
+            {
+                KitHelpTarget? mapped = _helpMap.Resolve(surfaceId, anchor);
+                if (mapped != null)
+                {
+                    lookupSurface = mapped.HelpId;
+                    if (string.IsNullOrWhiteSpace(lookupAnchor) && !string.IsNullOrEmpty(mapped.Anchor))
+                    {
+                        lookupAnchor = mapped.Anchor;
+                    }
+                }
+            }
+
+            PqHelpResolution resolution = HelpCatalog.Resolve(lookupSurface, lookupAnchor);
             if (!resolution.Found)
             {
                 resolution = HelpCatalog.Resolve(PqContextHelpCatalog.IndexTopicId, string.Empty);

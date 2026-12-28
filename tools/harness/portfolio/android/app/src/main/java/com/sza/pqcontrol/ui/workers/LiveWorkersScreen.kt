@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Dangerous
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -60,6 +61,7 @@ import com.sza.pqcontrol.domain.workers.WorkerHealthSeverity
 import com.sza.pqcontrol.domain.workers.WorkerSteeringFeedback
 import com.sza.pqcontrol.domain.workers.WorkerSteeringFeedbackTone
 import com.sza.pqcontrol.domain.workers.WorkerStepEntry
+import com.sza.pqcontrol.domain.workers.WorkerTimestampFormatter
 import com.sza.pqcontrol.ui.components.ButtonRank
 import com.sza.pqcontrol.ui.components.PqActionButton
 import com.sza.pqcontrol.ui.theme.LocalPqMetrics
@@ -305,6 +307,14 @@ private fun LiveWorkerCard(
                     color = palette.info,
                     borderColor = palette.info,
                 )
+                if (card.startedAtText.isNotBlank()) {
+                    WorkerPill(
+                        text = stringResource(R.string.workers_started_at_label, card.startedAtText),
+                        color = palette.textPrimary,
+                        borderColor = palette.border,
+                        icon = Icons.Outlined.Schedule,
+                    )
+                }
                 WorkerPill(
                     text = stringResource(R.string.workers_elapsed_label, card.elapsedText),
                     color = palette.textPrimary,
@@ -407,11 +417,21 @@ private fun WorkerStepRow(step: WorkerStepEntry) {
     val palette = LocalPqPalette.current
     val textColor = if (step.isError) palette.danger else palette.textPrimary
     val badgeColor = if (step.isError) palette.danger else palette.textMuted
+    val timestampText = step.timestampText.ifBlank {
+        WorkerTimestampFormatter.formatTimestamp(step.timestampEpochMs)
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        if (timestampText.isNotBlank()) {
+            Text(
+                text = timestampText,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textMuted,
+            )
+        }
         Text(
             text = step.badge,
             style = MaterialTheme.typography.labelSmall,

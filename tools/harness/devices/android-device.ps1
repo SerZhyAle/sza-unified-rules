@@ -45,7 +45,7 @@
     For `boot`: limit of the wait for boot completed (default: 300).
 
 .PARAMETER WaitSec
-    For `boot`: limit in seconds to wait for a busy emulator slot (default: 600 in a robot pass, 0 otherwise).
+    For `boot`: limit in seconds to wait for a busy emulator slot (robot passes enforce a 600 s floor; 0 otherwise).
 
 .PARAMETER Package
     Override Android applicationId (bypasses `.sza-profile.json` `android.packageId`).
@@ -305,7 +305,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_android-ui.ps1')
 . (Join-Path $PSScriptRoot '_android-state.ps1')
 . (Join-Path $PSScriptRoot '_android-boot.ps1')
-. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Resolve-SzaFileDoCli')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 $script:ModuleWasNamed = $PSBoundParameters.ContainsKey('Module')
 $script:FlavorWasNamed = $PSBoundParameters.ContainsKey('Flavor')
@@ -383,6 +385,231 @@ function Invoke-Adb {
         Fail 7 "adb $($AdbArgs -join ' ') failed (exit $($res.ExitCode)): $($out -join ' ')"
     }
     return $out
+}
+
+function Write-AndroidFileDoFallback {
+    param([string]$Op, [string]$Reason)
+    $line = "android-device: $Op fell back to adb ($Reason)"
+    if ($Json) {
+        [Console]::Error.WriteLine($line)
+    }
+    else {
+        Write-Host $line -ForegroundColor Yellow
+    }
+}
+
+function Test-AndroidSharedStoragePath {
+    param([AllowEmptyString()][string]$RemotePath)
+    if ([string]::IsNullOrWhiteSpace($RemotePath)) { return $false }
+    if ($RemotePath -match '[\x00-\x1F]') { return $false }
+    $norm = ($RemotePath.Trim() -replace '/+', '/')
+    if ($norm -match '(^|/)\.\.(/|$)') { return $false }
+    return ($norm -match '^(/sdcard|/storage/self/primary|/storage/emulated/\d+|/storage/(?!emulated(?:/|$)|self(?:/|$))[^/\s]+)/[^/]+')
+}
+
+function Test-AndroidFileDoReady {
+    param([Parameter(Mandatory)][string]$Operation, [switch]$RequireAndroidHost)
+    if ($env:FILEDO_CLI_DISABLE -eq '1') {
+        return @{ ok = $false; reason = 'not running: FILEDO_CLI_DISABLE=1' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:SZA_ANDROID_ADB) -and [string]::IsNullOrWhiteSpace($env:FILEDO_CLI_EXE)) {
+        return @{ ok = $false; reason = 'refused: SZA_ANDROID_ADB override is active' }
+    }
+    $cli = Resolve-SzaFileDoCli
+    if ($null -eq $cli) {
+        $probeReason = Get-SzaFileDoFallbackReason 'filedo not found'
+        return @{ ok = $false; reason = "not running: $probeReason" }
+    }
+    if (-not (Test-SzaFileDoCliOperation $Operation)) {
+        return @{ ok = $false; reason = "no matching command: filedo lacks '$Operation'" }
+    }
+    if ($RequireAndroidHost -and -not (Test-SzaFileDoCliOperation 'android log')) {
+        return @{ ok = $false; reason = 'no matching command: filedo build lacks Android --host support' }
+    }
+    return @{ ok = $true; reason = '' }
+}
+
+function Get-AndroidFileDoErrorText {
+    param($Response)
+    if ($null -ne $Response -and $null -ne $Response.Json) {
+        if ($Response.Json.PSObject.Properties['message'] -and $Response.Json.message) {
+            return [string]$Response.Json.message
+        }
+        if ($Response.Json.PSObject.Properties['reason'] -and $Response.Json.reason) {
+            return [string]$Response.Json.reason
+        }
+    }
+    if ($null -ne $Response -and $Response.Raw) { return [string]$Response.Raw }
+    return 'no JSON response'
+}
+
+function Get-AndroidLogcatLines {
+    param([Parameter(Mandatory)][string]$Id, [int]$TailLines = 200)
+    $fallbackReason = ''
+    if ($TailLines -lt 1 -or $TailLines -gt 5000) {
+        $fallbackReason = "no matching command: tail $TailLines is outside FileDO android log limit 1..5000"
+    }
+    else {
+        $ready = Test-AndroidFileDoReady -Operation 'android log'
+        if (-not $ready.ok) {
+            $fallbackReason = $ready.reason
+        }
+        else {
+            $res = Invoke-SzaFileDoJson -Operation 'android log' `
+                -Arguments @('android', 'log', '--host', "adb:$Id", '--limit', "$TailLines", '--timeout', '15s') `
+                -AllowExitCodes @(0, 2, 10, 11, 12, 14, 15, 16) -Step 'android-log'
+            if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0 -and $null -ne $res.Json -and
+                $res.Json.PSObject.Properties['data'] -and $null -ne $res.Json.data -and
+                -not [bool](Get-AndroidPropSafe $res.Json.data 'timedOut' $false) -and
+                $res.Json.data.PSObject.Properties['lines'] -and $null -ne $res.Json.data.lines) {
+                return @($res.Json.data.lines | ForEach-Object { [string]$_ })
+            }
+            $msg = Get-AndroidFileDoErrorText $res
+            if (-not $res.Available) {
+                $fallbackReason = "no matching command: filedo lacks 'android log'"
+            }
+            elseif ($res.ExitCode -eq 10) {
+                $fallbackReason = "no matching command: $msg"
+            }
+            elseif ($res.ExitCode -eq 15 -or ($res.ExitCode -eq 11 -and $msg -match '(?i)\badb(\.exe)?\s+(is\s+)?(not found|missing|executable not found)|cannot find.*\badb(\.exe)?\b')) {
+                $fallbackReason = "not running: $msg"
+            }
+            else {
+                $fallbackReason = "refused: $msg"
+            }
+        }
+    }
+    Write-AndroidFileDoFallback -Op 'log' -Reason $fallbackReason
+    $raw = Invoke-Adb $Id @('logcat', '-d', '-v', 'threadtime', '-t', "$TailLines") -AllowFail
+    return @($raw -split "`r?`n")
+}
+
+function Invoke-AndroidPullTransfer {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$RemotePath, [Parameter(Mandatory)][string]$LocalPath)
+    $fallbackReason = ''
+    if ($RemotePath.StartsWith('run-as:', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $fallbackReason = 'refused: run-as path handled via adb'
+    }
+    elseif (-not $RemotePath.StartsWith('/')) {
+        $fallbackReason = 'refused: non-absolute remote path'
+    }
+    else {
+        $ready = Test-AndroidFileDoReady -Operation 'copy' -RequireAndroidHost
+        if (-not $ready.ok) {
+            $fallbackReason = $ready.reason
+        }
+        else {
+            $localFull = [System.IO.Path]::GetFullPath($LocalPath, (Get-Location).ProviderPath)
+            $res = Invoke-SzaFileDoJson -Operation 'copy' `
+                -Arguments @('copy', '--host', "adb:$Id", $RemotePath, $localFull, 'replace') `
+                -AllowExitCodes @(0, 1, 2, 10, 11, 12, 13, 14, 15, 16) -Step 'android-pull'
+            if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0) { return }
+            $msg = Get-AndroidFileDoErrorText $res
+            if (-not $res.Available) {
+                $fallbackReason = "no matching command: filedo lacks 'copy'"
+            }
+            elseif ($res.ExitCode -eq 10 -and $msg -match '(?i)unknown option|not supported|not found') {
+                $fallbackReason = "no matching command: $msg"
+            }
+            elseif ($res.ExitCode -eq 15 -or ($res.ExitCode -eq 11 -and $msg -match '(?i)\badb(\.exe)?\s+(is\s+)?(not found|missing|executable not found)|cannot find.*\badb(\.exe)?\b')) {
+                $fallbackReason = "not running: $msg"
+            }
+            else {
+                $fallbackReason = "refused: $msg"
+            }
+        }
+    }
+    Write-AndroidFileDoFallback -Op 'pull' -Reason $fallbackReason
+    Invoke-Adb $Id @('pull', $RemotePath, $LocalPath) | Out-Null
+}
+
+function Invoke-AndroidPushTransfer {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$LocalPath, [Parameter(Mandatory)][string]$RemotePath)
+    $fallbackReason = ''
+    if (-not (Test-AndroidSharedStoragePath $RemotePath)) {
+        $fallbackReason = "refused: '$RemotePath' is outside FileDO Android shared storage"
+    }
+    else {
+        $ready = Test-AndroidFileDoReady -Operation 'copy' -RequireAndroidHost
+        if (-not $ready.ok) {
+            $fallbackReason = $ready.reason
+        }
+        else {
+            $localFull = [System.IO.Path]::GetFullPath($LocalPath, (Get-Location).ProviderPath)
+            $res = Invoke-SzaFileDoJson -Operation 'copy' `
+                -Arguments @('copy', '--host', "adb:$Id", $localFull, $RemotePath, 'replace') `
+                -AllowExitCodes @(0, 1, 2, 10, 11, 12, 13, 14, 15, 16) -Step 'android-push'
+            if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0) { return }
+            $status = if ($null -ne $res.Json) { [string](Get-AndroidPropSafe $res.Json 'status' '') } else { '' }
+            $reason = if ($null -ne $res.Json) { [string](Get-AndroidPropSafe $res.Json 'reason' '') } else { '' }
+            $msg = Get-AndroidFileDoErrorText $res
+            if ($status -eq 'unknown' -or $msg -match '(?i)state is unknown|did not retry') {
+                Fail 7 "filedo push state is unknown on $Id ($msg); inspect device before retrying"
+            }
+            if ($reason -eq 'read-only') {
+                Fail 7 "filedo push refused by read-only folder on $Id ($msg)"
+            }
+            if (-not $res.Available) {
+                $fallbackReason = "no matching command: filedo lacks 'copy'"
+            }
+            elseif ($res.ExitCode -eq 10 -and $msg -match '(?i)unknown option|not supported|not found') {
+                $fallbackReason = "no matching command: $msg"
+            }
+            elseif ($res.ExitCode -eq 15 -or ($res.ExitCode -eq 11 -and $msg -match '(?i)\badb(\.exe)?\s+(is\s+)?(not found|missing|executable not found)|cannot find.*\badb(\.exe)?\b')) {
+                $fallbackReason = "not running: $msg"
+            }
+            else {
+                $fallbackReason = "refused: $msg"
+            }
+        }
+    }
+    Write-AndroidFileDoFallback -Op 'push' -Reason $fallbackReason
+    Invoke-Adb $Id @('push', $LocalPath, $RemotePath) | Out-Null
+}
+
+function Invoke-AndroidApkInstall {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$ApkPath)
+    $fallbackReason = ''
+    $ready = Test-AndroidFileDoReady -Operation 'android packages'
+    if (-not $ready.ok) {
+        $fallbackReason = $ready.reason
+    }
+    else {
+        $apkFull = [System.IO.Path]::GetFullPath($ApkPath, (Get-Location).ProviderPath)
+        $res = Invoke-SzaFileDoJson -Operation 'android packages' `
+            -Arguments @('android', 'packages', '--host', "adb:$Id", '--install', $apkFull) `
+            -AllowExitCodes @(0, 1, 2, 10, 11, 12, 13, 14, 15, 16) -Step 'android-install'
+        if ($res.Available -and $res.Ok -and $res.ExitCode -eq 0) { return }
+        $status = if ($null -ne $res.Json) { [string](Get-AndroidPropSafe $res.Json 'status' '') } else { '' }
+        $reason = if ($null -ne $res.Json) { [string](Get-AndroidPropSafe $res.Json 'reason' '') } else { '' }
+        $errCode = if ($null -ne $res.Json -and $res.Json.PSObject.Properties['data'] -and $null -ne $res.Json.data) {
+            [string](Get-AndroidPropSafe $res.Json.data 'errorCode' '')
+        } else { '' }
+        $msg = Get-AndroidFileDoErrorText $res
+        if ($status -eq 'unknown' -or $msg -match '(?i)state is unknown|did not retry') {
+            Fail 7 "filedo install state is unknown on $Id ($msg); inspect device before retrying"
+        }
+        if ($res.ExitCode -eq 1 -and ($reason -eq 'version-downgrade' -or $errCode -eq 'INSTALL_FAILED_VERSION_DOWNGRADE')) {
+            $fallbackReason = 'no matching command: filedo android packages --install does not pass -d for version downgrade'
+        }
+        elseif (-not $res.Available) {
+            $fallbackReason = "no matching command: filedo lacks 'android packages'"
+        }
+        elseif ($res.ExitCode -eq 10 -and $msg -match '(?i)unknown option|not supported|not found') {
+            $fallbackReason = "no matching command: $msg"
+        }
+        elseif ($res.ExitCode -eq 15 -or ($res.ExitCode -eq 11 -and $msg -match '(?i)\badb(\.exe)?\s+(is\s+)?(not found|missing|executable not found)|cannot find.*\badb(\.exe)?\b')) {
+            $fallbackReason = "not running: $msg"
+        }
+        elseif ($null -eq $res.Json) {
+            $fallbackReason = "not running: $msg"
+        }
+        else {
+            Fail 7 "filedo install failed on $Id (exit $($res.ExitCode)): $msg"
+        }
+    }
+    Write-AndroidFileDoFallback -Op 'install' -Reason $fallbackReason
+    Invoke-Adb $Id @('install', '-r', '-d', $ApkPath) | Out-Null
 }
 
 function Get-ScratchDir {
@@ -604,8 +831,7 @@ function Read-AppErrorsSinceCursor {
         [string]$Cursor,
         [int]$TailLines = 300
     )
-    $raw = Invoke-Adb $Id @('logcat', '-d', '-v', 'threadtime', '-t', "$TailLines") -AllowFail
-    $rawLines = @($raw -split "`r?`n")
+    $rawLines = @(Get-AndroidLogcatLines -Id $Id -TailLines $TailLines)
     $windowLines = Select-AndroidLogLinesAfter -Lines $rawLines -Cursor $Cursor
 
     $basePkg = if ($script:Config.packageId) { $script:Config.packageId } else { $ResolvedPkg }
@@ -909,36 +1135,29 @@ switch ($Verb.ToLowerInvariant()) {
     'boot' {
         if ($Avd -cnotmatch '^[A-Za-z0-9._-]{1,92}$') { Fail 1 "boot needs -Avd <name> (got '$Avd')" }
         $avdKey = "avd:$Avd"
-        $effectiveWaitSec = if ($PSBoundParameters.ContainsKey('WaitSec')) { [Math]::Max(0, $WaitSec) }
-            elseif ([string]$env:SZA_TICKET_SOURCE -ieq 'robot') { 600 }
-            else { 0 }
-        $waitClock = [Diagnostics.Stopwatch]::StartNew()
-        $pollMs = if ($effectiveWaitSec -le 10) { 200 } else { 2000 }
-        while ($true) {
-            $leaseAnswer = Invoke-DeviceLease -Verb Claim -Id $avdKey -Reason 'android-device boot'
-            if ($leaseAnswer.Exit -eq 0) { break }
+        $isRobot = ([string]$env:SZA_TICKET_SOURCE -ieq 'robot')
+        $effectiveWaitSec = Resolve-AndroidBootWaitSec -IsRobot $isRobot -WaitSecPassed ($PSBoundParameters.ContainsKey('WaitSec')) -WaitSec $WaitSec
+        $passTicket = if ($env:SZA_PQ_PERMIT_ID) { [string]$env:SZA_PQ_PERMIT_ID } else { [string]$env:SZA_PASS_TICKET }
+        $repoKey = if ($env:SZA_PQ_PERMIT_REPO) { [string]$env:SZA_PQ_PERMIT_REPO } else { Split-Path -Leaf (Get-SzaProjectRoot) }
+        $passId = [string]$env:SZA_PQ_PERMIT_PASS
+        $waitMarkerPath = if ($env:SZA_PASS_TICKET) { Join-Path (Join-Path (Get-SzaPath 'tempDir') $env:SZA_PASS_TICKET) 'device-wait.json' } else { '' }
+        $slotWait = Wait-AndroidEmulatorSlot `
+            -AvdKey $avdKey `
+            -WaitSec $effectiveWaitSec `
+            -IsRobot $isRobot `
+            -PassTicket $passTicket `
+            -RepoKey $repoKey `
+            -PassId $passId `
+            -WaitMarkerPath $waitMarkerPath `
+            -Claim { Invoke-DeviceLease -Verb Claim -Id $avdKey -Reason 'android-device boot' }
+        $leaseAnswer = $slotWait.Lease
+        if ($leaseAnswer.Exit -ne 0) {
             if ($leaseAnswer.Exit -ne 3) { Fail 1 $leaseAnswer.Text }
-            $remainingMs = ($effectiveWaitSec * 1000) - [int]$waitClock.ElapsedMilliseconds
-            if ($leaseAnswer.Outcome -cne 'emulator-slot') { Fail 3 $leaseAnswer.Text }
-            if ($remainingMs -le 0) {
-                # A robot pass hands the ticket back neutrally (TASK-FLOW 0.91 section 66 item D): the runner reads this marker.
-                $passTicket = [string]$env:SZA_PASS_TICKET
-                if ([string]$env:SZA_TICKET_SOURCE -ieq 'robot' -and $passTicket) {
-                    $waitDir = Join-Path (Get-SzaPath 'tempDir') $passTicket
-                    $null = [IO.Directory]::CreateDirectory($waitDir)
-                    $waitBody = [ordered]@{ id = $passTicket; repo = (Split-Path -Leaf (Get-SzaProjectRoot)) } | ConvertTo-Json -Compress
-                    [IO.File]::WriteAllText((Join-Path $waitDir 'device-wait.json'), $waitBody)
-                }
-                Fail 3 $leaseAnswer.Text
-            }
-            Start-Sleep -Milliseconds ([Math]::Min($pollMs, $remainingMs))
+            Fail 3 $leaseAnswer.Text
         }
         if ($leaseAnswer.Outcome -eq 'claimed') { $script:autoLeaseKeys = @($avdKey) }
         # A slot was obtained after all: an earlier marker of this pass no longer speaks for it.
-        if ($env:SZA_PASS_TICKET) {
-            $staleWait = Join-Path (Join-Path (Get-SzaPath 'tempDir') $env:SZA_PASS_TICKET) 'device-wait.json'
-            if ([IO.File]::Exists($staleWait)) { [IO.File]::Delete($staleWait) }
-        }
+        if ($waitMarkerPath -and [IO.File]::Exists($waitMarkerPath)) { [IO.File]::Delete($waitMarkerPath) }
 
         $adbBin = Require-Adb
         Start-AndroidAdbServerDetached -AdbPath $adbBin
@@ -1158,7 +1377,7 @@ switch ($Verb.ToLowerInvariant()) {
         $abis = @($abiRaw -split ',' | Where-Object { $_ } | ForEach-Object { $_.Trim() })
         $apkRes = Resolve-AndroidApkPath -RepoRoot $script:Config.repoRoot -ModuleEntry $modRes.entry -Flavor $effFlavor -DeviceAbis $abis -ExplicitApk $Apk
         if (-not $apkRes.ok) { Fail 1 $apkRes.error }
-        Invoke-Adb $id @('install', '-r', '-d', $apkRes.path) | Out-Null
+        Invoke-AndroidApkInstall -Id $id -ApkPath $apkRes.path
         if ($Json) { Emit-Ok @{ id = $id; module = $modRes.name; flavor = $effFlavor; apk = $apkRes.path } }
         Write-InfoLine "INSTALLED $($apkRes.path) on $id" 'Green'
         Release-RunOwnedLeases
@@ -1435,8 +1654,8 @@ switch ($Verb.ToLowerInvariant()) {
             $actionLine = "SET-TEXT '$($hit.resId)' = '$readBack' on $id"
         }
         else {
-            $encoded = $Text -replace ' ', '%s'
-            Invoke-Adb $id @('shell', 'input', 'text', $encoded) | Out-Null
+            $quoted = "'" + (($Text -replace ' ', '%s') -replace "'", "'\''") + "'"
+            Invoke-Adb $id @('shell', 'input', 'text', $quoted) | Out-Null
             $actionData = [ordered]@{ id = $id; text = $Text }
             $actionLine = "TEXT typed on $id"
         }
@@ -1645,7 +1864,7 @@ switch ($Verb.ToLowerInvariant()) {
         if ($statRaw -notmatch '^(?<kind>[^|]+)\|(?<size>\d+)$') { Fail 6 "'$remotePath' does not exist on $id" }
         $isDir = $Matches['kind'] -like '*directory*'
         $localPath = if ($Local) { $Local } else { Join-Path (Get-ScratchDir) (Split-Path -Path $remotePath -Leaf) }
-        Invoke-Adb $id @('pull', $remotePath, $localPath) | Out-Null
+        Invoke-AndroidPullTransfer -Id $id -RemotePath $remotePath -LocalPath $localPath
         if (-not (Test-SzaFileDoPath -Path $localPath)) { Fail 7 "pull of '$remotePath' produced no local file" }
         $localInfo = if ($isDir) { $null } else { Get-SzaFileDoFileInfo -Path $localPath }
         $bytes = if ($isDir -or $null -eq $localInfo) { 0 } else { $localInfo.SizeBytes }
@@ -1667,7 +1886,7 @@ switch ($Verb.ToLowerInvariant()) {
             $preStat = ((Invoke-Adb $id @('shell', "stat -c '%F' $quoted") -AllowFail) -join '').Trim()
             if (-not $preStat -or $preStat -match 'No such file') { $trackTarget = $Remote }
         }
-        Invoke-Adb $id @('push', $Local, $Remote) | Out-Null
+        Invoke-AndroidPushTransfer -Id $id -LocalPath $Local -RemotePath $Remote
         if ($trackTarget) {
             if (Add-AndroidTrackedRemoteFile -Journal $journal -RemotePath $trackTarget) {
                 Write-AndroidStateJournal -Path $journalPath -Journal $journal

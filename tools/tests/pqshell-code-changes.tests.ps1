@@ -33,7 +33,7 @@
          original file untouched, overwrite/ref/traversal refusals)
       10 GuardedCommitService safety checks (opt-in, empty message/paths, traversal, detached HEAD,
          scoped commit excluding unrelated modified and pre-staged files)
-      11 CodeChangesThemeAdapter Sza.UiKit 0.19.1 token compliance (light/dark/contrast in
+      11 CodeChangesThemeAdapter Sza.UiKit 26.1227.1748 token compliance (light/dark/contrast in
          uikit-tokens.json, zero hex) and non-color badges / accessible labels (CANONR-1047)
       12 Static UI/token guards (W2/W3/W8, zero hex, house style .. / plain hyphen) across UI
          files plus additive CodeDiffViewerHost.cs public API & responsive wiring (CANONR-1047)
@@ -632,19 +632,10 @@ public sealed class CommitDialogRequestProbe
         $coord.Dispose()
     }
 
-    # ---- 11: CodeChangesThemeAdapter Sza.UiKit 0.19.1 token & non-color badge compliance (CANONR-1047) ----
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $nupkgPath = Join-Path $modernRoot 'packages\uikit\Sza.UiKit.0.19.1.nupkg'
-    $zip = [IO.Compression.ZipFile]::OpenRead($nupkgPath)
-    try {
-        $tokEntry = $zip.GetEntry('content/uikit-tokens.json')
-        $sr = [IO.StreamReader]::new($tokEntry.Open())
-        $tokensObj = $sr.ReadToEnd() | ConvertFrom-Json
-        $sr.Dispose()
-    }
-    finally {
-        $zip.Dispose()
-    }
+    # ---- 11: CodeChangesThemeAdapter Sza.UiKit 26.1227.1748 token & non-color badge compliance (CANONR-1047) ----
+    . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+    $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $root
+    $tokensObj = $uikitSupport.Tokens
 
     $themeAdapter = [PQShell.Modern.CodeChanges.CodeChangesThemeAdapter]
     $usedRoles = @($themeAdapter::AllRolesUsed())

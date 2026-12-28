@@ -310,6 +310,60 @@ Run-Case '8. voice pin, taskType and language hints persist in the queue item an
     Assert-That ($bridge.Contains('item.languageTag')) 'bridge deliver must read persisted language'
 }
 
+function Test-QueueRaceAndRegressionGuards([string]$StoreText, [string]$TrackerText) {
+    $problems = [Collections.Generic.List[string]]::new()
+    if ($StoreText -notmatch 'private val pathLocks = HashMap<String, Mutex>\(\)') {
+        $problems.Add('missing shared per-path Mutex map')
+    }
+    if ($StoreText -notmatch 'private val mutex: Mutex = lockFor\(storeFile\)') {
+        $problems.Add('AtomicFileOfflineCaptureQueueStore must acquire lockFor(storeFile)')
+    }
+    $reloadCalls = ([regex]::Matches($StoreText, 'reloadFromDiskLocked\(\)')).Count
+    if ($reloadCalls -lt 8) {
+        $problems.Add("expected reloadFromDiskLocked() definition plus >=7 call sites, found $reloadCalls")
+    }
+    foreach ($state in @('QUEUED', 'SENDING', 'SENT', 'FAILED')) {
+        if ($StoreText -notmatch "VoiceDeliveryStateMachine\.canTransition\(item\.deliveryState, CaptureDeliveryState\.$state\)") {
+            $problems.Add("missing VoiceDeliveryStateMachine.canTransition guard for $state")
+        }
+    }
+    if ($StoreText -notmatch 'override suspend fun tryClaimForSending\(') {
+        $problems.Add('missing atomic tryClaimForSending override')
+    }
+    if ($StoreText -notmatch 'store\.tryClaimForSending\(item\.packetId\) \?: continue') {
+        $problems.Add('OfflineQueueFlusher must claim via tryClaimForSending before deliver')
+    }
+    if ($TrackerText -notmatch 'queueStore\.tryClaimForSending\(packetId\)') {
+        $problems.Add('VoiceTaskDeliveryCoordinator must claim via tryClaimForSending')
+    }
+    if ($TrackerText -match 'queueStore\.markSending\(packetId\)') {
+        $problems.Add('VoiceTaskDeliveryCoordinator must not use unguarded markSending')
+    }
+    return @($problems)
+}
+
+Run-Case '9. offline queue cross-instance lock, reload, atomic claim, and terminal state guards' {
+    $dataRoot = Join-Path $mainRoot 'java\com\sza\pqcontrol'
+    $storeTxt = Get-Content -LiteralPath (Join-Path $dataRoot 'data\queue\OfflineCaptureQueueStore.kt') -Raw
+    $trackerTxt = Get-Content -LiteralPath (Join-Path $domainVoiceDir 'VoiceDeliveryTracker.kt') -Raw
+    $issues = @(Test-QueueRaceAndRegressionGuards $storeTxt $trackerTxt)
+    Assert-That ($issues.Count -eq 0) ("queue guard violations: " + ($issues -join '; '))
+
+    $badStore = $storeTxt.Replace(
+        'VoiceDeliveryStateMachine.canTransition(item.deliveryState, CaptureDeliveryState.FAILED)',
+        'true'
+    ).Replace(
+        'store.tryClaimForSending(item.packetId) ?: continue',
+        'item'
+    )
+    $badIssues = @(Test-QueueRaceAndRegressionGuards $badStore $trackerTxt)
+    Assert-That ($badIssues.Count -ge 2) "negative queue fixture must catch removed guards, got: $($badIssues -join '; ')"
+
+    $queueTestTxt = Get-Content -LiteralPath (Join-Path $testRoot 'OfflineCaptureQueueTest.kt') -Raw
+    Assert-That ($queueTestTxt.Contains('fun concurrentFlushersAcrossSeparateInstancesSendPacketOnce(')) 'OfflineCaptureQueueTest missing concurrent flusher test'
+    Assert-That ($queueTestTxt.Contains('fun terminalForwardStatesRejectRegressionFromStaleInstance(')) 'OfflineCaptureQueueTest missing terminal state regression test'
+}
+
 $clock.Stop()
 Write-Host ("pqshell-android-voice: {0} case(s), {1} passed, {2} failed, {3:N2} s" -f $run, $passed, $failed, $clock.Elapsed.TotalSeconds)
 exit $(if ($failed -gt 0) { 1 } else { 0 })

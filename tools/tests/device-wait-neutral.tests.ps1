@@ -95,15 +95,21 @@ try {
         Assert-That ((ConvertTo-PqPassEndOutcome 'device-wait') -ceq 'deviceWait') 'pass.end spelling'
     }
 
-    Test-Case '4. the hold lasts while no emulator slot is free' {
+    Test-Case '4. the hold lasts through cooldown and while no emulator slot is free' {
         $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'portfolio'
         Set-PqDeviceWaitHold -Repo 'demo' -Id 'T1'
         $held = @(Get-PqDeviceWaitHeld -SlotFree { $false })
         Assert-That ($held.Count -eq 1 -and $held[0] -ceq 'demo:T1') "held: $($held -join ',')"
-        Assert-That (@(Get-PqDeviceWaitHeld -SlotFree { $true }).Count -eq 0) 'a free slot releases'
-        Assert-That (@(Get-PqDeviceWaitHeld -SlotFree { $false }).Count -eq 0) 'the released hold is gone'
+        Assert-That (@(Get-PqDeviceWaitHeld -SlotFree { $true }).Count -eq 1) 'a brief free slot must not drop a fresh hold during cooldown'
+        $afterCooldown = [DateTime]::UtcNow.AddSeconds(601)
+        Assert-That (@(Get-PqDeviceWaitHeld -SlotFree { $false } -Now $afterCooldown).Count -eq 1) 'busy slot after cooldown must keep the hold'
+        Assert-That (@(Get-PqDeviceWaitHeld -SlotFree { $true } -Now $afterCooldown).Count -eq 0) 'a free slot after cooldown releases'
+        Assert-That (@(Get-PqDeviceWaitHeld -SlotFree { $false } -Now $afterCooldown).Count -eq 0) 'the released hold is gone'
         Set-PqDeviceWaitHold -Repo 'demo' -Id 'T2'
-        Assert-That (@(Get-PqDeviceWaitHeld).Count -eq 0) 'the real slot check finds an empty lease store free'
+        Assert-That (@(Get-PqDeviceWaitHeld -Now $afterCooldown).Count -eq 0) 'the real slot check finds an empty lease store free after cooldown'
+        $legacyFile = Join-Path (Get-PqDeviceWaitDir) 'demo.LEGACY.json'
+        [IO.File]::WriteAllText($legacyFile, '{"repo":"demo","id":"LEGACY"}')
+        Assert-That (@(Get-PqDeviceWaitHeld -SlotFree { $true }).Count -eq 0) 'legacy hold without timestamp still releases when a slot is free'
     }
 } finally {
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolio

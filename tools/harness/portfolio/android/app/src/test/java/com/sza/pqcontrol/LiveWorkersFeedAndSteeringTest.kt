@@ -20,7 +20,10 @@ import com.sza.pqcontrol.domain.workers.WorkerHealthEvaluator
 import com.sza.pqcontrol.domain.workers.WorkerHealthSeverity
 import com.sza.pqcontrol.domain.workers.WorkerSteeringController
 import com.sza.pqcontrol.domain.workers.WorkerSteeringFeedbackTone
+import com.sza.pqcontrol.domain.workers.WorkerTimestampFormatter
 import kotlinx.coroutines.runBlocking
+import java.time.Instant
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -275,5 +278,75 @@ class LiveWorkersFeedAndSteeringTest {
         assertNotNull(removed)
         assertEquals(0, removed!!.workers.size)
         assertEquals(0, removed.activeWorkerCount)
+    }
+
+    @Test
+    fun formatsWorkerStartAndEventTimestampsAcrossSameDayCrossDayAndWireSteps() {
+        val nowMs = Instant.parse("2026-12-27T14:30:45Z").toEpochMilli()
+        val sameDayStartMs = Instant.parse("2026-12-27T14:05:12Z").toEpochMilli()
+        val prevDayStartMs = Instant.parse("2026-12-26T23:58:10Z").toEpochMilli()
+        val stepUtc = "2026-12-27T14:29:03Z"
+        val stepEpochMs = Instant.parse("2026-12-27T14:30:11Z").toEpochMilli()
+
+        assertEquals("14:05:12", WorkerTimestampFormatter.formatTimestamp(sameDayStartMs, nowMs, ZoneOffset.UTC))
+        assertEquals("12-26 23:58:10", WorkerTimestampFormatter.formatTimestamp(prevDayStartMs, nowMs, ZoneOffset.UTC))
+        assertEquals("", WorkerTimestampFormatter.formatTimestamp(0L, nowMs, ZoneOffset.UTC))
+
+        val store = LiveWorkerFeedStore(appText)
+        val snapshot = PortfolioSnapshot(
+            lastSyncedAtEpochMs = nowMs,
+            runState = PortfolioRunState.ACTIVE,
+            activeWorkerCount = 2,
+            workers = listOf(
+                ActiveWorkerSnapshot(
+                    slotId = "1",
+                    projectKey = "canon",
+                    ticketId = "CANONR-1365",
+                    ticketTitle = "Worker timestamps",
+                    provider = "gemini",
+                    model = "neon",
+                    phase = "Implement",
+                    startedAtEpochMs = sameDayStartMs,
+                    lastHeartbeatEpochMs = nowMs - 5_000L,
+                    lastStepLine = "Editing LiveWorkersScreen.kt",
+                ),
+                ActiveWorkerSnapshot(
+                    slotId = "2",
+                    projectKey = "canon",
+                    ticketId = "CANONR-1366",
+                    ticketTitle = "No start time",
+                    provider = "claude",
+                    model = "sonnet",
+                    phase = "Spec",
+                    startedAtEpochMs = 0L,
+                    lastHeartbeatEpochMs = 0L,
+                    lastStepLine = "Drafting",
+                ),
+            ),
+        )
+
+        // Fallback projection before syncFromSnapshot still formats start and step timestamps.
+        val fallbackCards = store.buildCards(snapshot, nowMs, zoneId = ZoneOffset.UTC)
+        assertEquals("14:05:12", fallbackCards[0].startedAtText)
+        assertEquals("14:30:40", fallbackCards[0].steps.first().timestampText)
+        assertEquals("", fallbackCards[1].startedAtText)
+        assertEquals("14:30:45", fallbackCards[1].steps.first().timestampText)
+
+        store.syncFromSnapshot(snapshot, nowMs)
+        store.applyStreamEvent(
+            WireStreamEvent(
+                seq = 20L,
+                topic = "workers",
+                eventType = "workers.delta",
+                dataJson = """{"changed":[{"slot":1,"ticketId":"CANONR-1365","steps":[{"text":"Parsed wire UTC","timestampUtc":"$stepUtc"},{"text":"Parsed wire epoch","timestampEpochMs":$stepEpochMs}]}]}""",
+            ),
+            nowMs,
+        )
+
+        val liveCard = store.buildCards(snapshot, nowMs, zoneId = ZoneOffset.UTC).first { it.slotId == "1" }
+        assertEquals("14:05:12", liveCard.startedAtText)
+        val stepTexts = liveCard.steps.associate { it.text to it.timestampText }
+        assertEquals("14:29:03", stepTexts["Parsed wire UTC"])
+        assertEquals("14:30:11", stepTexts["Parsed wire epoch"])
     }
 }

@@ -50,6 +50,23 @@ namespace PQShell.Modern.Lab
             public int Height { get; init; } = DefaultStageHeight;
         }
 
+        private sealed class HostConfigEntry
+        {
+            public string Name { get; init; } = string.Empty;
+            public string LeaseKey { get; init; } = string.Empty;
+            public string Ssh { get; init; } = string.Empty;
+            public string Role { get; init; } = string.Empty;
+            public bool Restart { get; init; }
+            public IReadOnlyList<string> ReadOnly { get; init; } = Array.Empty<string>();
+            public string Note { get; init; } = string.Empty;
+        }
+
+        private sealed class StageConfigCatalog
+        {
+            public List<StageConfigEntry> Stages { get; } = new List<StageConfigEntry>();
+            public List<HostConfigEntry> Hosts { get; } = new List<HostConfigEntry>();
+        }
+
         public LabInventorySnapshot Read(string portfolioRoot, LabInventoryReadOptions? options = null)
         {
             LabInventoryReadOptions opts = options ?? new LabInventoryReadOptions();
@@ -93,11 +110,14 @@ namespace PQShell.Modern.Lab
                 .ToList();
 
             RegistryInfo registry = ReadRegistryInfo(safeRoot, warnings);
-            List<StageConfigEntry> stageEntries = ReadStageConfigEntries(safeRoot, opts.StageConfigPath, warnings);
+            StageConfigCatalog stageCatalog = ReadStageConfigCatalog(safeRoot, opts.StageConfigPath, warnings);
 
             var targets = new List<LabTargetCard>();
-            List<LabTargetCard> stageCards = BuildWindowsStageCards(stageEntries, leaseByKey, opts.CachedStageProbes);
+            List<LabTargetCard> stageCards = BuildWindowsStageCards(stageCatalog.Stages, leaseByKey, opts.CachedStageProbes);
             targets.AddRange(stageCards);
+
+            List<LabTargetCard> hostCards = BuildHostCards(stageCatalog.Hosts, leaseByKey, opts.CachedHostProbes);
+            targets.AddRange(hostCards);
 
             List<LabTargetCard> androidAndEmulatorCards = BuildAndroidAndEmulatorCards(opts, allLeases, leaseByKey, warnings);
             targets.AddRange(androidAndEmulatorCards);
@@ -111,8 +131,9 @@ namespace PQShell.Modern.Lab
                 .ThenBy(t => t.Key, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+            // Hosts stay strictly outside stage pool capacity.
             var stageLeaseKeys = new HashSet<string>(
-                stageEntries.Select(s => s.LeaseKey).Where(k => !string.IsNullOrWhiteSpace(k)),
+                stageCatalog.Stages.Select(s => s.LeaseKey).Where(k => !string.IsNullOrWhiteSpace(k)),
                 StringComparer.OrdinalIgnoreCase);
 
             List<LabResourceTokenSummary> tokens = ReadResourceTokens(
@@ -148,7 +169,8 @@ namespace PQShell.Modern.Lab
                 LabTargetGroup.AndroidDevices => 0,
                 LabTargetGroup.Emulators => 1,
                 LabTargetGroup.WindowsStages => 2,
-                LabTargetGroup.BrowserProfiles => 3,
+                LabTargetGroup.Computers => 3,
+                LabTargetGroup.BrowserProfiles => 4,
                 _ => 9,
             };
         }
@@ -499,12 +521,12 @@ namespace PQShell.Modern.Lab
             return foundResources;
         }
 
-        private static List<StageConfigEntry> ReadStageConfigEntries(
+        private static StageConfigCatalog ReadStageConfigCatalog(
             string portfolioRoot,
             string? explicitStageConfigPath,
             List<LabWarning> warnings)
         {
-            var entries = new List<StageConfigEntry>();
+            var catalog = new StageConfigCatalog();
             string configPath = ResolveStageConfigPath(portfolioRoot, explicitStageConfigPath);
             if (string.IsNullOrWhiteSpace(configPath) || !File.Exists(configPath))
             {
@@ -515,7 +537,7 @@ namespace PQShell.Modern.Lab
                     "No Windows stage configuration file found; add stage.json to see configured stages.",
                     configPath,
                     retrySuggested: false);
-                return entries;
+                return catalog;
             }
 
             string raw;
@@ -526,7 +548,7 @@ namespace PQShell.Modern.Lab
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 AddWarning(warnings, "stage.json", "io-error", "Could not read stage configuration: " + ex.Message, configPath, retrySuggested: true);
-                return entries;
+                return catalog;
             }
 
             JsonDocument doc;
@@ -537,7 +559,7 @@ namespace PQShell.Modern.Lab
             catch (JsonException ex)
             {
                 AddWarning(warnings, "stage.json", "malformed-json", "Stage configuration is not valid JSON: " + ex.Message, configPath, retrySuggested: false);
-                return entries;
+                return catalog;
             }
 
             using (doc)
@@ -545,72 +567,93 @@ namespace PQShell.Modern.Lab
                 string defaultRoot = string.Empty;
                 int defaultWidth = DefaultStageWidth;
                 int defaultHeight = DefaultStageHeight;
-                var rawItems = new List<JsonElement>();
+                var rawStages = new List<JsonElement>();
+                var rawHosts = new List<JsonElement>();
 
                 if (doc.RootElement.ValueKind == JsonValueKind.Array)
                 {
                     foreach (JsonElement el in doc.RootElement.EnumerateArray())
                     {
-                        rawItems.Add(el);
+                        rawStages.Add(el);
                     }
 
-                    if (rawItems.Count == 0)
+                    if (rawStages.Count == 0)
                     {
                         AddWarning(warnings, "stage.json", "malformed-json", "Stage array in stage.json is empty.", configPath, retrySuggested: false);
-                        return entries;
+                        return catalog;
                     }
                 }
                 else if (doc.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    if (LabFileIo.TryGetProperty(doc.RootElement, "stages", out JsonElement stagesEl))
+                    bool hasStages = LabFileIo.TryGetProperty(doc.RootElement, "stages", out JsonElement stagesEl);
+                    bool hasHosts = LabFileIo.TryGetProperty(doc.RootElement, "hosts", out JsonElement hostsEl);
+
+                    if (hasStages)
                     {
                         if (stagesEl.ValueKind != JsonValueKind.Array)
                         {
                             AddWarning(warnings, "stage.json", "malformed-json", "Field 'stages' in stage.json must be an array.", configPath, retrySuggested: false);
-                            return entries;
                         }
-
-                        defaultRoot = LabFileIo.GetString(doc.RootElement, "root").Trim();
-                        int? w = LabFileIo.GetNullableInt32(doc.RootElement, "width");
-                        int? h = LabFileIo.GetNullableInt32(doc.RootElement, "height");
-                        if (w.HasValue && w.Value > 0)
+                        else
                         {
-                            defaultWidth = w.Value;
-                        }
+                            defaultRoot = LabFileIo.GetString(doc.RootElement, "root").Trim();
+                            int? w = LabFileIo.GetNullableInt32(doc.RootElement, "width");
+                            int? h = LabFileIo.GetNullableInt32(doc.RootElement, "height");
+                            if (w.HasValue && w.Value > 0)
+                            {
+                                defaultWidth = w.Value;
+                            }
 
-                        if (h.HasValue && h.Value > 0)
-                        {
-                            defaultHeight = h.Value;
-                        }
+                            if (h.HasValue && h.Value > 0)
+                            {
+                                defaultHeight = h.Value;
+                            }
 
-                        foreach (JsonElement el in stagesEl.EnumerateArray())
-                        {
-                            rawItems.Add(el);
-                        }
+                            foreach (JsonElement el in stagesEl.EnumerateArray())
+                            {
+                                rawStages.Add(el);
+                            }
 
-                        if (rawItems.Count == 0)
-                        {
-                            AddWarning(warnings, "stage.json", "malformed-json", "Field 'stages' in stage.json must be a non-empty array.", configPath, retrySuggested: false);
-                            return entries;
+                            if (rawStages.Count == 0 && !hasHosts)
+                            {
+                                AddWarning(warnings, "stage.json", "malformed-json", "Field 'stages' in stage.json must be a non-empty array.", configPath, retrySuggested: false);
+                                return catalog;
+                            }
                         }
                     }
-                    else
+
+                    if (hasHosts)
                     {
-                        rawItems.Add(doc.RootElement);
+                        if (hostsEl.ValueKind != JsonValueKind.Array)
+                        {
+                            AddWarning(warnings, "stage.json", "malformed-json", "Field 'hosts' in stage.json must be an array.", configPath, retrySuggested: false);
+                        }
+                        else
+                        {
+                            foreach (JsonElement el in hostsEl.EnumerateArray())
+                            {
+                                rawHosts.Add(el);
+                            }
+                        }
+                    }
+
+                    if (!hasStages && !hasHosts)
+                    {
+                        rawStages.Add(doc.RootElement);
                     }
                 }
                 else
                 {
                     AddWarning(warnings, "stage.json", "malformed-json", "Stage configuration must be a JSON object or array.", configPath, retrySuggested: false);
-                    return entries;
+                    return catalog;
                 }
 
                 var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                for (int i = 0; i < rawItems.Count; i++)
+                for (int i = 0; i < rawStages.Count; i++)
                 {
-                    JsonElement item = rawItems[i];
+                    JsonElement item = rawStages[i];
                     if (item.ValueKind != JsonValueKind.Object)
                     {
                         AddWarning(warnings, "stage.json", "malformed-entry", $"Skipped non-object stage entry at index {i}.", configPath, retrySuggested: false);
@@ -662,7 +705,7 @@ namespace PQShell.Modern.Lab
                         continue;
                     }
 
-                    entries.Add(new StageConfigEntry
+                    catalog.Stages.Add(new StageConfigEntry
                     {
                         Name = name,
                         LeaseKey = leaseKey,
@@ -673,9 +716,90 @@ namespace PQShell.Modern.Lab
                         Height = height,
                     });
                 }
+
+                for (int i = 0; i < rawHosts.Count; i++)
+                {
+                    JsonElement item = rawHosts[i];
+                    if (item.ValueKind != JsonValueKind.Object)
+                    {
+                        AddWarning(warnings, "stage.json", "malformed-entry", $"Skipped non-object host entry at index {i}.", configPath, retrySuggested: false);
+                        continue;
+                    }
+
+                    string ssh = LabFileIo.GetString(item, "ssh").Trim();
+                    string leaseKey = LabFileIo.GetString(item, "leaseKey").Trim();
+                    if (string.IsNullOrWhiteSpace(ssh) || string.IsNullOrWhiteSpace(leaseKey))
+                    {
+                        AddWarning(warnings, "stage.json", "malformed-entry", $"Skipped host entry at index {i} missing 'ssh' or 'leaseKey'.", configPath, retrySuggested: false);
+                        continue;
+                    }
+
+                    string name = LabFileIo.GetString(item, "name").Trim();
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        name = ssh;
+                    }
+
+                    if (!seenNames.Add(name))
+                    {
+                        AddWarning(warnings, "stage.json", "duplicate-host", $"Skipped duplicate host name '{name}'.", configPath, retrySuggested: false);
+                        continue;
+                    }
+
+                    if (!seenKeys.Add(leaseKey))
+                    {
+                        AddWarning(warnings, "stage.json", "duplicate-host", $"Skipped duplicate host leaseKey '{leaseKey}'.", configPath, retrySuggested: false);
+                        continue;
+                    }
+
+                    string role = LabFileIo.GetString(item, "role").Trim();
+                    string note = LabFileIo.GetString(item, "note").Trim();
+                    bool restart = LabFileIo.TryGetProperty(item, "restart", out _) &&
+                                   LabFileIo.GetBool(item, "restart", defaultValue: false);
+
+                    var readOnlyFolders = new List<string>();
+                    if (LabFileIo.TryGetProperty(item, "readOnly", out JsonElement roEl))
+                    {
+                        if (roEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement roItem in roEl.EnumerateArray())
+                            {
+                                if (roItem.ValueKind != JsonValueKind.String)
+                                {
+                                    continue;
+                                }
+
+                                string normalized = (roItem.GetString() ?? string.Empty).Trim().Replace('\\', '/').TrimEnd('/');
+                                if (normalized.Length > 0)
+                                {
+                                    readOnlyFolders.Add(normalized);
+                                }
+                            }
+                        }
+                        else if (roEl.ValueKind == JsonValueKind.String)
+                        {
+                            string normalized = (roEl.GetString() ?? string.Empty).Trim().Replace('\\', '/').TrimEnd('/');
+                            if (normalized.Length > 0)
+                            {
+                                readOnlyFolders.Add(normalized);
+                            }
+                        }
+                    }
+
+                    catalog.Hosts.Add(new HostConfigEntry
+                    {
+                        Name = name,
+                        LeaseKey = leaseKey,
+                        Ssh = ssh,
+                        Role = role,
+                        Restart = restart,
+                        ReadOnly = readOnlyFolders.ToArray(),
+                        Note = note,
+                    });
+                }
             }
 
-            return entries;
+            return catalog;
         }
 
         private static string ResolveStageConfigPath(string portfolioRoot, string? explicitStageConfigPath)
@@ -780,16 +904,101 @@ namespace PQShell.Modern.Lab
             return cards;
         }
 
+        private static List<LabTargetCard> BuildHostCards(
+            List<HostConfigEntry> entries,
+            Dictionary<string, LabLeaseInfo> leaseByKey,
+            IReadOnlyDictionary<string, LabStageProbeMetadata>? cachedProbes)
+        {
+            var cards = new List<LabTargetCard>(entries.Count);
+            foreach (HostConfigEntry entry in entries)
+            {
+                leaseByKey.TryGetValue(entry.LeaseKey, out LabLeaseInfo? lease);
+                LabStageProbeMetadata? probe = FindCachedProbe(cachedProbes, entry.LeaseKey, entry.Name, entry.Ssh);
+
+                LabTargetState state;
+                if (lease != null && lease.IsOwnerHold)
+                {
+                    state = LabTargetState.OwnerHeld;
+                }
+                else if (probe != null && probe.ObservedState.HasValue)
+                {
+                    state = probe.ObservedState.Value;
+                }
+                else
+                {
+                    state = LabTargetState.Unknown;
+                }
+
+                string statusDiag;
+                if (lease != null && lease.IsOwnerHold)
+                {
+                    statusDiag = string.IsNullOrWhiteSpace(lease.Reason)
+                        ? "Protected by Owner Hold; automated checks are skipped."
+                        : "Protected by Owner Hold: " + lease.Reason;
+                }
+                else if (probe != null && !string.IsNullOrWhiteSpace(probe.Diagnostic))
+                {
+                    statusDiag = probe.Diagnostic;
+                }
+                else if (state == LabTargetState.Unknown)
+                {
+                    statusDiag = "Not checked yet; click Check Health.";
+                }
+                else
+                {
+                    statusDiag = string.Empty;
+                }
+
+                string diagnostic = string.IsNullOrWhiteSpace(entry.Note)
+                    ? statusDiag
+                    : (string.IsNullOrWhiteSpace(statusDiag) || string.Equals(entry.Note, statusDiag, StringComparison.OrdinalIgnoreCase)
+                        ? entry.Note
+                        : entry.Note + " | " + statusDiag);
+
+                cards.Add(new LabTargetCard
+                {
+                    Key = entry.LeaseKey,
+                    DisplayName = entry.Name,
+                    Group = LabTargetGroup.Computers,
+                    State = state,
+                    Transport = "SSH",
+                    OsVersion = probe?.OsVersion ?? string.Empty,
+                    FormFactor = "computer",
+                    FreeDiskText = probe?.FreeDiskText ?? string.Empty,
+                    VmName = string.Empty,
+                    SshAlias = entry.Ssh,
+                    Role = entry.Role,
+                    Note = entry.Note,
+                    AllowRestart = entry.Restart,
+                    ReadOnlyFolders = entry.ReadOnly,
+                    SupportsWakeSleep = false,
+                    SupportsScreenshot = false,
+                    SupportsApkInstall = false,
+                    Lease = lease,
+                    Diagnostic = diagnostic,
+                    LastProbeAt = probe?.ProbedAt,
+                });
+            }
+
+            return cards;
+        }
+
         private static LabStageProbeMetadata? FindCachedProbe(
             IReadOnlyDictionary<string, LabStageProbeMetadata>? cachedProbes,
             StageConfigEntry entry)
+        {
+            return FindCachedProbe(cachedProbes, entry.LeaseKey, entry.Name, entry.Ssh, entry.Vm);
+        }
+
+        private static LabStageProbeMetadata? FindCachedProbe(
+            IReadOnlyDictionary<string, LabStageProbeMetadata>? cachedProbes,
+            params string[] candidates)
         {
             if (cachedProbes == null || cachedProbes.Count == 0)
             {
                 return null;
             }
 
-            string[] candidates = new[] { entry.LeaseKey, entry.Name, entry.Ssh, entry.Vm };
             foreach (string candidate in candidates)
             {
                 if (string.IsNullOrWhiteSpace(candidate))

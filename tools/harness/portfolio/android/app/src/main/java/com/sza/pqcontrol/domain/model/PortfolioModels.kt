@@ -78,6 +78,19 @@ data class ProjectPrivateQueue(
     val packages: List<ReleasePackageGroup> = emptyList(),
     val releaseReady: List<PrivateQueueTicket> = emptyList(),
     val waiting: List<PrivateQueueTicket> = emptyList(),
+    val totalCount: Int? = null,
+    val filteredCount: Int? = null,
+    val loadedRowCount: Int = 0,
+    val truncated: Boolean = false,
+    val hasMore: Boolean = false,
+    val nextOffset: Int? = null,
+    val pagingSupported: Boolean = false,
+    val serverPackageCount: Int? = null,
+    val serverReleaseReadyCount: Int? = null,
+    val serverWaitingCount: Int? = null,
+    val serverRunnableCount: Int? = null,
+    val activeSectionFilter: String = "all",
+    val activeQuery: String = "",
 )
 
 @Serializable

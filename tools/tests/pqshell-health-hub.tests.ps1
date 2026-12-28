@@ -252,8 +252,10 @@ namespace PQShell.Modern.Health.Tests
         'Microsoft.Win32.Primitives',
         'netstandard'
     )
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
     $compilePaths = @($stagedSources.ToArray()) + @($testHelperPath)
-    Add-Type -Path $compilePaths -ReferencedAssemblies $refs -IgnoreWarnings
+    Add-Type -Path $compilePaths -ReferencedAssemblies ($refs + $atomicSupport.ExtraRefs) -IgnoreWarnings
 
     $NightlyReaderType = [PQShell.Modern.Health.NightlyStateReader]
     $DailyReaderType = [PQShell.Modern.Health.DailyWatchFeedReader]
@@ -803,8 +805,8 @@ namespace PQShell.Modern.Health.Tests
     $snoozeStoreMembers = @($SnoozeStoreType.GetMethods([Reflection.BindingFlags]'Public,Instance,Static,DeclaredOnly') | ForEach-Object { $_.Name })
     $hasPermanentApi = @($snoozeStoreMembers | Where-Object { $_ -match '(?i)(forever|permanent|mute|silence|disable)' }).Count -gt 0
     Assert-Check '7.3 HealthSnoozeStore atomic replace & no permanent-mute API or canonical write targets' (
-        $snoozeSrc.Contains('.tmp') -and
-        $snoozeSrc.Contains('File.Move(tempPath, destinationPath, overwrite: true)') -and
+        $snoozeSrc.Contains('using Sza.AtomicFile;') -and
+        $snoozeSrc.Contains('AtomicFile.WriteAllBytes(StorePath, Utf8NoBom.GetBytes(json));') -and
         $snoozeSrc.Contains('MaxSnoozeDurationHours') -and
         -not $hasPermanentApi -and
         -not [regex]::IsMatch($snoozeSrc, '(?i)nightly\.json|daily-watch-|outreach-registry\.json')
@@ -1467,17 +1469,9 @@ namespace PQShell.Modern.Health.Tests
     }
 
     # ---- 16: HealthHubThemeAdapter token compliance, glyphs, badges & formatters (CANONR-1041) ----
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $nupkgPath = Join-Path $root 'tools\harness\portfolio\gui\modern\packages\uikit\Sza.UiKit.0.19.1.nupkg'
-    $zip = [IO.Compression.ZipFile]::OpenRead($nupkgPath)
-    try {
-        $sr = [IO.StreamReader]::new($zip.GetEntry('content/uikit-tokens.json').Open())
-        $tokensObj = $sr.ReadToEnd() | ConvertFrom-Json
-        $sr.Dispose()
-    }
-    finally {
-        $zip.Dispose()
-    }
+    . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+    $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $root
+    $tokensObj = $uikitSupport.Tokens
 
     $ThemeAdapter = [PQShell.Modern.Health.HealthHubThemeAdapter]
     $usedRoles = @($ThemeAdapter::AllRolesUsed())
@@ -1495,8 +1489,8 @@ namespace PQShell.Modern.Health.Tests
     ) ($roleIssues -join '; ')
 
     $glyphsText = [IO.File]::ReadAllText((Join-Path $root 'tools\harness\portfolio\gui\modern\Host\PqKitGlyphs.cs'))
-    $missingGlyphs = @($ThemeAdapter::AllGlyphsUsed() | Where-Object { $glyphsText -notmatch "\[`"$([regex]::Escape($_))`"\]" })
-    Assert-Check '16.2 HealthHubThemeAdapter glyph IDs exist in PqKitGlyphs.cs' ($missingGlyphs.Count -eq 0) ($missingGlyphs -join ',')
+    $missingGlyphs = @($ThemeAdapter::AllGlyphsUsed() | Where-Object { -not (Test-PqGlyphAvailable -GlyphId $_ -PqKitGlyphsText $glyphsText -UiKitSupport $uikitSupport) })
+    Assert-Check '16.2 HealthHubThemeAdapter glyph IDs exist in PqKitGlyphs.cs or KitGlyphPack.Default' ($missingGlyphs.Count -eq 0) ($missingGlyphs -join ',')
 
     $nightlyBadges = @([Enum]::GetValues([PQShell.Modern.Health.NightlyRunState]) | ForEach-Object { $ThemeAdapter::ForNightlyState($_).Badge })
     $sevBadges = @([Enum]::GetValues([PQShell.Modern.Health.HealthAlertSeverity]) | ForEach-Object { $ThemeAdapter::ForAlertSeverity($_).Badge })

@@ -142,10 +142,8 @@ fun GuidedSkillScriptRunnerScreen(
 
     val paneMode = AdaptiveRunnerLayoutResolver.resolve(widthBucket)
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    // Pinned above the two panes; on a phone they scroll away with the list, or the cards get no room.
+    val headerCard: @Composable () -> Unit = {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = palette.surfaceRaised,
@@ -156,33 +154,17 @@ fun GuidedSkillScriptRunnerScreen(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     PqActionButton(
-                        label = stringResource(R.string.queue_back_to_projects),
+                        label = stringResource(R.string.triage_action_back),
                         behavior = ButtonBehavior.CHILD_NAVIGATION,
                         icon = Icons.AutoMirrored.Outlined.ArrowBack,
                         onClick = onClose,
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.runner_screen_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.textPrimary,
-                        )
-                        Text(
-                            text = if (panelState.catalog.allowRawShellRemote) {
-                                stringResource(R.string.runner_security_policy_pc_enabled)
-                            } else {
-                                stringResource(R.string.runner_security_policy_safe_only)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted,
-                        )
-                    }
                     PqActionButton(
                         label = if (panelState.isRefreshing) {
                             stringResource(R.string.runner_action_refreshing)
@@ -195,6 +177,22 @@ fun GuidedSkillScriptRunnerScreen(
                     )
                 }
 
+                Text(
+                    text = stringResource(R.string.runner_screen_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                )
+
+                Text(
+                    text = if (panelState.catalog.allowRawShellRemote) {
+                        stringResource(R.string.runner_security_policy_pc_enabled)
+                    } else {
+                        stringResource(R.string.runner_security_policy_safe_only)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textMuted,
+                )
+
                 RunnerPill(
                     text = stringResource(R.string.runner_no_raw_shell_badge),
                     color = palette.info,
@@ -203,9 +201,47 @@ fun GuidedSkillScriptRunnerScreen(
                 )
             }
         }
+    }
 
+    val searchAndFilters: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = panelState.searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text(stringResource(R.string.runner_search_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+                verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
+            ) {
+                RunnerFilter.entries.forEach { filter ->
+                    PqActionButton(
+                        label = stringResource(filter.labelRes),
+                        behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
+                        isSelected = panelState.filter == filter,
+                        onClick = { onSelectFilter(filter) },
+                    )
+                }
+            }
+        }
+    }
+
+    val accessBanner: @Composable () -> Unit = {
         if (accessGate !is RunnerAccessGate.Ready) {
             RunnerAccessGateBanner(gate = accessGate)
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (paneMode == RunnerPaneMode.TWO_PANE) {
+            headerCard()
+            accessBanner()
         }
 
         panelState.feedback?.let { fb ->
@@ -229,29 +265,8 @@ fun GuidedSkillScriptRunnerScreen(
             )
         }
 
-        OutlinedTextField(
-            value = panelState.searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text(stringResource(R.string.runner_search_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-            verticalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-        ) {
-            RunnerFilter.entries.forEach { filter ->
-                PqActionButton(
-                    label = filter.label,
-                    behavior = ButtonBehavior.EXCLUSIVE_CHOICE,
-                    isSelected = panelState.filter == filter,
-                    onClick = { onSelectFilter(filter) },
-                )
-            }
-        }
-
         if (paneMode == RunnerPaneMode.TWO_PANE) {
+            searchAndFilters()
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -282,6 +297,13 @@ fun GuidedSkillScriptRunnerScreen(
                 onSelectItem = onSelectItem,
                 onOpenLiveSession = onOpenLiveSession,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                scrollingControls = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        headerCard()
+                        accessBanner()
+                        searchAndFilters()
+                    }
+                },
             )
         }
     }
@@ -462,6 +484,7 @@ private fun RunnerCatalogListPane(
     onSelectItem: (SkillOrScriptCatalogItem) -> Unit,
     onOpenLiveSession: ((sessionId: String, projectKey: String?) -> Unit)?,
     modifier: Modifier = Modifier,
+    scrollingControls: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
@@ -469,8 +492,9 @@ private fun RunnerCatalogListPane(
     // The run card is inserted above the anchored first item, so a new run must be scrolled into view.
     val listState = rememberLazyListState()
     val inlineRunId = activeRun?.runId.takeIf { showActiveRunInline }
+    val runCardIndex = if (scrollingControls != null) 1 else 0
     LaunchedEffect(inlineRunId) {
-        if (inlineRunId != null) listState.animateScrollToItem(0)
+        if (inlineRunId != null) listState.animateScrollToItem(runCardIndex)
     }
 
     LazyColumn(
@@ -478,6 +502,10 @@ private fun RunnerCatalogListPane(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (scrollingControls != null) {
+            item(key = "controls") { scrollingControls() }
+        }
+
         if (showActiveRunInline && activeRun != null) {
             item(key = "active_run") {
                 ActiveRunMonitorPane(
@@ -512,7 +540,7 @@ private fun RunnerCatalogListPane(
             if (grouped.safeSkills.isNotEmpty()) {
                 item(key = "header_skills") {
                     Text(
-                        text = "${RunnerEntryKind.SAFE_SKILL.sectionTitle} (${grouped.safeSkills.size})",
+                        text = "${stringResource(RunnerEntryKind.SAFE_SKILL.sectionTitleRes)} (${grouped.safeSkills.size})",
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.textPrimary,
                     )
@@ -532,7 +560,7 @@ private fun RunnerCatalogListPane(
                 item(key = "header_scripts") {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${RunnerEntryKind.PROJECT_SCRIPT.sectionTitle} (${grouped.projectScripts.size})",
+                        text = "${stringResource(RunnerEntryKind.PROJECT_SCRIPT.sectionTitleRes)} (${grouped.projectScripts.size})",
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.textPrimary,
                     )
@@ -629,9 +657,10 @@ private fun RunnerCatalogCard(
                         borderColor = palette.border,
                     )
                 }
-                if (!item.projectKey.isNullOrBlank()) {
+                val projectKey = item.projectKey
+                if (!projectKey.isNullOrBlank()) {
                     RunnerPill(
-                        text = "Проект: ${item.projectKey}",
+                        text = stringResource(R.string.runner_project_chip, projectKey),
                         color = palette.info,
                         borderColor = palette.info,
                     )
@@ -780,7 +809,7 @@ fun RunnerParameterSheetContent(
             color = palette.textPrimary,
         )
         Text(
-            text = "${item.kind.sectionTitle} | ${item.id}",
+            text = "${stringResource(item.kind.sectionTitleRes)} | ${item.id}",
             style = MaterialTheme.typography.bodySmall,
             color = palette.textMuted,
         )
@@ -980,7 +1009,7 @@ private fun TypedParameterControl(
                         enabled = enabled,
                     )
                     Text(
-                        text = if (checked) "Включено (true)" else "Отключено (false)",
+                        text = stringResource(if (checked) R.string.runner_bool_true else R.string.runner_bool_false),
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textPrimary,
                     )
@@ -994,7 +1023,7 @@ private fun TypedParameterControl(
                     singleLine = true,
                     enabled = enabled,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    placeholder = { Text(schema.defaultValue.ifBlank { "Введите целое число.." }) },
+                    placeholder = { Text(schema.defaultValue.ifBlank { stringResource(R.string.runner_int_placeholder) }) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1008,7 +1037,7 @@ private fun TypedParameterControl(
                     onValueChange = onValueChange,
                     singleLine = true,
                     enabled = enabled,
-                    placeholder = { Text(schema.defaultValue.ifBlank { "Введите ${schema.label}.." }) },
+                    placeholder = { Text(schema.defaultValue.ifBlank { stringResource(R.string.runner_string_placeholder, schema.label) }) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1056,13 +1085,13 @@ fun RunnerDoubleConfirmationDialog(
                                 R.string.runner_confirm_step1_body,
                                 step.actionLabel,
                                 step.targetId,
-                                step.projectKey.ifBlank { "портфолио" },
+                                step.projectKey.ifBlank { stringResource(R.string.runner_portfolio_fallback) },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary,
                         )
                         Text(
-                            text = "Параметры: ${step.parameterSummary}",
+                            text = stringResource(R.string.runner_confirm_params_line, step.parameterSummary),
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted,
                         )
@@ -1119,7 +1148,7 @@ fun RunnerDoubleConfirmationDialog(
                             color = palette.textPrimary,
                         )
                         Text(
-                            text = "Параметры: ${step.parameterSummary}",
+                            text = stringResource(R.string.runner_confirm_params_line, step.parameterSummary),
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted,
                         )
@@ -1206,15 +1235,15 @@ fun ActiveRunMonitorPane(
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.textPrimary,
                     )
-                    val exitSuffix = activeRun.exitCode?.let { " | код $it" }.orEmpty()
+                    val exitSuffix = activeRun.exitCode?.let { stringResource(R.string.runner_exit_code_suffix, it) }.orEmpty()
                     Text(
-                        text = "${activeRun.itemId} | ${activeRun.projectKey.ifBlank { "портфолио" }}$exitSuffix",
+                        text = "${activeRun.itemId} | ${activeRun.projectKey.ifBlank { stringResource(R.string.runner_portfolio_fallback) }}$exitSuffix",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textMuted,
                     )
                 }
                 RunnerPill(
-                    text = activeRun.status.label,
+                    text = stringResource(activeRun.status.labelRes),
                     color = statusColor,
                     borderColor = statusColor,
                 )

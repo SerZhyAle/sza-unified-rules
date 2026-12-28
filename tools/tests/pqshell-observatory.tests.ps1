@@ -216,7 +216,9 @@ $savedFileDoDisable = $env:PQSHELL_FILEDO_DISABLE
 $env:PQSHELL_FILEDO_DISABLE = '1'
 . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
 $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $tmp
-Add-Type -Path ($sourcePaths + @($feSupport.BridgeSourcePath, $fakeCsPath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -IgnoreWarnings
+. (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+$atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
+Add-Type -Path ($sourcePaths + @($feSupport.BridgeSourcePath, $fakeCsPath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs) -IgnoreWarnings
 $ns = 'PQShell.Modern.Observatory'
 function J($o) { $o | ConvertTo-Json -Compress -Depth 12 }
 function Entry([string]$Kind, [string]$Summary, [bool]$Err = $false) {
@@ -322,6 +324,23 @@ try {
     Assert-Case 'agy: test failure and shell error flagged' ($ag[4].IsError -and $ag[6].IsError -and $ag[3].Target -ceq 'pwsh -File tools/tests/a.tests.ps1')
     Assert-Case 'agy: no usage means unknown cost' ($null -eq $agy.EstimatedCostUsd)
 
+    # CANONR-1364: Antigravity GENERIC false-positive tool error guards
+    $agyFp = [PQShell.Modern.Observatory.StructuredTranscriptParser]::new([PQShell.Modern.Observatory.TranscriptKind]::Antigravity, $pr)
+    $fpRecs = @(
+        @{ type = 'PLANNER_RESPONSE'; created_at = '2026-12-27T18:36:15Z'; content = ''; tool_calls = @(@{ name = 'read_file'; args = @{ Path = 'P:/x/cmd.go' } }) }
+        @{ type = 'GENERIC'; created_at = '2026-12-27T18:36:16Z'; content = "Created At: 2026-12-27T19:36:16+01:00`nCompleted At: 2026-12-27T19:36:17+01:00`nShowing lines 1-50 of 200`n// comment: exit code 2 means missing" }
+        @{ type = 'PLANNER_RESPONSE'; created_at = '2026-12-27T18:38:08Z'; content = ''; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'Select-String -Path cmd.go -Pattern exit' } }) }
+        @{ type = 'GENERIC'; created_at = '2026-12-27T18:38:09Z'; content = "Created At: 2026-12-27T19:38:09+01:00`nCompleted At: 2026-12-27T19:38:11+01:00`nCommand exited with code 0.`n`nCommand output:`nfunc x() { /* exit code 2 */ }" }
+        @{ type = 'PLANNER_RESPONSE'; created_at = '2026-12-27T18:39:55Z'; content = ''; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'rg -n "MissingSymbol" src/' } }) }
+        @{ type = 'GENERIC'; created_at = '2026-12-27T18:39:56Z'; content = "Created At: 2026-12-27T19:39:56+01:00`nCompleted At: 2026-12-27T19:39:57+01:00`nCommand exited with code 1.`n`nNo output from the command." }
+        @{ type = 'PLANNER_RESPONSE'; created_at = '2026-12-27T18:40:00Z'; content = ''; tool_calls = @(@{ name = 'run_command'; args = @{ CommandLine = 'rg -n "x" bad/*.vb' } }) }
+        @{ type = 'GENERIC'; created_at = '2026-12-27T18:40:01Z'; content = "Created At: 2026-12-27T19:40:01+01:00`nCompleted At: 2026-12-27T19:40:02+01:00`nCommand exited with code 1.`n`nCommand output:`nrg: bad/*.vb: The filename syntax is incorrect." }
+    )
+    $fpGot = [Collections.Generic.List[object]]::new()
+    foreach ($r in $fpRecs) { foreach ($e in $agyFp.ParseLine((J $r))) { $fpGot.Add($e) } }
+    $fpErrors = @($fpGot | Where-Object { $_.IsError })
+    Assert-Case 'agy: read_file, exit-0 stdout, and rg no-match are not ToolError; rg real error still flagged' ($fpErrors.Count -eq 1 -and $fpErrors[0].Kind -eq $K::ToolError -and $fpErrors[0].Target -ceq 'rg -n "x" bad/*.vb')
+
     # ---- poll end to end: offsets advance, nothing replayed ----
     $pf = Join-Path $tmp 'claude-session.jsonl'
     [IO.File]::WriteAllText($pf, (J $recs[0]) + "`n")
@@ -422,6 +441,9 @@ try {
     Assert-Case 'stall: intervening FileEdit breaks identical-failure loop' ($tEdited.Level -eq $AL::Normal)
     $tPrec = $sd.Evaluate($true, $t0.UtcDateTime.AddMinutes(-5), [PQShell.Modern.Observatory.WorkerActivityEntry[]]@($e1, $e2, $e3))
     Assert-Case 'stall: ThrashDanger takes precedence over QuietWarning' ($tPrec.Level -eq $AL::ThrashDanger -and $tPrec.Reason -clike '*5m 00s*')
+    $testPass = [PQShell.Modern.Observatory.WorkerActivityEntry]@{ TimestampUtc = $t0.UtcDateTime.AddSeconds(-5); Kind = $K::TestOutcome; ToolName = 'run_command'; Target = 'dotnet test'; Summary = 'Tests passed'; IsError = $false }
+    $tRecovered = $sd.Evaluate($true, $t0.UtcDateTime, [PQShell.Modern.Observatory.WorkerActivityEntry[]]@($e1, $e2, $e3, $testPass))
+    Assert-Case 'stall: passing TestOutcome clears prior error-burst ThrashDanger' ($tRecovered.Level -eq $AL::Normal -and $tRecovered.RecentErrorCount -eq 0)
 
     # ---- Phase pill inference (all 9 pills) ----
     $wkBase = [PQShell.Modern.Data.PortfolioWorkerItem]@{ Slot = 1; Pid = 100; Repository = 'demo'; Ticket = 'T-1'; Agent = 'claude'; Alive = $true }

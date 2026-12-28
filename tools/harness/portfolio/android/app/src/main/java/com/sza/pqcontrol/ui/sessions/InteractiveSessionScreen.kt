@@ -84,6 +84,7 @@ import com.sza.pqcontrol.domain.sessions.ToolCallStatus
 import com.sza.pqcontrol.ui.components.ButtonBehavior
 import com.sza.pqcontrol.ui.components.ButtonRank
 import com.sza.pqcontrol.ui.components.PqActionButton
+import com.sza.pqcontrol.ui.text.rememberAppText
 import com.sza.pqcontrol.ui.theme.LocalPqMetrics
 import com.sza.pqcontrol.ui.theme.LocalPqPalette
 import com.sza.pqcontrol.ui.theme.PqColorPalette
@@ -119,9 +120,11 @@ fun InteractiveSessionScreen(
 ) {
     val palette = LocalPqPalette.current
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
     val session = attached.session
     val isWaiting = session.state.isAmberWaiting || attached.waitingForInputHint
     val reconnectBanner = remember(
+        appText,
         attached.syncStatus,
         ui.isCatchingUpOnResume,
         connectionState,
@@ -131,6 +134,7 @@ fun InteractiveSessionScreen(
             syncStatus = attached.syncStatus,
             isCatchingUpOnResume = ui.isCatchingUpOnResume,
             connectionState = connectionState,
+            text = appText,
             lastErrorNotice = attached.lastErrorNotice,
         )
     }
@@ -147,8 +151,8 @@ fun InteractiveSessionScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -170,7 +174,7 @@ fun InteractiveSessionScreen(
                         if (session.ticketId.isNotBlank()) {
                             InteractiveMetaChip(text = session.ticketId, tint = palette.textPrimary)
                         }
-                        val runtimeText = session.runtime?.displayName
+                        val runtimeText = session.runtime?.displayName(appText)
                             ?: session.runtimeLabel.takeIf { it.isNotBlank() }
                         if (!runtimeText.isNullOrBlank()) {
                             InteractiveMetaChip(text = runtimeText, tint = palette.textMuted)
@@ -190,10 +194,10 @@ fun InteractiveSessionScreen(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 PqActionButton(
                     label = stringResource(R.string.sessions_view_chat_stream),
@@ -487,7 +491,7 @@ private fun ChatStreamFeedView(
                     }
                 }
 
-                if (!autoScroll.isFollowingBottom) {
+                if (!autoScroll.isFollowingBottom && listState.canScrollForward) {
                     val jumpLabel = if (autoScroll.unreadCount > 0) {
                         stringResource(R.string.sessions_jump_to_latest_unread, autoScroll.unreadCount)
                     } else {
@@ -550,11 +554,13 @@ private fun ToolCallPillCard(
         ToolCallStatus.COMPLETED -> palette.success
         ToolCallStatus.FAILED -> palette.danger
     }
-    val statusWord = when (item.status) {
-        ToolCallStatus.RUNNING -> "Выполняется"
-        ToolCallStatus.COMPLETED -> "Готово"
-        ToolCallStatus.FAILED -> "Ошибка"
-    }
+    val statusWord = stringResource(
+        when (item.status) {
+            ToolCallStatus.RUNNING -> R.string.sessions_tool_status_running
+            ToolCallStatus.COMPLETED -> R.string.sessions_tool_status_completed
+            ToolCallStatus.FAILED -> R.string.sessions_tool_status_failed
+        },
+    )
     val actionHint = if (isExpanded) {
         stringResource(R.string.sessions_tool_pill_collapse)
     } else {
@@ -791,7 +797,7 @@ private fun RawTerminalViewport(
                 }
             }
 
-            if (!autoScroll.isFollowingBottom) {
+            if (!autoScroll.isFollowingBottom && listState.canScrollForward) {
                 val jumpLabel = if (autoScroll.unreadCount > 0) {
                     stringResource(R.string.sessions_jump_to_latest_unread, autoScroll.unreadCount)
                 } else {
@@ -853,6 +859,7 @@ private fun SpecialKeyBar(
     onSendSpecialKey: (RemoteSessionSpecialKey) -> Unit,
 ) {
     val metrics = LocalPqMetrics.current
+    val appText = rememberAppText()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -860,7 +867,7 @@ private fun SpecialKeyBar(
         horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SessionSpecialKeyBarOrder.KEYS.forEach { spec ->
+        SessionSpecialKeyBarOrder.keys(appText).forEach { spec ->
             PqActionButton(
                 label = spec.label,
                 rank = if (spec.isInterruptKey) ButtonRank.DESTRUCTIVE else ButtonRank.ORDINARY,
@@ -898,7 +905,7 @@ private fun SessionReplyBar(
             value = draft,
             onValueChange = onDraftChange,
             placeholder = { Text(stringResource(R.string.sessions_reply_hint)) },
-            maxLines = 4,
+            maxLines = 3,
             enabled = !isSending,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -911,10 +918,12 @@ private fun SessionReplyBar(
             )
         }
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(metrics.buttonGap),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             PqActionButton(
                 label = if (isSending) {

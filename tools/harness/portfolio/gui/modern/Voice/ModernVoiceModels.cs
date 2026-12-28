@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using PQShell.Modern.State;
+using Sza.AtomicFile;
 
 namespace PQShell.Modern.Voice
 {
@@ -578,9 +579,7 @@ namespace PQShell.Modern.Voice
             }
 
             string json = JsonSerializer.Serialize(settings, JsonOptions);
-            string tempPath = filePath + ".tmp";
-            File.WriteAllText(tempPath, json, Utf8NoBom);
-            File.Move(tempPath, filePath, overwrite: true);
+            AtomicFile.WriteAllBytes(filePath, Utf8NoBom.GetBytes(json));
         }
 
         private static ModernVoiceSettingsData SanitizeSettings(ModernVoiceSettingsData raw)

@@ -19,6 +19,7 @@ namespace PQShell.Modern.Lab
         AndroidDevices,
         Emulators,
         WindowsStages,
+        Computers,
         BrowserProfiles,
     }
 
@@ -86,7 +87,7 @@ namespace PQShell.Modern.Lab
         public int LiveLeaseCount { get; init; }
     }
 
-    /// <summary>Optional cached last-known stage health metadata merged without waking sleeping stages.</summary>
+    /// <summary>Optional cached last-known stage or host probe metadata merged without waking stages or running SSH.</summary>
     public sealed class LabStageProbeMetadata
     {
         public string StageKey { get; init; } = string.Empty;
@@ -94,11 +95,15 @@ namespace PQShell.Modern.Lab
         public string Resolution { get; init; } = string.Empty;
         public string DisplayScale { get; init; } = string.Empty;
         public string FreeDiskText { get; init; } = string.Empty;
+        public string OsVersion { get; init; } = string.Empty;
+        public string UptimeText { get; init; } = string.Empty;
+        public string UserInfo { get; init; } = string.Empty;
+        public string ToolsSummary { get; init; } = string.Empty;
         public string Diagnostic { get; init; } = string.Empty;
         public DateTimeOffset? ProbedAt { get; init; }
     }
 
-    /// <summary>Unified card DTO representing any Android device, emulator, Windows stage, or browser profile.</summary>
+    /// <summary>Unified card DTO representing any Android device, emulator, Windows stage, computer, or browser profile.</summary>
     public sealed class LabTargetCard
     {
         public string Key { get; init; } = string.Empty;
@@ -117,6 +122,10 @@ namespace PQShell.Modern.Lab
         public string FreeDiskText { get; init; } = string.Empty;
         public string VmName { get; init; } = string.Empty;
         public string SshAlias { get; init; } = string.Empty;
+        public string Role { get; init; } = string.Empty;
+        public string Note { get; init; } = string.Empty;
+        public bool AllowRestart { get; init; }
+        public IReadOnlyList<string> ReadOnlyFolders { get; init; } = Array.Empty<string>();
         public bool SupportsWakeSleep { get; init; }
         public bool SupportsScreenshot { get; init; }
         public bool SupportsApkInstall { get; init; }
@@ -176,6 +185,7 @@ namespace PQShell.Modern.Lab
         public IReadOnlyList<string>? ConfiguredBrowserProfiles { get; init; }
         public string? NodeMapPath { get; init; }
         public IReadOnlyDictionary<string, LabStageProbeMetadata>? CachedStageProbes { get; init; }
+        public IReadOnlyDictionary<string, LabStageProbeMetadata>? CachedHostProbes { get; init; }
         public Func<int, DateTimeOffset?, bool>? IsProcessAlive { get; init; }
         public Func<string, DateTimeOffset?>? GetTranscriptLastWrite { get; init; }
     }

@@ -73,7 +73,7 @@ class RemoteSessionsRepositoryTest {
     @Test
     fun listsSessionsWithWaitingForInputAmberPriorityAndLaunchesSelectiveSession() = runTest {
         val transport = FakeRemoteSessionsTransport()
-        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-25T18:10:00Z" })
+        val repo = RemoteSessionsRepository(transport, text = XmlAppText("values-ru"), clockUtc = { "2026-12-25T18:10:00Z" })
 
         transport.handler = { verb, args ->
             when (verb) {
@@ -133,7 +133,7 @@ class RemoteSessionsRepositoryTest {
     @Test
     fun refusedAttachLeavesAttachingStateAndShowsTheReason() = runTest {
         val transport = FakeRemoteSessionsTransport()
-        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-27T00:00:00Z" })
+        val repo = RemoteSessionsRepository(transport, text = XmlAppText("values-ru"), clockUtc = { "2026-12-27T00:00:00Z" })
         transport.handler = { verb, _ ->
             when (verb) {
                 "session launch" -> BridgeCommandOutcome.Done(
@@ -156,6 +156,7 @@ class RemoteSessionsRepositoryTest {
             syncStatus = attached.syncStatus,
             isCatchingUpOnResume = false,
             connectionState = transport.connectionState.value,
+            text = XmlAppText("values-ru"),
             lastErrorNotice = attached.lastErrorNotice,
         )
         assertEquals(ReconnectBannerKind.ATTACH_FAILED, banner.kind)
@@ -165,7 +166,7 @@ class RemoteSessionsRepositoryTest {
     @Test
     fun tracksSinceSeqCursorDeduplicatesLiveEventsAndRecoversGapsWithoutDuplication() = runTest {
         val transport = FakeRemoteSessionsTransport()
-        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-25T18:11:00Z" })
+        val repo = RemoteSessionsRepository(transport, text = XmlAppText("values-ru"), clockUtc = { "2026-12-25T18:11:00Z" })
 
         transport.handler = { verb, args ->
             if (verb == "session attach") {
@@ -263,7 +264,7 @@ class RemoteSessionsRepositoryTest {
     @Test
     fun preservesDesktopSessionsAcrossOfflineDropsAndReplaysMissedOutputOnReconnect() = runTest {
         val transport = FakeRemoteSessionsTransport()
-        val repo = RemoteSessionsRepository(transport, clockUtc = { "2026-12-25T18:12:00Z" })
+        val repo = RemoteSessionsRepository(transport, text = XmlAppText("values-ru"), clockUtc = { "2026-12-25T18:12:00Z" })
 
         transport.handler = { verb, args ->
             when (verb) {
@@ -321,7 +322,7 @@ class RemoteSessionsRepositoryTest {
     @Test
     fun dispatchesSessionInputSpecialKeysAndStopModesWithWildcardGuard() = runTest {
         val transport = FakeRemoteSessionsTransport()
-        val repo = RemoteSessionsRepository(transport)
+        val repo = RemoteSessionsRepository(transport, text = XmlAppText("values-ru"))
 
         transport.handler = { _, _ -> BridgeCommandOutcome.Done("req-ok", "{}", "ok") }
 
@@ -341,7 +342,7 @@ class RemoteSessionsRepositoryTest {
     @Test
     fun maps403AndHighRiskGrantRefusalsWithoutRetryOrSelfWidening() = runTest {
         val transport = FakeRemoteSessionsTransport()
-        val repo = RemoteSessionsRepository(transport)
+        val repo = RemoteSessionsRepository(transport, text = XmlAppText("values-ru"))
 
         transport.handler = { _, _ ->
             BridgeCommandOutcome.MissingGrant("session launch", "high-risk-grant-required", 403)

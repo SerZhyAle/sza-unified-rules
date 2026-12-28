@@ -313,6 +313,10 @@ tickets in a working status that automatic ranking passes over, because N passes
 (`pq start -Ticket <key>:<id>` does not pass that hold, so the line names `/sa <key>:<id>`; `-Json` carries it as
 `stalled`).
 
+The phone app connects to PQShellModern, which listens only while its main window exists and External control
+is on. `install-pqshell-autostart.ps1` registers a task that starts the panel minimized at logon and brings it
+back within two minutes after a close or a crash; `-Uninstall` removes it.
+
 The phone inbox listener files incoming packets as Draft tickets. `install-inbox-watcher.ps1` registers the
 listener and a separate drain every 10 minutes; `drain-inbox.ps1` also runs manually. Each drain ingests
 pending packets, then calls `pq start -Ticket <key>:<id>` for at most three filed tickets, oldest first.

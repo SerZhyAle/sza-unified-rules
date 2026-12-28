@@ -167,6 +167,9 @@ namespace PQShell.Modern.RemoteBridge
                         alertLevel = w.AlertLevel.ToString().ToLowerInvariant(),
                         alertReason = w.AlertReason,
                         errorCount = w.ErrorCount,
+                        startedAtUtc = next.CapturedAtUtc != default
+                            ? (next.CapturedAtUtc.ToUniversalTime() - (w.Elapsed > TimeSpan.Zero ? w.Elapsed : TimeSpan.Zero)).ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                            : null,
                         streamMode = w.StreamMode.ToString().ToLowerInvariant(),
                         estimatedCostUsd = w.EstimatedCostUsd,
                     });

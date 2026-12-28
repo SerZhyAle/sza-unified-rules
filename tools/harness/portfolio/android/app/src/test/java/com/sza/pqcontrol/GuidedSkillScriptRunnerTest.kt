@@ -46,6 +46,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuidedSkillScriptRunnerTest {
+    private val ruText = XmlAppText("values-ru")
+
     private data class RecordedCall(
         val verb: String,
         val args: Map<String, String>,
@@ -138,7 +140,7 @@ class GuidedSkillScriptRunnerTest {
                 else -> BridgeCommandOutcome.BridgeError("unknown-verb", 10, "unexpected")
             }
         }
-        val repo = SkillScriptRunnerRepository(transport)
+        val repo = SkillScriptRunnerRepository(transport, text = ruText)
         val result = repo.refreshCatalog()
         assertTrue(result is RemoteSessionOpResult.Success)
         val snapshot = (result as RemoteSessionOpResult.Success).data
@@ -194,18 +196,19 @@ class GuidedSkillScriptRunnerTest {
             ),
         )
 
-        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "*", "CANONR-1", mapOf("mode" to "fast")))
-        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "../etc", "CANONR-1", mapOf("mode" to "fast")))
-        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "invalid")))
-        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "fast", "dryRun" to "maybe")))
-        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "fast", "limit" to "abc")))
-        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "fast", "note" to "x".repeat(600))))
+        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "*", "CANONR-1", mapOf("mode" to "fast"), ruText))
+        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "../etc", "CANONR-1", mapOf("mode" to "fast"), ruText))
+        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "invalid"), ruText))
+        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "fast", "dryRun" to "maybe"), ruText))
+        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "fast", "limit" to "abc"), ruText))
+        assertNotNull(SkillScriptSafetyPolicy.validateParameters(item, "canon", "CANONR-1", mapOf("mode" to "fast", "note" to "x".repeat(600)), ruText))
         assertNull(
             SkillScriptSafetyPolicy.validateParameters(
                 item,
                 "canon",
                 "CANONR-1069",
                 mapOf("mode" to "fast", "dryRun" to "true", "limit" to "5", "note" to "ok"),
+                ruText,
             ),
         )
 
@@ -227,7 +230,7 @@ class GuidedSkillScriptRunnerTest {
                 else -> BridgeCommandOutcome.Done("r3", "{}", "ok")
             }
         }
-        val repo = SkillScriptRunnerRepository(transport)
+        val repo = SkillScriptRunnerRepository(transport, text = ruText)
         repo.refreshCatalog()
         transport.recordedCalls.clear()
 
@@ -235,14 +238,14 @@ class GuidedSkillScriptRunnerTest {
         val undiscovered = SkillOrScriptCatalogItem("custom-unlisted", RunnerEntryKind.SAFE_SKILL, "Unlisted")
         val releaseItem = SkillOrScriptCatalogItem("public-release", RunnerEntryKind.SAFE_SKILL, "Release", isOneWayRelease = true, impactLevel = RunnerImpactLevel.FORBIDDEN_ONE_WAY_RELEASE)
 
-        assertTrue(SkillScriptSafetyPolicy.validateRunRequest(pwshItem, repo.catalog.value, mapOf("skill" to "pwsh")) is RunnerSafetyVerdict.RefusedArbitraryShell)
+        assertTrue(SkillScriptSafetyPolicy.validateRunRequest(pwshItem, repo.catalog.value, mapOf("skill" to "pwsh"), ruText) is RunnerSafetyVerdict.RefusedArbitraryShell)
         assertTrue(SkillScriptSafetyPolicy.isRawShellAttempt("safe-skill", mapOf("command" to "whoami")))
         assertTrue(SkillScriptSafetyPolicy.isRawShellAttempt("bash:run", mapOf("skill" to "bash:run")))
         assertTrue(SkillScriptSafetyPolicy.isRawShellAttempt("safe-skill", mapOf("params" to "a; rm -rf /")))
         assertTrue(SkillScriptSafetyPolicy.isRawShellAttempt("safe-skill", mapOf("params" to "$(calc)")))
         assertTrue(SkillScriptSafetyPolicy.isRawShellAttempt("safe-skill", mapOf("params" to "a | b")))
         assertTrue(SkillScriptSafetyPolicy.isRawShellAttempt("safe-skill", mapOf("params" to "a\nb")))
-        assertTrue(SkillScriptSafetyPolicy.validateRunRequest(undiscovered, repo.catalog.value, mapOf("skill" to "custom-unlisted")) is RunnerSafetyVerdict.RefusedUndiscoveredTarget)
+        assertTrue(SkillScriptSafetyPolicy.validateRunRequest(undiscovered, repo.catalog.value, mapOf("skill" to "custom-unlisted"), ruText) is RunnerSafetyVerdict.RefusedUndiscoveredTarget)
 
         val rawShellAttempt = repo.executeItem(pwshItem, "canon", "", emptyMap())
         assertTrue(rawShellAttempt is RemoteSessionOpResult.InvalidInput)
@@ -261,6 +264,7 @@ class GuidedSkillScriptRunnerTest {
                 item = SkillOrScriptCatalogItem("skill-$forbidden", RunnerEntryKind.SAFE_SKILL, forbidden),
                 catalog = rawEnabledCatalog,
                 wireArgs = mapOf("skill" to "skill-$forbidden"),
+                text = ruText,
             )
             assertTrue("Expected refusal for '$forbidden'", verdict is RunnerSafetyVerdict.RefusedOneWayRelease)
         }
@@ -277,7 +281,7 @@ class GuidedSkillScriptRunnerTest {
                 else -> BridgeCommandOutcome.Done("r3", "{}", "ok")
             }
         }
-        val repo = SkillScriptRunnerRepository(transport)
+        val repo = SkillScriptRunnerRepository(transport, text = ruText)
         repo.refreshCatalog()
         val safeSkill = repo.catalog.value.skills.first { it.id == "spec-to-audit" }
         transport.recordedCalls.clear()
@@ -298,6 +302,7 @@ class GuidedSkillScriptRunnerTest {
             connectionState = transport.connectionState.value,
             highRiskGrantStatus = repo.highRiskGrantStatus.value,
             lastHighRiskRefusal = repo.lastHighRiskRefusal.value,
+            text = ruText,
         )
         assertTrue(gate is RunnerAccessGate.MissingHighRiskGrant)
         assertFalse((gate as RunnerAccessGate.MissingHighRiskGrant).refusal.canSelfWiden)
@@ -322,7 +327,7 @@ class GuidedSkillScriptRunnerTest {
         assertEquals(2, repo.catalog.value.skills.size)
         val offlineRun = repo.executeItem(safeSkill, "canon", "CANONR-1069", mapOf("mode" to "fast"))
         assertTrue(offlineRun is RemoteSessionOpResult.Offline)
-        val offlineGate = RunnerAccessGateResolver.resolve(transport.connectionState.value, repo.highRiskGrantStatus.value, null)
+        val offlineGate = RunnerAccessGateResolver.resolve(transport.connectionState.value, repo.highRiskGrantStatus.value, null, ruText)
         assertTrue(offlineGate is RunnerAccessGate.Offline)
         assertTrue((offlineGate as RunnerAccessGate.Offline).isReadOnly)
     }
@@ -341,10 +346,11 @@ class GuidedSkillScriptRunnerTest {
                 else -> BridgeCommandOutcome.Done("r4", "{}", "ok")
             }
         }
-        val repo = SkillScriptRunnerRepository(transport, clockMs = { nowMs })
+        val repo = SkillScriptRunnerRepository(transport, text = ruText, clockMs = { nowMs })
         val controller = SkillScriptRunnerController(
             repository = repo,
             isOnlineProvider = { transport.isOnline },
+            text = ruText,
             clockMs = { nowMs },
             idFactory = { ids[idSeq++ % ids.size] },
         )
@@ -417,7 +423,7 @@ class GuidedSkillScriptRunnerTest {
                 else -> BridgeCommandOutcome.Done("r4", "{}", "ok")
             }
         }
-        val repo = SkillScriptRunnerRepository(transport)
+        val repo = SkillScriptRunnerRepository(transport, text = ruText)
         repo.refreshCatalog()
         val script = repo.catalog.value.scripts.first { it.id == "fast-check" }
 
@@ -474,7 +480,7 @@ class GuidedSkillScriptRunnerTest {
                 else -> BridgeCommandOutcome.Done("r4", "{}", "ok")
             }
         }
-        val repo = SkillScriptRunnerRepository(transport)
+        val repo = SkillScriptRunnerRepository(transport, text = ruText)
         repo.refreshCatalog()
         val script = repo.catalog.value.scripts.first { it.id == "fast-check" }
         assertTrue(repo.executeItem(script, "canon", "", emptyMap()) is RemoteSessionOpResult.Success)
@@ -549,7 +555,7 @@ class GuidedSkillScriptRunnerTest {
                 else -> BridgeCommandOutcome.Done("r4", "{}", "ok")
             }
         }
-        val repo = SkillScriptRunnerRepository(transport)
+        val repo = SkillScriptRunnerRepository(transport, text = ruText)
         repo.refreshCatalog()
         val skill = repo.catalog.value.skills.first { it.id == "spec-to-audit" }
         assertTrue(repo.executeItem(skill, "canon", "ALPHA-001", mapOf("mode" to "fast")) is RemoteSessionOpResult.Success)

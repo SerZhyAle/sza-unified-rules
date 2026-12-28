@@ -15,6 +15,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Sza.AtomicFile;
 
 namespace PQShell.Modern.Lab
 {
@@ -83,7 +84,7 @@ namespace PQShell.Modern.Lab
     public sealed class ProcessLabCliRunner : ILabCliRunner
     {
         private static readonly HashSet<string> AllowedScriptNames = new HashSet<string>(
-            new[] { "device-lease.ps1", "windows-stage.ps1", "android-device.ps1" },
+            new[] { "device-lease.ps1", "windows-stage.ps1", "windows-host.ps1", "android-device.ps1" },
             StringComparer.OrdinalIgnoreCase);
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -354,6 +355,7 @@ namespace PQShell.Modern.Lab
     {
         public const string DeviceLeaseScript = "device-lease.ps1";
         public const string WindowsStageScript = "windows-stage.ps1";
+        public const string WindowsHostScript = "windows-host.ps1";
         public const string AndroidDeviceScript = "android-device.ps1";
         public const string DefaultOwnerHoldReason = "Owner Hold";
         public const string OwnerHoldProject = "pqshell";
@@ -380,6 +382,7 @@ namespace PQShell.Modern.Lab
             {
                 [DeviceLeaseScript] = new HashSet<string>(new[] { "Sweep", "Rest" }, StringComparer.OrdinalIgnoreCase),
                 [WindowsStageScript] = new HashSet<string>(new[] { "up", "check", "release" }, StringComparer.OrdinalIgnoreCase),
+                [WindowsHostScript] = new HashSet<string>(new[] { "check" }, StringComparer.OrdinalIgnoreCase),
                 [AndroidDeviceScript] = new HashSet<string>(new[] { "devices", "install", "start" }, StringComparer.OrdinalIgnoreCase),
             };
 
@@ -512,17 +515,7 @@ namespace PQShell.Modern.Lab
                         ["host"] = Environment.MachineName,
                     };
                     string json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
-                    string tempPath = leasePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    try
-                    {
-                        File.WriteAllText(tempPath, json, Utf8NoBom);
-                        File.Move(tempPath, leasePath, overwrite: true);
-                    }
-                    catch
-                    {
-                        TryDeleteFile(tempPath);
-                        throw;
-                    }
+                    AtomicFile.WriteAllBytes(leasePath, Utf8NoBom.GetBytes(json));
 
                     return Task.FromResult(new LabOwnerHoldResult
                     {
@@ -1103,6 +1096,134 @@ namespace PQShell.Modern.Lab
             };
         }
 
+        public async Task<LabStageHealthResult> CheckHostAsync(
+            string hostNameOrKey,
+            LabInventorySnapshot? snapshot = null,
+            CancellationToken ct = default)
+        {
+            DateTimeOffset now = clock();
+            LabInventorySnapshot snap = snapshot ?? ReadPassiveSnapshot(now);
+            LabTargetCard? host = FindHostCard(snap, hostNameOrKey);
+            if (host == null)
+            {
+                return new LabStageHealthResult
+                {
+                    Ok = false,
+                    Outcome = LabActionOutcome.Refused,
+                    StageKey = hostNameOrKey ?? string.Empty,
+                    StageName = hostNameOrKey ?? string.Empty,
+                    Message = $"Computer '{hostNameOrKey}' was not found in stage.json hosts.",
+                    ExecutedAt = now,
+                };
+            }
+
+            if (host.Lease != null && host.Lease.IsOwnerHold)
+            {
+                string reasonSuffix = string.IsNullOrWhiteSpace(host.Lease.Reason)
+                    ? string.Empty
+                    : $" ({host.Lease.Reason})";
+                return new LabStageHealthResult
+                {
+                    Ok = false,
+                    Outcome = LabActionOutcome.Refused,
+                    StageKey = host.Key,
+                    StageName = host.DisplayName,
+                    SkippedOwnerHold = true,
+                    Message = $"Skipped health check for '{host.DisplayName}': protected by Owner Hold{reasonSuffix}.",
+                    ExecutedAt = now,
+                };
+            }
+
+            var args = new List<string> { "check", "-Name", host.DisplayName, "-Json" };
+            AppendStageConfigArg(args);
+
+            LabCliResponse response = await InvokeCanonicalAsync(WindowsHostScript, "check", args, ct).ConfigureAwait(false);
+            string raw = CombineOutput(response);
+
+            if (response.Cancelled)
+            {
+                return new LabStageHealthResult
+                {
+                    Ok = false,
+                    Outcome = LabActionOutcome.Cancelled,
+                    StageKey = host.Key,
+                    StageName = host.DisplayName,
+                    ExitCode = response.ExitCode,
+                    Message = $"Health check cancelled for computer '{host.DisplayName}'.",
+                    RawOutput = raw,
+                    CommandPreview = response.CommandPreview,
+                    ExecutedAt = now,
+                };
+            }
+
+            LabStageProbeMetadata probe = ParseHostCheckOutput(
+                host.Key,
+                host.DisplayName,
+                response.ExitCode,
+                StripAnsi(response.StandardOutput ?? string.Empty),
+                raw,
+                now,
+                out bool isReady,
+                out bool isHeld,
+                out bool isOwnerHold);
+
+            if (isHeld)
+            {
+                return new LabStageHealthResult
+                {
+                    Ok = false,
+                    Outcome = LabActionOutcome.Refused,
+                    StageKey = host.Key,
+                    StageName = host.DisplayName,
+                    IsReady = false,
+                    SkippedOwnerHold = isOwnerHold,
+                    Probe = probe,
+                    ExitCode = response.ExitCode,
+                    Message = string.IsNullOrWhiteSpace(probe.Diagnostic)
+                        ? $"Computer '{host.DisplayName}' is held."
+                        : probe.Diagnostic,
+                    RawOutput = raw,
+                    CommandPreview = response.CommandPreview,
+                    ExecutedAt = now,
+                };
+            }
+
+            if (isReady)
+            {
+                return new LabStageHealthResult
+                {
+                    Ok = true,
+                    Outcome = LabActionOutcome.Succeeded,
+                    StageKey = host.Key,
+                    StageName = host.DisplayName,
+                    IsReady = true,
+                    Probe = probe,
+                    ExitCode = 0,
+                    Message = FormatHostProbeSummary(host.DisplayName, probe),
+                    RawOutput = raw,
+                    CommandPreview = response.CommandPreview,
+                    ExecutedAt = now,
+                };
+            }
+
+            return new LabStageHealthResult
+            {
+                Ok = false,
+                Outcome = LabActionOutcome.Failed,
+                StageKey = host.Key,
+                StageName = host.DisplayName,
+                IsReady = false,
+                Probe = probe,
+                ExitCode = response.ExitCode,
+                Message = string.IsNullOrWhiteSpace(probe.Diagnostic)
+                    ? $"Computer '{host.DisplayName}' is unreachable."
+                    : probe.Diagnostic,
+                RawOutput = raw,
+                CommandPreview = response.CommandPreview,
+                ExecutedAt = now,
+            };
+        }
+
         public async Task<LabRestAllResult> RestAllIdleTargetsAsync(CancellationToken ct = default)
         {
             DateTimeOffset now = clock();
@@ -1592,6 +1713,21 @@ namespace PQShell.Modern.Lab
                  string.Equals(t.VmName, needle, StringComparison.OrdinalIgnoreCase)));
         }
 
+        private static LabTargetCard? FindHostCard(LabInventorySnapshot snap, string? hostNameOrKey)
+        {
+            if (string.IsNullOrWhiteSpace(hostNameOrKey))
+            {
+                return null;
+            }
+
+            string needle = hostNameOrKey.Trim();
+            return snap.Targets.FirstOrDefault(t =>
+                t.Group == LabTargetGroup.Computers &&
+                (string.Equals(t.Key, needle, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(t.DisplayName, needle, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(t.SshAlias, needle, StringComparison.OrdinalIgnoreCase)));
+        }
+
         private void AppendStageConfigArg(List<string> args)
         {
             if (!string.IsNullOrWhiteSpace(options.StageConfigPath))
@@ -1882,6 +2018,223 @@ namespace PQShell.Modern.Lab
             };
         }
 
+        private static LabStageProbeMetadata ParseHostCheckOutput(
+            string hostKey,
+            string hostName,
+            int exitCode,
+            string stdout,
+            string raw,
+            DateTimeOffset now,
+            out bool isReady,
+            out bool isHeld,
+            out bool isOwnerHold)
+        {
+            isReady = false;
+            isHeld = false;
+            isOwnerHold = false;
+
+            string stateText = string.Empty;
+            string detail = string.Empty;
+            string osVersion = string.Empty;
+            string freeDisk = string.Empty;
+            string uptimeText = string.Empty;
+            string userInfo = string.Empty;
+            string toolsSummary = string.Empty;
+            bool parsedJson = false;
+
+            string jsonCandidate = ExtractLastJsonObjectLine(stdout);
+            if (jsonCandidate.Length > 0)
+            {
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(jsonCandidate);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        parsedJson = true;
+                        JsonElement root = doc.RootElement;
+                        stateText = LabFileIo.GetString(root, "state").Trim().ToLowerInvariant();
+                        detail = LabFileIo.GetString(root, "detail").Trim();
+                        osVersion = LabFileIo.GetString(root, "windows").Trim();
+
+                        string user = LabFileIo.GetString(root, "user").Trim();
+                        if (user.Length > 0)
+                        {
+                            if (LabFileIo.TryGetProperty(root, "admin", out JsonElement adminEl) &&
+                                (adminEl.ValueKind == JsonValueKind.True || adminEl.ValueKind == JsonValueKind.False))
+                            {
+                                userInfo = adminEl.ValueKind == JsonValueKind.True
+                                    ? user + " (administrator)"
+                                    : user + " (NOT administrator)";
+                            }
+                            else
+                            {
+                                userInfo = user;
+                            }
+                        }
+
+                        if (LabFileIo.TryGetProperty(root, "uptimeHours", out JsonElement upEl))
+                        {
+                            if (upEl.ValueKind == JsonValueKind.Number && upEl.TryGetDouble(out double hours))
+                            {
+                                uptimeText = "up " + hours.ToString("0.#", CultureInfo.InvariantCulture) + " h";
+                            }
+                            else if (upEl.ValueKind == JsonValueKind.String &&
+                                     double.TryParse(upEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedHours))
+                            {
+                                uptimeText = "up " + parsedHours.ToString("0.#", CultureInfo.InvariantCulture) + " h";
+                            }
+                        }
+
+                        if (LabFileIo.TryGetProperty(root, "freeGB", out JsonElement freeEl) &&
+                            freeEl.ValueKind == JsonValueKind.Object)
+                        {
+                            var diskParts = new List<string>();
+                            foreach (JsonProperty prop in freeEl.EnumerateObject())
+                            {
+                                if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDouble(out double gb))
+                                {
+                                    diskParts.Add($"{prop.Name} {gb.ToString("0.#", CultureInfo.InvariantCulture)} GB");
+                                }
+                                else if (prop.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                                {
+                                    diskParts.Add($"{prop.Name} {prop.Value.GetString()!.Trim()} GB");
+                                }
+                            }
+
+                            if (diskParts.Count > 0)
+                            {
+                                freeDisk = string.Join(", ", diskParts);
+                            }
+                        }
+
+                        if (LabFileIo.TryGetProperty(root, "tools", out JsonElement toolsEl) &&
+                            toolsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            var toolList = new List<string>();
+                            AddStringOrArray(toolList, toolsEl);
+                            if (toolList.Count > 0)
+                            {
+                                toolsSummary = string.Join(", ", toolList);
+                            }
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    parsedJson = false;
+                }
+            }
+
+            LabTargetState observedState;
+            string diagnostic;
+            if (string.Equals(stateText, "held", StringComparison.Ordinal) || (!parsedJson && exitCode == 3))
+            {
+                isHeld = true;
+                string heldDetail = !string.IsNullOrWhiteSpace(detail) ? detail : FirstLine(raw);
+                isOwnerHold = heldDetail.IndexOf("owner hold", StringComparison.OrdinalIgnoreCase) >= 0;
+                observedState = isOwnerHold ? LabTargetState.OwnerHeld : LabTargetState.Unknown;
+                diagnostic = string.IsNullOrWhiteSpace(heldDetail)
+                    ? (isOwnerHold ? "Protected by Owner Hold." : "Held by another session.")
+                    : (isOwnerHold ? "Owner Hold: " + heldDetail : "Held: " + heldDetail);
+            }
+            else if (string.Equals(stateText, "ready", StringComparison.Ordinal) || (!parsedJson && exitCode == 0))
+            {
+                isReady = true;
+                observedState = LabTargetState.Online;
+                var diagParts = new List<string>();
+                if (userInfo.Length > 0)
+                {
+                    diagParts.Add(userInfo);
+                }
+
+                if (uptimeText.Length > 0)
+                {
+                    diagParts.Add(uptimeText);
+                }
+
+                if (toolsSummary.Length > 0)
+                {
+                    diagParts.Add("tools " + toolsSummary);
+                }
+
+                diagnostic = diagParts.Count > 0 ? "Ready: " + string.Join(", ", diagParts) : "Ready.";
+            }
+            else
+            {
+                observedState = LabTargetState.Unreachable;
+                diagnostic = !string.IsNullOrWhiteSpace(detail)
+                    ? detail
+                    : (!string.IsNullOrWhiteSpace(raw) ? FirstLine(raw) : $"Computer '{hostName}' is unreachable.");
+            }
+
+            return new LabStageProbeMetadata
+            {
+                StageKey = hostKey,
+                ObservedState = observedState,
+                FreeDiskText = freeDisk,
+                OsVersion = osVersion,
+                UptimeText = uptimeText,
+                UserInfo = userInfo,
+                ToolsSummary = toolsSummary,
+                Diagnostic = diagnostic,
+                ProbedAt = now,
+            };
+        }
+
+        private static string ExtractLastJsonObjectLine(string stdout)
+        {
+            if (string.IsNullOrWhiteSpace(stdout))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = stdout.Trim();
+            if (trimmed.StartsWith("{", StringComparison.Ordinal) && trimmed.EndsWith("}", StringComparison.Ordinal))
+            {
+                return trimmed;
+            }
+
+            string[] lines = trimmed.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string line = lines[i].Trim();
+                if (line.StartsWith("{", StringComparison.Ordinal) && line.EndsWith("}", StringComparison.Ordinal))
+                {
+                    return line;
+                }
+            }
+
+            return string.Empty;
+        }
+
+        private static string FormatHostProbeSummary(string hostName, LabStageProbeMetadata probe)
+        {
+            var details = new List<string>();
+            if (!string.IsNullOrWhiteSpace(probe.UserInfo))
+            {
+                details.Add(probe.UserInfo);
+            }
+
+            if (!string.IsNullOrWhiteSpace(probe.OsVersion))
+            {
+                details.Add(probe.OsVersion);
+            }
+
+            if (!string.IsNullOrWhiteSpace(probe.UptimeText))
+            {
+                details.Add(probe.UptimeText);
+            }
+
+            if (!string.IsNullOrWhiteSpace(probe.FreeDiskText))
+            {
+                details.Add(probe.FreeDiskText + " free");
+            }
+
+            return details.Count > 0
+                ? $"Computer '{hostName}' is ready ({string.Join(", ", details)})."
+                : $"Computer '{hostName}' is ready.";
+        }
+
         private static string FormatStageProbeSummary(string stageName, LabStageProbeMetadata probe, bool ready)
         {
             var details = new List<string>();
@@ -1967,21 +2320,6 @@ namespace PQShell.Modern.Lab
 
             int idx = text.IndexOfAny(new[] { '\r', '\n' });
             return (idx >= 0 ? text.Substring(0, idx) : text).Trim();
-        }
-
-        private static void TryDeleteFile(string path)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception)
-            {
-                // Best-effort temp cleanup.
-            }
         }
 
         internal static string StripAnsi(string text)

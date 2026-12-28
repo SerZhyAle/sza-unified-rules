@@ -15,7 +15,8 @@ A step they cannot do is done natively at once, and the shortcoming becomes a ti
      firewall, default apps, scheduled tasks) is changed natively and is a shortcoming (§4).
    - **The exchange server** for every link between the owner's devices: Fast Media Sorter Share Manager for
      devices, schedules, files and clipboard; the agent client for commands on a remote device. Not a cloud drive,
-     mail or a messenger. Test tooling (`adb`, the stage machine's ssh) and version control stay.
+     mail or a messenger. Test tooling (`adb`, the stage machine's ssh), development work on the owner's Windows
+     computers over SSH (§8) and version control stay.
    - Boundary: processes and files stay FileDO's (`filedo query processes`, `filedo wait --pid`, `filedo hash` of a
      picture file); windows, controls and pixels are CyrFlip's. Input and screenshots for a check run on the stage
      machine ([TESTING_AND_QA.md](TESTING_AND_QA.md)), and the owner's PC is never locked, restarted or shut down
@@ -81,6 +82,8 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Windows settings | `CyrFlip.exe device volume-get\|volume-set\|brightness-set\|keep-awake`, `screen list\|look\|restore`, `cursor restore` | `screen look` is temporary (1-240 min); `device lock\|sleep\|restart\|shutdown` are power actions (§1) |
 | Send to another device | `FastMediaSorterCompanion.exe exchange devices`, `file send --device <name> --file <path> [--wait]`, `clipboard send\|get` | Same pipe rule as the other Share Manager rows; sending needs the owner's switch |
 | Remote devices | `fms-agent status\|devices\|commands [<device>]\|run <device> "<verb>" --args <json> [--out <file>] --json` (`node <agent-client>/cli.js ..`) | Works once enrolled with the owner's pairing code; also an MCP server (§5); recipes in §8 |
+| Remote Windows files (SSH) | `filedo` MCP `host` / `from-host` / `to-host`; `filedo copy --to-host\|--from-host <name> <src> <dst> [replace] --json` | Plain stdio over system `ssh` (no listening port, key sign-in only); synced from `stage.json` by `windows-host.ps1 sync-settings`; `readOnly` enforced unconditionally; mutating remote MCP calls checked by `guard-filedo-mcp-lease.ps1` (§8) |
+| Android files, logs and packages | `filedo copy --host adb:<serial> <src> <dst> [replace] --json`; `filedo android log --host adb:<serial> [--app <pkg>] [--limit <N>] --json`; `filedo android packages --host adb:<serial> [--name <text>\|--install <apk>] --json` | MCP `android_log`, `android_packages`, and `copy` with `host="adb:<serial>"` (single-host `--host adb:<serial>`, not `--from-host`/`--to-host`); mutations stay in shared storage, `--install` runs `install -r` only (never `-d`, uninstall, or clear); `android-device.ps1` falls back to `adb` (§8) |
 
 To see every registered product's commands and operation families across the portfolio, run
 `tools/harness/portfolio/app-commands-list.ps1` (see the [app-commands](../skills/app-commands/SKILL.md) skill).
@@ -220,6 +223,29 @@ answering from a locked screen stays off unless the owner enables it), two bound
 
 A step on another PC or phone of the owner (by its exchange name, such as `SZAMEDIA`) goes through the exchange
 server, never `ssh`, a remote shell or an ad-hoc copy script; test tooling for the stage machine and lab nodes stays.
+
+**Development work on the owner's Windows computers goes over SSH** (owner order 2026-12-27): for file steps on
+`W25`, `SZAMEDIA`, `HW11` and any other entry of `<portfolio root>\stage.json`, prefer FileDO MCP (`host`,
+`from-host`, `to-host`) or `filedo` CLI (`--host`, `--to-host`, `--from-host`, plain stdio over system `ssh`, key
+sign-in only, no listening port). Run `<plugin root>/tools/harness/devices/windows-host.ps1 sync-settings` to keep
+`%LOCALAPPDATA%\FileDO\state\cli-settings.json` synced from `stage.json` (`hosts` and `stages`, bare-drive
+`readOnly` roots normalized; empty optical drive caveat tracked in `filedo:FILEDO-1822`). Mutating remote FileDO MCP
+calls are checked against `device-lease.ps1` and `owner-hold` by `hooks/guard-filedo-mcp-lease.ps1`. Keep
+`windows-host.ps1` `list|check|sync-settings|run|push|pull -Name <computer>` for `run` (arbitrary PowerShell text),
+`push`/`pull` (FileDO-backed with automatic `scp` fallback and a one-line stderr reason), device leases, and
+restart refusal; read the `note` that `list` prints first. Never hand the owner commands to type there. Windows
+and screenshots stay with `windows-stage.ps1` on the test pool.
+
+**Android file, log and package steps** prefer FileDO MCP (`android_log`, `android_packages`, and `copy` with
+`host="adb:<serial>"`) or `filedo` CLI (`filedo copy --host adb:<serial>`, `filedo android log --host adb:<serial>`,
+`filedo android packages --host adb:<serial> [--name <text>|--install <apk>] --json`). Use single-host
+`--host adb:<serial>` (FileDO refuses `--from-host`/`--to-host` on Android targets); mutations stay in shared
+storage, `run-as:` is read-only, `android log` never clears unless `--clear` is set (default `limit` 200, max 5000),
+and `--install` runs `adb install -r` only (never `-d`, uninstall, or clear data). `android-device.ps1` routes
+`pull`, shared-storage `push`, `log` (`1..5000`), and `install` through FileDO with `adb` fallbacks and a one-line
+reason (`run-as:`, `/data/local/tmp/`, `version-downgrade`, absent/older/disabled FileDO); low-level `adb` calls,
+UI driving, and `state-begin`/`state-check` stay in `android-device.ps1`.
+
 The installed builds' `commands --json` (and `fms-agent commands <device>` for what a device accepts remotely) are
 the command set; what exists today:
 

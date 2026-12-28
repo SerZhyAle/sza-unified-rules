@@ -454,6 +454,8 @@ function Get-PqDependencyOrder {
     # current order. TASK-FLOW 0.87 section 62: a finishing repository orders release chain (bucket 0) in band 1,
     # cross-repo blockers in band 1, defects/owner/rest (buckets 1-3) in band 2, and new epics (bucket 4) in band 3.
     $band = [int[]]::new($n)
+    # A slug is only a hint. A real blocker keeps its weight and its place among ties.
+    $deferRelease = [bool[]]::new($n)
     $keyOf = [object[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
         $row = $Rows[$i]
@@ -461,7 +463,8 @@ function Get-PqDependencyOrder {
         $repoOrd = [long](Get-PqOrderRowField $row 'repoOrder' 0)
         $isFin = [bool](Get-PqOrderRowField $row 'finishing' $false)
         $finBucket = [int](Get-PqOrderRowField $row 'finishBucket' 3)
-        $sub = if (-not $isTicket) { 2 } elseif ([bool](Get-PqOrderRowField $row 'release' $false)) { 1 } else { 0 }
+        $deferRelease[$i] = $isTicket -and $weight[$i] -eq 0 -and [bool](Get-PqOrderRowField $row 'release' $false)
+        $sub = if (-not $isTicket) { 2 } elseif ($deferRelease[$i]) { 1 } else { 0 }
         $waits = ($isTicket -and ($blockersOf[$i].Count -gt 0 -or [bool](Get-PqOrderRowField $row 'blocked' $false)))
         if ($isPinned[$i]) {
             $band[$i] = 0
@@ -514,10 +517,10 @@ function Get-PqDependencyOrder {
         $byRepo[$repo].Add($i)
     }
     foreach ($repo in @($byRepo.Keys)) {
-        $releases = @($byRepo[$repo] | Where-Object { [bool](Get-PqOrderRowField $Rows[$_] 'release' $false) })
+        $releases = @($byRepo[$repo] | Where-Object { $deferRelease[$_] })
         if ($releases.Count -eq 0) { continue }
         foreach ($x in $byRepo[$repo]) {
-            if ($band[$x] -eq 3 -or [bool](Get-PqOrderRowField $Rows[$x] 'release' $false)) { continue }
+            if ($band[$x] -eq 3 -or $deferRelease[$x]) { continue }
             foreach ($rr in $releases) { if (-not $ordBlockers[$rr].Contains($x)) { $ordBlockers[$rr].Add($x); $ordHolds[$x].Add($rr) } }
         }
     }

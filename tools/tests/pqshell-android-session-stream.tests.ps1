@@ -283,8 +283,8 @@ Run-Case '8. Sandbox bridge tracks sessions and a phone shows an open session fu
     Assert-That ($bridge.Contains('$terminalManager.SubscribeAllMirrors($runtime.StreamAdapters.Terminal)')) `
         'sandbox-bridge.ps1 must subscribe the terminal mirror, else list is empty and attach is target-missing'
     $screen = Get-Content -LiteralPath (Join-Path $mainRoot 'java\com\sza\pqcontrol\ui\sessions\LiveDesktopSessionsScreen.kt') -Raw
-    Assert-That ([regex]::IsMatch($screen, 'if \(!sessionFocused\) \{\s+FlowRow\(')) `
-        'the list controls must be hidden while a stacked session is open'
+    Assert-That ([regex]::IsMatch($screen, 'if \(!sessionFocused\) \{\s+Row\(') -and $screen.Contains('if (paneMode == SessionsPaneMode.TWO_PANE)')) `
+        'the outer header and list controls must be hidden while a stacked session is open'
 }
 
 $clock.Stop()

@@ -147,15 +147,19 @@ namespace PQShell.Modern.Observatory
                             streakLabel = "";
                             streakCount = 0;
                         }
-                        else if (e.Kind == WorkerActivityKind.TestOutcome && streakCount > 0)
+                        else if (e.Kind == WorkerActivityKind.TestOutcome)
                         {
-                            string t = (e.Target ?? "").Trim();
-                            if (t.Length == 0 || string.Equals(t, streakTarget, StringComparison.OrdinalIgnoreCase))
+                            recentErrors = 0;
+                            if (streakCount > 0)
                             {
-                                streakKey = "";
-                                streakTarget = "";
-                                streakLabel = "";
-                                streakCount = 0;
+                                string t = (e.Target ?? "").Trim();
+                                if (t.Length == 0 || string.Equals(t, streakTarget, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    streakKey = "";
+                                    streakTarget = "";
+                                    streakLabel = "";
+                                    streakCount = 0;
+                                }
                             }
                         }
                         continue;

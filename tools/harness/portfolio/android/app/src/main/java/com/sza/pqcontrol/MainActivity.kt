@@ -455,6 +455,9 @@ class MainActivity : ComponentActivity() {
                     val onSelectProjectSort = viewModel::selectProjectSort
                     val onClearProjectFilters = viewModel::clearProjectFilters
                     val onRefreshProjectQueue = viewModel::refreshProjectQueue
+                    val onLoadMoreProjectQueue = viewModel::loadMoreProjectQueue
+                    val onLoadAllProjectQueue = viewModel::loadAllRemainingProjectQueue
+                    val onUpdateQueueFilter = viewModel::updateQueueFilter
                     val onSteerTicket = viewModel::steerTicket
                     val onDismissSteeringFeedback = viewModel::dismissSteeringFeedback
                     val onPausePortfolio = viewModel::pausePortfolio
@@ -722,6 +725,9 @@ class MainActivity : ComponentActivity() {
                     onSelectProjectSort = cb.onSelectProjectSort,
                     onClearProjectFilters = cb.onClearProjectFilters,
                     onRefreshProjectQueue = cb.onRefreshProjectQueue,
+                    onLoadMoreProjectQueue = cb.onLoadMoreProjectQueue,
+                    onLoadAllProjectQueue = cb.onLoadAllProjectQueue,
+                    onUpdateQueueFilter = cb.onUpdateQueueFilter,
                     onSteerTicket = cb.onSteerTicket,
                     onDismissSteeringFeedback = cb.onDismissSteeringFeedback,
                     onPausePortfolio = cb.onPausePortfolio,

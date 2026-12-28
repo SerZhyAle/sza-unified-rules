@@ -172,6 +172,15 @@ namespace PQShell.Modern.Observatory
             @"\*\*\* (Add|Update|Delete) File: ([^\r\n""']+)", RegexOptions.Compiled);
         private static readonly Regex ExitJson = new Regex(@"exit_code\\*""\s*:\s*([1-9]\d*)", RegexOptions.Compiled);
         private static readonly Regex ExitText = new Regex(@"(?:Exit code|exited with code)[: ]+([1-9]\d*)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex AgyCommandExit = new Regex(
+            @"^\s*(?:Created At:[^\n]*\n(?:Completed At:[^\n]*\n)?)?(?:The tool's output was truncated[^\n]*\n+Here is a preview[^\n]*:\n)?Command exited with code (\d+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex SearchNoMatchCommand = new Regex(
+            @"(^|[\s;|&""'])(rg|grep|egrep|fgrep|findstr)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex AgyNoOutput = new Regex(
+            @"Command exited with code 1\.?\s*(?:No output from the command\.?)?\s*$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private readonly TranscriptKind kind;
         private readonly ModelPrices? prices;
@@ -542,6 +551,9 @@ namespace PQShell.Modern.Observatory
 
         // ---- Antigravity ----------------------------------------------------------------------------------------
 
+        private static bool IsBenignAgyNoMatch(string command, int exitCode, string text) =>
+            exitCode == 1 && command.Length > 0 && SearchNoMatchCommand.IsMatch(command) && AgyNoOutput.IsMatch(text);
+
         private void ParseAgy(JsonElement rec, List<WorkerActivityEntry> list)
         {
             string type = Str(rec, "type");
@@ -551,21 +563,27 @@ namespace PQShell.Modern.Observatory
                 string text = Str(rec, "content");
                 if (text.Trim().Length > 0) list.Add(Entry(t, WorkerActivityKind.AgentNote, text, text));
                 var calls = Get(rec, "tool_calls");
+                bool hadCommand = false;
                 if (calls.HasValue && calls.Value.ValueKind == JsonValueKind.Array)
-                    foreach (var c in calls.Value.EnumerateArray()) AgyCall(c, t, list);
+                    foreach (var c in calls.Value.EnumerateArray())
+                        if (AgyCall(c, t, list)) hadCommand = true;
+                if (!hadCommand) lastAgyCommand = "";
             }
             else if (type == "GENERIC")
             {
                 string text = Str(rec, "content");
-                var m = ExitText.Match(text);
-                if (lastAgyCommand.Length > 0 && TestCommand.IsMatch(lastAgyCommand) && text.Contains("exited with code"))
-                    list.Add(TestEntry(t, "run_command", lastAgyCommand, text, m.Success));
-                else if (m.Success)
+                var m = AgyCommandExit.Match(text);
+                if (!m.Success || !int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int exitCode))
+                    return;
+                bool failedExit = exitCode != 0;
+                if (lastAgyCommand.Length > 0 && TestCommand.IsMatch(lastAgyCommand))
+                    list.Add(TestEntry(t, "run_command", lastAgyCommand, text, failedExit));
+                else if (failedExit && !IsBenignAgyNoMatch(lastAgyCommand, exitCode, text))
                     list.Add(Entry(t, WorkerActivityKind.ToolError, "exit code " + m.Groups[1].Value, text, "run_command", lastAgyCommand, true));
             }
         }
 
-        private void AgyCall(JsonElement c, DateTime t, List<WorkerActivityEntry> list)
+        private bool AgyCall(JsonElement c, DateTime t, List<WorkerActivityEntry> list)
         {
             string name = Str(c, "name");
             JsonElement args = Get(c, "args") ?? default;
@@ -576,7 +594,7 @@ namespace PQShell.Modern.Observatory
                 string cmd = FirstOf(args, "CommandLine", "command", "cmd");
                 lastAgyCommand = cmd;
                 list.Add(Entry(t, WorkerActivityKind.CommandRun, "Shell " + cmd, raw, name, cmd));
-                return;
+                return true;
             }
             string target = FirstOf(args, "Path", "path", "file_path", "TargetFile", "AbsolutePath", "Target", "query", "pattern", "url");
             if (Regex.IsMatch(lower, "write|edit|replace|create|delete|move|copy|rename"))
@@ -585,6 +603,7 @@ namespace PQShell.Modern.Observatory
                 list.Add(Entry(t, WorkerActivityKind.FileRead, "Read " + target, raw, name, target));
             else
                 list.Add(Entry(t, WorkerActivityKind.AgentNote, name + (target.Length > 0 ? " " + target : ""), raw, name, ""));
+            return false;
         }
     }
 }

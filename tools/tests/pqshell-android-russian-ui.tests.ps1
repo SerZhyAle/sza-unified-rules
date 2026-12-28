@@ -324,6 +324,8 @@ $script:ExpectedFormatSpecs = @{
     home_quota_a11y = @('%1$s')
     projects_ready_count = @('%1$d')
     projects_queue_summary = @('%1$d', '%2$d', '%3$d')
+    queue_loaded_summary = @('%1$d', '%2$d')
+    queue_filtered_loaded_summary = @('%1$d', '%2$d', '%3$d')
     projects_package_numbered = @('%1$d')
     "banner_offline_cached" = @('%1$s')
     "banner_syncing_queue" = @('%1$d')
@@ -378,6 +380,52 @@ $script:ExpectedFormatSpecs = @{
     "voice_inline_title" = @('%1$s')
     "voice_undo_countdown_title" = @('%1$d')
     "settings_quick_voice_undo_seconds" = @('%1$d')
+    "session_validate_prompt_too_long" = @('%1$d')
+    "sessions_elapsed_seconds" = @('%1$d')
+    "sessions_elapsed_minutes" = @('%1$d')
+    "sessions_elapsed_hours_minutes" = @('%1$d', '%2$d')
+    "sessions_elapsed_days_hours" = @('%1$d', '%2$d')
+    "sessions_launch_started" = @('%1$s', '%2$s')
+    "sessions_attach_connected" = @('%1$s')
+    "sessions_banner_attach_failed" = @('%1$s')
+    "sessions_chip_offline" = @('%1$s')
+    "sessions_special_key_offline" = @('%1$s')
+    "sessions_repo_state_notice" = @('%1$s')
+    "sessions_filter_project_label" = @('%1$s')
+    "sessions_sync_status_line" = @('%1$s', '%2$d')
+    "sessions_launcher_target_with_ticket" = @('%1$s', '%2$s', '%3$s', '%4$s')
+    "sessions_launcher_target_project" = @('%1$s', '%2$s')
+    "sessions_launcher_label_required" = @('%1$s')
+    "sessions_launcher_label_optional" = @('%1$s')
+    "runner_policy_param_required" = @('%1$s')
+    "runner_policy_param_too_long" = @('%1$s', '%2$d')
+    "runner_policy_param_shell_chars" = @('%1$s')
+    "runner_policy_param_control_chars" = @('%1$s')
+    "runner_policy_enum_invalid" = @('%1$s', '%2$s')
+    "runner_policy_bool_invalid" = @('%1$s')
+    "runner_policy_int_invalid" = @('%1$s')
+    "runner_policy_token_wildcard" = @('%1$s')
+    "runner_policy_token_path_chars" = @('%1$s')
+    "runner_policy_token_control_chars" = @('%1$s')
+    "runner_policy_token_shell_chars" = @('%1$s')
+    "runner_refresh_loaded" = @('%1$d', '%2$d')
+    "runner_blocked_one_way_release" = @('%1$s')
+    "runner_blocked_arbitrary_shell" = @('%1$s')
+    "runner_blocked_undiscovered" = @('%1$s', '%2$s')
+    "runner_confirm_blocked_restart" = @('%1$s', '%2$s')
+    "runner_offline_reconnect_run" = @('%1$s')
+    "runner_repo_refused_one_way_release" = @('%1$s')
+    "runner_repo_refused_arbitrary_shell" = @('%1$s')
+    "runner_repo_refused_undiscovered" = @('%1$s', '%2$s')
+    "runner_repo_double_confirm_required" = @('%1$s', '%2$s')
+    "runner_repo_offline_run" = @('%1$s')
+    "runner_repo_started_item" = @('%1$s')
+    "runner_repo_grant_high_risk" = @('%1$s')
+    "runner_repo_grant_read_only" = @('%1$s')
+    "runner_project_chip" = @('%1$s')
+    "runner_string_placeholder" = @('%1$s')
+    "runner_confirm_params_line" = @('%1$s')
+    "runner_exit_code_suffix" = @('%1$d')
 }
 
 $script:LatinAllowlist = @{
@@ -546,8 +594,8 @@ Run-Case '2. Cyrillic coverage, narrow allowlist, and canonical glossary spot-ch
     }
 }
 
-Run-Case '3. format-specifier parity across all 240 entries and zero unescaped apostrophes' {
-    Assert-That ($script:ExpectedFormatSpecs.Count -eq 240) "expected 240 format spec entries, got $($script:ExpectedFormatSpecs.Count)"
+Run-Case '3. format-specifier parity across all 288 entries and zero unescaped apostrophes' {
+    Assert-That ($script:ExpectedFormatSpecs.Count -eq 288) "expected 288 format spec entries, got $($script:ExpectedFormatSpecs.Count)"
     foreach ($kv in $script:ExpectedFormatSpecs.GetEnumerator()) {
         Assert-That ($entryMap.ContainsKey($kv.Key)) "missing format key: $($kv.Key)"
         $act = (@([regex]::Matches($entryMap[$kv.Key], '%(\d+\$)?[sdfoe]') | ForEach-Object { $_.Value }) -join ',')
@@ -1172,17 +1220,17 @@ $canon1108Group1Slices = @(
     },
     @{
         Rel = 'domain\sessions\SessionLauncherController.kt'
-        Req = @('fieldLabel = "Запрос сессии"', 'Сначала откройте окно запуска сессии.', 'Просмотр на телефоне отключён.', 'PQShell Session Deck')
+        Req = @('fieldLabel = text.get(R.string.session_prompt_field_label "Запрос сессии")', 'Сначала откройте окно запуска сессии.', 'Просмотр на телефоне отключён.', 'PQShell Session Deck')
         Bad = @('fieldLabel = "Session prompt"', 'Open the session launcher first.', 'Detached mobile view.', 'PC bridge is offline. Reconnect to start a desktop session.')
     },
     @{
         Rel = 'domain\sessions\InteractiveSessionModels.kt'
-        Req = @('Дозагрузка пропущенного вывода сессии с ПК..', 'Подключение к живой сессии на ПК..', 'Отправить прерывание Ctrl+C', '"Вверх"', '"Вниз"', '"Влево"', '"Вправо"', 'isBlocking = false')
+        Req = @('Дозагрузка пропущенного вывода сессии с ПК..', 'Подключение к живой сессии на ПК..', 'Отправить прерывание Ctrl+C', 'Отправить стрелку вверх', 'Отправить стрелку вниз', 'Отправить стрелку влево', 'Отправить стрелку вправо', 'isBlocking = false')
         Bad = @('Catching up missed output from PC session..', 'Attaching to live PC session..', 'Send Tab key', 'Send Ctrl+C interrupt key', 'Send Escape key')
     },
     @{
         Rel = 'domain\sessions\InteractiveSessionController.kt'
-        Req = @('fieldLabel = "Ответ в сессию"', 'Введите ответ перед отправкой.', 'Прерывание (Ctrl+C) отправлено', 'Запрошена корректная остановка')
+        Req = @('fieldLabel = text.get(R.string.sessions_reply_field_label "Ответ в сессию")', 'Введите ответ перед отправкой.', 'Прерывание (Ctrl+C) отправлено', 'Запрошена корректная остановка')
         Bad = @('fieldLabel = "Session reply"', 'Enter a reply before sending.', 'Sent Interrupt (Ctrl+C) to PC session.', 'Requested graceful stop on PC session.')
     },
     @{
@@ -1192,17 +1240,17 @@ $canon1108Group1Slices = @(
     },
     @{
         Rel = 'data\sessions\RemoteSessionsRepository.kt'
-        Req = @('Мост вернул пустой список сессий.', 'Переподключено - часть старого вывода вытеснена на ПК', 'Состояние сессии: $stateLabel', 'High-Risk Control', 'Read-Only')
+        Req = @('Мост вернул пустой список сессий.', 'Переподключено - часть старого вывода вытеснена на ПК', 'Состояние сессии: %1$s', 'High-Risk Control', 'Read-Only')
         Bad = @('Bridge returned an empty sessions list.', 'Reconnected - some older output was rotated on PC', 'Session state: ${newState.name', 'Could not parse session attach payload.')
     },
     @{
         Rel = 'ui\sessions\LiveDesktopSessionsScreen.kt'
-        Req = @('"Фильтр: ${panelState.projectFilterKey}"', 'Ожидают ответа в сессиях на ПК: $waitingCount', 'sessionSyncStatusLabel(attached.syncStatus)')
+        Req = @('Фильтр: %1$s', 'Ожидают ответа в сессиях на ПК: %1$d', 'sessionSyncStatusLabel(attached.syncStatus)')
         Bad = @('"Filter: ${panelState.projectFilterKey}"', 'desktop session(s) waiting for input', '"Sync: ${attached.syncStatus.name}')
     },
     @{
         Rel = 'ui\sessions\SelectiveSessionLauncherSheet.kt'
-        Req = @('"Проект: ${draft.projectName}', 'Тикет: ${draft.ticketId}', '(обязательно)', '(необязательно)')
+        Req = @('Проект: %1$s (%2$s) | Тикет: %3$s%4$s', '(обязательно)', '(необязательно)')
         Bad = @('"Project: ${draft.projectName}', 'Ticket: ${draft.ticketId}', '"$baseLabel (required)"', '"$baseLabel (optional)"')
     },
     @{
@@ -1225,7 +1273,7 @@ $canon1108Group2Slices = @(
     },
     @{
         Rel = 'domain\runner\SkillScriptSafetyPolicy.kt'
-        Req = @('validateSafeToken("Проект"', 'validateSafeToken("Тикет"', 'одностороннего релиза', 'одно из значений', '"one-way-release-forbidden"', '"raw-shell-forbidden"', '"double-confirmation-wrong-target"')
+        Req = @('validateSafeToken(text.get(R.string.runner_field_project "Проект")', 'validateSafeToken(text.get(R.string.runner_field_ticket "Тикет")', 'одностороннего релиза', 'одно из значений', '"one-way-release-forbidden"', '"raw-shell-forbidden"', '"double-confirmation-wrong-target"')
         Bad = @('validateSafeToken("Project"', 'validateSafeToken("Ticket"', 'cannot be a wildcard.', 'must be a valid integer.')
     },
     @{
@@ -1240,7 +1288,7 @@ $canon1108Group2Slices = @(
     },
     @{
         Rel = 'ui\runner\GuidedSkillScriptRunnerScreen.kt'
-        Req = @('"Проект: ${item.projectKey}"', '"Включено (true)"', '"Отключено (false)"', '"Введите целое число.."', '"портфолио"', '"Параметры: ${step.parameterSummary}"', '| код $it')
+        Req = @('Проект: %1$s', '"Включено (true)"', '"Отключено (false)"', '"Введите целое число.."', '"портфолио"', 'Параметры: %1$s', '| код %1$d')
         Bad = @('"Project: ${item.projectKey}"', '"Enabled (true)"', '"Disabled (false)"', '"Enter integer.."', 'ifBlank { "portfolio" }', '"Parameters: ${step.parameterSummary}"', '| exit $it')
     }
 )

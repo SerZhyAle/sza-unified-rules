@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `APP-COMMANDS` |
-| Version | 0.15, draft |
+| Version | 0.16, draft |
 | Home | the shared contracts catalog, domain `app-commands/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **reader of the discovery interface**: `tools/harness/portfolio/app-commands-list.ps1` lists what each registered product offers from its manifests. The owner is `shared` |
 
@@ -50,6 +50,7 @@ canon's business.
 - 0.13 (2026-12-23, section 17 items AL-AM): adds optional stdio tool-server (MCP) mode (`--json` parity; manifest listing noted per `filedo:FILEDO-1118`) and optional local resident helper with transparent direct fallback, citing `CLI-EVENT-STREAM` 0.23 item V (`answeredBy`/`index`) and 0.26 item AA (`shadowRead`) without restating them; `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (`CANONR-0759`).
 - 0.14 (2026-12-24, section 18 item AN): adds the optional base verb `can` (one line yes / no, exit 0 / 1 / 10, reason `unsupported`); `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (consolidation 2026-12-24).
 - 0.15 (2026-12-26, section 19 item AO): adds the optional exchange account CLI verb family (`exchange sign-in`, `sign-out`, `devices`, `pairing-code`, lifecycle verbs, `--secret-stdin`, pre-send TLS check, local-only boundary, frozen legacy aliases) and rule-12 reason `untrusted-cert`; `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (consolidation-2026-12-26b).
+- 0.16 (2026-12-27, section 20 item AP): adds the value kind `number` to `args[].kind` and `returns[].kind`; `schemaVersion` stays `1` and this lister reads neither member, so it owes no code change (`CANONR-1346`).
 
 ## Evidence
 

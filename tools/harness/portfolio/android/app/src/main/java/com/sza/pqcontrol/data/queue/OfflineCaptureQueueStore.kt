@@ -7,6 +7,7 @@ import com.sza.pqcontrol.domain.model.InboxPacketManifest
 import com.sza.pqcontrol.domain.model.InboxPacketManifestFormatter
 import com.sza.pqcontrol.domain.model.InboxPacketValidator
 import com.sza.pqcontrol.domain.model.OfflineCaptureQueueItem
+import com.sza.pqcontrol.domain.voice.VoiceDeliveryStateMachine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,6 +84,19 @@ interface OfflineCaptureQueueStore {
     ): OfflineCaptureQueueItem
 
     suspend fun pendingForFlush(): List<OfflineCaptureQueueItem>
+
+    /**
+     * Atomically claims a QUEUED or FAILED packet into SENDING for delivery.
+     * Returns null when the packet does not exist or is already claimed/delivered.
+     */
+    suspend fun tryClaimForSending(packetId: String): OfflineCaptureQueueItem? {
+        val candidate = pendingForFlush().firstOrNull { it.packetId == packetId } ?: return null
+        markSending(packetId)
+        return items.value.firstOrNull { it.packetId == packetId }
+            ?.takeIf { it.deliveryState == CaptureDeliveryState.SENDING }
+            ?: candidate
+    }
+
     suspend fun markQueued(packetId: String)
     suspend fun markSending(packetId: String)
     suspend fun markSent(packetId: String)
@@ -101,24 +115,12 @@ interface OfflineCaptureQueueStore {
 class AtomicFileOfflineCaptureQueueStore(
     private val storeFile: File,
 ) : OfflineCaptureQueueStore {
-    private val mutex = Mutex()
+    private val mutex: Mutex = lockFor(storeFile)
     private val _items = MutableStateFlow<List<OfflineCaptureQueueItem>>(emptyList())
     override val items: StateFlow<List<OfflineCaptureQueueItem>> = _items.asStateFlow()
 
     override suspend fun load(): List<OfflineCaptureQueueItem> = mutex.withLock {
-        if (!storeFile.exists()) {
-            _items.value = emptyList()
-            return@withLock emptyList()
-        }
-        val decoded = runCatching {
-            val raw = storeFile.readText(Charsets.UTF_8)
-            AtomicJsonFileSupport.json.decodeFromString(PersistedCaptureQueue.serializer(), raw)
-        }.getOrElse {
-            PersistedCaptureQueue()
-        }
-        val ordered = decoded.items.sortedBy { it.manifest.createdAtEpochMs }
-        _items.value = ordered
-        ordered
+        reloadFromDiskLocked()
     }
 
     override suspend fun enqueueText(
@@ -250,20 +252,39 @@ class AtomicFileOfflineCaptureQueueStore(
             taskTypeWireName = taskTypeWireName,
             languageTag = languageTag,
         )
-        val updated = (_items.value.filterNot { it.packetId == packetId } + item)
+        val current = reloadFromDiskLocked()
+        val updated = (current.filterNot { it.packetId == packetId } + item)
             .sortedBy { it.manifest.createdAtEpochMs }
         persistLocked(updated)
         item
     }
 
     override suspend fun pendingForFlush(): List<OfflineCaptureQueueItem> = mutex.withLock {
-        _items.value.filter {
+        reloadFromDiskLocked().filter {
             it.deliveryState == CaptureDeliveryState.QUEUED || it.deliveryState == CaptureDeliveryState.FAILED
         }.sortedBy { it.manifest.createdAtEpochMs }
     }
 
+    override suspend fun tryClaimForSending(packetId: String): OfflineCaptureQueueItem? = mutex.withLock {
+        val current = reloadFromDiskLocked()
+        val existing = current.firstOrNull { it.packetId == packetId } ?: return@withLock null
+        if (existing.deliveryState != CaptureDeliveryState.QUEUED &&
+            existing.deliveryState != CaptureDeliveryState.FAILED
+        ) {
+            return@withLock null
+        }
+        val claimed = existing.copy(
+            deliveryState = CaptureDeliveryState.SENDING,
+            attemptCount = existing.attemptCount + 1,
+            lastError = null,
+        )
+        val updated = current.map { if (it.packetId == packetId) claimed else it }
+        persistLocked(updated)
+        claimed
+    }
+
     override suspend fun markQueued(packetId: String) = updateItem(packetId) { item ->
-        if (item.deliveryState == CaptureDeliveryState.FILED || item.deliveryState == CaptureDeliveryState.RUNNING) {
+        if (!VoiceDeliveryStateMachine.canTransition(item.deliveryState, CaptureDeliveryState.QUEUED)) {
             item
         } else {
             item.copy(
@@ -274,15 +295,19 @@ class AtomicFileOfflineCaptureQueueStore(
     }
 
     override suspend fun markSending(packetId: String) = updateItem(packetId) { item ->
-        item.copy(
-            deliveryState = CaptureDeliveryState.SENDING,
-            attemptCount = item.attemptCount + 1,
-            lastError = null,
-        )
+        if (!VoiceDeliveryStateMachine.canTransition(item.deliveryState, CaptureDeliveryState.SENDING)) {
+            item
+        } else {
+            item.copy(
+                deliveryState = CaptureDeliveryState.SENDING,
+                attemptCount = item.attemptCount + 1,
+                lastError = null,
+            )
+        }
     }
 
     override suspend fun markSent(packetId: String) = updateItem(packetId) { item ->
-        if (item.deliveryState == CaptureDeliveryState.FILED || item.deliveryState == CaptureDeliveryState.RUNNING) {
+        if (!VoiceDeliveryStateMachine.canTransition(item.deliveryState, CaptureDeliveryState.SENT)) {
             item
         } else {
             item.copy(
@@ -321,19 +346,27 @@ class AtomicFileOfflineCaptureQueueStore(
     }
 
     override suspend fun markFailed(packetId: String, error: String) = updateItem(packetId) { item ->
-        item.copy(
-            deliveryState = CaptureDeliveryState.FAILED,
-            lastError = error,
-        )
+        if (!VoiceDeliveryStateMachine.canTransition(item.deliveryState, CaptureDeliveryState.FAILED)) {
+            item
+        } else {
+            item.copy(
+                deliveryState = CaptureDeliveryState.FAILED,
+                lastError = error,
+            )
+        }
     }
 
     override suspend fun remove(packetId: String) = mutex.withLock {
-        val updated = _items.value.filterNot { it.packetId == packetId }
-        persistLocked(updated)
+        val current = reloadFromDiskLocked()
+        val updated = current.filterNot { it.packetId == packetId }
+        if (updated.size != current.size) {
+            persistLocked(updated)
+        }
     }
 
     override suspend fun exportPacketFolder(packetId: String, newSpoolDir: File): File = mutex.withLock {
-        val item = _items.value.firstOrNull { it.packetId == packetId }
+        val current = reloadFromDiskLocked()
+        val item = current.firstOrNull { it.packetId == packetId }
             ?: throw IllegalArgumentException("Packet not found in queue: $packetId")
         val errors = InboxPacketValidator.validate(item.manifest)
         if (errors.isNotEmpty()) {
@@ -364,10 +397,36 @@ class AtomicFileOfflineCaptureQueueStore(
         packetId: String,
         transform: (OfflineCaptureQueueItem) -> OfflineCaptureQueueItem,
     ) = mutex.withLock {
-        val updated = _items.value.map { item ->
-            if (item.packetId == packetId) transform(item) else item
+        val current = reloadFromDiskLocked()
+        var changed = false
+        val updated = current.map { item ->
+            if (item.packetId == packetId) {
+                val next = transform(item)
+                if (next != item) changed = true
+                next
+            } else {
+                item
+            }
         }
-        persistLocked(updated)
+        if (changed) {
+            persistLocked(updated)
+        }
+    }
+
+    private fun reloadFromDiskLocked(): List<OfflineCaptureQueueItem> {
+        if (!storeFile.exists()) {
+            _items.value = emptyList()
+            return emptyList()
+        }
+        val decoded = runCatching {
+            val raw = storeFile.readText(Charsets.UTF_8)
+            AtomicJsonFileSupport.json.decodeFromString(PersistedCaptureQueue.serializer(), raw)
+        }.getOrElse {
+            PersistedCaptureQueue()
+        }
+        val ordered = decoded.items.sortedBy { it.manifest.createdAtEpochMs }
+        _items.value = ordered
+        return ordered
     }
 
     private fun persistLocked(items: List<OfflineCaptureQueueItem>) {
@@ -378,6 +437,17 @@ class AtomicFileOfflineCaptureQueueStore(
         val normalized = if (payload.endsWith("\n")) payload else "$payload\n"
         AtomicJsonFileSupport.writeUtf8Atomic(storeFile, normalized)
         _items.value = items
+    }
+
+    companion object {
+        private val pathLocks = HashMap<String, Mutex>()
+
+        private fun lockFor(file: File): Mutex {
+            val key = runCatching { file.canonicalPath }.getOrElse { file.absoluteFile.normalize().path }
+            return synchronized(pathLocks) {
+                pathLocks.getOrPut(key) { Mutex() }
+            }
+        }
     }
 }
 
@@ -393,38 +463,40 @@ class OfflineQueueFlusher(
 
     suspend fun flushPending(): FlushSummary {
         val pending = store.pendingForFlush()
+        var attempted = 0
         var succeeded = 0
         var failed = 0
         for (item in pending) {
-            store.markSending(item.packetId)
-            val result = runCatching { transport.deliver(item) }
+            val claimed = store.tryClaimForSending(item.packetId) ?: continue
+            attempted++
+            val result = runCatching { transport.deliver(claimed) }
                 .getOrElse { error ->
                     CaptureDeliveryResult.Failed(error.message ?: error::class.java.simpleName)
                 }
             when (result) {
                 is CaptureDeliveryResult.Sent -> {
-                    store.markSent(item.packetId)
+                    store.markSent(claimed.packetId)
                     succeeded++
                 }
 
                 is CaptureDeliveryResult.Filed -> {
-                    store.markFiled(item.packetId, result.ticketIds)
+                    store.markFiled(claimed.packetId, result.ticketIds)
                     succeeded++
                 }
 
                 is CaptureDeliveryResult.Running -> {
-                    store.markRunning(item.packetId, result.ticketIds, result.workerSlotId)
+                    store.markRunning(claimed.packetId, result.ticketIds, result.workerSlotId)
                     succeeded++
                 }
 
                 is CaptureDeliveryResult.Failed -> {
-                    store.markFailed(item.packetId, result.reason)
+                    store.markFailed(claimed.packetId, result.reason)
                     failed++
                 }
             }
         }
         return FlushSummary(
-            attempted = pending.size,
+            attempted = attempted,
             succeeded = succeeded,
             failed = failed,
         )

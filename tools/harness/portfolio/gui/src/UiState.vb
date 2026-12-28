@@ -83,7 +83,8 @@ Public Class UiState
             Dim options As New JsonSerializerOptions With {.WriteIndented = True}
             Dim json = JsonSerializer.Serialize(data, options)
             FileDoCli.WriteAllText(filePath, json, replace:=True)
-        Catch
+        Catch ex As Exception
+            Diagnostics.Trace.TraceWarning("UiState.Save failed: " & ex.Message)
         End Try
     End Sub
 
@@ -114,7 +115,8 @@ Public Class UiState
             Dim options As New JsonSerializerOptions With {.WriteIndented = True}
             Dim json = JsonSerializer.Serialize(data, options)
             FileDoCli.WriteAllText(filePath, json, replace:=True)
-        Catch
+        Catch ex As Exception
+            Diagnostics.Trace.TraceWarning("UiState.SaveProviderLimitsState failed: " & ex.Message)
         End Try
     End Sub
 

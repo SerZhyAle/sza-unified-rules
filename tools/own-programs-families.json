@@ -1350,7 +1350,21 @@
         }
       ],
       "bypassExcludeRegex": "(?i)(?:\\bstag(?:e|ing)\\b|\\blab(?:\\b|-)|\\bgit@|github\\.com|gitlab\\.com|\\blocalhost\\b|\\b127\\.0\\.0\\.1\\b|(?:^|\\s)-(?:V|-help)(?:\\s|$))",
-      "hookHint": "another of the owner's devices: 'fms-agent run <device> \"<verb>\" --args <json> --json' (agent-client) or 'FastMediaSorterCompanion.exe exchange devices|file send|share add .. --json | Out-String'"
+      "hookHint": "another of the owner's devices: FileDO MCP 'host'/'from-host'/'to-host' (or 'filedo copy --to-host|--from-host <name> --json') for Windows dev files, 'windows-host.ps1 run' for remote PowerShell, or 'fms-agent run <device> \"<verb>\" --args <json> --json' / 'FastMediaSorterCompanion.exe exchange devices|file send|share add .. --json | Out-String' for exchange"
+    },
+    {
+      "id": "android_ops",
+      "program": "filedo",
+      "mcpTools": ["android_log", "android_packages"],
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:android\\s+(?:log|packages)\\b|(?:copy|list|sizes|exists|info|read-text|hash|move|delete)\\b[^;\\n]*--host\\s+['\"]?adb:)",
+      "bypassConditional": [
+        {
+          "heads": ["adb"],
+          "regex": "(?i)^(?:\\s*(?:[A-Za-z_]\\w*=\\S+\\s+)*(?:\\S*[\\\\/])?adb(?:\\.exe)?)?(?:\\s+(?:-[de]|-[stHPL]\\s+\\S+))*\\s+pull(?:\\s|$)"
+        }
+      ],
+      "bypassExcludeRegex": "(?i)(?:(?:^|\\s)-(?:h|-help|v|version)(?:\\s|$)|\\brun-as:)",
+      "hookHint": "Android files/logs/packages: FileDO MCP 'copy(host=\"adb:<serial>\")' / 'android_log' / 'android_packages' (or 'filedo copy --host adb:<serial> <remote> <local> replace --json' / 'android-device.ps1 pull')"
     },
     {
       "id": "file_ops",

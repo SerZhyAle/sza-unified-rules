@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.util.Locale
 
 /**
  * Pure reducer folding CANONR-0943 command snapshots and compressed stream deltas
@@ -122,6 +123,9 @@ object BridgeDeltaReducer {
         projectKey: String,
         dataJson: String,
         nowEpochMs: Long,
+        append: Boolean = false,
+        sectionFilter: String = "all",
+        query: String = "",
     ): PortfolioSnapshot {
         val base = current ?: emptySnapshot(nowEpochMs)
         val cleanKey = projectKey.trim()
@@ -136,8 +140,29 @@ object BridgeDeltaReducer {
             it.key.equals(resolvedProjectKey, ignoreCase = true)
         }
 
+        val normalizedSectionFilter = sectionFilter.trim().lowercase(Locale.ROOT).ifEmpty { "all" }
+        val cleanQuery = query.trim()
+        val isFilteredRequest = normalizedSectionFilter != "all" || cleanQuery.isNotEmpty()
+
+        val serverTotalCount = (obj.intField("totalCount") ?: obj.intField("count"))?.coerceAtLeast(0)
+        val serverFilteredCount = obj.intField("filteredCount")?.coerceAtLeast(0)
+        val serverRunnableCount = obj.intField("runnableCount")?.coerceAtLeast(0)
+        val serverWaitingCount = (obj.intField("waitingCount") ?: obj.intField("blockedCount"))?.coerceAtLeast(0)
+        val serverReleaseReadyCount = obj.intField("releaseReadyCount")?.coerceAtLeast(0)
+        val serverPackageCount = obj.intField("packageCount")?.coerceAtLeast(0)
+        val explicitPagingSupported = obj.boolField("pagingSupported")
+        val hasAuthoritativeServerCounts = serverRunnableCount != null ||
+            serverWaitingCount != null ||
+            serverReleaseReadyCount != null ||
+            serverPackageCount != null
+        val serverTruncated = obj.boolField("truncated")
+        val serverHasMore = obj.boolField("hasMore")
+        val serverNextOffset = obj.intField("nextOffset")?.takeIf { it >= 0 }
+        val serverOffset = obj.intField("offset")?.coerceAtLeast(0) ?: 0
+        val resolvedPagingSupported = explicitPagingSupported == true
+
         val queue: ProjectPrivateQueue
-        val runnableFromRows: Int?
+        val runnableFromRows: Int
         val rowsArray = obj["rows"] as? JsonArray
         val hasStructuredShape = obj.containsKey("packages") ||
             obj.containsKey("releaseReady") ||
@@ -147,7 +172,7 @@ object BridgeDeltaReducer {
             val decoded = runCatching {
                 json.decodeFromString(ProjectPrivateQueue.serializer(), dataJson)
             }.getOrNull()
-            queue = PrivateQueueGrouper.normalizeQueue(
+            val normalized = PrivateQueueGrouper.normalizeQueue(
                 (decoded ?: existingQueue ?: ProjectPrivateQueue(projectKey = resolvedProjectKey)).copy(
                     projectKey = resolvedProjectKey,
                     currentRelease = decoded?.currentRelease
@@ -156,20 +181,103 @@ object BridgeDeltaReducer {
                         ?: existingSummary?.currentRelease,
                 ),
             )
-            runnableFromRows = queue.packages.sumOf { pkg ->
+            val loadedCount = normalized.packages.sumOf { it.tickets.size } +
+                normalized.releaseReady.size +
+                normalized.waiting.size
+            val isOlderTruncated = !resolvedPagingSupported &&
+                (serverTruncated == true || (serverTotalCount != null && serverTotalCount > loadedCount))
+            val resolvedHasMore = if (resolvedPagingSupported) {
+                serverHasMore ?: decoded?.hasMore ?: false
+            } else {
+                false
+            }
+            val resolvedTruncated = if (resolvedPagingSupported) {
+                serverTruncated ?: resolvedHasMore
+            } else {
+                isOlderTruncated || (decoded?.truncated == true && !hasAuthoritativeServerCounts)
+            }
+            val resolvedNextOffset = if (resolvedPagingSupported && resolvedHasMore) {
+                serverNextOffset ?: decoded?.nextOffset
+            } else {
+                null
+            }
+            queue = normalized.copy(
+                totalCount = serverTotalCount ?: decoded?.totalCount,
+                filteredCount = serverFilteredCount ?: decoded?.filteredCount,
+                loadedRowCount = loadedCount,
+                truncated = resolvedTruncated,
+                hasMore = resolvedHasMore,
+                nextOffset = resolvedNextOffset,
+                pagingSupported = resolvedPagingSupported,
+                serverPackageCount = serverPackageCount ?: decoded?.serverPackageCount,
+                serverReleaseReadyCount = serverReleaseReadyCount ?: decoded?.serverReleaseReadyCount,
+                serverWaitingCount = serverWaitingCount ?: decoded?.serverWaitingCount,
+                serverRunnableCount = serverRunnableCount ?: decoded?.serverRunnableCount,
+                activeSectionFilter = normalizedSectionFilter,
+                activeQuery = cleanQuery,
+            )
+            runnableFromRows = normalized.packages.sumOf { pkg ->
                 pkg.tickets.count { !it.isHeld && it.section == TicketQueueSection.PACKAGE }
             }
         } else if (rowsArray != null) {
             val rawRows = rowsArray.mapNotNull { element -> parseRawQueueRow(element, resolvedProjectKey) }
-            queue = PrivateQueueGrouper.fromRawRows(
+            val dedupedById = LinkedHashMap<String, RawQueueRow>()
+            if (append && existingQueue != null) {
+                for (row in extractExistingRows(existingQueue, resolvedProjectKey)) {
+                    dedupedById[row.id.lowercase(Locale.ROOT)] = row
+                }
+            }
+            for (row in rawRows) {
+                dedupedById[row.id.lowercase(Locale.ROOT)] = row
+            }
+            val mergedRows = dedupedById.values.toList()
+            val grouped = PrivateQueueGrouper.fromRawRows(
                 projectKey = resolvedProjectKey,
-                rows = rawRows,
+                rows = mergedRows,
                 existingQueue = existingQueue,
                 currentRelease = obj.intField("currentRelease")
                     ?: existingQueue?.currentRelease
                     ?: existingSummary?.currentRelease,
             )
-            runnableFromRows = rawRows.count { it.isRunnable && !it.isHeld }
+            val loadedCount = grouped.packages.sumOf { it.tickets.size } +
+                grouped.releaseReady.size +
+                grouped.waiting.size
+            val isOlderTruncated = !resolvedPagingSupported &&
+                (serverTruncated == true || (serverTotalCount != null && serverTotalCount > rawRows.size))
+            val resolvedHasMore = if (resolvedPagingSupported) {
+                serverHasMore ?: run {
+                    val effectiveTotal = serverFilteredCount ?: serverTotalCount
+                    effectiveTotal != null && rawRows.isNotEmpty() && (serverOffset + rawRows.size) < effectiveTotal
+                }
+            } else {
+                false
+            }
+            val resolvedTruncated = if (resolvedPagingSupported) {
+                serverTruncated ?: resolvedHasMore
+            } else {
+                isOlderTruncated
+            }
+            val resolvedNextOffset = if (resolvedPagingSupported && resolvedHasMore) {
+                serverNextOffset ?: (serverOffset + rawRows.size)
+            } else {
+                null
+            }
+            queue = grouped.copy(
+                totalCount = serverTotalCount,
+                filteredCount = serverFilteredCount,
+                loadedRowCount = loadedCount,
+                truncated = resolvedTruncated,
+                hasMore = resolvedHasMore,
+                nextOffset = resolvedNextOffset,
+                pagingSupported = resolvedPagingSupported,
+                serverPackageCount = serverPackageCount,
+                serverReleaseReadyCount = serverReleaseReadyCount,
+                serverWaitingCount = serverWaitingCount,
+                serverRunnableCount = serverRunnableCount,
+                activeSectionFilter = normalizedSectionFilter,
+                activeQuery = cleanQuery,
+            )
+            runnableFromRows = mergedRows.count { it.isRunnable && !it.isHeld }
         } else {
             return base.copy(lastSyncedAtEpochMs = nowEpochMs)
         }
@@ -187,13 +295,24 @@ object BridgeDeltaReducer {
             ?.mapNotNull { element -> (element as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } }
             ?.distinct()
 
-        val blockedCount = queue.waiting.size
+        val nextRunnableCount = serverRunnableCount
+            ?: if ((queue.truncated || isFilteredRequest) && existingSummary != null) {
+                existingSummary.runnableCount
+            } else {
+                runnableFromRows
+            }
+        val nextBlockedCount = serverWaitingCount
+            ?: if ((queue.truncated || isFilteredRequest) && existingSummary != null) {
+                existingSummary.blockedCount
+            } else {
+                queue.waiting.size
+            }
         val nextProjects = if (existingSummary != null) {
             base.projects.map { project ->
                 if (project.key.equals(resolvedProjectKey, ignoreCase = true)) {
                     project.copy(
-                        runnableCount = runnableFromRows,
-                        blockedCount = blockedCount,
+                        runnableCount = nextRunnableCount,
+                        blockedCount = nextBlockedCount,
                         currentRelease = queue.currentRelease ?: project.currentRelease,
                         platformOverlay = platformOverlay ?: project.platformOverlay,
                         supportsAndroidBuild = supportsAndroidBuild ?: project.supportsAndroidBuild,
@@ -208,8 +327,8 @@ object BridgeDeltaReducer {
                 key = resolvedProjectKey,
                 name = resolvedProjectKey,
                 currentRelease = queue.currentRelease,
-                runnableCount = runnableFromRows,
-                blockedCount = blockedCount,
+                runnableCount = nextRunnableCount,
+                blockedCount = nextBlockedCount,
                 platformOverlay = platformOverlay,
                 supportsAndroidBuild = supportsAndroidBuild,
                 artifactExtensions = artifactExtensions.orEmpty(),
@@ -365,6 +484,77 @@ object BridgeDeltaReducer {
             }
         }
         return base.copy(projects = projectsByKey.values.sortedBy { it.key.lowercase() })
+    }
+
+    private fun extractExistingRows(
+        queue: ProjectPrivateQueue,
+        fallbackRepo: String,
+    ): List<RawQueueRow> {
+        val rows = ArrayList<RawQueueRow>()
+        for (pkg in queue.packages) {
+            val label = pkg.label.ifBlank {
+                if (pkg.packageNumber == PrivateQueueGrouper.UNSCHEDULED_PACKAGE_NUMBER) {
+                    PrivateQueueGrouper.UNSCHEDULED_LABEL
+                } else {
+                    PrivateQueueGrouper.numberedPackageLabel(pkg.packageNumber)
+                }
+            }
+            for (ticket in pkg.tickets) {
+                rows.add(
+                    RawQueueRow(
+                        repo = fallbackRepo,
+                        id = ticket.id,
+                        target = "$fallbackRepo:${ticket.id}",
+                        title = ticket.title,
+                        status = ticket.status,
+                        packageLabel = label,
+                        isHeld = ticket.isHeld,
+                        isPinned = ticket.isPinned,
+                        isRunnable = !ticket.isHeld && ticket.section == TicketQueueSection.PACKAGE,
+                        complexity = ticket.complexity,
+                        priority = ticket.priority,
+                        blockerSummary = ticket.blockerSummary,
+                    ),
+                )
+            }
+        }
+        for (ticket in queue.releaseReady) {
+            rows.add(
+                RawQueueRow(
+                    repo = fallbackRepo,
+                    id = ticket.id,
+                    target = "$fallbackRepo:${ticket.id}",
+                    title = ticket.title,
+                    status = ticket.status,
+                    packageLabel = "release-ready",
+                    isHeld = ticket.isHeld,
+                    isPinned = ticket.isPinned,
+                    isRunnable = false,
+                    complexity = ticket.complexity,
+                    priority = ticket.priority,
+                    blockerSummary = ticket.blockerSummary,
+                ),
+            )
+        }
+        for (ticket in queue.waiting) {
+            rows.add(
+                RawQueueRow(
+                    repo = fallbackRepo,
+                    id = ticket.id,
+                    target = "$fallbackRepo:${ticket.id}",
+                    title = ticket.title,
+                    status = ticket.status,
+                    packageLabel = "waiting",
+                    isHeld = ticket.isHeld,
+                    isPinned = ticket.isPinned,
+                    isRunnable = false,
+                    complexity = ticket.complexity,
+                    priority = ticket.priority,
+                    blockerSummary = ticket.blockerSummary,
+                ),
+            )
+        }
+        return rows
     }
 
     private fun parseRawQueueRow(element: JsonElement, fallbackRepo: String): RawQueueRow? {

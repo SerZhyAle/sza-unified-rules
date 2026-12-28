@@ -144,6 +144,10 @@ namespace PQShell.Modern.RemoteBridge.Tests
         public byte[]? LastAttachmentBytes { get; private set; }
         public string? LastAttachmentPath { get; private set; }
         public Func<DraftSpecRequest, PortfolioCliResult>? DraftHandler { get; set; }
+        public TaskCompletionSource<PortfolioCliResult>? DraftGate { get; set; }
+        public TaskCompletionSource<bool>? DraftStarted { get; set; }
+        public int DraftCallCount;
+        public static Func<DateTimeOffset> FixedClock(DateTimeOffset value) => () => value;
         public string? LastStopLevel { get; private set; }
         public string? LastStopTargetKind { get; private set; }
         public string? LastStopTarget { get; private set; }
@@ -200,6 +204,7 @@ namespace PQShell.Modern.RemoteBridge.Tests
         { return Task.FromResult(new PortfolioCliResult { ExitCode = 0, Output = "synced" }); }
         public Task<PortfolioCliResult> DraftSpecAsync(DraftSpecRequest request, CancellationToken ct = default)
         {
+            System.Threading.Interlocked.Increment(ref DraftCallCount);
             Calls.Add("draft:" + request.ProjectKey + ":" + request.Slug);
             LastDraftRequest = request;
             LastAttachmentName = null;
@@ -211,6 +216,11 @@ namespace PQShell.Modern.RemoteBridge.Tests
                 LastAttachmentPath = p;
                 LastAttachmentName = Path.GetFileName(p);
                 if (File.Exists(p)) LastAttachmentBytes = File.ReadAllBytes(p);
+            }
+            if (DraftGate != null)
+            {
+                DraftStarted?.TrySetResult(true);
+                return DraftGate.Task;
             }
             if (DraftHandler != null) return Task.FromResult(DraftHandler(request));
             return Task.FromResult(new PortfolioCliResult { ExitCode = 0, Output = "drafted" });
@@ -581,7 +591,9 @@ try {
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratchCompileDir
-    Add-Type -Path ($seamSources + $sources + @($feSupport.BridgeSourcePath, $testFakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs) -IgnoreWarnings
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
+    Add-Type -Path ($seamSources + $sources + @($feSupport.BridgeSourcePath, $testFakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs) -IgnoreWarnings
 } finally {
     if (Test-Path -LiteralPath $scratchCompileDir) { Remove-Item -LiteralPath $scratchCompileDir -Recurse -Force }
 }
@@ -2399,7 +2411,7 @@ try {
                 ($seenEvTypes25 -contains 'workers.delta') -and
                 (($seenEvTypes25 -contains 'queues.delta') -or ($seenEvTypes25 -contains 'portfolio.summary')) -and
                 $crQ.Ok -and $crQ.CommandResult.Data.Contains('CANONR-9999') -and
-                $crW.Ok -and $crW.CommandResult.Data.Contains('alpha') -and
+                $crW.Ok -and $crW.CommandResult.Data.Contains('alpha') -and $crW.CommandResult.Data.Contains('startedAtUtc') -and
                 $crPin.Ok -and ($fakeData25.Calls -contains 'pin:alpha:CANONR-9999') -and
                 $crPause.Ok -and ($fakeData25.Calls -contains 'pause'))
 
@@ -2648,7 +2660,7 @@ try {
     $store27 = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r27)
     $store27.Save((New-OnConfig @((New-Dev 'dev-ev27' 'Always' 'Always' 'None'))))
     $now27 = [DateTimeOffset]::Parse('2026-12-25T20:00:00Z')
-    $clk27 = [Func[DateTimeOffset]] { $now27 }
+    $clk27 = [PQShell.Modern.RemoteBridge.Tests.FakePortfolioDataService]::FixedClock($now27)
     $ring27 = [PQShell.Modern.RemoteBridge.RemoteReplayRingStore]::new($r27, $clk27)
     $audit27 = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r27, $clk27)
     $pair27 = [PQShell.Modern.RemoteBridge.RemotePairingService]::new($store27, $clk27)
@@ -2803,6 +2815,113 @@ try {
         $bad27 = @($c27.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
         if ($bad27.Count -gt 0) { "  case27 failed: $($bad27 -join ', ')" }
         Assert-Case 'CANONR-1074: voice task audio SHA-256/name/size guards, voice-only stub+attach+cleanup, pin/slugPrefix/taskType/language, JSON response, redaction & CLI parity' ($bad27.Count -eq 0)
+
+        # ---- 27b CANONR-1366: non-ASCII slug delegation to spec-draft, voice-only packet suffix, and packetId dedup ----
+        $cyrText = -join ([char[]]@(0x0432, 0x0020, 0x0430, 0x043D, 0x0434, 0x0440, 0x043E, 0x0438, 0x0434, 0x0020, 0x0431, 0x0430, 0x0433))
+        $mixedText = (-join ([char[]]@(0x0412, 0x0020))) + 'android' + (-join ([char[]]@(0x0020, 0x0431, 0x0430, 0x0433)))
+        $cyrAudio = (-join ([char[]]@(0x0437, 0x0430, 0x043F, 0x0438, 0x0441, 0x044C))) + '.m4a'
+        $script:slugCounter = 0
+        $fakeData27.DraftHandler = [Func[PQShell.Modern.Data.DraftSpecRequest, PQShell.Modern.Data.PortfolioCliResult]] {
+            param($req)
+            $script:slugCounter++
+            $r = [PQShell.Modern.Data.PortfolioCliResult]::new()
+            $r.ExitCode = 0
+            $r.Output = "drafted canon:CANONR-$(1400 + $script:slugCounter) file=PLAN/CANONR-$(1400 + $script:slugCounter)_t.md priority=50 pq=dispatchable"
+            return $r
+        }
+        $rCyrPlain = & $sendRemote27 @{ text = $cyrText; project = 'canon'; packetId = 'pkt-cyr-plain' }
+        $slugCyrPlain = $fakeData27.LastDraftRequest.Slug
+        $rCyrBug = & $sendRemote27 @{ text = $cyrText; project = 'canon'; taskType = 'bug'; packetId = 'pkt-cyr-bug' }
+        $slugCyrBug = $fakeData27.LastDraftRequest.Slug
+        $rCyrHotfix = & $sendRemote27 @{ text = $cyrText; project = 'canon'; taskType = 'hotfix'; packetId = 'pkt-cyr-hot' }
+        $slugCyrHotfix = $fakeData27.LastDraftRequest.Slug
+        $rMixed = & $sendRemote27 @{ text = $mixedText; project = 'canon'; packetId = 'pkt-mixed' }
+        $slugMixed = $fakeData27.LastDraftRequest.Slug
+        $rVoCyr = & $sendRemote27 @{
+            voiceOnly = 'true'; project = 'canon'; packetId = 'pkt-1798396439747-0930ebb5'
+            audioFileName = $cyrAudio; audioMimeType = 'audio/mp4'; audioSha256 = $audioSha27; audioBase64 = $audioB64_27
+        }
+        $slugVoCyr = $fakeData27.LastDraftRequest.Slug
+        $slugsOk27b = (
+            $rCyrPlain.Outcome -eq $Outcome::Done -and $slugCyrPlain -ceq '' -and
+            $rCyrBug.Outcome -eq $Outcome::Done -and $slugCyrBug -ceq 'bugfix-' -and
+            $rCyrHotfix.Outcome -eq $Outcome::Done -and $slugCyrHotfix -ceq 'hotfix-' -and
+            $rMixed.Outcome -eq $Outcome::Done -and $slugMixed -ceq '' -and
+            $rVoCyr.Outcome -eq $Outcome::Done -and $slugVoCyr.StartsWith('voice-note-') -and $slugVoCyr.Contains('0930ebb5') -and $slugVoCyr -cne 'voice-task' -and $slugVoCyr -cne 'voice-note'
+        )
+
+        # Sequential duplicate packetId returns original Done result with the new caller's RequestId without re-calling DraftSpecAsync
+        $beforeSeq = $fakeData27.DraftCallCount
+        $envSeq1 = New-Req 'voice task' 'dev-ev27' @{ text = $cyrText; project = 'canon'; packetId = 'pkt-seq-dup' } $now27
+        $envSeq2 = New-Req 'voice task' 'dev-ev27' @{ text = $cyrText; project = 'canon'; packetId = 'pkt-seq-dup' } $now27
+        $resSeq1 = $disp27.DispatchSignedRemoteAsync($AuthType::SignEnvelope($envSeq1, $key27, $true, $false), $true).GetAwaiter().GetResult().Result
+        $resSeq2 = $disp27.DispatchSignedRemoteAsync($AuthType::SignEnvelope($envSeq2, $key27, $true, $false), $true).GetAwaiter().GetResult().Result
+        $seqJson1 = $resSeq1.Data | ConvertFrom-Json
+        $seqJson2 = $resSeq2.Data | ConvertFrom-Json
+        $seqDupOk27b = (
+            $fakeData27.DraftCallCount -eq ($beforeSeq + 1) -and
+            $resSeq1.Outcome -eq $Outcome::Done -and $resSeq2.Outcome -eq $Outcome::Done -and
+            $resSeq2.RequestId -ceq $envSeq2.RequestId -and $resSeq2.RequestId -cne $resSeq1.RequestId -and
+            $seqJson1.ticketId -ceq $seqJson2.ticketId -and $seqJson2.ticketId.StartsWith('canon:CANONR-')
+        )
+
+        # Concurrent in-flight duplicate packetId coalesces to a single DraftSpecAsync call
+        $beforeConc = $fakeData27.DraftCallCount
+        $gate27b = [System.Threading.Tasks.TaskCompletionSource[PQShell.Modern.Data.PortfolioCliResult]]::new([System.Threading.Tasks.TaskCreationOptions]::RunContinuationsAsynchronously)
+        $started27b = [System.Threading.Tasks.TaskCompletionSource[bool]]::new([System.Threading.Tasks.TaskCreationOptions]::RunContinuationsAsynchronously)
+        $fakeData27.DraftGate = $gate27b
+        $fakeData27.DraftStarted = $started27b
+        $envC1 = New-Req 'voice task' 'dev-ev27' @{ text = $cyrText; project = 'canon'; packetId = 'pkt-conc-dup' } $now27
+        $envC2 = New-Req 'voice task' 'dev-ev27' @{ text = $cyrText; project = 'canon'; packetId = 'pkt-conc-dup' } $now27
+        $tC1 = $disp27.DispatchSignedRemoteAsync($AuthType::SignEnvelope($envC1, $key27, $true, $false), $true)
+        [void]$started27b.Task.Wait(2000)
+        $tC2 = $disp27.DispatchSignedRemoteAsync($AuthType::SignEnvelope($envC2, $key27, $true, $false), $true)
+        $resDoneC = [PQShell.Modern.Data.PortfolioCliResult]::new()
+        $resDoneC.ExitCode = 0
+        $resDoneC.Output = 'drafted canon:CANONR-1999 file=PLAN/CANONR-1999_conc.md priority=50 pq=dispatchable'
+        [void]$gate27b.TrySetResult($resDoneC)
+        $fakeData27.DraftGate = $null
+        $fakeData27.DraftStarted = $null
+        $resC1 = $tC1.GetAwaiter().GetResult().Result
+        $resC2 = $tC2.GetAwaiter().GetResult().Result
+        $concJson1 = $resC1.Data | ConvertFrom-Json
+        $concJson2 = $resC2.Data | ConvertFrom-Json
+        $concDupOk27b = (
+            $fakeData27.DraftCallCount -eq ($beforeConc + 1) -and
+            $resC1.Outcome -eq $Outcome::Done -and $resC2.Outcome -eq $Outcome::Done -and
+            $resC1.RequestId -ceq $envC1.RequestId -and $resC2.RequestId -ceq $envC2.RequestId -and
+            $concJson1.ticketId -ceq 'canon:CANONR-1999' -and $concJson2.ticketId -ceq 'canon:CANONR-1999'
+        )
+
+        # Failed attempt is never cached so a subsequent retry executes DraftSpecAsync again
+        $beforeFail = $fakeData27.DraftCallCount
+        $script:failAttempt = 0
+        $fakeData27.DraftHandler = [Func[PQShell.Modern.Data.DraftSpecRequest, PQShell.Modern.Data.PortfolioCliResult]] {
+            param($req)
+            $script:failAttempt++
+            $r = [PQShell.Modern.Data.PortfolioCliResult]::new()
+            if ($script:failAttempt -eq 1) {
+                $r.ExitCode = 1
+                $r.ErrorOutput = 'transient failure'
+            } else {
+                $r.ExitCode = 0
+                $r.Output = 'drafted canon:CANONR-2000 file=PLAN/CANONR-2000_ok.md priority=50 pq=dispatchable'
+            }
+            return $r
+        }
+        $rFail1 = & $sendRemote27 @{ text = $cyrText; project = 'canon'; packetId = 'pkt-fail-retry' }
+        $rFail2 = & $sendRemote27 @{ text = $cyrText; project = 'canon'; packetId = 'pkt-fail-retry' }
+        $failRetryOk27b = (
+            $fakeData27.DraftCallCount -eq ($beforeFail + 2) -and
+            $rFail1.Outcome -ne $Outcome::Done -and
+            $rFail2.Outcome -eq $Outcome::Done -and
+            ($rFail2.Data | ConvertFrom-Json).ticketId -ceq 'canon:CANONR-2000'
+        )
+
+        $c27b = [ordered]@{ slugs = $slugsOk27b; seqDup = $seqDupOk27b; concDup = $concDupOk27b; failRetry = $failRetryOk27b }
+        $bad27b = @($c27b.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
+        if ($bad27b.Count -gt 0) { "  case27b failed: $($bad27b -join ', ') (plain='$slugCyrPlain' bug='$slugCyrBug' hot='$slugCyrHotfix' mix='$slugMixed' vo='$slugVoCyr')" }
+        Assert-Case 'CANONR-1366: voice task delegates text slug to spec-draft, suffixes voice-only slug with packetId, and deduplicates sequential/concurrent packetId without caching failures' ($bad27b.Count -eq 0)
     } finally {
         $key27.Dispose(); $cq27.Dispose()
     }
@@ -3915,6 +4034,202 @@ try {
     } finally {
         $sub33.Dispose()
         $rt33.Dispose()
+    }
+
+    # ---- 34 CANONR-1350: queue list paging, filtering, authoritative counts, legacy trimming, invalid args ----
+    $r34 = New-Root 'case34'
+    $repo34 = Join-Path $r34 'repos\alpha'
+    $plan34 = Join-Path $repo34 'PLAN'
+    $null = [IO.Directory]::CreateDirectory($plan34)
+    [IO.File]::WriteAllText((Join-Path $plan34 'RELEASE_QUEUE.md'), "# Release Queue`ncurrent-next-release: 9`n", [Text.UTF8Encoding]::new($false))
+    $catSb34 = [Text.StringBuilder]::new(320000)
+    $expectedIds34 = [Collections.Generic.List[string]]::new(1600)
+    $expectedPkg4Count34 = 0
+    for ($i = 1; $i -le 1600; $i++) {
+        $id34 = 'ALPHA-{0:D4}' -f $i
+        $expectedIds34.Add($id34)
+        $pkgNum34 = (($i - 1) % 4) + 1
+        if ($i -le 1200) {
+            $status34 = if ($i % 2 -eq 0) { 'Approved' } else { 'Draft' }
+            $note34 = ''
+            if ($pkgNum34 -eq 4) { $expectedPkg4Count34++ }
+        }
+        elseif ($i -le 1400) {
+            $status34 = 'BlockByOtherTask'
+            $marker34 = if ($i -in 1205, 1305) { ' obsidian-blk' } else { '' }
+            $note34 = "Blocker: ALPHA-0001 waiting on extended dependency chain description$marker34 exceeding sixty characters"
+            if ($pkgNum34 -eq 4) { $expectedPkg4Count34++ }
+        }
+        else {
+            $status34 = if ($i % 2 -eq 0) { 'Implemented' } else { 'Verified' }
+            $note34 = ''
+            if ($pkgNum34 -eq 4) { $expectedPkg4Count34++ }
+        }
+        $qTag34 = if ($i -in 15, 1215) { ' quasar-needle' } else { '' }
+        $title34 = "Extended ticket title number $i$qTag34 describing queue paging behavior beyond seventy characters safely"
+        $line34 = if ($note34) {
+            '{"id":"' + $id34 + '","title":"' + $title34 + '","status":"' + $status34 + '","priority":' + ($i % 90) + ',"package":"' + $pkgNum34 + '","statusNote":"' + $note34 + '"}'
+        } else {
+            '{"id":"' + $id34 + '","title":"' + $title34 + '","status":"' + $status34 + '","priority":' + ($i % 90) + ',"package":"' + $pkgNum34 + '"}'
+        }
+        [void]$catSb34.Append($line34).Append("`n")
+    }
+    [IO.File]::WriteAllText((Join-Path $plan34 'spec-catalog.jsonl'), $catSb34.ToString(), [Text.UTF8Encoding]::new($false))
+
+    $store34 = [PQShell.Modern.RemoteBridge.RemoteBridgeConfigStore]::new($r34)
+    $store34.Save((New-OnConfig @()))
+    $ring34 = [PQShell.Modern.RemoteBridge.RemoteReplayRingStore]::new($r34)
+    $audit34 = [PQShell.Modern.RemoteBridge.RemoteAuditLogStore]::new($r34)
+    $cq34 = [PQShell.Modern.RemoteBridge.RemoteConsentQueue]::new()
+    $fakeData34 = [PQShell.Modern.RemoteBridge.Tests.FakePortfolioDataService]::new()
+    $fakeData34.PortfolioRoot = $r34
+    $repoRec34 = [PQShell.Modern.Data.PortfolioRepoItem]::new()
+    $repoRec34.Key = 'alpha'; $repoRec34.Path = $repo34; $repoRec34.Enabled = $true
+    $fakeData34.Snapshot.Repositories = [PQShell.Modern.Data.PortfolioRepoItem[]]@($repoRec34)
+    for ($h = 1; $h -le 100; $h++) {
+        $hr34 = [PQShell.Modern.Data.PortfolioQueueRow]::new()
+        $hr34.Repo = 'alpha'; $hr34.Id = ('ALPHA-{0:D4}' -f $h); $hr34.Status = if ($h % 2 -eq 0) { 'Approved' } else { 'Draft' }; $hr34.Package = (($h - 1) % 4) + 1; $hr34.IsHeld = $true
+        $fakeData34.Snapshot.Queue.Held.Add($hr34)
+    }
+    $dispOpts34 = [PQShell.Modern.RemoteBridge.RemoteDispatchOptions]::new()
+    $dispOpts34.PortfolioRoot = $r34
+    $disp34 = [PQShell.Modern.RemoteBridge.RemoteCommandDispatcher]::new($store34, $ring34, $audit34, $cq34, $fakeData34, $null, $null, $null, $dispOpts34)
+    function Invoke-Queue34([hashtable]$Extra) {
+        $a34 = [Collections.Generic.Dictionary[string,string]]::new()
+        $a34['project'] = 'alpha'
+        foreach ($k in $Extra.Keys) { $a34[$k] = [string]$Extra[$k] }
+        return $disp34.DispatchLocalAsync('queue list', $a34, 3434).GetAwaiter().GetResult()
+    }
+    function Test-Counts34($Obj) {
+        return ($null -ne $Obj -and [bool]$Obj.pagingSupported -and [int]$Obj.count -eq 1600 -and [int]$Obj.totalCount -eq 1600 -and
+            [int]$Obj.runnableCount -eq 1100 -and [int]$Obj.waitingCount -eq 200 -and [int]$Obj.blockedCount -eq 200 -and
+            [int]$Obj.releaseReadyCount -eq 200 -and [int]$Obj.packageCount -eq 1200)
+    }
+    function Get-OptProp34($Obj, [string]$Name) {
+        if ($null -eq $Obj) { return $null }
+        $p = $Obj.PSObject.Properties[$Name]
+        if ($null -eq $p) { return $null }
+        return $p.Value
+    }
+    try {
+        # (a) Multi-page traversal over >64 KB queue with limit=500 (triggers shortening + tail shrinking)
+        $seen34 = [Collections.Generic.List[string]]::new(1600)
+        $pageOff34 = 0; $pagesOk34 = $true; $pageGuard34 = 0; $shortenedTitleOk34 = $false; $shortenedBlockerOk34 = $false
+        while ($true) {
+            $pageGuard34++
+            if ($pageGuard34 -gt 40) { $pagesOk34 = $false; break }
+            $pr34 = Invoke-Queue34 @{ offset = $pageOff34; limit = 500 }
+            $pj34 = $pr34.Data | ConvertFrom-Json
+            $bytes34 = [Text.Encoding]::UTF8.GetByteCount($pr34.Data)
+            $pRows34 = @($pj34.rows)
+            if ($pr34.Outcome.ToString() -cne 'Done' -or $bytes34 -gt 65536 -or $bytes34 -gt 63488 -or -not (Test-Counts34 $pj34) -or
+                [int]$pj34.filteredCount -ne 1600 -or [int]$pj34.offset -ne $pageOff34 -or [int]$pj34.limit -ne 500 -or $pRows34.Count -eq 0) {
+                $pagesOk34 = $false; break
+            }
+            foreach ($row34 in $pRows34) {
+                $seen34.Add([string]$row34.id)
+                $rowTitle34 = Get-OptProp34 $row34 'title'
+                $rowBlk34 = Get-OptProp34 $row34 'blockerSummary'
+                if ($rowTitle34 -and ([string]$rowTitle34).Length -eq 70 -and ([string]$rowTitle34).EndsWith('..')) { $shortenedTitleOk34 = $true }
+                if ($rowBlk34 -and ([string]$rowBlk34).Length -eq 60 -and ([string]$rowBlk34).EndsWith('..')) { $shortenedBlockerOk34 = $true }
+            }
+            $nextOff34 = Get-OptProp34 $pj34 'nextOffset'
+            if ([bool]$pj34.hasMore) {
+                if (-not [bool]$pj34.truncated -or $null -eq $nextOff34 -or [int]$nextOff34 -ne ($pageOff34 + $pRows34.Count)) { $pagesOk34 = $false; break }
+                $pageOff34 = [int]$nextOff34
+            } else {
+                if ([bool]$pj34.truncated -or $null -ne $nextOff34) { $pagesOk34 = $false }
+                break
+            }
+        }
+        $expectedOrder34 = @($expectedIds34[0..99]) + @($expectedIds34[100..1599])
+        $exactAll34 = ($seen34.Count -eq 1600)
+        if ($exactAll34) {
+            for ($k = 0; $k -lt 1600; $k++) {
+                if ($seen34[$k] -cne $expectedOrder34[$k]) { $exactAll34 = $false; break }
+            }
+        }
+        $clampRes34 = Invoke-Queue34 @{ limit = 9999 }
+        $clampJson34 = $clampRes34.Data | ConvertFrom-Json
+        $pastRes34 = Invoke-Queue34 @{ offset = 1600; limit = 100 }
+        $pastJson34 = $pastRes34.Data | ConvertFrom-Json
+
+        # (b) Section and query filters preserve full-queue counts
+        $secWait34 = (Invoke-Queue34 @{ section = 'Waiting'; limit = 500 }).Data | ConvertFrom-Json
+        $secReady34 = (Invoke-Queue34 @{ section = 'release-ready'; limit = 500 }).Data | ConvertFrom-Json
+        $secPkg34 = (Invoke-Queue34 @{ section = 'packages'; limit = 200 }).Data | ConvertFrom-Json
+        $secAll34 = (Invoke-Queue34 @{ section = 'all' }).Data | ConvertFrom-Json
+        $qId34 = (Invoke-Queue34 @{ query = 'alpha-1234' }).Data | ConvertFrom-Json
+        $qTitle34 = (Invoke-Queue34 @{ query = 'QUASAR-NEEDLE' }).Data | ConvertFrom-Json
+        $qStatus34 = (Invoke-Queue34 @{ query = 'verified' }).Data | ConvertFrom-Json
+        $qPkg34 = (Invoke-Queue34 @{ query = 'package 4' }).Data | ConvertFrom-Json
+        $qBlk34 = (Invoke-Queue34 @{ query = 'OBSIDIAN-BLK' }).Data | ConvertFrom-Json
+        $qCombo34 = (Invoke-Queue34 @{ section = 'waiting'; query = 'quasar-needle' }).Data | ConvertFrom-Json
+        $qMiss34 = (Invoke-Queue34 @{ query = 'no-such-row-xyz' }).Data | ConvertFrom-Json
+
+        $filtersOk34 = (
+            (Test-Counts34 $secWait34) -and [int]$secWait34.filteredCount -eq 200 -and @($secWait34.rows | Where-Object { $_.status -notlike 'Block*' }).Count -eq 0 -and
+            (Test-Counts34 $secReady34) -and [int]$secReady34.filteredCount -eq 200 -and @($secReady34.rows | Where-Object { $_.status -notin @('Implemented', 'Verified') }).Count -eq 0 -and
+            (Test-Counts34 $secPkg34) -and [int]$secPkg34.filteredCount -eq 1200 -and @($secPkg34.rows | Where-Object { $_.status -like 'Block*' -or $_.status -in @('Implemented', 'Verified') }).Count -eq 0 -and
+            (Test-Counts34 $secAll34) -and [int]$secAll34.filteredCount -eq 1600 -and [int]$secAll34.limit -eq 200 -and
+            (Test-Counts34 $qId34) -and [int]$qId34.filteredCount -eq 1 -and @($qId34.rows)[0].id -ceq 'ALPHA-1234' -and
+            (Test-Counts34 $qTitle34) -and [int]$qTitle34.filteredCount -eq 2 -and
+            (Test-Counts34 $qStatus34) -and [int]$qStatus34.filteredCount -eq 100 -and
+            (Test-Counts34 $qPkg34) -and [int]$qPkg34.filteredCount -eq $expectedPkg4Count34 -and
+            (Test-Counts34 $qBlk34) -and [int]$qBlk34.filteredCount -eq 2 -and
+            (Test-Counts34 $qCombo34) -and [int]$qCombo34.filteredCount -eq 1 -and @($qCombo34.rows)[0].id -ceq 'ALPHA-1215' -and
+            (Test-Counts34 $qMiss34) -and [int]$qMiss34.filteredCount -eq 0 -and @($qMiss34.rows).Count -eq 0 -and (-not [bool]$qMiss34.hasMore) -and (-not [bool]$qMiss34.truncated) -and $null -eq (Get-OptProp34 $qMiss34 'nextOffset')
+        )
+
+        # (c) Legacy unpaged call keeps priority-preserving trimming and emits authoritative counts
+        $legRes34 = Invoke-Queue34 @{}
+        $legJson34 = $legRes34.Data | ConvertFrom-Json
+        $legRows34 = @($legJson34.rows)
+        $legacyOk34 = (
+            $legRes34.Outcome.ToString() -ceq 'Done' -and [Text.Encoding]::UTF8.GetByteCount($legRes34.Data) -le 63488 -and
+            (Test-Counts34 $legJson34) -and [int]$legJson34.filteredCount -eq 1600 -and [int]$legJson34.offset -eq 0 -and
+            $legRows34.Count -gt 0 -and $legRows34.Count -lt 1600 -and [int]$legJson34.limit -eq $legRows34.Count -and
+            [bool]$legJson34.hasMore -and [bool]$legJson34.truncated -and $null -eq (Get-OptProp34 $legJson34 'nextOffset') -and
+            @($legRows34 | Where-Object { $_.status -in @('Implemented', 'Verified') }).Count -eq 0
+        )
+
+        # (d) Invalid offset / limit / section return BadArgument
+        $badOff1 = Invoke-Queue34 @{ offset = '-1' }
+        $badOff2 = Invoke-Queue34 @{ offset = 'abc' }
+        $badOff3 = Invoke-Queue34 @{ offset = '1.5' }
+        $badOff4 = Invoke-Queue34 @{ offset = '999999999999' }
+        $badLim1 = Invoke-Queue34 @{ limit = '0' }
+        $badLim2 = Invoke-Queue34 @{ limit = '-5' }
+        $badLim3 = Invoke-Queue34 @{ limit = 'abc' }
+        $badLim4 = Invoke-Queue34 @{ offset = '1'; limit = '0' }
+        $badSec1 = Invoke-Queue34 @{ section = 'bogus' }
+        $badArgsOk34 = (
+            $badOff1.Outcome.ToString() -ceq 'BadArgument' -and $badOff1.Reason -ceq 'invalid-offset' -and
+            $badOff2.Outcome.ToString() -ceq 'BadArgument' -and $badOff2.Reason -ceq 'invalid-offset' -and
+            $badOff3.Outcome.ToString() -ceq 'BadArgument' -and $badOff3.Reason -ceq 'invalid-offset' -and
+            $badOff4.Outcome.ToString() -ceq 'BadArgument' -and $badOff4.Reason -ceq 'invalid-offset' -and
+            $badLim1.Outcome.ToString() -ceq 'BadArgument' -and $badLim1.Reason -ceq 'invalid-limit' -and
+            $badLim2.Outcome.ToString() -ceq 'BadArgument' -and $badLim2.Reason -ceq 'invalid-limit' -and
+            $badLim3.Outcome.ToString() -ceq 'BadArgument' -and $badLim3.Reason -ceq 'invalid-limit' -and
+            $badLim4.Outcome.ToString() -ceq 'BadArgument' -and $badLim4.Reason -ceq 'invalid-limit' -and
+            $badSec1.Outcome.ToString() -ceq 'BadArgument' -and $badSec1.Reason -ceq 'invalid-section'
+        )
+
+        $c34 = [ordered]@{
+            pagesOk      = ($pagesOk34 -and $pageGuard34 -ge 4)
+            exactAll     = $exactAll34
+            shortened    = ($shortenedTitleOk34 -and $shortenedBlockerOk34)
+            limitClamped = ($clampRes34.Outcome.ToString() -ceq 'Done' -and [int]$clampJson34.limit -eq 500)
+            pastEnd      = ($pastRes34.Outcome.ToString() -ceq 'Done' -and @($pastJson34.rows).Count -eq 0 -and (-not [bool]$pastJson34.hasMore) -and (-not [bool]$pastJson34.truncated) -and $null -eq (Get-OptProp34 $pastJson34 'nextOffset') -and [int]$pastJson34.filteredCount -eq 1600 -and [int]$pastJson34.totalCount -eq 1600)
+            filtersOk    = $filtersOk34
+            legacyOk     = $legacyOk34
+            badArgsOk    = $badArgsOk34
+        }
+        $bad34 = @($c34.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
+        if ($bad34.Count -gt 0) { "  case34 failed: $($bad34 -join ', ')" }
+        Assert-Case 'CANONR-1350: queue list multi-page traversal, section/query filters, authoritative counts, legacy trimming & invalid args' ($bad34.Count -eq 0)
+    } finally {
+        $cq34.Dispose()
     }
 }
 finally {

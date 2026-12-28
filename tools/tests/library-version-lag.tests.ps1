@@ -10,8 +10,9 @@
     latestSource honestly and excludes non-matching ecosystems (other:*); 2 -PublishedIndex (JSON
     and JSONL) reports exact behind/current/ahead, releasesBehind across date-time YY.MMDD.HHmm and
     legacy 0.x versions, NuGet leading-zero normalization, and no-callers libraries; 3 -PublishedDir
-    reads sza-library.json (.nupkg, .jar, .aar), pre-manifest .nuspec, and warns on pre-manifest
-    .jar without guessing groupId; 4 directOrTransitive enrichment from projects/*.json and
+    reads sza-library.json (.nupkg), per-module META-INF/sza-library/<group>_<artifact>.json and
+    legacy META-INF/sza-library.json (.jar, .aar), pre-manifest .nuspec, and warns on pre-manifest,
+    mismatched, and ambiguous multi-manifest archives without guessing; 4 directOrTransitive enrichment from projects/*.json and
     runtime vs test shippedCallerCount; 5 -OlderThan flags runtime vs non-runtime callers strictly
     below target for the "no shipped caller" condition; 6 -Library, -Project, -LagOnly, and -Json
     filters plus plain-text output; 7 empty/uncomparable versions and exit 2 error paths.
@@ -178,7 +179,17 @@ try {
         'Sza.UiKit.nuspec' = New-Nuspec 'Sza.UiKit' '0.19.2'
     }
     New-Archive (Join-Path $pubDir 'core-diagnostics-26.1227.1500.aar') @{
-        'META-INF/sza-library.json' = New-ManifestJson 'com.sza.core:core-diagnostics' '26.1227.1500'
+        'META-INF/sza-library/com.sza.core_core-diagnostics.json' = New-ManifestJson 'com.sza.core:core-diagnostics' '26.1227.1500'
+    }
+    New-Archive (Join-Path $pubDir 'streams-catalog-26.1227.1600.jar') @{
+        'META-INF/sza-library.json' = New-ManifestJson 'com.sza.streams:streams-catalog' '26.1227.1600'
+    }
+    New-Archive (Join-Path $pubDir 'mismatch-26.1227.1700.jar') @{
+        'META-INF/sza-library/com.sza.core_wrong.json' = New-ManifestJson 'com.sza.core:right' '26.1227.1700'
+    }
+    New-Archive (Join-Path $pubDir 'ambig-26.1227.1800.jar') @{
+        'META-INF/sza-library/com.sza.core_ambig.json' = New-ManifestJson 'com.sza.core:ambig' '26.1227.1800'
+        'META-INF/sza-library.json' = New-ManifestJson 'com.sza.core:ambig' '26.1227.1800'
     }
     New-Archive (Join-Path $pubDir 'legacy-no-manifest-0.1.0.jar') @{
         'META-INF/MANIFEST.MF' = 'Manifest-Version: 1.0'
@@ -219,15 +230,16 @@ try {
         Assert-That (-not (@($r.Json.libraries | ForEach-Object { $_.componentId }) -contains 'nuget:Newtonsoft.Json')) 'non-shared index entry must be ignored'
     }
 
-    Run-Case '3 PublishedDir reads manifest, pre-manifest nuspec, and warns on pre-manifest jar' {
+    Run-Case '3 PublishedDir reads per-module and legacy manifests, pre-manifest nuspec, and warns on bad/missing jars' {
         $r = Invoke-LagJson @{ LibraryRoot = $lib; PublishedIndex = @($pubIdxJson); PublishedDir = @($pubDir) }
         Assert-That ($r.Exit -eq 0) "expected exit 0, got $($r.Exit): $($r.Raw)"
         $ui = @($r.Json.libraries | Where-Object componentId -eq 'nuget:Sza.UiKit')[0]
         Assert-That ($ui.latestSource -eq 'published-both' -and $ui.publishedCount -eq 4) "ui should combine index+dir (4 unique), got $($ui.latestSource)/$($ui.publishedCount)"
         $ids = @($r.Json.libraries | ForEach-Object { $_.componentId })
-        Assert-That ($ids -contains 'nuget:Sza.ScheduledKit' -and $ids -contains 'gradle:com.sza.core:core-diagnostics') "missing dir libs: $($ids -join ', ')"
+        Assert-That ($ids -contains 'nuget:Sza.ScheduledKit' -and $ids -contains 'gradle:com.sza.core:core-diagnostics' -and $ids -contains 'gradle:com.sza.streams:streams-catalog') "missing dir libs: $($ids -join ', ')"
+        Assert-That ($ids -notcontains 'gradle:com.sza.core:right' -and $ids -notcontains 'gradle:com.sza.core:ambig') "mismatched/ambiguous jars must not be admitted: $($ids -join ', ')"
         $warns = ($r.Json.warnings -join ' | ')
-        Assert-That ($warns -match 'legacy-no-manifest-0\.1\.0\.jar') "expected warning for pre-manifest jar, got: $warns"
+        Assert-That ($warns -match 'legacy-no-manifest-0\.1\.0\.jar' -and $warns -match 'mismatch-26\.1227\.1700\.jar' -and $warns -match 'ambig-26\.1227\.1800\.jar') "expected warnings for missing/mismatch/ambig jars, got: $warns"
     }
 
     Run-Case '4 directOrTransitive enrichment and runtime shippedCallerCount' {

@@ -29,7 +29,7 @@ $stateRoot = Join-Path $scratch 'device-state'
 New-Item -ItemType Directory -Path $portfolioRoot, $profileHome, $projDir, $stubDir, $stubStateDir, $stateRoot | Out-Null
 
 $savedEnv = @{}
-foreach ($k in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_AGENT_ID', 'SZA_PASS_LEASE', 'SZA_TICKET_SOURCE','SZA_ANDROID_ADB', 'SZA_ANDROID_EMULATOR', 'SZA_ANDROID_CLI', 'SZA_ANDROID_SKIP_START_SERVER', 'SZA_DEVICE_STATE_ROOT', 'SZA_PROTECTED_DEVICE_SERIALS', 'SZA_STUB_ADB_STATE', 'SZA_STUB_PNG', 'SZA_ANDROID_ADB_TIMEOUT_MS', 'USERPROFILE') {
+foreach ($k in 'SZA_PORTFOLIO_ROOT', 'SZA_PROJECT_ROOT', 'SZA_PROFILE_PATH', 'SZA_AGENT_ID', 'SZA_PASS_LEASE', 'SZA_TICKET_SOURCE','SZA_ANDROID_ADB', 'SZA_ANDROID_EMULATOR', 'SZA_ANDROID_CLI', 'SZA_ANDROID_SKIP_START_SERVER', 'SZA_DEVICE_STATE_ROOT', 'SZA_PROTECTED_DEVICE_SERIALS', 'SZA_STUB_ADB_STATE', 'SZA_STUB_ADB_LOG', 'SZA_STUB_PNG', 'SZA_ANDROID_ADB_TIMEOUT_MS', 'FILEDO_CLI_DISABLE', 'FILEDO_CLI_EXE', 'FILEDO_CLI_FAST', 'USERPROFILE') {
     $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k)
 }
 
@@ -70,7 +70,10 @@ try {
     $env:SZA_ANDROID_SKIP_START_SERVER = '1'
     $env:SZA_DEVICE_STATE_ROOT = $stateRoot
     $env:SZA_STUB_ADB_STATE = $stubStateDir
+    $env:SZA_STUB_ADB_LOG = $null
     $env:SZA_STUB_PNG = $pngPath
+    $env:FILEDO_CLI_DISABLE = '1'
+    $env:FILEDO_CLI_EXE = $null
     $env:SZA_AGENT_ID = 'sess-runner'
     $env:SZA_PASS_LEASE = $null
     $env:SZA_TICKET_SOURCE = $null
@@ -86,6 +89,9 @@ function global:Invoke-StubAdb {
     $pngFixture = $env:SZA_STUB_PNG
     $argsList = @($AdbArgs)
     $global:LASTEXITCODE = 0
+    if ($env:SZA_STUB_ADB_LOG) {
+        [IO.File]::AppendAllText($env:SZA_STUB_ADB_LOG, ($argsList -join ' ') + "`n")
+    }
 
     if ($argsList.Count -gt 0 -and $argsList[0] -eq 'start-server') { return }
     if ($argsList.Count -gt 0 -and $argsList[0] -eq 'devices') {
@@ -214,6 +220,16 @@ function global:Invoke-StubAdb {
             $st['screenMode'] = 'settings_transition'; $st['dumpPollCount'] = '0'
             $st['logLines'] = $st['logLines'] + '|12-13 10:00:01.050  1234  1234 E AppTag  : settings warning after tap'
             & $save; return
+        }
+        if ($cmd -like 'input text *') {
+            $st['lastInputText'] = $cmd.Substring('input text '.Length)
+            & $save; return
+        }
+        if ($cmd -match "^stat -c '%F\|%s' '([^']+)'") {
+            $p = $Matches[1] -replace '/+', '/'
+            $files = @($st['remoteFiles'] -split ';' | Where-Object { $_ })
+            Write-Output $(if ($files -contains $p) { 'regular file|16' } else { 'stat: No such file or directory' })
+            return
         }
         if ($cmd -match "^stat -c '%F' '([^']+)'") {
             $p = $Matches[1] -replace '/+', '/'
@@ -503,6 +519,318 @@ function global:Invoke-StubEmulator {
         finally {
             $env:SZA_ANDROID_ADB = 'function:Invoke-StubAdb'
             $env:SZA_ANDROID_ADB_TIMEOUT_MS = $null
+        }
+    }
+
+    Run-Case '10. Plain type and text single-quote input text against shell splitting' {
+        $link = 'app://v1?host=1.2.3.4&lan=5.6.7.8&port=8080;echo'
+        $rText = (Invoke-InSharedRs $cliRunner @($cliPath, @('text', '-DeviceId', 'PHONESER1', '-Text', $link, '-Json')))[-1]
+        Assert-That ($rText.Exit -eq 0) "text failed: $($rText.Output)"
+        $afterText = Read-DevKv 'PHONESER1'
+        Assert-That ($afterText['lastInputText'] -ceq "'$link'") "expected single-quoted URI, got $($afterText['lastInputText'])"
+
+        $mixed = "it's a&b;c test"
+        $rType = (Invoke-InSharedRs $cliRunner @($cliPath, @('type', '-DeviceId', 'PHONESER1', '-Text', $mixed, '-NoWait', '-Json')))[-1]
+        Assert-That ($rType.Exit -eq 0) "type failed: $($rType.Output)"
+        $afterType = Read-DevKv 'PHONESER1'
+        Assert-That ($afterType['lastInputText'] -ceq "'it'\''s%sa&b;c%stest'") "expected escaped single-quoted text, got $($afterType['lastInputText'])"
+    }
+
+    Run-Case '11. Robot boot wait floor and emulator wait events (resource.wait, resource.acquire, waitedSec)' {
+        $marker = Join-Path $scratch 'wait-marker/device-wait.json'
+        $r = (Invoke-InSharedRs {
+            param($markerPath, $pRoot)
+            $floor0 = Resolve-AndroidBootWaitSec -IsRobot $true -WaitSecPassed $true -WaitSec 0
+            $floor10 = Resolve-AndroidBootWaitSec -IsRobot $true -WaitSecPassed $true -WaitSec 10
+            $floor30 = Resolve-AndroidBootWaitSec -IsRobot $true -WaitSecPassed $true -WaitSec 30
+            $keep900 = Resolve-AndroidBootWaitSec -IsRobot $true -WaitSecPassed $true -WaitSec 900
+            $defRobot = Resolve-AndroidBootWaitSec -IsRobot $true -WaitSecPassed $false -WaitSec 0
+            $nonRobot0 = Resolve-AndroidBootWaitSec -IsRobot $false -WaitSecPassed $false -WaitSec 0
+            $nonRobot15 = Resolve-AndroidBootWaitSec -IsRobot $false -WaitSecPassed $true -WaitSec 15
+
+            $events = [Collections.Generic.List[object]]::new()
+            $calls = 0
+            $sink = { param($ev, $d) $events.Add([pscustomobject]@{ ev = $ev; resource = $d.resource; held = $d.held; cap = $d.cap; waited = $d.waited }) }
+            $claimWaitThenOk = {
+                $script:calls++
+                if ($script:calls -le 2) {
+                    return [pscustomobject]@{ Exit = 3; Outcome = 'emulator-slot'; Text = 'full'; Data = [pscustomobject]@{ heldCount = 1; cap = 1 } }
+                }
+                return [pscustomobject]@{ Exit = 0; Outcome = 'claimed'; Text = 'ok'; Data = [pscustomobject]@{ outcome = 'claimed' } }
+            }
+            $script:calls = 0
+            $resOk = Wait-AndroidEmulatorSlot -AvdKey 'avd:Wait_A' -WaitSec 10 -IsRobot $true -PassTicket 'T1' -RepoKey 'demo' -PassId 'R1.1' -Claim $claimWaitThenOk -Sleep { param($ms) } -GetHeldCount { 1 } -EventSink $sink
+            $evNames = @($events | ForEach-Object ev)
+            $acq = @($events | Where-Object ev -eq 'resource.acquire')
+
+            $env:SZA_PORTFOLIO_ROOT = $pRoot
+            $script:calls = 0
+            $resLog = Wait-AndroidEmulatorSlot -AvdKey 'avd:Wait_L' -WaitSec 10 -IsRobot $true -PassTicket 'T2' -RepoKey 'demo' -PassId 'R2.1' -Claim $claimWaitThenOk -Sleep { param($ms) } -GetHeldCount { 1 }
+            $logFiles = @(Get-ChildItem -LiteralPath (Join-Path $pRoot 'log') -Filter 'events-*.cli-*.jsonl' -ErrorAction SilentlyContinue)
+            $logLines = @()
+            if ($logFiles.Count -gt 0) { $logLines = @(Get-Content -LiteralPath $logFiles[0].FullName | Where-Object { $_ }) }
+
+            $alwaysFull = { [pscustomobject]@{ Exit = 3; Outcome = 'emulator-slot'; Text = 'full'; Data = [pscustomobject]@{ heldCount = 2; cap = 2 } } }
+            $timeoutEvents = [Collections.Generic.List[object]]::new()
+            $timeoutSink = { param($ev, $d) $timeoutEvents.Add($ev) }
+            $resTo = Wait-AndroidEmulatorSlot -AvdKey 'avd:Wait_T' -WaitSec 0 -IsRobot $true -PassTicket 'T3' -RepoKey 'demo' -PassId 'R3.1' -WaitMarkerPath $markerPath -Claim $alwaysFull -Sleep { param($ms) } -EventSink $timeoutSink
+            $markerJson = Get-Content -Raw -LiteralPath $markerPath | ConvertFrom-Json
+
+            return [pscustomobject]@{
+                floors = @($floor0, $floor10, $floor30, $keep900, $defRobot, $nonRobot0, $nonRobot15)
+                okExit = $resOk.Lease.Exit; waited = $resOk.Waited; evNames = $evNames; acqHasWaited = ($acq.Count -eq 1 -and $null -ne $acq[0].waited)
+                logCount = $logLines.Count; logHasWait = (@($logLines | Where-Object { $_ -match '"ev":"resource\.wait"' -and $_ -match '"resource":"emulator"' }).Count -ge 1)
+                logHasAcq = (@($logLines | Where-Object { $_ -match '"ev":"resource\.acquire"' -and $_ -match '"waited":' }).Count -ge 1)
+                timedOut = $resTo.TimedOut; timeoutEvCount = $timeoutEvents.Count
+                markerOk = ($markerJson.id -ceq 'T3' -and $markerJson.repo -ceq 'demo' -and $markerJson.held -eq 2 -and $markerJson.cap -eq 2 -and $null -ne $markerJson.waitedSec)
+            }
+        } @($marker, $portfolioRoot))[-1]
+
+        Assert-That (($r.floors -join ',') -ceq '600,600,600,900,600,0,15') "wait floor mismatch: $($r.floors -join ',')"
+        Assert-That ($r.okExit -eq 0 -and $r.waited -and ($r.evNames -join ',') -ceq 'resource.wait,resource.acquire' -and $r.acqHasWaited) "wait->acquire events mismatch: $($r.evNames -join ',')"
+        Assert-That ($r.logCount -ge 2 -and $r.logHasWait -and $r.logHasAcq) "cli pq event log missing emulator wait/acquire rows: count=$($r.logCount)"
+        Assert-That ($r.timedOut -and $r.timeoutEvCount -eq 1 -and $r.markerOk) "timeout marker/event mismatch: timedOut=$($r.timedOut) ev=$($r.timeoutEvCount) marker=$($r.markerOk)"
+    }
+
+    Run-Case '12. FileDO-backed pull, push, log, and install skip adb transfers and preserve JSON and state tracking' {
+        $fdLog = Join-Path $stubStateDir 'filedo-calls.log'
+        $adbLog = Join-Path $stubStateDir 'adb-fd-calls.log'
+        $localPush = Join-Path $stubDir 'push-src.txt'
+        $localPull = Join-Path $stubDir 'pull-dst.txt'
+        $dummyApk = Join-Path $stubDir 'app-debug.apk'
+        [IO.File]::WriteAllText($localPush, 'hello-filedo', $utf8)
+        [IO.File]::WriteAllText($dummyApk, 'apk-bytes', $utf8)
+        if (Test-Path -LiteralPath $fdLog) { Remove-Item -LiteralPath $fdLog -Force }
+        if (Test-Path -LiteralPath $adbLog) { Remove-Item -LiteralPath $adbLog -Force }
+        if (Test-Path -LiteralPath $localPull) { Remove-Item -LiteralPath $localPull -Force }
+
+        Write-DevKv 'PHONESER1' @{
+            characteristics = 'default'; model = 'Pixel_Real'; release = '15'; sdk = '35'; hwSerial = 'PHONESER1'
+            avdName = 'Pixel_9_API35'; packages = 'com.example.app.debug'; versionName = '1.2.3'
+            density = '420'; overrideDensity = ''; size = '1080x2340'; overrideSize = ''
+            fontScale = '1.0'; autoRot = '0'; userRot = '0'; sysLocales = 'en-US'; nightMode = 'no'; appLocale = ''
+            secureWindow = 'false'; imeVisible = 'false'; idleRefusal = 'false'; screenMode = 'home'
+            dumpPollCount = '0'; remoteFiles = '/sdcard/preexisting.jpg'; logLines = ''
+        }
+
+        $savedDisable = $env:FILEDO_CLI_DISABLE
+        $savedExe = $env:FILEDO_CLI_EXE
+        $savedFast = $env:FILEDO_CLI_FAST
+        $savedAdbLog = $env:SZA_STUB_ADB_LOG
+        try {
+            $env:FILEDO_CLI_DISABLE = $null
+            $env:FILEDO_CLI_EXE = 'stub-filedo'
+            $env:FILEDO_CLI_FAST = '0'
+            $env:SZA_STUB_ADB_LOG = $adbLog
+
+            $null = Invoke-InSharedRs {
+                param($logPath, $pullTarget)
+                Reset-SzaFileDoCliCache
+                $global:SzaTestOrigResolve = (Get-Item 'Function:\Resolve-SzaFileDoCli').ScriptBlock
+                $global:SzaTestOrigOp = (Get-Item 'Function:\Test-SzaFileDoCliOperation').ScriptBlock
+                $global:SzaTestOrigJson = (Get-Item 'Function:\Invoke-SzaFileDoJson').ScriptBlock
+                $ops = [Collections.Generic.HashSet[string]]::new([string[]]@('copy', 'android log', 'android packages'), [StringComparer]::OrdinalIgnoreCase)
+                $global:SzaTestFdLog = $logPath
+                $global:SzaTestFdPull = $pullTarget
+                $global:SzaTestFdOps = $ops
+                function global:Resolve-SzaFileDoCli { @{ Exe = 'stub-filedo'; Ops = $global:SzaTestFdOps; NoHistOps = $global:SzaTestFdOps; Options = @{} } }
+                function global:Test-SzaFileDoCliOperation { param([string]$Name) $global:SzaTestFdOps.Contains($Name) }
+                function global:Invoke-SzaFileDoJson {
+                    param([string]$Operation, [string[]]$Arguments, [int[]]$AllowExitCodes = @(0), [string]$Step = '', [switch]$NoStat, [switch]$SkipNoHist, $Prior = $null)
+                    [IO.File]::AppendAllText($global:SzaTestFdLog, "$Operation|$($Arguments -join ' ')`n")
+                    if ($Operation -eq 'copy' -and $Arguments.Count -ge 5 -and $Arguments[4] -eq $global:SzaTestFdPull) {
+                        [IO.File]::WriteAllText($global:SzaTestFdPull, 'pulled-by-filedo')
+                        $j = @{ schemaVersion = 1; status = 'done'; exitCode = 0; data = @{ files = @(@{ status = 'copied' }) } } | ConvertTo-Json -Depth 5
+                        return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ($j | ConvertFrom-Json); Raw = $j }
+                    }
+                    if ($Operation -eq 'android log') {
+                        $lines = @('12-13 10:00:05.000  1234  1234 I AppTag  : hello from filedo', '12-13 10:00:06.000  1234  1234 E AppTag  : filedo error')
+                        $j = @{ schemaVersion = 1; status = 'done'; exitCode = 0; data = @{ lines = $lines; timedOut = $false } } | ConvertTo-Json -Depth 5
+                        return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ($j | ConvertFrom-Json); Raw = $j }
+                    }
+                    $j = @{ schemaVersion = 1; status = 'done'; exitCode = 0; data = @{ installed = $true } } | ConvertTo-Json -Depth 5
+                    return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ($j | ConvertFrom-Json); Raw = $j }
+                }
+            } @($fdLog, $localPull)
+
+            $rBegin = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-begin', '-DeviceId', 'PHONESER1', '-Json')))[-1]
+            Assert-That ($rBegin.Exit -eq 0) "state-begin failed: $($rBegin.Output)"
+            $rPull = (Invoke-InSharedRs $cliRunner @($cliPath, @('pull', '-DeviceId', 'PHONESER1', '-Remote', '/sdcard/preexisting.jpg', '-Local', $localPull, '-Json')))[-1]
+            $rPush = (Invoke-InSharedRs $cliRunner @($cliPath, @('push', '-DeviceId', 'PHONESER1', '-Local', $localPush, '-Remote', '/sdcard/new_filedo.txt', '-Json')))[-1]
+            $rLog = (Invoke-InSharedRs $cliRunner @($cliPath, @('log', '-DeviceId', 'PHONESER1', '-Tail', '50', '-Json')))[-1]
+            $rInst = (Invoke-InSharedRs $cliRunner @($cliPath, @('install', '-DeviceId', 'PHONESER1', '-Apk', $dummyApk, '-Json')))[-1]
+
+            Assert-That ($rPull.Exit -eq 0 -and ($rPull.Output | ConvertFrom-Json).data.size -eq 16 -and (Get-Content -Raw -LiteralPath $localPull) -eq 'pulled-by-filedo') "filedo pull failed: $($rPull.Output)"
+            $jPush = $rPush.Output | ConvertFrom-Json
+            Assert-That ($rPush.Exit -eq 0 -and $jPush.data.trackedForCleanup -eq $true) "filedo push failed/tracking lost: $($rPush.Output)"
+            $jLog = $rLog.Output | ConvertFrom-Json
+            Assert-That ($rLog.Exit -eq 0 -and $jLog.data.matched -eq 2 -and $jLog.data.errorCount -eq 1) "filedo log failed: $($rLog.Output)"
+            Assert-That ($rInst.Exit -eq 0 -and ($rInst.Output | ConvertFrom-Json).data.apk -eq $dummyApk) "filedo install failed: $($rInst.Output)"
+
+            $fdCalls = @([IO.File]::ReadAllLines($fdLog))
+            Assert-That (@($fdCalls | Where-Object { $_ -like 'copy|copy --host adb:PHONESER1 /sdcard/preexisting.jpg * replace' }).Count -eq 1) "missing filedo pull call: $($fdCalls -join '; ')"
+            Assert-That (@($fdCalls | Where-Object { $_ -like 'copy|copy --host adb:PHONESER1 * /sdcard/new_filedo.txt replace' }).Count -eq 1) "missing filedo push call: $($fdCalls -join '; ')"
+            Assert-That (@($fdCalls | Where-Object { $_ -like 'android log|android log --host adb:PHONESER1 --limit 50 --timeout 15s' }).Count -eq 1) "missing filedo log call: $($fdCalls -join '; ')"
+            Assert-That (@($fdCalls | Where-Object { $_ -like 'android packages|android packages --host adb:PHONESER1 --install *' }).Count -eq 1) "missing filedo install call: $($fdCalls -join '; ')"
+
+            $adbCalls = @([IO.File]::ReadAllLines($adbLog))
+            $badAdb = @($adbCalls | Where-Object { $_ -match '^(-s \S+ )?(pull|push|install)\b' })
+            Assert-That ($badAdb.Count -eq 0) "expected no adb pull/push/install when FileDO succeeded, got: $($badAdb -join '; ')"
+        }
+        finally {
+            $null = Invoke-InSharedRs {
+                if ($global:SzaTestOrigResolve) {
+                    Set-Item 'Function:\Resolve-SzaFileDoCli' -Value $global:SzaTestOrigResolve
+                    Set-Item 'Function:\Test-SzaFileDoCliOperation' -Value $global:SzaTestOrigOp
+                    Set-Item 'Function:\Invoke-SzaFileDoJson' -Value $global:SzaTestOrigJson
+                    $global:SzaTestOrigResolve = $null; $global:SzaTestOrigOp = $null; $global:SzaTestOrigJson = $null
+                }
+                [void](Invoke-DeviceLease -Verb Release -Id 'PHONESER1')
+                Reset-SzaFileDoCliCache
+            }
+            $env:FILEDO_CLI_DISABLE = $savedDisable
+            $env:FILEDO_CLI_EXE = $savedExe
+            $env:FILEDO_CLI_FAST = $savedFast
+            $env:SZA_STUB_ADB_LOG = $savedAdbLog
+        }
+    }
+
+    Run-Case '13. adb fallbacks emit one-line stderr reason without breaking JSON, and push/install fail closed on read-only/unknown' {
+        $adbLog = Join-Path $stubStateDir 'adb-fb-calls.log'
+        $localPush = Join-Path $stubDir 'fb-push.txt'
+        $localPull = Join-Path $stubDir 'fb-pull.txt'
+        $dummyApk = Join-Path $stubDir 'fb-app.apk'
+        [IO.File]::WriteAllText($localPush, 'hello-fb', $utf8)
+        [IO.File]::WriteAllText($dummyApk, 'apk-bytes', $utf8)
+        if (Test-Path -LiteralPath $adbLog) { Remove-Item -LiteralPath $adbLog -Force }
+
+        $stderrRunner = {
+            param($ScriptPath, $ArgList)
+            $sw = [IO.StringWriter]::new()
+            $oldErr = [Console]::Error
+            [Console]::SetError($sw)
+            try {
+                $pos = [System.Collections.Generic.List[string]]::new()
+                $named = @{}
+                $knownSwitches = @('Release', 'LongPress', 'Latest', 'Exact', 'NoIdle', 'NoWait', 'Shot', 'Picture', 'NoErrors', 'Ids', 'Json', 'Strict', 'StrictExit', 'Claim', 'ClaimFree', 'Yes', 'KeepRotation', 'NoRestore', 'KeepLease', 'Help')
+                for ($i = 0; $i -lt $ArgList.Count; $i++) {
+                    $tok = [string]$ArgList[$i]
+                    if ($tok.StartsWith('-')) {
+                        $pName = $tok.Substring(1)
+                        if ($knownSwitches -contains $pName) { $named[$pName] = $true }
+                        elseif (($i + 1) -lt $ArgList.Count) { $named[$pName] = $ArgList[++$i] }
+                        else { $named[$pName] = $true }
+                    } else { $pos.Add($tok) }
+                }
+                $out = & $ScriptPath @pos @named
+                return [pscustomobject]@{ Exit = $LASTEXITCODE; Output = ($out -join "`n"); Stderr = $sw.ToString() }
+            }
+            finally { [Console]::SetError($oldErr) }
+        }
+
+        $savedDisable = $env:FILEDO_CLI_DISABLE
+        $savedExe = $env:FILEDO_CLI_EXE
+        $savedFast = $env:FILEDO_CLI_FAST
+        $savedAdbLog = $env:SZA_STUB_ADB_LOG
+        try {
+            $env:SZA_STUB_ADB_LOG = $adbLog
+            $env:FILEDO_CLI_DISABLE = '1'
+            $env:FILEDO_CLI_FAST = '0'
+            $rDisPull = (Invoke-InSharedRs $stderrRunner @($cliPath, @('pull', '-DeviceId', 'PHONESER1', '-Remote', '/sdcard/preexisting.jpg', '-Local', $localPull, '-Json')))[-1]
+            $rDisPush = (Invoke-InSharedRs $stderrRunner @($cliPath, @('push', '-DeviceId', 'PHONESER1', '-Local', $localPush, '-Remote', '/sdcard/fb.txt', '-Json')))[-1]
+            $rDisLog = (Invoke-InSharedRs $stderrRunner @($cliPath, @('log', '-DeviceId', 'PHONESER1', '-Tail', '20', '-Json')))[-1]
+            $rDisInst = (Invoke-InSharedRs $stderrRunner @($cliPath, @('install', '-DeviceId', 'PHONESER1', '-Apk', $dummyApk, '-Json')))[-1]
+            foreach ($pair in @(@('pull', $rDisPull), @('push', $rDisPush), @('log', $rDisLog), @('install', $rDisInst))) {
+                $res = $pair[1]
+                $null = $res.Output | ConvertFrom-Json
+                Assert-That ($res.Exit -eq 0 -and $res.Stderr -match 'not running: FILEDO_CLI_DISABLE=1') "disabled $($pair[0]) mismatch: exit=$($res.Exit) err=$($res.Stderr)"
+            }
+
+            $env:FILEDO_CLI_DISABLE = $null
+            $env:FILEDO_CLI_EXE = 'stub-filedo'
+            $null = Invoke-InSharedRs {
+                Reset-SzaFileDoCliCache
+                $global:SzaTestOrigResolve = (Get-Item 'Function:\Resolve-SzaFileDoCli').ScriptBlock
+                $global:SzaTestOrigOp = (Get-Item 'Function:\Test-SzaFileDoCliOperation').ScriptBlock
+                $global:SzaTestOrigJson = (Get-Item 'Function:\Invoke-SzaFileDoJson').ScriptBlock
+                $ops = [Collections.Generic.HashSet[string]]::new([string[]]@('copy', 'android log', 'android packages'), [StringComparer]::OrdinalIgnoreCase)
+                $global:SzaTestFdOps2 = $ops
+                $global:SzaTestFdMode = 'normal'
+                function global:Resolve-SzaFileDoCli {
+                    if ($global:SzaTestFdMode -eq 'missing') { return $null }
+                    @{ Exe = 'stub-filedo'; Ops = $global:SzaTestFdOps2; NoHistOps = $global:SzaTestFdOps2; Options = @{} }
+                }
+                function global:Test-SzaFileDoCliOperation { param([string]$Name) $global:SzaTestFdOps2.Contains($Name) }
+                function global:Invoke-SzaFileDoJson {
+                    param([string]$Operation, [string[]]$Arguments, [int[]]$AllowExitCodes = @(0), [string]$Step = '', [switch]$NoStat, [switch]$SkipNoHist, $Prior = $null)
+                    if ($Operation -eq 'android packages' -and $global:SzaTestFdMode -eq 'install-drop') {
+                        $j = @{ status = 'unknown'; exitCode = 15; reason = 'connection-lost'; message = 'connection lost; did not retry' } | ConvertTo-Json -Depth 5
+                        return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 15; Json = ($j | ConvertFrom-Json); Raw = $j }
+                    }
+                    if ($Operation -eq 'android packages') {
+                        $j = @{ status = 'failed'; exitCode = 1; reason = 'version-downgrade'; message = 'downgrade refused'; data = @{ errorCode = 'INSTALL_FAILED_VERSION_DOWNGRADE' } } | ConvertTo-Json -Depth 5
+                        return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 1; Json = ($j | ConvertFrom-Json); Raw = $j }
+                    }
+                    if ($Operation -eq 'android log') {
+                        $j = @{ status = 'done'; exitCode = 0; data = @{ lines = @(); timedOut = $true } } | ConvertTo-Json -Depth 5
+                        return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 0; Json = ($j | ConvertFrom-Json); Raw = $j }
+                    }
+                    if ($Operation -eq 'copy' -and $Arguments -contains '/sdcard/ro.txt') {
+                        $j = @{ status = 'not-proven'; exitCode = 10; reason = 'read-only'; message = 'folder is read-only' } | ConvertTo-Json -Depth 5
+                        return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 10; Json = ($j | ConvertFrom-Json); Raw = $j }
+                    }
+                    if ($Operation -eq 'copy' -and $Arguments -contains '/sdcard/drop.txt') {
+                        $j = @{ status = 'unknown'; exitCode = 15; reason = 'connection-lost'; message = 'connection lost; did not retry' } | ConvertTo-Json -Depth 5
+                        return [pscustomobject]@{ Available = $true; Ok = $true; ExitCode = 15; Json = ($j | ConvertFrom-Json); Raw = $j }
+                    }
+                    throw "unexpected FileDO call: $Operation $($Arguments -join ' ')"
+                }
+            }
+
+            $rDown = (Invoke-InSharedRs $stderrRunner @($cliPath, @('install', '-DeviceId', 'PHONESER1', '-Apk', $dummyApk, '-Json')))[-1]
+            Assert-That ($rDown.Exit -eq 0 -and $rDown.Stderr -match 'no matching command:.*downgrade') "downgrade fallback failed: exit=$($rDown.Exit) err=$($rDown.Stderr)"
+            $rTmp = (Invoke-InSharedRs $stderrRunner @($cliPath, @('push', '-DeviceId', 'PHONESER1', '-Local', $localPush, '-Remote', '/data/local/tmp/x.txt', '-Json')))[-1]
+            Assert-That ($rTmp.Exit -eq 0 -and $rTmp.Stderr -match 'refused:.*shared storage') "non-shared-storage push fallback failed: exit=$($rTmp.Exit) err=$($rTmp.Stderr)"
+            $rBigTail = (Invoke-InSharedRs $stderrRunner @($cliPath, @('log', '-DeviceId', 'PHONESER1', '-Tail', '5001', '-Json')))[-1]
+            Assert-That ($rBigTail.Exit -eq 0 -and $rBigTail.Stderr -match 'no matching command:.*5001') "tail>5000 log fallback failed: exit=$($rBigTail.Exit) err=$($rBigTail.Stderr)"
+            $rLogTo = (Invoke-InSharedRs $stderrRunner @($cliPath, @('log', '-DeviceId', 'PHONESER1', '-Tail', '20', '-Json')))[-1]
+            Assert-That ($rLogTo.Exit -eq 0 -and $rLogTo.Stderr -match 'refused:') "timed-out log fallback failed: exit=$($rLogTo.Exit) err=$($rLogTo.Stderr)"
+            $rRo = (Invoke-InSharedRs $stderrRunner @($cliPath, @('push', '-DeviceId', 'PHONESER1', '-Local', $localPush, '-Remote', '/sdcard/ro.txt', '-Json')))[-1]
+            Assert-That ($rRo.Exit -eq 7 -and $rRo.Output -match 'read-only') "read-only push must fail closed with exit 7: exit=$($rRo.Exit) out=$($rRo.Output)"
+            $rDrop = (Invoke-InSharedRs $stderrRunner @($cliPath, @('push', '-DeviceId', 'PHONESER1', '-Local', $localPush, '-Remote', '/sdcard/drop.txt', '-Json')))[-1]
+            Assert-That ($rDrop.Exit -eq 7 -and $rDrop.Output -match 'unknown') "unknown drop push must fail closed with exit 7: exit=$($rDrop.Exit) out=$($rDrop.Output)"
+
+            $null = Invoke-InSharedRs { $global:SzaTestFdMode = 'install-drop' }
+            $rInstDrop = (Invoke-InSharedRs $stderrRunner @($cliPath, @('install', '-DeviceId', 'PHONESER1', '-Apk', $dummyApk, '-Json')))[-1]
+            Assert-That ($rInstDrop.Exit -eq 7 -and $rInstDrop.Output -match 'unknown') "unknown drop install must fail closed with exit 7: exit=$($rInstDrop.Exit) out=$($rInstDrop.Output)"
+
+            $null = Invoke-InSharedRs { $global:SzaTestFdMode = 'missing' }
+            $rMissing = (Invoke-InSharedRs $stderrRunner @($cliPath, @('pull', '-DeviceId', 'PHONESER1', '-Remote', '/sdcard/preexisting.jpg', '-Local', $localPull, '-Json')))[-1]
+            Assert-That ($rMissing.Exit -eq 0 -and $rMissing.Stderr -match 'not running:') "missing filedo pull fallback failed: exit=$($rMissing.Exit) err=$($rMissing.Stderr)"
+
+            $null = Invoke-InSharedRs { $global:SzaTestFdMode = 'normal'; $global:SzaTestFdOps2 = [Collections.Generic.HashSet[string]]::new([string[]]@('copy'), [StringComparer]::OrdinalIgnoreCase) }
+            $rOld = (Invoke-InSharedRs $stderrRunner @($cliPath, @('pull', '-DeviceId', 'PHONESER1', '-Remote', '/sdcard/preexisting.jpg', '-Local', $localPull, '-Json')))[-1]
+            Assert-That ($rOld.Exit -eq 0 -and $rOld.Stderr -match 'no matching command:.*Android --host') "older filedo pull fallback failed: exit=$($rOld.Exit) err=$($rOld.Stderr)"
+
+            $adbCalls = @([IO.File]::ReadAllLines($adbLog))
+            Assert-That (@($adbCalls | Where-Object { $_ -like '* /sdcard/ro.txt' -or $_ -like '* /sdcard/drop.txt' }).Count -eq 0) "read-only or unknown-drop push must never retry via adb: $($adbCalls -join '; ')"
+            Assert-That (@($adbCalls | Where-Object { $_ -like '*install -r -d*' }).Count -eq 2) "expected 2 adb install fallbacks (disabled + downgrade), got: $($adbCalls -join '; ')"
+        }
+        finally {
+            $null = Invoke-InSharedRs {
+                if ($global:SzaTestOrigResolve) {
+                    Set-Item 'Function:\Resolve-SzaFileDoCli' -Value $global:SzaTestOrigResolve
+                    Set-Item 'Function:\Test-SzaFileDoCliOperation' -Value $global:SzaTestOrigOp
+                    Set-Item 'Function:\Invoke-SzaFileDoJson' -Value $global:SzaTestOrigJson
+                    $global:SzaTestOrigResolve = $null; $global:SzaTestOrigOp = $null; $global:SzaTestOrigJson = $null
+                }
+                [void](Invoke-DeviceLease -Verb Release -Id 'PHONESER1')
+                Reset-SzaFileDoCliCache
+            }
+            $env:FILEDO_CLI_DISABLE = $savedDisable
+            $env:FILEDO_CLI_EXE = $savedExe
+            $env:FILEDO_CLI_FAST = $savedFast
+            $env:SZA_STUB_ADB_LOG = $savedAdbLog
         }
     }
 }

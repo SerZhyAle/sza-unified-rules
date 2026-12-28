@@ -457,6 +457,53 @@ try {
         Assert-That ($rowB.action -ceq 'would-move' -and $rowB.targetStatus -ceq 'Partial') "expected would-move -> Partial, got $($rowB.action)/$($rowB.targetStatus): $($rowB.reason)"
         Assert-That ($rowB.reason -match '2\.61\.2172\.130.*PUBLISHED' -and $rowB.reason -match '261217218.*PUBLISHED') "unexpected reason: $($rowB.reason)"
     }
+
+    Test-Case 'Store Health/WER diagnostic waits and version-less Published responses never unlock (CANONR-1370)' {
+        $ch = @([pscustomobject]@{ key = 'msstore'; kind = 'msstore'; spec = [pscustomobject]@{ storeId = '9N59Z73WZ53C' } })
+
+        $werNote = 'Waiting for Microsoft WER / Partner Center Health diagnostic data and stacks (all 10 30-day hits on 9N59Z73WZ53C are Uncategorized with no stacks; Store Submission 15 version 26.1217.23.0 was already Published since 2026-12-17).'
+        Assert-That (Test-ExtStoreHealthWaitNote -StatusNote $werNote) 'WER / Partner Center Health note must be classified as Health wait'
+        Assert-That (@(Get-ExtBlockTargets -StatusNote $werNote -Channels $ch).Count -eq 0) 'WER / Partner Center Health note must produce no msstore target'
+
+        $urlHealth = 'Waiting for WER crash/hang telemetry on https://apps.microsoft.com/detail/9N59Z73WZ53C (crashCount 5, hangCount 4)'
+        Assert-That (@(Get-ExtBlockTargets -StatusNote $urlHealth -Channels $ch).Count -eq 0) 'Store detail URL with Health/WER context must produce no msstore target'
+
+        $noVerHealth = 'Partner Center Health: waiting for stack traces on Microsoft Store app'
+        Assert-That (@(Get-ExtBlockTargets -StatusNote $noVerHealth -Channels $ch).Count -eq 0) 'Health note without version must produce no msstore target'
+
+        $subCrashFix = 'Partner Center certification pending for 26.1217.23.0 crash fix'
+        Assert-That (-not (Test-ExtStoreHealthWaitNote -StatusNote $subCrashFix)) 'Submission review wait mentioning crash fix must not be excluded'
+        $subTargets = @(Get-ExtBlockTargets -StatusNote $subCrashFix -Channels $ch)
+        Assert-That ($subTargets.Count -eq 1 -and $subTargets[0].kind -ceq 'msstore' -and $subTargets[0].storeId -ceq '9N59Z73WZ53C') 'Submission review wait mentioning crash fix must still target msstore'
+
+        $subDumpFix = 'Partner Center submission pending for crash dump fix (26.1217.23.0)'
+        Assert-That (-not (Test-ExtStoreHealthWaitNote -StatusNote $subDumpFix)) 'Active submission pending wait mentioning crash dump must not be excluded'
+        Assert-That (@(Get-ExtBlockTargets -StatusNote $subDumpFix -Channels $ch).Count -eq 1) 'Active submission pending wait must still target msstore'
+
+        $noHintPub = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1217.23.0' -State 'live' -Note 'Store status Published')) -StoreId '9N59Z73WZ53C'
+        Assert-That (-not $noHintPub.actionRequired -and $noHintPub.outcome -ceq 'unverified' -and $noHintPub.state -ceq 'NO_DATA') "Published without VersionHint must be unverified, got $($noHintPub.outcome)/$($noHintPub.actionRequired)"
+
+        $matchPub = Test-ExtStoreSubmissionAction -ProbeResult (New-RlProbeResult -Ok $true -Observed @(New-RlObservation -Version '26.1217.23.0' -State 'live' -Note 'Store status Published')) -StoreId '9N59Z73WZ53C' -VersionHint '26.1217.23.0'
+        Assert-That ($matchPub.actionRequired -and $matchPub.outcome -ceq 'action-required' -and $matchPub.passed) 'Published matching VersionHint must still unlock'
+
+        $channelsJson = '{"schema":"1","packages":[{"id":"app"}],"channels":[{"key":"msstore","channel":"msstore","storeId":"9N59Z73WZ53C"}]}'
+        $repo = New-ThrowawayRepo -Name 'storehealth' -Prefix 'STHLTH' -ChannelsJson $channelsJson
+        [void](Add-ThrowawayTicket -Root $repo -Id 'STHLTH-0001' -Slug 'wer-health-wait' -Status 'BlockExternal' -Note $werNote)
+        [void](Add-ThrowawayTicket -Root $repo -Id 'STHLTH-0002' -Slug 'store-sub-wait' -Status 'BlockExternal' -Note $subCrashFix)
+
+        $env:SZA_PROJECT_ROOT = $repo
+        $env:SZA_PROFILE_PATH = $null
+        $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'no-portfolio'
+        $stubFile = Join-Path $scratch 'storehealth-stub.json'
+        [IO.File]::WriteAllText($stubFile, '{"msstore:9N59Z73WZ53C":{"raw":"{\"Id\":\"15\",\"Status\":\"Published\",\"ApplicationPackages\":[{\"Version\":\"26.1217.23.0\"}]}"}}', [Text.UTF8Encoding]::new($false))
+        $env:SZA_EXT_BLOCKS_STUB = $stubFile
+
+        $res = Invoke-HarnessCli -ScriptPath $checkExt -Switches @('DryRun', 'Json')
+        Assert-That ($res.code -eq 0) "storehealth dry-run failed: $($res.text)"
+        $byId = @{}; foreach ($r in @($res.text | ConvertFrom-Json)) { $byId[$r.id] = $r }
+        Assert-That ($byId['STHLTH-0001'].action -ceq 'skipped' -and $byId['STHLTH-0001'].targetStatus -ceq 'BlockExternal') "STHLTH-0001 must stay BlockExternal (skipped), got $($byId['STHLTH-0001'].action)/$($byId['STHLTH-0001'].targetStatus)"
+        Assert-That ($byId['STHLTH-0002'].action -ceq 'would-move' -and $byId['STHLTH-0002'].targetStatus -ceq 'Partial') "STHLTH-0002 must unlock to Partial, got $($byId['STHLTH-0002'].action)/$($byId['STHLTH-0002'].targetStatus)"
+    }
 } finally {
     $env:SZA_PROJECT_ROOT = $savedRoot
     $env:SZA_PROFILE_PATH = $savedProfile

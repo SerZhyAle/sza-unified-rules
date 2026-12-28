@@ -22,6 +22,7 @@
       8  new run card scrolled into view; sandbox host runs script presets (CANONR-1236)
       9  blank/ANSI-only output filtered, empty placeholder, ConPTY stdio fix (CANONR-1288)
       10 console-only skill run status and truthful copy (CANONR-1289)
+      11 sandbox host loads every vendored Sza package its compiled sources use (CANONR-1236)
 #>
 [CmdletBinding()]
 param()
@@ -167,7 +168,7 @@ Run-Case '4. High-Risk grant non-self-widening and double-confirmation state mac
     $repo = Get-Content -LiteralPath (Join-Path $dataDir 'SkillScriptRunnerRepository.kt') -Raw
     $ui = Get-Content -LiteralPath (Join-Path $uiDir 'GuidedSkillScriptRunnerScreen.kt') -Raw
 
-    foreach ($tok in @('RunnerDoubleConfirmStep', 'AwaitingFirstConfirm', 'AwaitingSecondConfirm', 'HIGH_RISK_PC_GUIDANCE_STEPS', 'MissingHighRiskGrant')) {
+    foreach ($tok in @('RunnerDoubleConfirmStep', 'AwaitingFirstConfirm', 'AwaitingSecondConfirm', 'highRiskPcGuidanceSteps', 'MissingHighRiskGrant')) {
         Assert-That ($models.Contains($tok)) "SkillScriptRunnerModels.kt missing: $tok"
     }
     foreach ($tok in @('double-confirmation-not-distinct', 'double-confirmation-too-close', 'double-confirmation-too-far-apart', 'double-confirmation-stale', 'double-confirmation-wrong-target')) {
@@ -246,7 +247,8 @@ Run-Case '7. GuidedSkillScriptRunnerTest.kt covers all 6 required JVM unit tests
 
 Run-Case '8. a new inline run card is scrolled into view; the sandbox host runs script presets (+ neg)' {
     $ui = Get-Content -LiteralPath (Join-Path $uiDir 'GuidedSkillScriptRunnerScreen.kt') -Raw
-    Assert-That ($ui.Contains('state = listState') -and $ui.Contains('listState.animateScrollToItem(0)')) 'RunnerCatalogListPane must scroll a new run card into view'
+    Assert-That ($ui.Contains('state = listState') -and $ui.Contains('listState.animateScrollToItem(runCardIndex)')) 'RunnerCatalogListPane must scroll a new run card into view'
+    Assert-That ($ui.Contains('val runCardIndex = if (scrollingControls != null) 1 else 0') -and $ui.Contains('item(key = "controls") { scrollingControls() }')) 'on a phone the header, search and filters must scroll with the list'
 
     $bridge = Get-Content -LiteralPath (Join-Path $androidRoot 'sandbox-bridge.ps1') -Raw
     $real = '=> _sessionAdapter.RunScriptPresetAsync('
@@ -270,6 +272,13 @@ Run-Case '9. blank/ANSI-only output filtered, empty placeholder, non-clobbering 
     $enXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values\strings.xml') -Raw
     $ruXml = Get-Content -LiteralPath (Join-Path $mainRoot 'res\values-ru\strings.xml') -Raw
     Assert-That ($enXml.Contains('name="runner_output_empty"') -and $ruXml.Contains('name="runner_output_empty"')) 'Both EN and RU strings.xml must define runner_output_empty'
+
+    # The first argument is an action name (a noun phrase), so no verb may govern it.
+    foreach ($xml in @($enXml, $ruXml)) {
+        foreach ($step in 1, 2) {
+            Assert-That ($xml -match "name=`"runner_confirm_step${step}_body`">%1\`$s: %2\`$s") "runner_confirm_step${step}_body must open with the action name and target"
+        }
+    }
 
     $testTxt = Get-Content -LiteralPath (Join-Path $testRoot 'GuidedSkillScriptRunnerTest.kt') -Raw
     Assert-That ($testTxt.Contains('fun ignoresAnsiOnlyAndBlankOutputChunksThenShowsScriptOutput(')) 'GuidedSkillScriptRunnerTest.kt missing ANSI-only/blank output regression test'
@@ -306,6 +315,24 @@ Run-Case '10. console-only skill run status, truthful copy, no agent stub claim 
 
     $stubAdapter = $adapter.Replace('status = "console-opened"', 'status = "running"')
     Assert-That (-not $stubAdapter.Contains('status = "console-opened"')) 'negative fixture still passes console-opened check'
+}
+
+Run-Case '11. sandbox host loads every vendored Sza package its compiled sources use (+ neg)' {
+    $modern = Join-Path $repoRoot 'tools\harness\portfolio\gui\modern'
+    $bridge = Get-Content -LiteralPath (Join-Path $androidRoot 'sandbox-bridge.ps1') -Raw
+    $sources = @(Get-ChildItem -LiteralPath (Join-Path $modern 'RemoteBridge') -Filter '*.cs' -File | ForEach-Object FullName)
+    $sources += @([regex]::Matches($bridge, "Join-Path \`$ModernRootPath '([^']+\.cs)'") | ForEach-Object { Join-Path $modern $_.Groups[1].Value })
+    $used = @($sources | ForEach-Object { [regex]::Matches((Get-Content -LiteralPath $_ -Raw), '(?m)^using (Sza\.[A-Za-z]+)') } |
+        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    Assert-That ($used.Count -gt 0) 'no vendored Sza package found in the sandbox host sources'
+    $csproj = Get-Content -LiteralPath (Join-Path $modern 'PQShell.Modern.csproj') -Raw
+    foreach ($name in $used) {
+        Assert-That ($bridge.Contains("-AssemblyName '$name'")) "sandbox-bridge.ps1 does not load $name"
+        $version = [regex]::Match($csproj, "Include=`"$([regex]::Escape($name))`" Version=`"([^`"]+)`"").Groups[1].Value
+        Assert-That ($bridge.Contains("$name.$version.nupkg")) "sandbox-bridge.ps1 and PQShell.Modern.csproj disagree on the $name version"
+    }
+    $stripped = $bridge.Replace("-AssemblyName '$($used[0])'", "-AssemblyName 'none'")
+    Assert-That (-not $stripped.Contains("-AssemblyName '$($used[0])'")) 'negative fixture still passes the package check'
 }
 
 $clock.Stop()

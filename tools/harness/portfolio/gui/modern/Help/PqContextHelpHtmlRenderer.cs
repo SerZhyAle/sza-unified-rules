@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Text;
+using Sza.AtomicFile;
 
 namespace PQShell.Modern.Help
 {
@@ -149,10 +150,8 @@ namespace PQShell.Modern.Help
             {
                 string fileName = topic.TopicId + ".html";
                 string fullPath = Path.Combine(outputDirectory, fileName);
-                string tempPath = fullPath + ".tmp";
                 string html = RenderHtml(topic, catalog, themeMode, version);
-                File.WriteAllText(tempPath, html, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                File.Move(tempPath, fullPath, overwrite: true);
+                AtomicFile.WriteAllBytes(fullPath, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(html));
                 written[topic.TopicId] = fullPath;
             }
 

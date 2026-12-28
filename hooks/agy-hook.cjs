@@ -292,6 +292,45 @@ function guardFileEdit(args, rawInput) {
   runGuardChain(scripts, rawInput);
 }
 
+const filedoMutatingHostFields = {
+  write_text: ['host'],
+  replace_text: ['host'],
+  delete: ['host'],
+  undo: ['host'],
+  android_packages: ['host'],
+  copy: ['host', 'to-host'],
+  copy_batch: ['host', 'to-host'],
+  move: ['host', 'to-host', 'from-host'],
+  move_batch: ['host', 'to-host', 'from-host']
+};
+
+function hasRemoteFileDoMutation(args) {
+  if (String(args.ServerName || '').trim().toLowerCase() !== 'filedo') return false;
+  const tool = String(args.ToolName || '').trim();
+  const fields = filedoMutatingHostFields[tool];
+  if (!fields) return false;
+  let toolArgs = args.Arguments;
+  if (typeof toolArgs === 'string') {
+    if (!toolArgs.trim()) return false;
+    try { toolArgs = JSON.parse(toolArgs); } catch { return false; }
+  }
+  if (!toolArgs || typeof toolArgs !== 'object' || Array.isArray(toolArgs)) return false;
+  if (toolArgs['dry-run'] === true) return false;
+  if (tool === 'android_packages' && !String(toolArgs.install || '').trim()) return false;
+  if (tool === 'undo') {
+    const rid = toolArgs['run-id'];
+    if (rid == null || String(rid).trim() === '' || !(Number(rid) > 0)) return false;
+  }
+  for (const field of fields) {
+    if (!Object.prototype.hasOwnProperty.call(toolArgs, field)) continue;
+    const val = toolArgs[field];
+    if (val == null) continue;
+    const trimmed = String(val).trim();
+    if (trimmed && trimmed.toLowerCase() !== 'local') return true;
+  }
+  return false;
+}
+
 let raw = '';
 try {
   raw = fs.readFileSync(0, 'utf8');
@@ -329,6 +368,11 @@ if (mode === 'pretool') {
 
   if (name === 'edit_file' || name === 'write_file') {
     guardFileEdit(args, raw);
+  }
+
+  if (name === 'call_mcp_tool') {
+    if (!hasRemoteFileDoMutation(args)) allowPreTool();
+    delegatePwsh('guard-filedo-mcp-lease.ps1', raw, '{"decision":"allow"}');
   }
 
   if (name === 'read_file') {

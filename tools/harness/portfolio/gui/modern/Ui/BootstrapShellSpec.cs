@@ -293,7 +293,7 @@ namespace PQShell.Modern.Ui
                 {
                     new InfoSetting("uikit-package", "UI kit")
                     {
-                        Value = () => "Sza.UiKit 0.19.1",
+                        Value = () => "Sza.UiKit 26.1227.1748",
                         IsData = true
                     },
                     new InfoSetting("dpi-awareness", "DPI awareness")

@@ -75,6 +75,7 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $harnessRoot '..\..'))
 $modernRoot = Join-Path $harnessRoot 'portfolio\gui\modern'
 $rbDir = Join-Path $modernRoot 'RemoteBridge'
 $fePackagePath = Join-Path $harnessRoot 'portfolio\gui\packages\fileenginekit\Sza.FileEngineKit.0.1.1.nupkg'
+$atomicFilePackagePath = Join-Path $harnessRoot 'portfolio\gui\packages\atomicfile\Sza.AtomicFile.26.1227.1405.nupkg'
 $pqScriptPath = Join-Path $harnessRoot 'portfolio\pq.ps1'
 $specDraftScriptPath = Join-Path $harnessRoot 'portfolio\spec-draft.ps1'
 $updateScriptPath = Join-Path $harnessRoot 'spec_catalog\update.ps1'
@@ -163,21 +164,21 @@ function Get-RepoKey([string]$DirPath, [int]$Index) {
     return $clean
 }
 
-function Initialize-FileEngineAssembly([string]$NupkgPath) {
+function Initialize-VendoredAssembly([string]$NupkgPath, [string]$AssemblyName, [string]$Framework) {
     if (-not [IO.File]::Exists($NupkgPath)) {
-        throw "Vendored Sza.FileEngineKit package not found: $NupkgPath"
+        throw "Vendored $AssemblyName package not found: $NupkgPath"
     }
-    $refDir = Join-Path ([IO.Path]::GetTempPath()) 'pqshell-fileenginekit-0.1.1-ref'
+    $refDir = Join-Path ([IO.Path]::GetTempPath()) "pqshell-$([IO.Path]::GetFileNameWithoutExtension($NupkgPath).ToLowerInvariant())-ref"
     $null = [IO.Directory]::CreateDirectory($refDir)
-    $dllPath = Join-Path $refDir 'Sza.FileEngineKit.dll'
+    $dllPath = Join-Path $refDir "$AssemblyName.dll"
     if (-not [IO.File]::Exists($dllPath)) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $tmpDll = "$dllPath.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
         $zip = [IO.Compression.ZipFile]::OpenRead($NupkgPath)
         try {
-            $entry = $zip.GetEntry('lib/net10.0-windows7.0/Sza.FileEngineKit.dll')
+            $entry = $zip.GetEntry("lib/$Framework/$AssemblyName.dll")
             if ($null -eq $entry) {
-                throw "Missing lib/net10.0-windows7.0/Sza.FileEngineKit.dll inside $NupkgPath"
+                throw "Missing lib/$Framework/$AssemblyName.dll inside $NupkgPath"
             }
             $srcStream = $entry.Open()
             try {
@@ -200,7 +201,7 @@ function Initialize-FileEngineAssembly([string]$NupkgPath) {
         }
     }
     $loaded = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object {
-        $_.GetName().Name -eq 'Sza.FileEngineKit'
+        $_.GetName().Name -eq $AssemblyName
     } | Select-Object -First 1
     if ($null -eq $loaded) {
         $null = [System.Reflection.Assembly]::LoadFrom($dllPath)
@@ -208,7 +209,7 @@ function Initialize-FileEngineAssembly([string]$NupkgPath) {
     return $dllPath
 }
 
-function Initialize-RemoteBridgeTypes([string]$ModernRootPath, [string]$BridgeDirPath, [string]$FileEngineDllPath) {
+function Initialize-RemoteBridgeTypes([string]$ModernRootPath, [string]$BridgeDirPath, [string[]]$PackageDllPaths) {
     $existing = ('PQShell.Modern.RemoteBridge.RemoteBridgeRuntime' -as [type])
     $helperExisting = ('PQShell.Modern.RemoteBridge.Sandbox.SandboxBridgeHostHelpers' -as [type])
     if ($null -ne $existing -and $null -ne $helperExisting) {
@@ -249,9 +250,8 @@ function Initialize-RemoteBridgeTypes([string]$ModernRootPath, [string]$BridgeDi
         'System.Net.Sockets',
         'System.Net.Security',
         'netstandard',
-        [System.Security.Cryptography.ProtectedData].Assembly.Location,
-        $FileEngineDllPath
-    )
+        [System.Security.Cryptography.ProtectedData].Assembly.Location
+    ) + $PackageDllPaths
 
     $seamSources = @(
         (Join-Path $ModernRootPath 'Engine\PqFileEngineBridge.cs'),
@@ -885,8 +885,11 @@ try {
     $env:PQSHELL_FILEDO_DISABLE = '1'
     $env:FILEDO_STATE_DIR = $sandboxFileDoStateDir
 
-    $feDll = Initialize-FileEngineAssembly -NupkgPath $fePackagePath
-    Initialize-RemoteBridgeTypes -ModernRootPath $modernRoot -BridgeDirPath $rbDir -FileEngineDllPath $feDll
+    $packageDlls = @(
+        Initialize-VendoredAssembly -NupkgPath $fePackagePath -AssemblyName 'Sza.FileEngineKit' -Framework 'net10.0-windows7.0'
+        Initialize-VendoredAssembly -NupkgPath $atomicFilePackagePath -AssemblyName 'Sza.AtomicFile' -Framework 'net10.0'
+    )
+    Initialize-RemoteBridgeTypes -ModernRootPath $modernRoot -BridgeDirPath $rbDir -PackageDllPaths $packageDlls
 
     $dataService = [PQShell.Modern.Data.FilePortfolioDataService]::new(
         $sandboxPortfolioDir,

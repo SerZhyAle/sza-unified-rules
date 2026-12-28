@@ -331,6 +331,9 @@ Assert-Case 'System.Windows.Automation'       $ownPat (Json 'pwsh -Command "[Sys
 Assert-Case 'ffmpeg gdigrab capture'          $ownPat (Json 'ffmpeg -f gdigrab -i desktop out.mp4') 'match'
 Assert-Case 'ssh to another PC'               $ownPat (Json 'ssh SZAMEDIA type a.log') 'match'
 Assert-Case 'scp from another PC'             $ownPat (Json 'scp SZAMEDIA:a.log temp/') 'match'
+Assert-Case 'adb pull file'                   $ownPat (Json 'adb pull /sdcard/a.log temp/') 'match'
+Assert-Case 'adb -s pull file'                $ownPat (Json 'adb -s emulator-5554 pull /sdcard/a.log .') 'match'
+Assert-Case 'adb.exe -s pull file'            $ownPat (Json 'adb.exe -s SER1 pull /sdcard/a.log .') 'match'
 Assert-Case 'Invoke-Command remote session'   $ownPat (Json 'pwsh -Command "Invoke-Command -ComputerName SZAMEDIA {1}"') 'match'
 
 # PowerShell matcher registration for nudge-own-programs.ps1 (CANONR-0761).
@@ -435,6 +438,7 @@ function Get-FamilySampleCommand([string]$famId, [string]$head, [string]$source)
         'get-process'        { if ($source -eq 'guardRules') { return 'get-process | select Name,Path' } return 'get-process' }
         'gps'                { if ($source -eq 'guardRules') { return 'gps | select Name,Path' } return 'gps' }
         'get-item'           { return '(Get-Item CLAUDE.md).Length' }
+        'adb'                { return 'adb -s SER1 pull /sdcard/a.txt .' }
         default              { return "$head x" }
     }
 }
@@ -482,6 +486,10 @@ foreach ($skip in @(
     'CyrFlip.exe screenshot window --window-title Demo --out a.png',
     'pwsh -NoProfile -File tools/check-rules.ps1',
     'fms-agent run SZAMEDIA device status --json',
+    'adb devices',
+    'adb shell getprop ro.product.model',
+    'adb --version',
+    'filedo android log --host adb:SER1 --json',
     'echo action package script unit skill regex parent desktop concat handle_error',
     'New-Item a.txt',
     'Add-Content a.log hi',
@@ -568,6 +576,60 @@ try {
     }
 }
 finally { Remove-PrefilterPath $domTmp }
+
+# ------------------------------------------------------- the FileDO MCP host-lease guard: pre-filter
+
+$mcpGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -like 'mcp__filedo__*' })
+$mcpCmd = @($mcpGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*guard-filedo-mcp-lease.ps1*' } | Select-Object -First 1 -ExpandProperty command)
+if (-not $mcpCmd) { Cannot-Verify 'no mcp__filedo__* PreToolUse registration invokes guard-filedo-mcp-lease.ps1' }
+$mcpMatcher = [string]($mcpGroup[0].matcher)
+$mcpStub = [regex]::Replace($mcpCmd, 'pwsh\s+[^;]+guard-filedo-mcp-lease\.ps1"?', 'echo STARTED')
+if ($mcpStub -eq $mcpCmd) { Cannot-Verify 'could not stub pwsh in the guard-filedo-mcp-lease registration' }
+Write-Host '--- guard-filedo-mcp-lease matcher & pre-filter ---'
+foreach ($rt in @('list', 'exists', 'file_info', 'read_text', 'find_text', 'checksum', 'compare', 'sizes', 'processes', 'past', 'read_archive', 'wait', 'android_log')) {
+    $script:cases++
+    if ("mcp__filedo__$rt" -notmatch $mcpMatcher) { Write-Host ("PASS  {0,-52} skipped" -f "mcp matcher skips read-only: $rt") }
+    else { Write-Host ("FAIL  {0,-52} matcher unexpectedly caught read-only tool" -f "mcp matcher skips read-only: $rt"); $script:failures++ }
+}
+foreach ($mt in @('copy', 'copy_batch', 'move', 'move_batch', 'delete', 'write_text', 'replace_text', 'undo', 'android_packages')) {
+    $script:cases++
+    if ("mcp__filedo__$mt" -match $mcpMatcher) { Write-Host ("PASS  {0,-52} matched" -f "mcp matcher catches mutating: $mt") }
+    else { Write-Host ("FAIL  {0,-52} matcher missed mutating tool" -f "mcp matcher catches mutating: $mt"); $script:failures++ }
+}
+$mcpCases = @(
+    @{ id = 'wt_local';   label = 'mcp local write_text skipped';          expect = '0:';        json = (@{ tool_name = 'mcp__filedo__write_text'; tool_input = @{ path = 'a.txt'; text = 'hi' } } | ConvertTo-Json -Compress) }
+    @{ id = 'wt_remote';  label = 'mcp remote write_text reaches';         expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__write_text'; tool_input = @{ host = 'BOX1'; path = 'C:/a.txt'; text = 'hi' } } | ConvertTo-Json -Compress) }
+    @{ id = 'cp_from';    label = 'mcp copy from-host only skipped';       expect = '0:';        json = (@{ tool_name = 'mcp__filedo__copy'; tool_input = @{ 'from-host' = 'BOX1'; sources = @('C:/a'); destination = 'C:/b' } } | ConvertTo-Json -Compress) }
+    @{ id = 'cp_to';      label = 'mcp copy to-host reaches';              expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__copy'; tool_input = @{ 'from-host' = 'BOX1'; 'to-host' = 'BOX2'; sources = @('C:/a'); destination = 'C:/b' } } | ConvertTo-Json -Compress) }
+    @{ id = 'mv_from';    label = 'mcp move from-host reaches';            expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__move'; tool_input = @{ 'from-host' = 'BOX1'; sources = @('C:/a'); destination = 'C:/b' } } | ConvertTo-Json -Compress) }
+    @{ id = 'ap_list';    label = 'mcp remote android_packages list skip'; expect = '0:';        json = (@{ tool_name = 'mcp__filedo__android_packages'; tool_input = @{ host = 'adb:SER1' } } | ConvertTo-Json -Compress) }
+    @{ id = 'ap_inst';    label = 'mcp remote android_packages install';   expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__android_packages'; tool_input = @{ host = 'adb:SER1'; install = 'a.apk' } } | ConvertTo-Json -Compress) }
+    @{ id = 'undo_list';  label = 'mcp remote undo list skipped';          expect = '0:';        json = (@{ tool_name = 'mcp__filedo__undo'; tool_input = @{ host = 'BOX1' } } | ConvertTo-Json -Compress) }
+    @{ id = 'undo_run';   label = 'mcp remote undo run-id reaches';        expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__undo'; tool_input = @{ host = 'BOX1'; 'run-id' = 7 } } | ConvertTo-Json -Compress) }
+    @{ id = 'mv_batch';   label = 'mcp move_batch from-host reaches';      expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__move_batch'; tool_input = @{ 'from-host' = 'BOX1'; items = @(@{ src = 'C:/a'; dst = 'C:/b' }) } } | ConvertTo-Json -Compress -Depth 5) }
+    @{ id = 'cpb_from';   label = 'mcp copy_batch from-host only skipped'; expect = '0:';        json = (@{ tool_name = 'mcp__filedo__copy_batch'; tool_input = @{ 'from-host' = 'BOX1'; items = @(@{ src = 'C:/a'; dst = 'C:/b' }) } } | ConvertTo-Json -Compress -Depth 5) }
+    @{ id = 'cpb_host';   label = 'mcp copy_batch host reaches';           expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__copy_batch'; tool_input = @{ host = 'BOX1'; items = @(@{ src = 'C:/a'; dst = 'C:/b' }) } } | ConvertTo-Json -Compress -Depth 5) }
+)
+$mcpLines = foreach ($mc in $mcpCases) {
+    $sq = $mc.json.Replace("'", "'\''")
+    "out=`$(printf '%s' '$sq' | { $mcpStub; }); rc=`$?; echo `"$($mc.id):`$rc:`$out`""
+}
+$mcpTmp = [System.IO.Path]::GetTempFileName() + '.sh'
+try {
+    Write-PrefilterUtf8 $mcpTmp (($mcpLines -join "`n") + "`n")
+    $mcpOut = @(& $bash $mcpTmp 2>&1)
+    $mcpMap = @{}
+    foreach ($ln in $mcpOut) {
+        if ([string]$ln -match '^([a-z_]+):(\d+):(.*)$') { $mcpMap[$Matches[1]] = "$($Matches[2]):$($Matches[3])" }
+    }
+    foreach ($mc in $mcpCases) {
+        $script:cases++
+        $actual = if ($mcpMap.ContainsKey($mc.id)) { $mcpMap[$mc.id] } else { 'missing' }
+        if ($actual -eq $mc.expect) { Write-Host ("PASS  {0,-52} {1}" -f $mc.label, $actual) }
+        else { Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $mc.label, $mc.expect, $actual); $script:failures++ }
+    }
+}
+finally { Remove-PrefilterPath $mcpTmp }
 
 Invoke-PendingCases
 Write-Host ''

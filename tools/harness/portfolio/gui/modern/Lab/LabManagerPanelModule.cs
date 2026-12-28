@@ -463,6 +463,10 @@ namespace PQShell.Modern.Lab
                 resolution = t.Resolution,
                 displayScale = t.DisplayScale,
                 freeDiskText = t.FreeDiskText,
+                role = t.Role,
+                note = t.Note,
+                allowRestart = t.AllowRestart,
+                readOnlyFolders = t.ReadOnlyFolders,
                 deviceModel = t.DeviceModel,
                 osVersion = t.OsVersion,
                 batteryPercent = t.BatteryPercent,
@@ -617,6 +621,7 @@ namespace PQShell.Modern.Lab
                 "android" or "androiddevices" or "android-devices" or "phones" => LabTargetGroup.AndroidDevices,
                 "emulators" or "emulator" or "avd" => LabTargetGroup.Emulators,
                 "stages" or "windowsstages" or "windows-stages" or "windows" => LabTargetGroup.WindowsStages,
+                "computers" or "computer" or "hosts" or "host" => LabTargetGroup.Computers,
                 "browsers" or "browserprofiles" or "browser-profiles" or "browser" => LabTargetGroup.BrowserProfiles,
                 _ => null,
             };
@@ -629,6 +634,7 @@ namespace PQShell.Modern.Lab
                 LabTargetGroup.AndroidDevices => "android-device",
                 LabTargetGroup.Emulators => "emulator",
                 LabTargetGroup.WindowsStages => "windows-stage",
+                LabTargetGroup.Computers => "computer",
                 LabTargetGroup.BrowserProfiles => "browser-profile",
                 _ => group.ToString().ToLowerInvariant(),
             };

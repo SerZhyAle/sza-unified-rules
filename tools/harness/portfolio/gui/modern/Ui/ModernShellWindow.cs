@@ -1211,6 +1211,8 @@ namespace PQShell.Modern.Ui
             _ = RefreshStatusSnapshotAsync();
             _ = _remoteBridge.StartIfEnabledAsync();
             Registry.HealthHubModule?.Coordinator.Start();
+            // The phone reads workers from this feed; the worker page alone would start it only when opened.
+            Registry.WorkerObservatoryModule?.Coordinator.Start();
             KitWindow window = KitApp.OpenWindow(mainSpec, ownerHandle);
             MainWindow = window;
             if (_panelFreshness.IsStale && !_staleBuildWarned)

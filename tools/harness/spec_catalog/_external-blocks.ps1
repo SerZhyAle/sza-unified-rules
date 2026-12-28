@@ -149,6 +149,16 @@ function Test-ExtPlayListingOnlyNote {
     return (-not $hasBinaryCue)
 }
 
+function Test-ExtStoreHealthWaitNote {
+    param([AllowNull()][AllowEmptyString()][string]$StatusNote = '')
+    if ([string]::IsNullOrWhiteSpace($StatusNote)) { return $false }
+    $hasHealthCue = ($StatusNote -match '(?i)\b(?:wer|windows\s+error\s+reporting|partner\s+center\s+health|store\s+health|health\s+(?:reports?|dashboards?|data|telemetry|alerts?|diagnostics?|stacks?)|uncategorized|crash\s*counts?|hang\s*counts?|diagnostic\s+(?:data|telemetry|reports?|alerts?|info)|stack\s*traces?|symbolicated\s+stacks?|(?:no|for|with|missing|without)\s+stacks?|crash\s+(?:dumps?|reports?|telemetry|data)|hang\s+(?:dumps?|reports?|telemetry|data)|cab\s+files?|watson)\b')
+    if (-not $hasHealthCue) { return $false }
+    # Active submission-review wait cues (excluding retrospective notes like "Submission 15 already Published").
+    $hasSubmissionCue = ($StatusNote -match '(?i)\b(?:(?:store|partner\s+center|msstore|msix)\s+(?:review|certification|submission)\s+(?:\d+\s+)?(?:pending|in[\s-]+progress|awaiting)|(?:review|certification|submission)\s+(?:\d+\s+)?(?:pending|in[\s-]+progress|awaiting)|(?:pending|awaiting)\s+(?:microsoft\s+store|store|partner\s+center|msstore|msix)\s+(?:review|certification|submission)|(?:pending|awaiting)\s+(?:review|certification|submission))\b')
+    return (-not $hasSubmissionCue)
+}
+
 function Test-ExtPlayTrackAllowed {
     param(
         [AllowNull()][AllowEmptyString()][string]$Track = '',
@@ -210,11 +220,12 @@ function Get-ExtBlockTargets {
         }
     }
 
-    # 2. Microsoft Store / Partner Center submissions (exclude un-uploaded owner staging waits)
+    # 2. Microsoft Store / Partner Center submissions (exclude manual staging and Health/WER diagnostic waits)
     $isStagingWait = ($note -match '(?i)awaiting the owner''?s manual')
+    $isStoreHealthWait = Test-ExtStoreHealthWaitNote -StatusNote $note
     $storeUrlMatches = [regex]::Matches($note, '(?i)apps\.microsoft\.com/detail/(?<id>[A-Za-z0-9]{12})')
     $hasStoreHint = ($storeUrlMatches.Count -gt 0) -or ($note -match '(?i)\b(?:microsoft\s+store|partner\s+center|msstore|(?<!\b(?:web|chrome|edge|play|add-?ons?)[\s-]+)store\s+(?:review|certification|submission|publish|publication)|msix\s+(?:review|certification|submission))\b')
-    if (-not $isStagingWait -and $hasStoreHint) {
+    if (-not $isStagingWait -and -not $isStoreHealthWait -and $hasStoreHint) {
         $seenStore = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($m in $storeUrlMatches) {
             $sid = $m.Groups['id'].Value
@@ -426,7 +437,12 @@ function Test-ExtStoreSubmissionAction {
         $obsNote = [string](Get-ExtProp $obs 'note')
         if (-not $obsNote) { $obsNote = 'Store status Published' }
         $obsUrl = [string](Get-ExtProp $obs 'url')
-        if ($VersionHint -and $obsVer) {
+        if (-not $VersionHint) {
+            return (New-ExtProbeVerdict -Ok $false -ActionRequired $false -Merged $false -Outcome 'unverified' `
+                    -State 'NO_DATA' -Url $obsUrl `
+                    -Reason "no data - no version hint to compare with published Store version $obsVer")
+        }
+        if ($obsVer) {
             $cmp = Compare-ExtVersion $obsVer $VersionHint
             if ($cmp -ne 0 -and -not (Test-RlVersionMatch $VersionHint $obsVer)) {
                 return (New-ExtProbeVerdict -Ok $true -ActionRequired $false -Merged $false -Outcome 'waiting' `

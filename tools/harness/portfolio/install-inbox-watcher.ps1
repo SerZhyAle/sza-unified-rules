@@ -174,7 +174,8 @@ try { $settings.ExecutionTimeLimit = 'PT0S' } catch { }
 try {
     if ($fallbackNote) { Write-Host $fallbackNote }
     $null = Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogon, $backstop) -Settings $settings -Description $taskDescription
-    $drainAction = New-ScheduledTaskAction -Execute $pwshExe -Argument $drainArgument
+    # conhost --headless: a run every 10 minutes must not flash a console window.
+    $drainAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument "--headless `"$pwshExe`" $drainArgument"
     $drainTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10) -RepetitionDuration (New-TimeSpan -Days 3650)
     $null = Register-ScheduledTask -TaskName $DrainTaskName -Action $drainAction -Trigger $drainTrigger -Settings $settings -Description 'S0047: ingests and dispatches incoming tickets through named PQ starts every 10 minutes.'
     Write-Host "install-inbox-watcher: task '$DrainTaskName' registered - every 10 min"

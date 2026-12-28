@@ -11,14 +11,18 @@ import com.sza.pqcontrol.domain.model.InboxPacketFileEntry
 import com.sza.pqcontrol.domain.model.InboxPacketManifest
 import com.sza.pqcontrol.domain.model.InboxPacketManifestFormatter
 import com.sza.pqcontrol.domain.model.InboxPacketValidator
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class OfflineCaptureQueueTest {
     @get:Rule
@@ -194,5 +198,96 @@ class OfflineCaptureQueueTest {
         assertTrue(formatted.contains("\n  \"schemaVersion\": 2,"))
         assertTrue(formatted.endsWith("\n"))
         assertFalse(formatted.contains("\r"))
+    }
+
+    @Test
+    fun concurrentFlushersAcrossSeparateInstancesSendPacketOnce() = runTest {
+        val storeFile = File(tempFolder.root, "capture_queue_race.json")
+        val storeA = AtomicFileOfflineCaptureQueueStore(storeFile)
+        val storeB = AtomicFileOfflineCaptureQueueStore(storeFile)
+
+        storeA.enqueueText("pkt-race", "Single delivery task", "Pixel", 1_798_000_000_000L)
+        storeB.load()
+
+        val firstEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val deliveryCount = AtomicInteger(0)
+
+        val flusherA = OfflineQueueFlusher(storeA) {
+            deliveryCount.incrementAndGet()
+            firstEntered.complete(Unit)
+            releaseFirst.await()
+            CaptureDeliveryResult.Filed(listOf("canon:CANONR-1367"))
+        }
+        val flusherB = OfflineQueueFlusher(storeB) {
+            deliveryCount.incrementAndGet()
+            CaptureDeliveryResult.Failed("Should not send duplicate")
+        }
+
+        val deferredA = async { flusherA.flushPending() }
+        firstEntered.await()
+
+        val summaryB = flusherB.flushPending()
+        assertEquals(0, summaryB.attempted)
+        assertEquals(0, summaryB.succeeded)
+        assertEquals(0, summaryB.failed)
+
+        storeB.enqueueText("pkt-concurrent-add", "Second task", "Pixel", 1_798_000_001_000L)
+        releaseFirst.complete(Unit)
+
+        val summaryA = deferredA.await()
+        assertEquals(1, summaryA.attempted)
+        assertEquals(1, summaryA.succeeded)
+        assertEquals(0, summaryA.failed)
+        assertEquals(1, deliveryCount.get())
+        assertNull(storeB.tryClaimForSending("pkt-race"))
+
+        val reloaded = AtomicFileOfflineCaptureQueueStore(storeFile).load().associateBy { it.packetId }
+        assertEquals(2, reloaded.size)
+        assertEquals(CaptureDeliveryState.FILED, reloaded["pkt-race"]?.deliveryState)
+        assertEquals(1, reloaded["pkt-race"]?.attemptCount)
+        assertEquals(listOf("canon:CANONR-1367"), reloaded["pkt-race"]?.assignedTicketIds)
+        assertNull(reloaded["pkt-race"]?.lastError)
+        assertEquals(CaptureDeliveryState.QUEUED, reloaded["pkt-concurrent-add"]?.deliveryState)
+    }
+
+    @Test
+    fun terminalForwardStatesRejectRegressionFromStaleInstance() = runTest {
+        val storeFile = File(tempFolder.root, "capture_queue_states.json")
+        val storeA = AtomicFileOfflineCaptureQueueStore(storeFile)
+        val storeB = AtomicFileOfflineCaptureQueueStore(storeFile)
+
+        storeA.enqueueText("pkt-filed", "Already filed", "Pixel", 1_798_000_000_000L)
+        storeA.enqueueText("pkt-running", "Already running", "Pixel", 1_798_000_001_000L)
+        storeB.load()
+
+        storeA.markFiled("pkt-filed", listOf("canon:CANONR-1365"))
+        storeA.markRunning("pkt-running", listOf("canon:CANONR-1366"), "slot-1")
+
+        storeB.markSending("pkt-filed")
+        storeB.markFailed("pkt-filed", "Duplicate name")
+        storeB.markQueued("pkt-filed")
+        storeB.markSent("pkt-filed")
+        assertNull(storeB.tryClaimForSending("pkt-filed"))
+
+        storeB.markSending("pkt-running")
+        storeB.markFailed("pkt-running", "Late retry error")
+        storeB.markQueued("pkt-running")
+        storeB.markSent("pkt-running")
+        assertNull(storeB.tryClaimForSending("pkt-running"))
+
+        val reloaded = AtomicFileOfflineCaptureQueueStore(storeFile).load().associateBy { it.packetId }
+        val filedItem = reloaded["pkt-filed"]!!
+        assertEquals(CaptureDeliveryState.FILED, filedItem.deliveryState)
+        assertEquals(listOf("canon:CANONR-1365"), filedItem.assignedTicketIds)
+        assertNull(filedItem.lastError)
+        assertEquals(0, filedItem.attemptCount)
+
+        val runningItem = reloaded["pkt-running"]!!
+        assertEquals(CaptureDeliveryState.RUNNING, runningItem.deliveryState)
+        assertEquals(listOf("canon:CANONR-1366"), runningItem.assignedTicketIds)
+        assertEquals("slot-1", runningItem.runningWorkerSlotId)
+        assertNull(runningItem.lastError)
+        assertEquals(0, runningItem.attemptCount)
     }
 }

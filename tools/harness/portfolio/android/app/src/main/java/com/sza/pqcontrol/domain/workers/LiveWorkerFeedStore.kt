@@ -12,6 +12,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.Locale
 
 data class WorkerFeedRecord(
@@ -68,10 +72,14 @@ class LiveWorkerFeedStore(
                 )
             }
 
+            val stepTimestampMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L }
+                ?: worker.startedAtEpochMs.takeIf { it > 0L }
+                ?: nowEpochMs
+
             if (worker.phase.isNotBlank() && worker.phase != record.lastPhase) {
                 record = appendStep(
                     record = record,
-                    timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
+                    timestampEpochMs = stepTimestampMs,
                     kind = WorkerStepKind.PHASE,
                     badge = appText.get(R.string.badge_phase),
                     text = worker.phase,
@@ -80,7 +88,7 @@ class LiveWorkerFeedStore(
             } else if (record.steps.isEmpty() && worker.phase.isNotBlank()) {
                 record = appendStep(
                     record = record,
-                    timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
+                    timestampEpochMs = stepTimestampMs,
                     kind = WorkerStepKind.PHASE,
                     badge = appText.get(R.string.badge_phase),
                     text = worker.phase,
@@ -93,7 +101,7 @@ class LiveWorkerFeedStore(
                 val isErr = looksLikeError(stepLine)
                 record = appendStep(
                     record = record,
-                    timestampEpochMs = worker.lastHeartbeatEpochMs.takeIf { it > 0L } ?: nowEpochMs,
+                    timestampEpochMs = stepTimestampMs,
                     kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.NOTE,
                     badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_step),
                     text = stepLine,
@@ -152,6 +160,7 @@ class LiveWorkerFeedStore(
         nowEpochMs: Long,
         stopRequestedSlots: Set<String> = emptySet(),
         thresholds: WorkerStallThresholds = WorkerStallThresholds(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): List<LiveWorkerCardState> = projectCards(
         snapshot = snapshot,
         feedState = snapshotState(),
@@ -159,6 +168,7 @@ class LiveWorkerFeedStore(
         appText = appText,
         stopRequestedSlots = stopRequestedSlots,
         thresholds = thresholds,
+        zoneId = zoneId,
     )
 
     private fun applyWorkersDelta(
@@ -198,11 +208,12 @@ class LiveWorkerFeedStore(
                     errorCount = nextErrorCount.coerceAtLeast(0),
                 )
 
+                val workerEventTs = extractTimestampEpochMs(wObj, nowEpochMs)
                 val phase = wObj.stringField("phase")?.trim().orEmpty()
                 if (phase.isNotEmpty() && phase != record.lastPhase) {
                     record = appendStep(
                         record = record,
-                        timestampEpochMs = nowEpochMs,
+                        timestampEpochMs = workerEventTs,
                         kind = WorkerStepKind.PHASE,
                         badge = appText.get(R.string.badge_phase),
                         text = phase,
@@ -219,11 +230,13 @@ class LiveWorkerFeedStore(
                             else -> ""
                         }
                         if (line.isNotEmpty()) {
-                            val isErr = (stepEl as? JsonObject)?.stringField("kind")?.equals("error", ignoreCase = true) == true ||
+                            val stepObj = stepEl as? JsonObject
+                            val stepTs = if (stepObj != null) extractTimestampEpochMs(stepObj, workerEventTs) else workerEventTs
+                            val isErr = stepObj?.stringField("kind")?.equals("error", ignoreCase = true) == true ||
                                 looksLikeError(line)
                             val badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_tool)
                             val kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.TOOL
-                            record = appendStep(record, nowEpochMs, kind, badge, line, isErr)
+                            record = appendStep(record, stepTs, kind, badge, line, isErr)
                                 .copy(lastStepLine = line)
                         }
                     }
@@ -239,7 +252,7 @@ class LiveWorkerFeedStore(
                             nextAlertLevel.lowercase(Locale.US) in setOf("danger", "thrash", "error")
                         record = appendStep(
                             record = record,
-                            timestampEpochMs = nowEpochMs,
+                            timestampEpochMs = workerEventTs,
                             kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.TOOL,
                             badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_step),
                             text = stepLine,
@@ -276,9 +289,10 @@ class LiveWorkerFeedStore(
                 alertReason = reason.ifEmpty { prev.alertReason },
             )
             if (reason.isNotBlank()) {
+                val alertTs = extractTimestampEpochMs(cObj, nowEpochMs)
                 record = appendStep(
                     record = record,
-                    timestampEpochMs = nowEpochMs,
+                    timestampEpochMs = alertTs,
                     kind = if (isErr) WorkerStepKind.ERROR else WorkerStepKind.ALERT,
                     badge = if (isErr) appText.get(R.string.badge_error) else appText.get(R.string.badge_signal),
                     text = reason,
@@ -338,6 +352,33 @@ class LiveWorkerFeedStore(
     private fun JsonObject.intField(name: String): Int? =
         (this[name] as? JsonPrimitive)?.intOrNull
 
+    private fun JsonObject.longField(name: String): Long? =
+        (this[name] as? JsonPrimitive)?.longOrNull
+
+    private fun extractTimestampEpochMs(obj: JsonObject, fallbackEpochMs: Long): Long {
+        val numeric = obj.longField("timestampEpochMs")
+            ?: obj.longField("tsEpochMs")
+            ?: obj.longField("lastHeartbeatEpochMs")
+        if (numeric != null && numeric > 0L) return numeric
+
+        val iso = obj.stringField("timestampUtc")
+            ?: obj.stringField("atUtc")
+            ?: obj.stringField("timestamp")
+            ?: obj.stringField("lastHeartbeatUtc")
+            ?: obj.stringField("lastActivityUtc")
+        if (!iso.isNullOrBlank()) {
+            parseIsoEpochMs(iso)?.takeIf { it > 0L }?.let { return it }
+        }
+        return fallbackEpochMs
+    }
+
+    private fun parseIsoEpochMs(raw: String): Long? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()
+            ?: runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()
+    }
+
     private fun looksLikeError(text: String): Boolean {
         val lower = text.lowercase(Locale.US)
         return lower.contains("error") || lower.contains("failed") || lower.contains("exception") || lower.contains("thrash")
@@ -353,11 +394,22 @@ class LiveWorkerFeedStore(
             appText: AppText,
             stopRequestedSlots: Set<String> = emptySet(),
             thresholds: WorkerStallThresholds = WorkerStallThresholds(),
+            zoneId: ZoneId = ZoneId.systemDefault(),
         ): List<LiveWorkerCardState> {
             val workers = snapshot?.workers.orEmpty()
             return workers
                 .sortedBy { it.slotId }
-                .map { worker -> toCardState(worker, feedState.entriesBySlot[worker.slotId], nowEpochMs, appText, stopRequestedSlots, thresholds) }
+                .map { worker ->
+                    toCardState(
+                        worker = worker,
+                        feed = feedState.entriesBySlot[worker.slotId],
+                        nowEpochMs = nowEpochMs,
+                        appText = appText,
+                        stopRequestedSlots = stopRequestedSlots,
+                        thresholds = thresholds,
+                        zoneId = zoneId,
+                    )
+                }
         }
 
         private fun toCardState(
@@ -367,6 +419,7 @@ class LiveWorkerFeedStore(
             appText: AppText,
             stopRequestedSlots: Set<String>,
             thresholds: WorkerStallThresholds,
+            zoneId: ZoneId,
         ): LiveWorkerCardState {
             val alertLevel = feed?.alertLevel.orEmpty()
             val alertReason = feed?.alertReason?.takeIf { it.isNotBlank() } ?: worker.lastStepLine
@@ -382,7 +435,10 @@ class LiveWorkerFeedStore(
                 thresholds = thresholds,
             )
             val elapsedMs = (nowEpochMs - worker.startedAtEpochMs).coerceAtLeast(0L)
-            val fallbackSteps = if (feed != null && feed.steps.isNotEmpty()) {
+            val fallbackStepTs = worker.lastHeartbeatEpochMs.takeIf { it > 0L }
+                ?: worker.startedAtEpochMs.takeIf { it > 0L }
+                ?: nowEpochMs
+            val rawSteps = if (feed != null && feed.steps.isNotEmpty()) {
                 feed.steps
             } else {
                 buildList {
@@ -390,7 +446,7 @@ class LiveWorkerFeedStore(
                         add(
                             WorkerStepEntry(
                                 sequence = 1L,
-                                timestampEpochMs = worker.lastHeartbeatEpochMs,
+                                timestampEpochMs = fallbackStepTs,
                                 kind = WorkerStepKind.PHASE,
                                 badge = appText.get(R.string.badge_phase),
                                 text = worker.phase,
@@ -401,7 +457,7 @@ class LiveWorkerFeedStore(
                         add(
                             WorkerStepEntry(
                                 sequence = (size + 1).toLong(),
-                                timestampEpochMs = worker.lastHeartbeatEpochMs,
+                                timestampEpochMs = fallbackStepTs,
                                 kind = WorkerStepKind.NOTE,
                                 badge = appText.get(R.string.badge_step),
                                 text = worker.lastStepLine,
@@ -409,6 +465,15 @@ class LiveWorkerFeedStore(
                         )
                     }
                 }
+            }
+            val formattedSteps = rawSteps.map { step ->
+                step.copy(
+                    timestampText = WorkerTimestampFormatter.formatTimestamp(
+                        epochMs = step.timestampEpochMs,
+                        referenceEpochMs = nowEpochMs,
+                        zoneId = zoneId,
+                    ),
+                )
             }
             return LiveWorkerCardState(
                 slotId = worker.slotId,
@@ -428,9 +493,14 @@ class LiveWorkerFeedStore(
                 severityBadge = health.badge,
                 alertReason = health.reason,
                 errorCount = errorCount,
-                steps = fallbackSteps,
+                steps = formattedSteps,
                 scrollState = feed?.scrollState ?: WorkerScrollPinState(),
                 stopAfterPassRequested = worker.slotId in stopRequestedSlots,
+                startedAtText = WorkerTimestampFormatter.formatTimestamp(
+                    epochMs = worker.startedAtEpochMs,
+                    referenceEpochMs = nowEpochMs,
+                    zoneId = zoneId,
+                ),
             )
         }
     }

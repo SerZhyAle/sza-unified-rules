@@ -87,10 +87,13 @@ Test-Case 'inside a repository the heavier blocker goes first and release rows l
     $rows = New-Rows @('a:R^', 'a:2', 'a:3')
     $r = Get-PqDependencyOrder -Rows $rows -Edges @{}
     Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:2 a:3 a:R') "release order is $(Get-OrderKeys $rows $r)"
-    # A release row that holds another row stays above it.
+    # A release hint cannot demote a blocker, even against an equally heavy peer.
     $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:2' = @('a:R') }
-    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:3 a:R a:2') "held release order is $(Get-OrderKeys $rows $r)"
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:R a:3 a:2') "held release order is $(Get-OrderKeys $rows $r)"
     Assert-That ($r.violations -eq 0) "violations $($r.violations)"
+    $rows = New-Rows @('a:R^', 'a:3', 'a:2', 'b:1')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{ 'a:2' = @('a:R'); 'b:1' = @('a:3') }
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:R a:3 a:2 b:1') "tied blockers: $(Get-OrderKeys $rows $r)"
 }
 
 Test-Case 'one list: blockers first, then ready rows by project, waiting rows last and never above their blocker' {
@@ -171,6 +174,19 @@ Test-Case 'the file: only the active part is rewritten, the owner''s comment and
     Assert-That ($got -ceq $want) "file is:`n$got"
     $r = Sort-PqQueueByDependency -Path $q -Edges @{ 'a:S1' = @('b:S3') }
     Assert-That ($r.ok -and -not $r.changed -and $r.moved -eq 0) "rerun changed=$($r.changed) moved=$($r.moved)"
+
+    # Exercise slug parsing and band separators together, with an ordinary release in the same project.
+    $sample = 'a:S12_add-previous-release-sample-consumer'
+    $waiting = @(1..9 | ForEach-Object { "a:S${_}_consumer" })
+    $edges = @{}
+    foreach ($line in $waiting) { $edges[($line -split '_')[0]] = @('a:S12') }
+    [IO.File]::WriteAllLines($q, @('1', 'a:S10_release-v3', 'a:S11_ready', $sample) + $waiting)
+    $r = Sort-PqQueueByDependency -Path $q -Edges $edges
+    $want = @('1', $sample, '', 'a:S11_ready', 'a:S10_release-v3', '') + $waiting
+    $got = [IO.File]::ReadAllLines($q)
+    Assert-That ($r.ok -and ($got -join '|') -ceq ($want -join '|')) "release bands: $($got -join '|')"
+    $r = Sort-PqQueueByDependency -Path $q -Edges $edges
+    Assert-That ($r.ok -and -not $r.changed) 'release bands changed on rerun'
 }
 
 Test-Case 'pq pin marks the row once and the reader reads it back as pinned' {

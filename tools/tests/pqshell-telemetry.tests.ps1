@@ -334,10 +334,15 @@ namespace PQShell.Modern.Telemetry.Bench
         $viewErrors.Add("W2-xaml: $($xamlInTel.Count) .xaml file(s) found under Telemetry/")
     }
 
+    . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+    $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $root
     $glyphText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Host\PqKitGlyphs.cs'))
     $knownGlyphs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach ($gm in [regex]::Matches($glyphText, '\["([^"]+)"\]\s*=')) {
         $null = $knownGlyphs.Add($gm.Groups[1].Value)
+    }
+    foreach ($kitGid in $uikitSupport.EmbeddedGlyphIds) {
+        $null = $knownGlyphs.Add($kitGid)
     }
 
     $viewTextByName = @{}

@@ -272,7 +272,7 @@ function Remove-DeviceLeasesForSession([string]$SessionId) {
         $lease = Read-DeviceLease $file.FullName
         if ($null -eq $lease) { continue }
         if ([string]$lease.sessionId -ceq $SessionId) {
-            Remove-SzaFileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
+            $null = Invoke-DeviceLeaseClaimMutex { Remove-SzaFileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors }
             $released.Add([string]$lease.id)
         }
     }
@@ -384,15 +384,27 @@ function Write-DeviceLeaseFile([string]$Path, [string]$Id, [string]$SessionId, [
 function Update-DeviceLeaseHeartbeat([string]$SessionId, [string]$Holder = '') {
     $dir = Get-DeviceLeaseDir
     if (-not (Test-SzaFileDoPath -Path $dir -PathType Container -DotNet)) { return }
-    foreach ($file in (Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
-        $lease = Read-DeviceLease $file.FullName
-        if ($null -eq $lease -or -not (Test-DeviceLeaseOwner $lease $SessionId $Holder)) { continue }
-        try {
-            $lease | Add-Member -NotePropertyName 'lastSeenAt' -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Force
-            Set-SzaFileDoTextAtomic -Path $file.FullName -Content ($lease | ConvertTo-Json -Depth 4 -Compress)
+    $own = @(foreach ($file in (Get-SzaFileDoChildFiles -Path $dir -Filter '*.json')) {
+            $lease = Read-DeviceLease $file.FullName
+            if ($null -ne $lease -and (Test-DeviceLeaseOwner $lease $SessionId $Holder)) { $file.FullName }
+        })
+    if ($own.Count -eq 0) { return }
+    # Read again under the store lock Release takes too: a write after a parallel process of this session removed the
+    # file would bring the released lease back.
+    try {
+        $null = Invoke-DeviceLeaseClaimMutex -TimeoutMs 2000 -ScriptBlock {
+            foreach ($file in $own) {
+                $lease = Read-DeviceLease $file
+                if ($null -eq $lease -or -not (Test-DeviceLeaseOwner $lease $SessionId $Holder)) { continue }
+                try {
+                    $lease | Add-Member -NotePropertyName 'lastSeenAt' -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Force
+                    Set-SzaFileDoTextAtomic -Path $file -Content ($lease | ConvertTo-Json -Depth 4 -Compress)
+                }
+                catch { }
+            }
         }
-        catch { }
     }
+    catch { }
 }
 
 # One key: claimed, already-mine, or lost (with the holder's record).
@@ -649,7 +661,7 @@ function Invoke-DeviceLease {
                     $siblingLabels.Add($label)
                     continue
                 }
-                Remove-SzaFileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors
+                $null = Invoke-DeviceLeaseClaimMutex { Remove-SzaFileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors }
                 $released.Add($key)
             }
             $data = [pscustomobject]@{ outcome = ''; released = @($released); refused = @(@($refused) + @($sibling)); absent = @($absent) }

@@ -338,11 +338,10 @@ class VoiceTaskDeliveryCoordinator(
         var exportedToDrive = false
         val activeTransport = directTransport
         if (isOnline && activeTransport != null) {
-            val queuedItem = queueStore.items.value.firstOrNull { it.packetId == packetId }
-            if (queuedItem != null) {
-                queueStore.markSending(packetId)
+            val claimedItem = queueStore.tryClaimForSending(packetId)
+            if (claimedItem != null) {
                 val delivery = runCatching {
-                    activeTransport.deliver(queuedItem)
+                    activeTransport.deliver(claimedItem)
                 }.getOrElse { err ->
                     CaptureDeliveryResult.Failed(err.message ?: err::class.java.simpleName)
                 }
@@ -388,6 +387,62 @@ class VoiceTaskDeliveryCoordinator(
                     is CaptureDeliveryResult.Failed -> {
                         queueStore.markFailed(packetId, delivery.reason)
                     }
+                }
+            } else {
+                val existing = queueStore.items.value.firstOrNull { it.packetId == packetId }
+                when (existing?.deliveryState) {
+                    CaptureDeliveryState.FILED -> {
+                        val ticketDisplay = existing.assignedTicketIds.joinToString(", ")
+                        return VoiceSubmissionOutcome(
+                            packetId = packetId,
+                            state = CaptureDeliveryState.FILED,
+                            assignedTicketIds = existing.assignedTicketIds,
+                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.FILED, appText),
+                            summaryMessage = appText.get(R.string.voice_ticket_created, ticketDisplay),
+                            exportedToDriveSpool = false,
+                        )
+                    }
+
+                    CaptureDeliveryState.RUNNING -> {
+                        val ticketDisplay = existing.assignedTicketIds.joinToString(", ")
+                        return VoiceSubmissionOutcome(
+                            packetId = packetId,
+                            state = CaptureDeliveryState.RUNNING,
+                            assignedTicketIds = existing.assignedTicketIds,
+                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.RUNNING, appText),
+                            summaryMessage = appText.get(R.string.voice_ticket_running, ticketDisplay),
+                            exportedToDriveSpool = false,
+                        )
+                    }
+
+                    CaptureDeliveryState.SENT -> {
+                        return VoiceSubmissionOutcome(
+                            packetId = packetId,
+                            state = CaptureDeliveryState.SENT,
+                            assignedTicketIds = emptyList(),
+                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.SENT, appText),
+                            summaryMessage = appText.get(R.string.voice_sent_waiting_id),
+                            exportedToDriveSpool = false,
+                        )
+                    }
+
+                    CaptureDeliveryState.SENDING -> {
+                        val label = if (cleanText == null) {
+                            appText.get(R.string.voice_queued_note)
+                        } else {
+                            appText.get(R.string.voice_queued_task)
+                        }
+                        return VoiceSubmissionOutcome(
+                            packetId = packetId,
+                            state = CaptureDeliveryState.SENDING,
+                            assignedTicketIds = emptyList(),
+                            statusLabel = CaptureDeliveryStatusLabels.labelFor(CaptureDeliveryState.SENDING, appText),
+                            summaryMessage = label,
+                            exportedToDriveSpool = false,
+                        )
+                    }
+
+                    else -> Unit
                 }
             }
         }

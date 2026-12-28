@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Sza.AtomicFile;
 
 namespace PQShell.Modern.State
 {
@@ -161,6 +162,7 @@ namespace PQShell.Modern.State
         public const string LabGroupAndroid = "android";
         public const string LabGroupEmulators = "emulators";
         public const string LabGroupStages = "stages";
+        public const string LabGroupComputers = "computers";
         public const string LabGroupBrowsers = "browsers";
         public const bool DefaultLabPreviewPaneVisible = true;
         public const int DefaultLabPreviewPaneWidth = 420;
@@ -509,6 +511,7 @@ namespace PQShell.Modern.State
                 "android" or "androiddevices" or "phones" => LabGroupAndroid,
                 "emulators" or "emulator" or "avd" => LabGroupEmulators,
                 "stages" or "windowsstages" or "windows" => LabGroupStages,
+                "computers" or "computer" or "hosts" or "host" => LabGroupComputers,
                 "browsers" or "browserprofiles" or "browser" => LabGroupBrowsers,
                 _ => LabGroupAll
             };
@@ -871,9 +874,7 @@ namespace PQShell.Modern.State
             }
 
             string json = JsonSerializer.Serialize(normalized, SerializerOptions);
-            string tempPath = modernPath + ".tmp";
-            File.WriteAllText(tempPath, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(tempPath, modernPath, overwrite: true);
+            AtomicFile.WriteAllBytes(modernPath, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json));
         }
 
         private static void TrySeedFromLegacy(string legacyPath, ModernUiStateData target)

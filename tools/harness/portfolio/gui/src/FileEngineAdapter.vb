@@ -6,6 +6,7 @@ Imports System.Globalization
 Imports System.Linq
 Imports System.Text.RegularExpressions
 Imports System.Threading
+Imports Sza.AtomicFile
 Imports Sza.FileEngineKit
 
 ''' <summary>
@@ -659,7 +660,15 @@ Public NotInheritable Class FileDoCli
             If Not replace AndAlso File.Exists(full) Then
                 Throw New IOException("A file with that name already exists and could not be overwritten.")
             End If
-            File.WriteAllText(full, safeContent, Utf8NoBom)
+            If replace Then
+                AtomicFile.WriteAllBytes(full, Utf8NoBom.GetBytes(safeContent))
+            Else
+                Using fs As New FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                    Dim bytes = Utf8NoBom.GetBytes(safeContent)
+                    fs.Write(bytes, 0, bytes.Length)
+                    fs.Flush(flushToDisk:=True)
+                End Using
+            End If
             exitCode = 0
         Catch
             If exitCode = 0 Then exitCode = 1

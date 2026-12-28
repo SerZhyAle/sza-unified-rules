@@ -4265,7 +4265,7 @@ try {
             'FileEngineIsolation.ResolveDefaultStateDirectory(ProductName)',
             'Public Shared Function IsDisabled() As Boolean',
             'File.ReadAllText(full',
-            'File.WriteAllText(full',
+            'AtomicFile.WriteAllBytes(full',
             'Directory.CreateDirectory(full)',
             'Directory.Delete(full',
             'File.Delete(full',

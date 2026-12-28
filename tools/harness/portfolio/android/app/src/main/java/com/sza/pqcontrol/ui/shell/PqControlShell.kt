@@ -203,6 +203,9 @@ data class PqControlUiState(
     val isQueueDetailOpen: Boolean = false,
     val steeringBusyTicketId: String? = null,
     val steeringFeedback: TicketSteeringFeedback? = null,
+    val queueLoadingMoreProjectKey: String? = null,
+    val queueSectionFilter: String = "all",
+    val queueSearchQuery: String = "",
     val homeSteeringInFlight: SteeringAction? = null,
     val stopConfirmation: StopConfirmationState = StopConfirmationState.Hidden,
     val homeSteeringFeedback: String? = null,
@@ -265,6 +268,9 @@ fun PqControlShell(
     onSelectProjectSort: (ProjectListSort) -> Unit = {},
     onClearProjectFilters: () -> Unit = {},
     onRefreshProjectQueue: (String) -> Unit = {},
+    onLoadMoreProjectQueue: (String) -> Unit = {},
+    onLoadAllProjectQueue: (String) -> Unit = {},
+    onUpdateQueueFilter: (projectKey: String, section: String, query: String) -> Unit = { _, _, _ -> },
     onSteerTicket: (projectKey: String, ticketId: String, action: TicketSteeringAction) -> Unit = { _, _, _ -> },
     onDismissSteeringFeedback: () -> Unit = {},
     onPausePortfolio: () -> Unit = {},
@@ -446,7 +452,9 @@ fun PqControlShell(
     var showCaptureDialog by remember { mutableStateOf(false) }
     var quickBarExpanded by rememberSaveable { mutableStateOf(false) }
     val sessionsOnline = state.connectionState is ConnectionState.Connected
+    val appText = rememberAppText()
     val sessionAccessGate = remember(
+        appText,
         state.connectionState,
         state.liveSessionsPanel.highRiskGrantStatus,
         state.liveSessionsPanel.lastHighRiskRefusal,
@@ -455,9 +463,11 @@ fun PqControlShell(
             connectionState = state.connectionState,
             highRiskGrantStatus = state.liveSessionsPanel.highRiskGrantStatus,
             lastHighRiskRefusal = state.liveSessionsPanel.lastHighRiskRefusal,
+            text = appText,
         )
     }
     val runnerAccessGate = remember(
+        appText,
         state.connectionState,
         state.skillScriptRunnerPanel.highRiskGrantStatus,
         state.skillScriptRunnerPanel.lastHighRiskRefusal,
@@ -466,6 +476,7 @@ fun PqControlShell(
             connectionState = state.connectionState,
             highRiskGrantStatus = state.skillScriptRunnerPanel.highRiskGrantStatus,
             lastHighRiskRefusal = state.skillScriptRunnerPanel.lastHighRiskRefusal,
+            text = appText,
         )
     }
     val inlineVoiceAvailable = isInlineVoiceDictationAvailable(
@@ -475,7 +486,6 @@ fun PqControlShell(
     val waitingSessionsCount = remember(state.liveSessionsPanel.sessions) {
         LiveDesktopSessionsProjector.waitingCount(state.liveSessionsPanel.sessions)
     }
-    val appText = rememberAppText()
     val labAccessGate = remember(
         appText,
         state.connectionState,
@@ -816,6 +826,9 @@ fun PqControlShell(
                         widthBucket = widthBucket,
                         steeringBusyTicketId = state.steeringBusyTicketId,
                         steeringFeedback = state.steeringFeedback,
+                        queueLoadingMoreProjectKey = state.queueLoadingMoreProjectKey,
+                        queueSectionFilter = state.queueSectionFilter,
+                        queueSearchQuery = state.queueSearchQuery,
                         remoteBuilds = state.remoteBuilds,
                         seams = seams,
                         onSelectProject = onSelectProject,
@@ -825,6 +838,9 @@ fun PqControlShell(
                         onSelectSort = onSelectProjectSort,
                         onClearFilters = onClearProjectFilters,
                         onRefreshQueue = onRefreshProjectQueue,
+                        onLoadMoreQueue = onLoadMoreProjectQueue,
+                        onLoadAllQueue = onLoadAllProjectQueue,
+                        onUpdateQueueFilter = onUpdateQueueFilter,
                         onSteerTicket = onSteerTicket,
                         onDismissFeedback = onDismissSteeringFeedback,
                         onOpenBuildDeliverSheet = onOpenBuildDeliverSheet,
@@ -1114,6 +1130,9 @@ private fun ProjectsPane(
     widthBucket: WindowWidthBucket,
     steeringBusyTicketId: String?,
     steeringFeedback: TicketSteeringFeedback?,
+    queueLoadingMoreProjectKey: String?,
+    queueSectionFilter: String,
+    queueSearchQuery: String,
     remoteBuilds: Map<String, RemoteBuildSessionState>,
     seams: PqExtensionSeams,
     onSelectProject: (String) -> Unit,
@@ -1123,6 +1142,9 @@ private fun ProjectsPane(
     onSelectSort: (ProjectListSort) -> Unit,
     onClearFilters: () -> Unit,
     onRefreshQueue: (String) -> Unit,
+    onLoadMoreQueue: (String) -> Unit,
+    onLoadAllQueue: (String) -> Unit,
+    onUpdateQueueFilter: (projectKey: String, section: String, query: String) -> Unit,
     onSteerTicket: (projectKey: String, ticketId: String, action: TicketSteeringAction) -> Unit,
     onDismissFeedback: () -> Unit,
     onOpenBuildDeliverSheet: (String) -> Unit,
@@ -1150,6 +1172,8 @@ private fun ProjectsPane(
     val activeBuildState = activeKey?.let { key ->
         remoteBuilds.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
     }
+    val isQueueLoadingMore = activeKey != null &&
+        queueLoadingMoreProjectKey?.equals(activeKey, ignoreCase = true) == true
 
     when (resolution.mode) {
         ProjectsPaneMode.TWO_PANE -> {
@@ -1187,6 +1211,12 @@ private fun ProjectsPane(
                             onDismissFeedback = onDismissFeedback,
                             activeBuildState = activeBuildState,
                             onOpenBuildSheet = { onOpenBuildDeliverSheet(activeKey) },
+                            queueSectionFilter = queueSectionFilter,
+                            queueSearchQuery = queueSearchQuery,
+                            isLoadingMore = isQueueLoadingMore,
+                            onLoadMore = { onLoadMoreQueue(activeKey) },
+                            onLoadAll = { onLoadAllQueue(activeKey) },
+                            onUpdateQueueFilter = { section, q -> onUpdateQueueFilter(activeKey, section, q) },
                         )
                     } else {
                         EmptyStateCard(text = stringResource(R.string.empty_queue))
@@ -1212,6 +1242,12 @@ private fun ProjectsPane(
                     onDismissFeedback = onDismissFeedback,
                     activeBuildState = activeBuildState,
                     onOpenBuildSheet = { onOpenBuildDeliverSheet(activeKey) },
+                    queueSectionFilter = queueSectionFilter,
+                    queueSearchQuery = queueSearchQuery,
+                    isLoadingMore = isQueueLoadingMore,
+                    onLoadMore = { onLoadMoreQueue(activeKey) },
+                    onLoadAll = { onLoadAllQueue(activeKey) },
+                    onUpdateQueueFilter = { section, q -> onUpdateQueueFilter(activeKey, section, q) },
                 )
             } else {
                 EmptyStateCard(text = stringResource(R.string.empty_queue))

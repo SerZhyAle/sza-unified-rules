@@ -5,8 +5,9 @@ Antigravity PreToolUse hook, shipped by the sza plugin.
 Advisory mode (default): emits a non-blocking one-line reminder when a command uses a system tool for copying,
 file listing or folder sizes, checksums, deleting or moving, archives, scripted text replacement, sleep-and-poll
 loops, or system/process/drive/device queries (FileDO), native screen/window/UI-Automation, input or
-Windows-settings patterns (CyrFlip), or reaches another machine by ssh, scp or a PowerShell remote session
-(exchange server; bypassExcludeRegex keeps stage, lab and git hosts quiet).
+Windows-settings patterns (CyrFlip), invokes `adb pull` (FileDO Android ops / android-device.ps1), or reaches
+another machine by ssh, scp or a PowerShell remote session (FileDO remote hosts / windows-host.ps1 / exchange
+server; bypassExcludeRegex keeps stage, lab and git hosts quiet).
 
 Guard mode (opt-in per project via .sza-profile.json "ownProgramsGuard": true, or globally via
 SZA_OWN_PROGRAMS_GUARD=1|on|true): refuses only proven-equal guarded families/rules declared in
@@ -2209,6 +2210,7 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                 }
 
                 if ($matched) {
+                    if ($fam.id -eq 'exchange_schedule' -and $clauseCovered.Contains('filedo')) { continue }
                     if ($famGuard -and ($clauseGlobalExcluded -or $famGuardExcl)) { continue }
                     if ($famGuard -and -not $guardRuleMatched -and ($null -eq $fam.PSObject.Properties['guardRules'] -or $null -eq $fam.guardRules)) {
                         if (Test-GuardStageActive $famStage $pilotActive) {
@@ -2346,7 +2348,7 @@ $activeFileDo = $activePrograms.Contains('filedo')
 $activeCyrFlip = $activePrograms.Contains('cyrflip')
 $exchangeNote = ''
 if ($activePrograms.Contains('fms_share_manager')) {
-    $exchangeNote = " For $($hitsByProgram['fms_share_manager'] -join '; ') (OWN_PROGRAMS_FIRST.md section 8; test tooling such as the stage machine's or a lab node's ssh stays). A failing or missing exchange verb gets an fms-lite or fms-web ticket and a gap row."
+    $exchangeNote = " For $($hitsByProgram['fms_share_manager'] -join '; ') (OWN_PROGRAMS_FIRST.md section 8; test tooling such as the stage machine's or a lab node's ssh stays). A failing or missing FileDO or exchange verb gets a ticket (filedo, fms-lite, or fms-web) and a gap row."
     [void]$activePrograms.Remove('fms_share_manager')
     if ($activePrograms.Count -eq 0) {
         $note = "sza own-programs-first:$exchangeNote Call is allowed; log the shortcoming in ~/.claude/memory/own-programs-gaps.md (SZA_NO_OWN_PROGRAMS_NUDGE=1 to silence)."

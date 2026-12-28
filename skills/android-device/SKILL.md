@@ -18,7 +18,7 @@ pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
 ## Standard device-run lifecycle
 
 **Start an emulator only when the device step starts, with `boot -Avd <name> -Json`** (never `emulator.exe` or a custom
-runner): it claims `avd:<name>` (robots obey the emulator slot cap and wait `-WaitSec`, default 600 s; exit `3`), starts
+runner): it claims `avd:<name>` (robots wait >=600 s, do not pass a short `-WaitSec`; exit `3`), starts
 on the AVD's port and returns the serial for `-DeviceId`.
 
 1. **Pre-flight & device selection:** run `ready -Json` (pass `-ClaimFree` or `-DeviceId <serial>`). Physical devices
@@ -41,6 +41,15 @@ on the AVD's port and returns the serial for `-DeviceId`.
 
 ## Rules that stay in force
 
+- **FileDO first for files, logs and packages:** for standalone file transfer, log reads, and package checks or
+  update-in-place APK installs, prefer FileDO MCP (`copy` with `host="adb:<serial>"`, `android_log`,
+  `android_packages`) or `filedo` CLI (`filedo copy --host adb:<serial>`, `filedo android log --host adb:<serial>`,
+  `filedo android packages --host adb:<serial> [--name <text>|--install <apk>] --json`). Use single-host
+  `--host adb:<serial>` (not `--from-host`/`--to-host`); mutations stay in shared storage, `--install` runs
+  `install -r` only (never `-d`, uninstall, or clear data), and `android_log` never clears unless `--clear` is set.
+  `android-device.ps1` routes `pull`, shared-storage `push`, `log` (`Tail` `1..5000`), and `install` through FileDO
+  with automatic `adb` fallbacks and a one-line reason (`run-as:`, `/data/local/tmp/`, `version-downgrade`
+  `install -r -d`, absent/older/disabled FileDO); `boot`, UI driving, and `state-begin`/`state-check` stay here.
 - **Real phone before emulator:** connected physical hardware is selected before emulators unless you target an emulator
   explicitly with `-DeviceId`.
 - **Protected personal phones:** `wipe-data` and `uninstall` refuse with exit `5` on serials listed in `protectedSerials`

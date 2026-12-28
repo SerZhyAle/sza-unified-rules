@@ -41,6 +41,7 @@
      25  LabTargetCardListController grouping, filter chips, warning banner, Owner Hold gating, Health & APK dropdown
      26  LabManagerViewController master-detail sync, collapsible preview width clamp, default-OFF 5 s auto-preview, Copy/Save & error states
      27  LabShellBadgeFormatter counts/tones, LabRemoteHookAdapter in-process RemoteBridge hooks & LabManagerPanelModule wiring (CANONR-1053)
+     29  stage.json hosts / Computers card group, stage capacity exclusion, windows-host.ps1 check-only allowlist & guards (CANONR-1340)
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -112,6 +113,8 @@ try {
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratch
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
     $stagedSources.Add($feSupport.BridgeSourcePath)
     $refs = @(
         'System.Text.Json',
@@ -130,7 +133,7 @@ try {
         'System.Threading',
         'System.Threading.Tasks',
         'netstandard'
-    ) + $feSupport.ExtraRefs
+    ) + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs
     $timerStubPath = Join-Path $compileDir 'LabTestStubTimerFactory.cs'
     Write-Utf8 $timerStubPath @'
 using System;
@@ -196,7 +199,7 @@ public sealed class LabTestStubConfirmer : ILabForeignOverrideConfirmer
     $reader = $ReaderType::new()
     Assert-Check '1.2 pure-.NET Add-Type compile & enums & feed seam' (
         $null -ne $reader -and
-        $groupNames -ceq 'AndroidDevices,BrowserProfiles,Emulators,WindowsStages' -and
+        $groupNames -ceq 'AndroidDevices,BrowserProfiles,Computers,Emulators,WindowsStages' -and
         $stateNames -ceq 'Offline,Online,OwnerHeld,Running,Sleeping,Unknown,Unreachable' -and
         $livenessNames -ceq 'ForeignLive,ForeignStale,Free,Mine,OwnerHold,Undetermined' -and
         $null -ne $SnapshotType.GetProperty('StaleLeaseCount') -and
@@ -1409,17 +1412,9 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
     ) "badExt=$($badExt.Ok) save=$($okSave1.Ok)/$($okSave2.Ok) match=$bytesMatch tmps=$leftoverTmps copy=$($ctrlCopy.Ok) ctrlSave=$($ctrlSave.Ok)"
 
     # ---- 22: LabThemeAdapter token compliance, glyphs, badges & formatters (CANONR-1052) ----
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $nupkgPath = Join-Path $root 'tools\harness\portfolio\gui\modern\packages\uikit\Sza.UiKit.0.19.1.nupkg'
-    $zip = [IO.Compression.ZipFile]::OpenRead($nupkgPath)
-    try {
-        $sr = [IO.StreamReader]::new($zip.GetEntry('content/uikit-tokens.json').Open())
-        $tokensObj = $sr.ReadToEnd() | ConvertFrom-Json
-        $sr.Dispose()
-    }
-    finally {
-        $zip.Dispose()
-    }
+    . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+    $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $root
+    $tokensObj = $uikitSupport.Tokens
 
     $LabTheme = [PQShell.Modern.Lab.LabThemeAdapter]
     $PressureEnum = [PQShell.Modern.Lab.LabResourcePressureLevel]
@@ -1439,8 +1434,8 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
     ) ($roleIssues -join '; ')
 
     $glyphsText = [IO.File]::ReadAllText((Join-Path $root 'tools\harness\portfolio\gui\modern\Host\PqKitGlyphs.cs'))
-    $missingGlyphs = @($LabTheme::AllGlyphsUsed() | Where-Object { $glyphsText -notmatch "\[`"$([regex]::Escape($_))`"\]" })
-    Assert-Check '22.2 LabThemeAdapter glyph IDs exist in PqKitGlyphs.cs' ($missingGlyphs.Count -eq 0) ($missingGlyphs -join ',')
+    $missingGlyphs = @($LabTheme::AllGlyphsUsed() | Where-Object { -not (Test-PqGlyphAvailable -GlyphId $_ -PqKitGlyphsText $glyphsText -UiKitSupport $uikitSupport) })
+    Assert-Check '22.2 LabThemeAdapter glyph IDs exist in PqKitGlyphs.cs or KitGlyphPack.Default' ($missingGlyphs.Count -eq 0) ($missingGlyphs -join ',')
 
     $stateBadges = @([Enum]::GetValues($StateEnum) | ForEach-Object { $LabTheme::ForTargetState($_).Badge })
     $livenessBadges = @([Enum]::GetValues($LivenessEnum) | ForEach-Object { $LabTheme::ForLeaseLiveness($_).Badge })
@@ -1467,7 +1462,7 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
         $LabTheme::ComputeResourcePressure(3, 4, 0) -eq $PressureEnum::High -and
         $LabTheme::ComputeResourcePressure(1, 4, 1) -eq $PressureEnum::High -and
         $LabTheme::ComputeResourcePressure(4, 4, 0) -eq $PressureEnum::AtCapacity -and
-        $groupTitles -ceq 'Android Phones & Watches|Emulators|Windows Stages|Browser Profiles' -and
+        $groupTitles -ceq 'Android Phones & Watches|Emulators|Windows Stages|Computers|Browser Profiles' -and
         $LabTheme::FormatHeldDuration(0.4) -ceq '<1m' -and
         $LabTheme::FormatHeldDuration(12) -ceq '12m' -and
         $LabTheme::FormatHeldDuration(85) -ceq '1h 25m' -and
@@ -1912,6 +1907,186 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
         $errWarnCount -eq 1 -and
         $wiringOk
     ) "passiveCalls=$passiveCalls calls=$($c28Calls.Count) phone=$($livePhone.Count) emu=$($liveEmu.Count) adbMiss=$adbMissingCount errWarn=$errWarnCount wiring=$wiringOk"
+
+    # ---- 29: stage.json hosts / Computers card group, stage capacity exclusion & windows-host.ps1 check (CANONR-1340) ----
+    $c29 = New-ScratchDir 'case29-hosts'
+    Write-Utf8 (Join-Path $c29 'stage.json') @'
+{
+  "root": "C:/SzaStage",
+  "stages": [
+    { "name": "stg-one", "ssh": "stg-ssh", "leaseKey": "node:stg1", "vm": "VM_ONE" }
+  ],
+  "hosts": [
+    { "name": "box-a", "ssh": "box-a-ssh", "leaseKey": "node:boxA", "role": "Build workstation", "restart": false, "readOnly": ["D:/Media", "E:\\Photos\\"], "note": "Primary desktop" },
+    { "name": "box-b", "ssh": "box-b-ssh", "leaseKey": "node:boxB", "role": "Media PC", "note": "Owner machine" },
+    { "name": "box-c", "ssh": "box-c-ssh", "leaseKey": "node:boxC", "role": "Lab host", "restart": true },
+    { "name": "stg-one", "ssh": "dup-ssh", "leaseKey": "node:dupHost" },
+    { "name": "bad-host", "ssh": "bad-ssh" }
+  ]
+}
+'@
+    Write-Utf8 (Join-Path $c29 'devices\node_boxA.json') (@{
+        id = 'node:boxA'; sessionId = 'other-live'; holder = 'run1'; project = 'alpha'; pid = 109; reason = 'SSH build'
+        claimedAt = $now.AddMinutes(-4).ToUnixTimeMilliseconds()
+        lastSeenAt = $now.AddMinutes(-1).ToUnixTimeMilliseconds()
+    } | ConvertTo-Json)
+    Write-Utf8 (Join-Path $c29 'devices\node_boxB.json') (@{
+        id = 'node:boxB'; sessionId = 'owner-hold'; project = 'pqshell'; reason = 'Busy with owner'
+        claimedAt = $now.AddMinutes(-12).ToUnixTimeMilliseconds()
+    } | ConvertTo-Json)
+    $c29Alive = [Func[int, Nullable[DateTimeOffset], bool]] { param($p, $r) return $true }
+    $snapHosts = $reader.Read($c29, [PQShell.Modern.Lab.LabInventoryReadOptions]@{
+        Now = $now
+        CurrentSessionId = 'me-sess'
+        IsProcessAlive = $c29Alive
+        ConfiguredBrowserProfiles = [string[]]@('web-qa')
+        DeliveryRoot = (Join-Path $c29 'no-delivery')
+    })
+    $hostCards = @($snapHosts.Targets | Where-Object { $_.Group -eq $GroupEnum::Computers } | Sort-Object DisplayName)
+    $stageToken = @($snapHosts.Tokens | Where-Object { $_.Token -ceq 'stage' })[0]
+    $groupOrder = ($snapHosts.Targets | ForEach-Object { $_.Group.ToString() } | Select-Object -Unique) -join '|'
+    $dupHostWarn = @($snapHosts.Warnings | Where-Object { $_.Code -ceq 'duplicate-host' }).Count
+    $badHostWarn = @($snapHosts.Warnings | Where-Object { $_.Code -ceq 'malformed-entry' }).Count
+    $boxA = @($hostCards | Where-Object { $_.DisplayName -ceq 'box-a' })[0]
+    $boxB = @($hostCards | Where-Object { $_.DisplayName -ceq 'box-b' })[0]
+    $boxC = @($hostCards | Where-Object { $_.DisplayName -ceq 'box-c' })[0]
+    $boxASpecs = $LabTheme::FormatTargetSpecs($boxA)
+
+    $c29Only = New-ScratchDir 'case29-hosts-only'
+    Write-Utf8 (Join-Path $c29Only 'stage.json') '{"hosts":[{"name":"solo","ssh":"solo-ssh","leaseKey":"node:solo","role":"Solo PC","note":"No stages key"}]}'
+    $snapOnly = $reader.Read($c29Only, [PQShell.Modern.Lab.LabInventoryReadOptions]@{
+        Now = $now
+        DeliveryRoot = (Join-Path $c29Only 'no-delivery')
+    })
+    $onlyHosts = @($snapOnly.Targets | Where-Object { $_.Group -eq $GroupEnum::Computers })
+    $onlyStageWarns = @($snapOnly.Warnings | Where-Object { $_.Source -ceq 'stage.json' }).Count
+    $onlyStageCap = (@($snapOnly.Tokens | Where-Object { $_.Token -ceq 'stage' })[0]).Capacity
+
+    Assert-Check '29.1 stage.json hosts parsing, limits, ordering, hosts-only file & stage capacity exclusion' (
+        $hostCards.Count -eq 3 -and
+        $groupOrder -ceq 'WindowsStages|Computers|BrowserProfiles' -and
+        $stageToken.Capacity -eq 1 -and $stageToken.LiveLeaseCount -eq 0 -and $stageToken.HeldCount -eq 0 -and
+        $dupHostWarn -eq 1 -and $badHostWarn -eq 1 -and
+        $boxA.State -eq $StateEnum::Unknown -and $boxA.Role -ceq 'Build workstation' -and $boxA.Note -ceq 'Primary desktop' -and
+        (-not $boxA.AllowRestart) -and (($boxA.ReadOnlyFolders -join ',') -ceq 'D:/Media,E:/Photos') -and
+        (-not $boxA.SupportsWakeSleep) -and (-not $boxA.SupportsScreenshot) -and (-not $boxA.SupportsApkInstall) -and
+        $null -ne $boxA.Lease -and $boxA.Lease.Project -ceq 'alpha' -and
+        $boxA.Diagnostic.Contains('Primary desktop') -and
+        $boxASpecs.Contains('Build workstation') -and $boxASpecs.Contains('no restart') -and $boxASpecs.Contains('read-only: D:/Media, E:/Photos') -and
+        $boxB.State -eq $StateEnum::OwnerHeld -and (-not $boxB.AllowRestart) -and
+        $boxC.AllowRestart -eq $true -and
+        $onlyHosts.Count -eq 1 -and $onlyHosts[0].DisplayName -ceq 'solo' -and $onlyStageWarns -eq 0 -and $onlyStageCap -eq 0
+    ) "hosts=$($hostCards.Count) order=$groupOrder stageCap=$($stageToken.Capacity)/$($stageToken.LiveLeaseCount) specs=$boxASpecs only=$onlyStageWarns/$onlyStageCap"
+
+    $c29Calls = [Collections.Generic.List[string]]::new()
+    $script:c29HostMode = 'ready'
+    $c29Tcs = [Threading.Tasks.TaskCompletionSource[PQShell.Modern.Lab.LabCliResponse]]::new()
+    $c29Runner = [PQShell.Modern.Lab.DelegateLabCliRunner]::new([Func[PQShell.Modern.Lab.LabCliRequest, Threading.CancellationToken, Threading.Tasks.Task[PQShell.Modern.Lab.LabCliResponse]]] {
+        param($req, $ct)
+        $c29Calls.Add("$($req.ScriptName) $($req.Arguments -join ' ')")
+        if ($script:c29HostMode -ceq 'block') { return $c29Tcs.Task }
+        if ($script:c29HostMode -ceq 'held') {
+            return [Threading.Tasks.Task]::FromResult([PQShell.Modern.Lab.LabCliResponse]@{
+                ExitCode = 3
+                StandardOutput = '{"name":"box-a","kind":"host","state":"held","detail":"held by another session: alpha"}'
+            })
+        }
+        if ($script:c29HostMode -ceq 'unreachable') {
+            return [Threading.Tasks.Task]::FromResult([PQShell.Modern.Lab.LabCliResponse]@{
+                ExitCode = 2
+                StandardOutput = '{"name":"box-c","kind":"host","state":"unreachable","detail":"no SSH answer: timeout"}'
+            })
+        }
+        return [Threading.Tasks.Task]::FromResult([PQShell.Modern.Lab.LabCliResponse]@{
+            ExitCode = 0
+            StandardOutput = '{"name":"box-c","kind":"host","state":"ready","computer":"BOX-C-PC","user":"ops","admin":true,"windows":"Windows 11 Pro 26100","uptimeHours":14.5,"freeGB":{"C:":120.4,"D:":450},"tools":["pwsh","git"]}'
+        })
+    })
+    $c29Svc = [PQShell.Modern.Lab.LabControlService]::new([PQShell.Modern.Lab.LabControlServiceOptions]@{
+        PortfolioRoot = $c29; CurrentSessionId = 'me-sess'; Clock = ([Func[DateTimeOffset]] { return $now }); IsProcessAlive = $c29Alive
+    }, $c29Runner, $reader)
+    $c29Coord = [PQShell.Modern.Lab.LabCoordinator]::new([PQShell.Modern.Lab.LabCoordinatorOptions]@{
+        PortfolioRoot = $c29; CurrentSessionId = 'me-sess'; Clock = ([Func[DateTimeOffset]] { return $now }); IsProcessAlive = $c29Alive
+    }, $c29Svc, $reader)
+    $c29Shot = [PQShell.Modern.Lab.LabScreenshotService]::new([PQShell.Modern.Lab.LabScreenshotServiceOptions]@{
+        PortfolioRoot = $c29; TempShotsRoot = (Join-Path $c29 'shots'); Clock = ([Func[DateTimeOffset]] { return $now })
+    }, $c29Runner)
+    $c29CardsCtrl = [PQShell.Modern.Lab.LabTargetCardListController]::new($c29Coord, $null, $FilterEnum::All)
+    $c29Hook = [PQShell.Modern.Lab.LabRemoteHookAdapter]::new($c29Coord, $c29Shot)
+
+    $null = $c29Coord.RefreshNow($now)
+    $null = $c29Coord.RefreshIfChanged($now)
+    $passiveHostCalls = $c29Calls.Count
+
+    $wakeHost = $c29Coord.WakeStageAsync('box-c').GetAwaiter().GetResult()
+    $sleepHost = $c29Coord.SleepStageAsync('box-c').GetAwaiter().GetResult()
+    $stageHealthOnHost = $c29Coord.CheckStageHealthAsync('box-c').GetAwaiter().GetResult()
+    $shotOnHost = $c29Shot.CaptureAsync($boxC).GetAwaiter().GetResult()
+    $healthOnHoldHost = $c29CardsCtrl.CheckHealthAsync('node:boxB').GetAwaiter().GetResult()
+    $refusalCalls = $c29Calls.Count
+
+    $c29CardsCtrl.SetFilter($FilterEnum::Computers)
+    $compOnlyVms = @($c29CardsCtrl.VisibleCards)
+    $boxCVm = @($compOnlyVms | Where-Object { $_.Key -ceq 'node:boxC' })[0]
+    $boxBVm = @($compOnlyVms | Where-Object { $_.Key -ceq 'node:boxB' })[0]
+
+    $readyRes = $c29CardsCtrl.CheckHealthAsync('node:boxC').GetAwaiter().GetResult()
+    $boxCAfter = @($c29Coord.LatestSnapshot.Targets | Where-Object { $_.Key -ceq 'node:boxC' })[0]
+    $stageProbesCount = $c29Coord.GetCachedStageProbes().Count
+    $hostProbesCount = $c29Coord.GetCachedHostProbes().Count
+
+    $script:c29HostMode = 'held'
+    $heldRes = $c29Coord.CheckHostAsync('box-a').GetAwaiter().GetResult()
+    $boxAAfter = @($c29Coord.LatestSnapshot.Targets | Where-Object { $_.Key -ceq 'node:boxA' })[0]
+
+    $script:c29HostMode = 'unreachable'
+    $unreachRes = $c29Coord.CheckHostAsync('box-c').GetAwaiter().GetResult()
+    $boxCUnreach = @($c29Coord.LatestSnapshot.Targets | Where-Object { $_.Key -ceq 'node:boxC' })[0]
+
+    $script:c29HostMode = 'block'
+    $t1 = $c29Coord.CheckHostAsync('box-c')
+    $t2 = $c29Coord.CheckHostAsync('box-c').GetAwaiter().GetResult()
+    $c29Tcs.SetResult([PQShell.Modern.Lab.LabCliResponse]@{ ExitCode = 2; StandardOutput = '{"name":"box-c","kind":"host","state":"unreachable","detail":"cancelled test"}' })
+    $null = $t1.GetAwaiter().GetResult()
+
+    $compDict = [Collections.Generic.Dictionary[string, string]]::new()
+    $compDict['group'] = 'computers'
+    $listCompObj = ($c29Hook.ListLabAsync($compDict).GetAwaiter().GetResult().DataJson | ConvertFrom-Json)
+    $listCompA = @($listCompObj.targets | Where-Object { $_.name -ceq 'box-a' })[0]
+    $hookWakeHost = $c29Hook.WakeStageAsync('box-c').GetAwaiter().GetResult()
+    $hookShotHost = $c29Hook.CaptureScreenshotAsync('node:boxC').GetAwaiter().GetResult()
+
+    $c29CardsCtrl.Dispose()
+    $c29Shot.Dispose()
+    $c29Coord.Dispose()
+
+    Assert-Check '29.2 CheckHostAsync, single-flight, passive zero-poll, stage/shot refusals & RemoteBridge wire' (
+        $passiveHostCalls -eq 0 -and
+        $refusalCalls -eq 0 -and
+        (-not $wakeHost.Ok) -and (-not $sleepHost.Ok) -and (-not $stageHealthOnHost.Ok) -and (-not $shotOnHost.Ok) -and
+        (-not $healthOnHoldHost.Ok) -and $healthOnHoldHost.SkippedOwnerHold -and
+        $compOnlyVms.Count -eq 3 -and
+        (-not $boxCVm.CanWake) -and (-not $boxCVm.CanSleep) -and (-not $boxCVm.CanCaptureScreenshot) -and (-not $boxCVm.SupportsApkDropdown) -and $boxCVm.CanCheckHealth -and
+        (-not $boxBVm.CanCheckHealth) -and
+        $readyRes.Ok -and $readyRes.IsReady -and
+        $c29Calls[0] -ceq 'windows-host.ps1 check -Name box-c -Json' -and
+        $stageProbesCount -eq 0 -and $hostProbesCount -eq 1 -and
+        $boxCAfter.State -eq $StateEnum::Online -and $boxCAfter.OsVersion -ceq 'Windows 11 Pro 26100' -and $boxCAfter.FreeDiskText -ceq 'C: 120.4 GB, D: 450 GB' -and $boxCAfter.Diagnostic.Contains('ops (administrator)') -and
+        (-not $heldRes.Ok) -and (-not $heldRes.SkippedOwnerHold) -and $boxAAfter.State -eq $StateEnum::Unknown -and $boxAAfter.Diagnostic.Contains('Primary desktop') -and $boxAAfter.Diagnostic.Contains('alpha') -and
+        (-not $unreachRes.Ok) -and $boxCUnreach.State -eq $StateEnum::Unreachable -and
+        $t2.AlreadyInFlight -and
+        $listCompObj.targets.Count -eq 3 -and $listCompA.group -ceq 'computer' -and $listCompA.role -ceq 'Build workstation' -and $listCompA.note -ceq 'Primary desktop' -and (-not $listCompA.allowRestart) -and
+        (-not $hookWakeHost.Ok) -and (-not $hookShotHost.Ok)
+    ) "passive=$passiveHostCalls refusals=$refusalCalls call0=$(if ($c29Calls.Count) { $c29Calls[0] }) probes=$stageProbesCount/$hostProbesCount ready=$($readyRes.Ok) held=$($heldRes.Ok)/$($boxAAfter.State) inFlight=$($t2.AlreadyInFlight)"
+
+    $svcRaw = [IO.File]::ReadAllText((Join-Path $srcDir 'LabControlService.cs'))
+    $resPsRaw = [IO.File]::ReadAllText((Join-Path $root 'tools\harness\portfolio\lib\resources.ps1'))
+    $vbCoordRaw = [IO.File]::ReadAllText((Join-Path $root 'tools\harness\portfolio\gui\src\Launcher\LauncherResourceCoordinator.vb'))
+    $hostAllowlistOk = $svcRaw -match '\[WindowsHostScript\]\s*=\s*new HashSet<string>\(new\[\]\s*\{\s*"check"\s*\}'
+    $stageOnlyConsumersOk = ($resPsRaw -notmatch "'hosts'|""hosts""") -and ($vbCoordRaw -notmatch '"hosts"')
+    Assert-Check '29.3 windows-host.ps1 check-only allowlist & resources/Launcher stage-only guards' (
+        $hostAllowlistOk -and $stageOnlyConsumersOk
+    ) "allowlist=$hostAllowlistOk stageOnly=$stageOnlyConsumersOk"
 }
 finally {
     $env:PQSHELL_FILEDO_DISABLE = $savedFileDoDisable

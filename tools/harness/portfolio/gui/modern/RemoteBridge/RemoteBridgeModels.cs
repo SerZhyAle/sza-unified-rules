@@ -9,6 +9,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Sza.AtomicFile;
 
 namespace PQShell.Modern.RemoteBridge
 {
@@ -128,21 +129,7 @@ namespace PQShell.Modern.RemoteBridge
             string full = Path.GetFullPath(path);
             string? dir = Path.GetDirectoryName(full);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string tmp = full + "." + Environment.ProcessId + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    fs.Write(bytes, 0, bytes.Length);
-                    fs.Flush(true);
-                }
-                File.Move(tmp, full, true);
-            }
-            catch
-            {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                throw;
-            }
+            AtomicFile.WriteAllBytes(full, bytes);
         }
 
         /// <summary>Reads a file another writer may hold open for appending.</summary>

@@ -117,3 +117,152 @@ function Wait-AndroidBootCompleted {
     } while ($clock.Elapsed.TotalSeconds -lt $TimeoutSec)
     return @{ ok = $false; reason = "boot did not complete on $Serial within $TimeoutSec s" }
 }
+
+# Effective wait limit for the `boot` verb: robot passes enforce a floor (600 s) so a short agent-supplied -WaitSec
+# cannot abort the wait early; values above the floor are kept. Non-robot callers keep their passed value or 0.
+function Resolve-AndroidBootWaitSec {
+    param(
+        [bool]$IsRobot,
+        [bool]$WaitSecPassed,
+        [int]$WaitSec = 0,
+        [int]$FloorSec = 600
+    )
+    if ($IsRobot) {
+        $requested = if ($WaitSecPassed) { [Math]::Max(0, $WaitSec) } else { $FloorSec }
+        return [Math]::Max($FloorSec, $requested)
+    }
+    if ($WaitSecPassed) { return [Math]::Max(0, $WaitSec) }
+    return 0
+}
+
+function Get-AndroidEmulatorHeldCount {
+    try {
+        return @(Get-DeviceLeases | Where-Object { $_.liveness -ne 'foreign-stale' -and (Test-DeviceEmulatorLeaseKey ([string]$_.id)) }).Count
+    }
+    catch { return $null }
+}
+
+# Claims the emulator slot, waiting up to -WaitSec when the robot slot cap is full.
+# In robot passes, emits fail-open `resource.wait` (deduplicated per held/cap change) and, when a slot is obtained
+# after waiting, `resource.acquire` with `waited` seconds via writer `cli` (EVENTS.md section 28). On timeout, writes
+# the `device-wait.json` marker carrying waitedSec, held, and cap.
+function Wait-AndroidEmulatorSlot {
+    param(
+        [Parameter(Mandatory)][string]$AvdKey,
+        [Parameter(Mandatory)][int]$WaitSec,
+        [bool]$IsRobot = $false,
+        [string]$PassTicket = '',
+        [string]$RepoKey = '',
+        [string]$PassId = '',
+        [string]$WaitMarkerPath = '',
+        [scriptblock]$Claim = { Invoke-DeviceLease -Verb Claim -Id $AvdKey -Reason 'android-device boot' },
+        [scriptblock]$Sleep = { param([int]$Ms) Start-Sleep -Milliseconds $Ms },
+        [scriptblock]$GetHeldCount = { Get-AndroidEmulatorHeldCount },
+        [scriptblock]$EventSink = $null
+    )
+    $waitClock = [Diagnostics.Stopwatch]::StartNew()
+    $pollMs = if ($WaitSec -le 10) { 200 } else { 2000 }
+    $runId = if ($PassId -match '^(?<run>.+)\.\d+$') { $Matches['run'] } else { $null }
+    $logLoaded = $false
+    $logHandle = $null
+    $waited = $false
+    $lastWaitKey = ''
+    $lastHeld = 0
+    $lastCap = 1
+
+    try {
+        while ($true) {
+            $leaseAnswer = & $Claim
+            if ($leaseAnswer.Exit -eq 0) {
+                $waitedSec = [Math]::Round($waitClock.Elapsed.TotalSeconds, 1)
+                if ($waited) {
+                    $heldNow = $null
+                    try { $heldNow = & $GetHeldCount } catch { $heldNow = $null }
+                    if ($null -eq $heldNow) { $heldNow = $lastHeld + 1 }
+                    $payload = [ordered]@{
+                        resource = 'emulator'
+                        verify   = 'emulator'
+                        held     = [int]$heldNow
+                        cap      = [int]$lastCap
+                        waited   = $waitedSec
+                    }
+                    if ($null -ne $EventSink) {
+                        try { & $EventSink 'resource.acquire' $payload } catch { }
+                    }
+                    elseif ($IsRobot) {
+                        try {
+                            if (-not $logLoaded) {
+                                $eventsLib = Join-Path $PSScriptRoot '..\portfolio\lib\events.ps1'
+                                if ([IO.File]::Exists($eventsLib)) { . $eventsLib; $logLoaded = $true }
+                            }
+                            if ($logLoaded -and $null -eq $logHandle) { $logHandle = Open-PqLog -Writer cli -Run $runId }
+                            if ($null -ne $logHandle) {
+                                $null = Write-PqEvent -Log $logHandle -Ev 'resource.acquire' -Run $runId -Repo $RepoKey -Id $PassTicket -Pass $PassId -D $payload
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                return @{ Lease = $leaseAnswer; Waited = $waited; WaitedSec = $waitedSec; TimedOut = $false }
+            }
+            if ($leaseAnswer.Exit -ne 3 -or $leaseAnswer.Outcome -cne 'emulator-slot') {
+                return @{ Lease = $leaseAnswer; Waited = $waited; WaitedSec = [Math]::Round($waitClock.Elapsed.TotalSeconds, 1); TimedOut = $false }
+            }
+            $held = if ($null -ne $leaseAnswer.Data -and $null -ne $leaseAnswer.Data.heldCount) { [int]$leaseAnswer.Data.heldCount } else { 0 }
+            $cap = if ($null -ne $leaseAnswer.Data -and $null -ne $leaseAnswer.Data.cap) { [int]$leaseAnswer.Data.cap } else { 1 }
+            $waited = $true
+            $lastHeld = $held
+            $lastCap = $cap
+            $waitKey = "$held/$cap"
+            if ($waitKey -cne $lastWaitKey) {
+                $lastWaitKey = $waitKey
+                $payload = [ordered]@{
+                    resource = 'emulator'
+                    verify   = 'emulator'
+                    held     = $held
+                    cap      = $cap
+                    waited   = [Math]::Round($waitClock.Elapsed.TotalSeconds, 1)
+                }
+                if ($null -ne $EventSink) {
+                    try { & $EventSink 'resource.wait' $payload } catch { }
+                }
+                elseif ($IsRobot) {
+                    try {
+                        if (-not $logLoaded) {
+                            $eventsLib = Join-Path $PSScriptRoot '..\portfolio\lib\events.ps1'
+                            if ([IO.File]::Exists($eventsLib)) { . $eventsLib; $logLoaded = $true }
+                        }
+                        if ($logLoaded -and $null -eq $logHandle) { $logHandle = Open-PqLog -Writer cli -Run $runId }
+                        if ($null -ne $logHandle) {
+                            $null = Write-PqEvent -Log $logHandle -Ev 'resource.wait' -Run $runId -Repo $RepoKey -Id $PassTicket -Pass $PassId -D $payload
+                        }
+                    }
+                    catch { }
+                }
+            }
+            $remainingMs = ($WaitSec * 1000) - [int]$waitClock.ElapsedMilliseconds
+            if ($remainingMs -le 0) {
+                $waitedSec = [Math]::Round($waitClock.Elapsed.TotalSeconds, 1)
+                if ($IsRobot -and $PassTicket -and $WaitMarkerPath) {
+                    $waitDir = Split-Path -Parent $WaitMarkerPath
+                    if ($waitDir) { $null = [IO.Directory]::CreateDirectory($waitDir) }
+                    $waitBody = [ordered]@{
+                        id        = $PassTicket
+                        repo      = $RepoKey
+                        waitedSec = $waitedSec
+                        held      = $held
+                        cap       = $cap
+                    } | ConvertTo-Json -Compress
+                    [IO.File]::WriteAllText($WaitMarkerPath, $waitBody)
+                }
+                return @{ Lease = $leaseAnswer; Waited = $waited; WaitedSec = $waitedSec; TimedOut = $true }
+            }
+            & $Sleep ([Math]::Min($pollMs, $remainingMs))
+        }
+    }
+    finally {
+        if ($null -ne $logHandle) {
+            try { Close-PqLog -Log $logHandle } catch { }
+        }
+    }
+}

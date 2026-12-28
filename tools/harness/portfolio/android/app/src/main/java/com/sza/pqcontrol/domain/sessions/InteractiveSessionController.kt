@@ -1,7 +1,9 @@
 package com.sza.pqcontrol.domain.sessions
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.sessions.RemoteSessionsRepository
 import com.sza.pqcontrol.domain.model.OfflineReason
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.triage.InlineDictationRequest
 import com.sza.pqcontrol.triage.InlineDictationResult
 import com.sza.pqcontrol.triage.InlineDictationTarget
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.update
 class InteractiveSessionController(
     private val repository: RemoteSessionsRepository,
     private val isOnlineProvider: () -> Boolean,
+    private val text: AppText,
     private val onTriggerBridgeReconnect: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(InteractiveSessionsUiState())
@@ -169,7 +172,7 @@ class InteractiveSessionController(
             inlineVoiceSeam.startDictation(
                 request = InlineDictationRequest(
                     target = InlineDictationTarget.SESSION_REPLY,
-                    fieldLabel = "Ответ в сессию",
+                    fieldLabel = text.get(R.string.sessions_reply_field_label),
                     existingText = existingDraft,
                     projectKey = projectKey,
                     ticketId = ticketId,
@@ -195,16 +198,16 @@ class InteractiveSessionController(
     suspend fun sendTypedReply(sessionId: String): RemoteSessionOpResult<Unit> {
         val cleanId = sessionId.trim()
         if (cleanId.isEmpty()) {
-            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
+            return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_session_id_required))
         }
         val draft = _state.value.forSession(cleanId).replyDraft.trim()
         if (draft.isEmpty()) {
-            val error = "Введите ответ перед отправкой."
+            val error = text.get(R.string.sessions_reply_empty)
             updateSession(cleanId) { it.copy(feedback = SessionsUiFeedback(error, SessionsFeedbackTone.WARNING)) }
             return RemoteSessionOpResult.InvalidInput(error)
         }
         if (!isOnlineProvider()) {
-            val message = "Офлайн - ответ сохранён в черновике. Переподключитесь для отправки в сессию на ПК."
+            val message = text.get(R.string.sessions_reply_offline_saved)
             updateSession(cleanId) {
                 it.copy(
                     isSendingInput = false,
@@ -234,10 +237,10 @@ class InteractiveSessionController(
     ): RemoteSessionOpResult<Unit> {
         val cleanId = sessionId.trim()
         if (cleanId.isEmpty()) {
-            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
+            return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_session_id_required))
         }
         if (!isOnlineProvider()) {
-            val message = "Офлайн - переподключитесь, чтобы отправить быстрый ответ '${chip.label}'."
+            val message = text.get(R.string.sessions_chip_offline, chip.label)
             updateSession(cleanId) {
                 it.copy(
                     isSendingInput = false,
@@ -267,11 +270,11 @@ class InteractiveSessionController(
     ): RemoteSessionOpResult<Unit> {
         val cleanId = sessionId.trim()
         if (cleanId.isEmpty()) {
-            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
+            return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_session_id_required))
         }
-        val spec = SessionSpecialKeyBarOrder.mapKey(key)
+        val spec = SessionSpecialKeyBarOrder.mapKey(key, text)
         if (!isOnlineProvider()) {
-            val message = "Офлайн - переподключитесь, чтобы отправить ${spec.label}."
+            val message = text.get(R.string.sessions_special_key_offline, spec.label)
             updateSession(cleanId) {
                 it.copy(
                     isSendingInput = false,
@@ -298,10 +301,10 @@ class InteractiveSessionController(
     suspend fun sendInterrupt(sessionId: String): RemoteSessionOpResult<Unit> {
         val cleanId = sessionId.trim()
         if (cleanId.isEmpty()) {
-            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
+            return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_session_id_required))
         }
         if (!isOnlineProvider()) {
-            val message = "Офлайн - переподключитесь, чтобы отправить прерывание (Ctrl+C)."
+            val message = text.get(R.string.sessions_interrupt_offline)
             updateSession(cleanId) {
                 it.copy(
                     isStopping = false,
@@ -320,7 +323,7 @@ class InteractiveSessionController(
             sessionId = cleanId,
             mode = RemoteSessionStopMode.INTERRUPT,
         )
-        applyStopOutcome(cleanId, result, successMessage = "Прерывание (Ctrl+C) отправлено в сессию на ПК.")
+        applyStopOutcome(cleanId, result, successMessage = text.get(R.string.sessions_interrupt_sent))
         return result
     }
 
@@ -359,16 +362,16 @@ class InteractiveSessionController(
     suspend fun confirmStopSession(sessionId: String): RemoteSessionOpResult<Unit> {
         val cleanId = sessionId.trim()
         if (cleanId.isEmpty()) {
-            return RemoteSessionOpResult.InvalidInput("Нужен корректный ID сессии на ПК.")
+            return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_session_id_required))
         }
         val currentConfirm = _state.value.forSession(cleanId).stopConfirm
         if (currentConfirm !is SessionStopConfirmState.AwaitingConfirm || currentConfirm.sessionId != cleanId) {
-            return RemoteSessionOpResult.InvalidInput("Перед остановкой сессии требуется подтверждение.")
+            return RemoteSessionOpResult.InvalidInput(text.get(R.string.sessions_stop_confirm_required))
         }
         updateSession(cleanId) { it.copy(stopConfirm = SessionStopConfirmState.Hidden) }
 
         if (!isOnlineProvider()) {
-            val message = "Офлайн - переподключитесь, чтобы остановить сессию на ПК."
+            val message = text.get(R.string.sessions_stop_offline)
             updateSession(cleanId) {
                 it.copy(
                     isStopping = false,
@@ -387,7 +390,7 @@ class InteractiveSessionController(
             sessionId = cleanId,
             mode = RemoteSessionStopMode.GRACEFUL,
         )
-        applyStopOutcome(cleanId, result, successMessage = "Запрошена корректная остановка сессии на ПК.")
+        applyStopOutcome(cleanId, result, successMessage = text.get(R.string.sessions_stop_requested))
         return result
     }
 
@@ -469,7 +472,7 @@ class InteractiveSessionController(
                 is RemoteSessionOpResult.Offline -> current.copy(
                     isSendingInput = false,
                     feedback = SessionsUiFeedback(
-                        result.detail ?: "Офлайн - активная сессия продолжает работать на ПК.",
+                        result.detail ?: text.get(R.string.sessions_active_offline_short),
                         SessionsFeedbackTone.WARNING,
                     ),
                 )
@@ -512,7 +515,7 @@ class InteractiveSessionController(
                 is RemoteSessionOpResult.Offline -> current.copy(
                     isStopping = false,
                     feedback = SessionsUiFeedback(
-                        result.detail ?: "Офлайн - активная сессия продолжает работать на ПК.",
+                        result.detail ?: text.get(R.string.sessions_active_offline_short),
                         SessionsFeedbackTone.WARNING,
                     ),
                 )

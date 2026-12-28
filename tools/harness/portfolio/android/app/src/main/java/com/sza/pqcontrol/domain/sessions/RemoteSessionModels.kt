@@ -1,5 +1,8 @@
 package com.sza.pqcontrol.domain.sessions
 
+import androidx.annotation.StringRes
+import com.sza.pqcontrol.R
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.Locale
@@ -12,22 +15,26 @@ const val MAX_LAUNCH_PROMPT_CHARS = 16_384
 @Serializable
 enum class RemoteAgentRuntime(
     val wireName: String,
-    val displayName: String,
+    private val fixedDisplayName: String? = null,
+    @StringRes val displayNameRes: Int? = null,
 ) {
     @SerialName("claude")
-    CLAUDE("claude", "Claude"),
+    CLAUDE("claude", fixedDisplayName = "Claude"),
 
     @SerialName("codex")
-    CODEX("codex", "Codex"),
+    CODEX("codex", fixedDisplayName = "Codex"),
 
     @SerialName("gemini")
-    GEMINI("gemini", "Gemini"),
+    GEMINI("gemini", fixedDisplayName = "Gemini"),
 
     @SerialName("antigravity")
-    ANTIGRAVITY("antigravity", "Antigravity"),
+    ANTIGRAVITY("antigravity", fixedDisplayName = "Antigravity"),
 
     @SerialName("single-pass-robot")
-    SINGLE_PASS_ROBOT("single-pass-robot", "Однопроходной робот");
+    SINGLE_PASS_ROBOT("single-pass-robot", displayNameRes = R.string.session_runtime_single_pass_robot);
+
+    fun displayName(text: AppText): String =
+        displayNameRes?.let(text::get) ?: fixedDisplayName.orEmpty()
 
     companion object {
         fun fromWire(raw: String?): RemoteAgentRuntime? {
@@ -48,13 +55,15 @@ enum class RemoteAgentRuntime(
 @Serializable
 enum class RemoteSessionStopMode(
     val wireName: String,
-    val displayName: String,
+    @StringRes val displayNameRes: Int,
 ) {
     @SerialName("interrupt")
-    INTERRUPT("interrupt", "Прервать (Ctrl+C)"),
+    INTERRUPT("interrupt", R.string.session_stop_mode_interrupt),
 
     @SerialName("graceful")
-    GRACEFUL("graceful", "Корректная остановка");
+    GRACEFUL("graceful", R.string.session_stop_mode_graceful);
+
+    fun displayName(text: AppText): String = text.get(displayNameRes)
 
     companion object {
         fun fromWire(raw: String?): RemoteSessionStopMode? {
@@ -67,31 +76,35 @@ enum class RemoteSessionStopMode(
 @Serializable
 enum class RemoteSessionSpecialKey(
     val wireName: String,
-    val label: String,
+    private val fixedLabel: String? = null,
+    @StringRes val labelRes: Int? = null,
 ) {
     @SerialName("tab")
-    TAB("tab", "Tab"),
+    TAB("tab", fixedLabel = "Tab"),
 
     @SerialName("ctrl-c")
-    CTRL_C("ctrl-c", "Ctrl+C"),
+    CTRL_C("ctrl-c", fixedLabel = "Ctrl+C"),
 
     @SerialName("esc")
-    ESC("esc", "Esc"),
+    ESC("esc", fixedLabel = "Esc"),
 
     @SerialName("up")
-    UP("up", "Вверх"),
+    UP("up", labelRes = R.string.session_key_up),
 
     @SerialName("down")
-    DOWN("down", "Вниз"),
+    DOWN("down", labelRes = R.string.session_key_down),
 
     @SerialName("left")
-    LEFT("left", "Влево"),
+    LEFT("left", labelRes = R.string.session_key_left),
 
     @SerialName("right")
-    RIGHT("right", "Вправо"),
+    RIGHT("right", labelRes = R.string.session_key_right),
 
     @SerialName("enter")
-    ENTER("enter", "Enter");
+    ENTER("enter", fixedLabel = "Enter");
+
+    fun label(text: AppText): String =
+        labelRes?.let(text::get) ?: fixedLabel.orEmpty()
 
     companion object {
         fun fromWire(raw: String?): RemoteSessionSpecialKey? {
@@ -109,24 +122,24 @@ data class RemoteSessionLaunchRequest(
     val ticketId: String? = null,
     val customPrompt: String? = null,
 ) {
-    fun validate(): String? {
+    fun validate(text: AppText): String? {
         val project = projectKey.trim()
         if (project.isEmpty()) {
-            return "Для запуска удалённой сессии нужен ключ проекта."
+            return text.get(R.string.session_validate_project_required)
         }
         if (project == "*" || project.equals("all", ignoreCase = true)) {
-            return "Групповые шаблоны проектов запрещены."
+            return text.get(R.string.session_validate_wildcard_forbidden)
         }
         if (hasUnsafePathOrControl(project)) {
-            return "Ключ проекта содержит недопустимые символы."
+            return text.get(R.string.session_validate_project_invalid_chars)
         }
         val ticket = ticketId?.trim().orEmpty()
         if (ticket.isNotEmpty() && hasUnsafePathOrControl(ticket)) {
-            return "ID тикета содержит недопустимые символы."
+            return text.get(R.string.session_validate_ticket_invalid_chars)
         }
         val prompt = customPrompt.orEmpty()
         if (prompt.length > MAX_LAUNCH_PROMPT_CHARS) {
-            return "Пользовательский запрос превышает лимит в $MAX_LAUNCH_PROMPT_CHARS символов."
+            return text.get(R.string.session_validate_prompt_too_long, MAX_LAUNCH_PROMPT_CHARS)
         }
         return null
     }

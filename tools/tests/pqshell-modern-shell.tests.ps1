@@ -8,7 +8,7 @@
     Verifies tools/harness/portfolio/gui/modern/ without running dotnet build or modifying
     legacy tools/harness/portfolio/gui/src/*.vb. Uses throwaway scratch state where needed.
     Cases:
-      1  PQShell.Modern.csproj contract: net10.0-windows WPF, nullable enabled, pinned Sza.UiKit 0.19.1,
+      1  PQShell.Modern.csproj contract: net10.0-windows WPF, nullable enabled, pinned Sza.UiKit 26.1227.1748,
          vendored nupkg SHA-256 integrity, zero ProjectReference, zero copied kit source, and untouched
          legacy PQShell.vbproj
       2  additive nuget.config (no <clear/>) and app.manifest (PerMonitorV2, asInvoker, Win10/11 GUID)
@@ -193,21 +193,30 @@ try {
     $env:FILEDO_CLI_DISABLE = $null
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $repoRoot
+    . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+    $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $repoRoot
     $csprojPath = Join-Path $modernRoot 'PQShell.Modern.csproj'
     $nugetPath = Join-Path $modernRoot 'nuget.config'
     $manifestPath = Join-Path $modernRoot 'app.manifest'
     $programPath = Join-Path $modernRoot 'Program.cs'
     $buildPs1Path = Join-Path $modernRoot 'build.ps1'
-    $nupkgPath = Join-Path $modernRoot 'packages\uikit\Sza.UiKit.0.19.1.nupkg'
+    $nupkgPath = $uikitSupport.PackagePath
     $hostPath = Join-Path $modernHostRoot 'PqKitHost.cs'
     $palettePath = Join-Path $modernHostRoot 'PqThemePalette.cs'
     $stringsPath = Join-Path $modernHostRoot 'PqKitStrings.cs'
     $glyphsPath = Join-Path $modernHostRoot 'PqKitGlyphs.cs'
     $statePath = Join-Path $modernStateRoot 'ModernUiState.cs'
 
-    Run-Case '1. PQShell.Modern.csproj contract, pinned Sza.UiKit 0.19.1, nupkg SHA-256, and untouched legacy vbproj' {
+    Run-Case '1. PQShell.Modern.csproj contract, pinned Sza.UiKit 26.1227.1748, nupkg SHA-256, and untouched legacy vbproj' {
         Assert-That (Test-Path -LiteralPath $csprojPath -PathType Leaf) 'Missing PQShell.Modern.csproj'
-        Assert-That (Test-Path -LiteralPath $nupkgPath -PathType Leaf) 'Missing vendored Sza.UiKit.0.19.1.nupkg'
+        Assert-That (Test-Path -LiteralPath $nupkgPath -PathType Leaf) 'Missing vendored Sza.UiKit.26.1227.1748.nupkg'
+        $uikitDir = Join-Path $modernRoot 'packages\uikit'
+        $allUiKitPkgs = @(Get-ChildItem -LiteralPath $uikitDir -Filter 'Sza.UiKit.*.nupkg' -File)
+        Assert-That ($allUiKitPkgs.Count -eq 1 -and $allUiKitPkgs[0].Name -ceq 'Sza.UiKit.26.1227.1748.nupkg') "Expected exactly one vendored Sza.UiKit package (26.1227.1748), found: $(($allUiKitPkgs | ForEach-Object Name) -join ', ')"
+        $shaSidecar = $nupkgPath + '.sha256'
+        Assert-That (Test-Path -LiteralPath $shaSidecar -PathType Leaf) 'Missing Sza.UiKit.26.1227.1748.nupkg.sha256 sidecar'
         $csproj = [IO.File]::ReadAllText($csprojPath)
         [xml]$xml = $csproj
 
@@ -218,7 +227,7 @@ try {
         Assert-That ($csproj -match '<Nullable>enable</Nullable>') 'Nullable must be enable'
         Assert-That ($csproj -match '<AssemblyName>PQShellModern</AssemblyName>') 'AssemblyName must be PQShellModern'
         Assert-That ($csproj -match '<ApplicationManifest>app\.manifest</ApplicationManifest>') 'ApplicationManifest must reference app.manifest'
-        Assert-That ($csproj -match '<PackageReference\s+Include="Sza\.UiKit"\s+Version="0\.19\.1"\s*/>') 'Must pin Sza.UiKit Version="0.19.1"'
+        Assert-That ($csproj -match '<PackageReference\s+Include="Sza\.UiKit"\s+Version="26\.1227\.1748"\s*/>') 'Must pin Sza.UiKit Version="26.1227.1748"'
         Assert-That ($csproj -notmatch '<ProjectReference\b') 'Must not contain any ProjectReference (especially to Sza.UiKit source)'
         Assert-That ($csproj -notmatch 'Sza\.UiKit\.vbproj') 'Must not reference Sza.UiKit.vbproj'
         Assert-That ($csproj -match 'VerifyUiKitPackageHash') 'Must verify vendored nupkg SHA-256 before build'
@@ -227,7 +236,9 @@ try {
         $mSha = [regex]::Match($csproj, '<UiKitPackageSha256>([0-9a-fA-F]{64})</UiKitPackageSha256>')
         Assert-That $mSha.Success 'PQShell.Modern.csproj missing UiKitPackageSha256'
         $actualSha = (Get-FileHash -LiteralPath $nupkgPath -Algorithm SHA256).Hash
-        Assert-That ($actualSha -ieq $mSha.Groups[1].Value) "Sza.UiKit.0.19.1.nupkg SHA-256 mismatch: expected $($mSha.Groups[1].Value), actual $actualSha"
+        Assert-That ($actualSha -ieq $mSha.Groups[1].Value) "Sza.UiKit.26.1227.1748.nupkg SHA-256 mismatch: expected $($mSha.Groups[1].Value), actual $actualSha"
+        $sidecarSha = ([IO.File]::ReadAllText($shaSidecar).Trim() -split '\s+')[0]
+        Assert-That ($actualSha -ieq $sidecarSha) "Sza.UiKit.26.1227.1748.nupkg.sha256 mismatch: expected $sidecarSha, actual $actualSha"
 
         $allCs = @(Get-ChildItem -LiteralPath $modernRoot -Filter '*.cs' -Recurse | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' })
         Assert-That ($allCs.Count -ge 7) "Expected at least 7 C# files under modern/, found $($allCs.Count)"
@@ -287,15 +298,16 @@ try {
                      $hostText -match 'SystemEvents\.UserPreferenceChanged\s*-=\s*OnUserPreferenceChanged') `
             'PqKitHost must subscribe and unsubscribe UserPreferenceChanged cleanly'
         Assert-That ($hostText -match 'Theme\.BorderDim') 'PqKitHost.PopulateExtraResources must override Theme.BorderDim in High Contrast'
+        Assert-That ($hostText -match 'KitPaletteBridge' -and $hostText -match 'KitHelpMap\.Parse\(') 'PqKitHost must delegate palette bridge to KitPaletteBridge and context help to KitHelpMap'
 
-        Assert-That ($paletteText -match 'KitPalette\.HighContrastBase\(') 'PqThemePalette must resolve High Contrast through KitPalette.HighContrastBase'
+        Assert-That ($paletteText -match 'KitPaletteBridge' -and $paletteText -match 'KitPalette\.HighContrastBase\(') 'PqThemePalette must build palettes through KitPaletteBridge and KitPalette.HighContrastBase'
         Assert-That ($paletteText -match 'KitPalette\.LightSelectedSurface') 'PqThemePalette must reuse KitPalette.LightSelectedSurface'
         Assert-That ($paletteText -match 'AppsUseLightTheme') 'PqThemePalette must read Windows AppsUseLightTheme for System mode'
         Assert-That ($paletteText -match 'DwmSetWindowAttribute') 'PqThemePalette must theme window title bars via DwmSetWindowAttribute'
 
         # WCAG AA >= 4.5:1 checks on Dark and Light palette literals
-        $darkStart = $paletteText.IndexOf('if (isDark)', [StringComparison]::Ordinal)
-        $lightStart = $paletteText.IndexOf('Color lWindow', [StringComparison]::Ordinal)
+        $darkStart = $paletteText.IndexOf('private static IReadOnlyDictionary<string, Color> BuildDarkRoleOverrides()', [StringComparison]::Ordinal)
+        $lightStart = $paletteText.IndexOf('private static IReadOnlyDictionary<string, Color> BuildLightRoleOverrides()', [StringComparison]::Ordinal)
         Assert-That ($darkStart -gt 0 -and $lightStart -gt $darkStart) 'Could not locate Dark and Light sections in PqThemePalette.cs'
         $darkSec = $paletteText.Substring($darkStart, $lightStart - $darkStart)
         $lightSec = $paletteText.Substring($lightStart)
@@ -332,9 +344,11 @@ try {
             Assert-That ($cr -ge 4.5) ("Light $role on lRaised contrast is {0:N2}:1 (< 4.5:1)" -f $cr)
         }
 
-        # Verify IKitStrings surface completeness and two-dot ellipsis style
+        # Verify IKitStrings delegation to KitDefaultStrings, product overrides, and two-dot ellipsis style
         Assert-That ($stringsText -match 'class\s+PqKitStrings\s*:\s*IKitStrings\s*,\s*IKitRailStrings\s*,\s*IKitDetailsStrings') `
             'PqKitStrings must implement IKitStrings, IKitRailStrings, and IKitDetailsStrings'
+        Assert-That ($stringsText -match 'new\s+KitDefaultStrings\("en",\s*ProductOverrides\)') `
+            'PqKitStrings must delegate matching English strings to KitDefaultStrings("en", ProductOverrides)'
         Assert-That ($stringsText -notmatch '\.\.\.') 'PqKitStrings UI prose must use .. instead of ...'
         foreach ($member in @('Search', 'Help', 'More', 'Loading', 'Close', 'Cancel', 'Ok', 'Apply', 'Retry', 'Reset',
             'ExpandAll', 'CollapseAll', 'Browse', 'Copy', 'Columns', 'NothingFound', 'OpensWindow', 'Pending',
@@ -347,8 +361,11 @@ try {
             'RailResizeName', 'DetailsResizeName')) {
             Assert-That ($stringsText -match "\b$([regex]::Escape($member))\b") "PqKitStrings missing member '$member'"
         }
-        Assert-That ($glyphsText -match 'class\s+PqKitGlyphs\s*:\s*IKitGlyphProvider' -and $glyphsText -match 'clone\.Freeze\(\)') `
-            'PqKitGlyphs must implement IKitGlyphProvider and freeze geometries'
+        Assert-That ($glyphsText -match 'class\s+PqKitGlyphs\s*:\s*IKitGlyphProvider' -and $glyphsText -match 'clone\.Freeze\(\)' -and $glyphsText -match 'KitGlyphPack\.Default\.TryGetGlyphGeometry\(') `
+            'PqKitGlyphs must implement IKitGlyphProvider, freeze custom geometries, and delegate standard glyphs to KitGlyphPack.Default'
+        $customGlyphMatches = [regex]::Matches($glyphsText, '\["([^"]+)"\]\s*=')
+        $dupKitGlyphs = @($customGlyphMatches | ForEach-Object { $_.Groups[1].Value } | Where-Object { $uikitSupport.EmbeddedGlyphIds.Contains($_) })
+        Assert-That ($dupKitGlyphs.Count -eq 0) "PqKitGlyphs.cs must retire icons already shipped in KitGlyphPack.Default: $($dupKitGlyphs -join ', ')"
     }
 
     Run-Case '4. modern-ui-state.json persistence, SZA_PORTFOLIO_ROOT, and read-only one-way seeding from ui-state.json' {
@@ -359,7 +376,7 @@ try {
         Assert-That ($stateText -match 'Environment\.GetEnvironmentVariable\("SZA_PORTFOLIO_ROOT"\)') 'Must honour SZA_PORTFOLIO_ROOT'
         Assert-That ($stateText -match 'DensityCompact\s*=\s*"Compact"' -and $stateText -match 'Density\s*\{\s*get;\s*set;\s*\}\s*=\s*ModernUiStateStore\.DensityCompact') `
             'ModernUiStateData.Density must default to Compact'
-        Assert-That ($stateText -match 'File\.Move\(tempPath,\s*modernPath,\s*overwrite:\s*true\)') 'Must save modern-ui-state.json atomically via temp file + File.Move'
+        Assert-That ($stateText -match 'using\s+Sza\.AtomicFile;' -and $stateText -match 'AtomicFile\.WriteAllBytes\(\s*modernPath,') 'Must save modern-ui-state.json atomically via Sza.AtomicFile.AtomicFile.WriteAllBytes'
         Assert-That ($stateText -notmatch 'WriteAllText\(\s*legacyPath|File\.Move\([^)]*legacyPath|File\.Delete\([^)]*legacyPath') `
             'Legacy ui-state.json must be strictly read-only'
         foreach ($prop in @('Theme', 'AutoRefresh', 'ConsoleHeight', 'ConsoleCollapsed', 'WindowX', 'WindowY', 'WindowWidth', 'WindowHeight', 'WindowMaximized')) {
@@ -470,7 +487,7 @@ try {
         $tempCsFiles.Add($destPath)
     }
     $tempCsFiles.Add($feSupport.BridgeSourcePath)
-    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath, $atomicSupport.AssemblyPath)
     $typeSuffix = [guid]::NewGuid().ToString('N').Substring(0, 6)
     $pureCompiled = $false
     $compileErr = ''
@@ -1241,11 +1258,15 @@ beta:BET-0001   26-12-25 10:10  Approved
 
         $glyphText = [IO.File]::ReadAllText($glyphsPath)
         foreach ($g in @('action.pause', 'action.play', 'action.pin', 'action.hold', 'action.release', 'action.preview', 'action.open', 'action.console', 'action.up', 'action.down')) {
-            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing dashboard glyph '$g' in PqKitGlyphs.cs"
+            Assert-That (Test-PqGlyphAvailable -GlyphId $g -PqKitGlyphsText $glyphText -UiKitSupport $uikitSupport) "Missing dashboard glyph '$g' in PqKitGlyphs.cs / KitGlyphPack.Default"
         }
 
         $hostText = [IO.File]::ReadAllText($hostPath)
-        foreach ($tok in @('Theme.HeldSurface', 'Theme.HeldInk', 'Theme.HeldSelectedSurface', 'Theme.HeldSelectedInk', 'SetConsoleCollapsed(', 'SetConsoleHeight(')) {
+        $palText16 = [IO.File]::ReadAllText($palettePath)
+        foreach ($tok in @('Theme.HeldSurface', 'Theme.HeldInk', 'Theme.HeldSelectedSurface', 'Theme.HeldSelectedInk')) {
+            Assert-That ($palText16.Contains($tok)) "PqThemePalette.cs missing '$tok'"
+        }
+        foreach ($tok in @('PopulateHeldAndHighContrastResources', 'SetConsoleCollapsed(', 'SetConsoleHeight(')) {
             Assert-That ($hostText.Contains($tok)) "PqKitHost.cs missing '$tok'"
         }
     }
@@ -1515,6 +1536,8 @@ beta:BET-0001   26-12-25 10:10  Approved
             $uText = [IO.File]::ReadAllText((Join-Path $modernUiRoot $uf))
             Assert-That ($uText -notmatch '\.\.\.') "Triple-dot ellipsis forbidden in $uf; use .."
         }
+        $aboutDlgText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'DoctorReportsAboutDialogs.cs'))
+        Assert-That ($aboutDlgText.Contains('KitAboutModel') -and $aboutDlgText.Contains('KitAboutView.CreateCustomPage')) 'AboutDialog must render via Sza.UiKit.About.KitAboutView'
         $shellText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
         foreach ($tok in @('OperationalDialogCoordinator', 'Dialogs.CreateAllWindowSpecs()', 'shell.dialog.new-spec', 'shell.dialog.register', 'shell.dialog.limits', 'shell.dialog.providers', 'shell.dialog.routes', 'shell.dialog.doctor', 'shell.dialog.daily-report', 'shell.dialog.problems', 'shell.dialog.dry-run', 'shell.dialog.about')) {
             Assert-That ($shellText.Contains($tok)) "ModernShellWindow.cs missing '$tok'"
@@ -1704,8 +1727,8 @@ beta:BET-0001   26-12-25 10:10  Approved
         # Verify PqKitStrings & PqKitGlyphs expose F1 tip and app.help glyph, and vendored Sza.UiKit exposes HelpRoute/ShellKeys/KitDialog
         $stringsText = [IO.File]::ReadAllText($stringsPath)
         $glyphText = [IO.File]::ReadAllText($glyphsPath)
-        Assert-That ($stringsText -match 'PageHelpTip\s*=>\s*"Page help \(F1\)"') 'PqKitStrings.PageHelpTip must include (F1)'
-        Assert-That ($glyphText -match '\["app\.help"\]') 'PqKitGlyphs missing app.help glyph'
+        Assert-That ($stringsText -match '\["PageHelpTip"\]\s*=\s*"Page help \(F1\)"') 'PqKitStrings.PageHelpTip override must include (F1)'
+        Assert-That (Test-PqGlyphAvailable -GlyphId 'app.help' -PqKitGlyphsText $glyphText -UiKitSupport $uikitSupport) 'Missing app.help glyph in PqKitGlyphs.cs / KitGlyphPack.Default'
 
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [IO.Compression.ZipFile]::OpenRead($nupkgPath)
@@ -2055,7 +2078,7 @@ beta:BET-0001   26-12-25 10:10  Approved
 
         $glyphText = [IO.File]::ReadAllText($glyphsPath)
         foreach ($g in @('action.compare', 'action.breaker', 'action.audit', 'action.chat', 'action.export')) {
-            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing telemetry glyph '$g' in PqKitGlyphs.cs"
+            Assert-That (Test-PqGlyphAvailable -GlyphId $g -PqKitGlyphsText $glyphText -UiKitSupport $uikitSupport) "Missing telemetry glyph '$g' in PqKitGlyphs.cs / KitGlyphPack.Default"
         }
 
         # Zero-hex / W2 / W3 / W8 / zero-network-port (Invariant 11) guard over ALL modern/Telemetry/*.cs with negative self-checks
@@ -2166,7 +2189,7 @@ beta:BET-0001   26-12-25 10:10  Approved
 
         $glyphText = [IO.File]::ReadAllText($glyphsPath)
         foreach ($g in @('action.health-watch', 'action.snooze', 'action.filter', 'action.bug')) {
-            Assert-That ($glyphText -match "\[`"$([regex]::Escape($g))`"\]") "Missing Health Hub glyph '$g' in PqKitGlyphs.cs"
+            Assert-That (Test-PqGlyphAvailable -GlyphId $g -PqKitGlyphsText $glyphText -UiKitSupport $uikitSupport) "Missing Health Hub glyph '$g' in PqKitGlyphs.cs / KitGlyphPack.Default"
         }
 
         # Zero-hex / W2 / W3 / W8 / zero-network guard across all modern/Health/*.cs

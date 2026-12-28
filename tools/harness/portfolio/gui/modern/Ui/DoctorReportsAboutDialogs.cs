@@ -11,6 +11,7 @@ using PQShell.Modern.Data;
 using PQShell.Modern.Dialogs;
 using PQShell.Modern.Host;
 using PQShell.Modern.Surfaces;
+using Sza.UiKit.About;
 using Sza.UiKit.Model;
 
 namespace PQShell.Modern.Ui
@@ -515,6 +516,57 @@ namespace PQShell.Modern.Ui
             };
         }
 
+        public static KitAboutModel BuildKitAboutModel(AboutDialogSnapshot snap, Action<string>? onOpenError = null)
+        {
+            if (snap == null)
+            {
+                throw new ArgumentNullException(nameof(snap));
+            }
+
+            var helpLinks = new List<KitAboutLink>();
+            foreach (AboutLinkItem link in snap.Links)
+            {
+                if (string.Equals(link.Id, "about.author-site", StringComparison.Ordinal)
+                    || string.Equals(link.Id, "about.program-page", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                helpLinks.Add(new KitAboutLink(link.Caption, link.Target, link.Id));
+            }
+
+            string buildNote = snap.IsStale && !string.IsNullOrWhiteSpace(snap.FreshnessNote)
+                ? $"{snap.BuildStamp} - {snap.FreshnessNote}"
+                : snap.BuildStamp;
+
+            return new KitAboutModel
+            {
+                ProductName = snap.Title,
+                Description = snap.Description,
+                Version = snap.Version,
+                AuthorName = AboutDialogModel.AuthorName,
+                AuthorUrl = AboutDialogModel.AuthorSiteUrl,
+                UpdatesNote = buildNote,
+                Labels = new KitAboutLabels
+                {
+                    About = "About",
+                    Version = "Version",
+                    Author = "Author",
+                    Updates = snap.IsStale ? "Build (stale)" : "Build",
+                    Links = "Links"
+                },
+                WebsiteLink = new KitAboutLink("Program page", AboutDialogModel.ProgramPageUrl, "about.program-page"),
+                HelpLinks = helpLinks.ToArray(),
+                OpenLink = link =>
+                {
+                    string? err = OpenTarget(link.Address);
+                    if (err != null)
+                    {
+                        onOpenError?.Invoke(err);
+                    }
+                }
+            };
+        }
+
         public static WindowSpec CreateWindowSpec(string? canonRootOverride = null, string? guidePathOverride = null)
         {
             AboutDialogSnapshot snap = BuildCurrentSnapshot(canonRootOverride, guidePathOverride);
@@ -526,30 +578,17 @@ namespace PQShell.Modern.Ui
                     "About",
                     "app.info")
                 {
-                    Purpose = snap.Description,
                     HelpId = OperationalDialogIds.HelpAbout,
-                    Content = () => new SettingsPage
-                    {
-                        ShowRowCounts = false,
-                        Groups = new[]
-                        {
-                            new SettingGroup("about.identity", snap.Title)
-                            {
-                                InitiallyOpen = true,
-                                Collapsible = false,
-                                Rows = BuildAboutRows(snap)
-                            }
-                        }
-                    }
+                    Content = () => BuildAboutCustomPage(snap)
                 }))
             {
                 Kind = WindowKind.SinglePage,
                 Modal = false,
                 CloseOnEscape = true,
-                DefaultWidth = 480,
-                DefaultHeight = 320,
-                MinWidth = 380,
-                MinHeight = 260,
+                DefaultWidth = 520,
+                DefaultHeight = 460,
+                MinWidth = 400,
+                MinHeight = 320,
                 PlacementKey = OperationalDialogIds.About,
                 ContextKey = OperationalDialogIds.About,
                 HelpSurface = OperationalDialogIds.HelpAbout,
@@ -558,35 +597,42 @@ namespace PQShell.Modern.Ui
             };
         }
 
-        private static SettingBase[] BuildAboutRows(AboutDialogSnapshot snap)
+        private static CustomPage BuildAboutCustomPage(AboutDialogSnapshot snap)
         {
-            var rows = new List<SettingBase>
+            IPageSession? activeSession = null;
+            KitAboutModel model = BuildKitAboutModel(
+                snap,
+                err => activeSession?.Notify(err, Tone.Warning));
+            CustomPage basePage = KitAboutView.CreateCustomPage(model);
+            Func<IPageSession, FrameworkElement>? baseCreate = basePage.Create;
+            return new CustomPage
             {
-                new InfoSetting("about.description", "Description") { Value = () => snap.Description },
-                new InfoSetting("about.version", "Version") { Value = () => snap.Version, IsData = true, Monospace = true },
-                new InfoSetting("about.build", "Build") { Value = () => snap.BuildStamp, IsData = true, Monospace = true }
-            };
-            if (snap.IsStale && !string.IsNullOrWhiteSpace(snap.FreshnessNote))
-            {
-                rows.Add(new InfoSetting("about.freshness", "Source status") { Value = () => snap.FreshnessNote });
-            }
-            rows.Add(new InfoSetting("about.author", "Author") { Value = () => AboutDialogModel.AuthorName });
-            rows.Add(new ActionSetting("about.links", "Links")
-            {
-                Commands = snap.Links.Select(link => new KitCommand(
-                    link.Id,
-                    link.Caption,
-                    ctx =>
+                Create = session =>
+                {
+                    activeSession = session;
+                    return baseCreate != null ? baseCreate(session) : new KitAboutView(model);
+                },
+                Commands = new[]
+                {
+                    new KitCommand("about.copy", "Copy", ctx =>
                     {
-                        string? err = OpenTarget(link.Target);
-                        if (err != null) ctx.Session.Notify(err, Tone.Warning);
+                        try
+                        {
+                            Clipboard.SetText($"{snap.Title} {snap.Version} (build {snap.BuildStamp}){Environment.NewLine}{snap.AuthorLine} - {AboutDialogModel.AuthorSiteUrl}");
+                            ctx.Session.Notify("Copied version details.", Tone.Ok);
+                        }
+                        catch (Exception ex)
+                        {
+                            ctx.Session.Notify($"Could not copy version details: {ex.Message}", Tone.Warning);
+                        }
                         return Task.CompletedTask;
                     })
-                {
-                    Glyph = link.IsLocalFile ? "app.help" : "nav.open-external"
-                }).ToArray()
-            });
-            return rows.ToArray();
+                    {
+                        Glyph = "action.copy",
+                        Place = CommandPlace.Bar
+                    }
+                }
+            };
         }
 
         private static string? OpenTarget(string target)

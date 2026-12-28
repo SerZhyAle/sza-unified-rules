@@ -186,8 +186,16 @@ namespace PQShell.Modern.RemoteBridge
         private static readonly HashSet<string> ValidVoiceSlugPrefixes = new HashSet<string>(new[] { "bugfix-", "hotfix-" }, StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> ValidQueueStopLevels = new HashSet<string>(new[] { "pass", "drain" }, StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> ValidQueueStopTargetKinds = new HashSet<string>(new[] { "worker", "repo", "agent", "ticket" }, StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> ValidQueueSections = new HashSet<string>(new[] { "all", "packages", "release-ready", "waiting" }, StringComparer.OrdinalIgnoreCase);
+        private const int DefaultQueuePageLimit = 200;
+        private const int MaxQueuePageLimit = 500;
         private const int MaxAudioBase64Length = ((RemoteWireFraming.MaxCommandPayloadBytes + 2) / 3) * 4;
 
+        private const int MaxCachedVoicePackets = 512;
+        private readonly object voicePacketGate = new object();
+        private readonly Dictionary<string, RemoteCommandResult> completedVoicePackets = new Dictionary<string, RemoteCommandResult>(StringComparer.Ordinal);
+        private readonly Queue<string> completedVoicePacketOrder = new Queue<string>();
+        private readonly Dictionary<string, Task<RemoteCommandResult>> inFlightVoicePackets = new Dictionary<string, Task<RemoteCommandResult>>(StringComparer.Ordinal);
         private readonly RemoteBridgeConfigStore configStore;
         private readonly RemoteReplayRingStore replayRing;
         private readonly RemoteAuditLogStore auditLog;
@@ -731,6 +739,35 @@ namespace PQShell.Modern.RemoteBridge
 
         private async Task<RemoteCommandResult> ExecuteQueueListAsync(string reqId, Dictionary<string, string> args, CancellationToken ct)
         {
+            string offsetRaw = GetArg(args, "offset");
+            int offset = 0;
+            if (offsetRaw.Length > 0 &&
+                (!int.TryParse(offsetRaw, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out offset) || offset < 0))
+            {
+                return RemoteCommandResult.Create(reqId, RemoteOutcome.BadArgument, "invalid-offset");
+            }
+
+            string limitRaw = GetArg(args, "limit");
+            int limit = DefaultQueuePageLimit;
+            if (limitRaw.Length > 0)
+            {
+                if (!int.TryParse(limitRaw, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int parsedLimit) || parsedLimit < 1)
+                {
+                    return RemoteCommandResult.Create(reqId, RemoteOutcome.BadArgument, "invalid-limit");
+                }
+                limit = Math.Min(parsedLimit, MaxQueuePageLimit);
+            }
+
+            string sectionRaw = GetArg(args, "section");
+            string section = sectionRaw.Length > 0 ? sectionRaw.ToLowerInvariant() : "all";
+            if (sectionRaw.Length > 0 && !ValidQueueSections.Contains(section))
+            {
+                return RemoteCommandResult.Create(reqId, RemoteOutcome.BadArgument, "invalid-section");
+            }
+
+            string query = GetArg(args, "query");
+            bool isPagedOrFiltered = offsetRaw.Length > 0 || limitRaw.Length > 0 || sectionRaw.Length > 0 || query.Length > 0;
+
             if (dataService == null)
             {
                 return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
@@ -849,16 +886,172 @@ namespace PQShell.Modern.RemoteBridge
                 }
             }
 
-            var rows = order.Select(id => byId[id]).ToList();
-            var payload = new
+            var allRows = order.Select(id => byId[id]).ToList();
+            int totalCount = allRows.Count;
+            int runnableCount = allRows.Count(r => r.isRunnable && !r.isHeld);
+            int waitingCount = allRows.Count(IsWaitingQueueRow);
+            int blockedCount = waitingCount;
+            int releaseReadyCount = allRows.Count(IsReleaseReadyQueueRow);
+            int packageCount = totalCount - waitingCount - releaseReadyCount;
+
+            if (!isPagedOrFiltered)
             {
-                project = resolvedProject,
-                currentRelease = meta?.CurrentRelease,
-                stamp = queue.Stamp,
-                count = rows.Count,
-                rows,
-            };
-            return RemoteCommandResult.Create(reqId, RemoteOutcome.Done, "ok", JsonSerializer.Serialize(payload, RemoteJson.Options));
+                string SerializeLegacy(List<MergedQueueRowDto> shown) => JsonSerializer.Serialize(new
+                {
+                    project = resolvedProject,
+                    currentRelease = meta?.CurrentRelease,
+                    stamp = queue.Stamp,
+                    count = totalCount,
+                    totalCount,
+                    filteredCount = totalCount,
+                    runnableCount,
+                    waitingCount,
+                    blockedCount,
+                    releaseReadyCount,
+                    packageCount,
+                    pagingSupported = true,
+                    offset = 0,
+                    limit = shown.Count,
+                    nextOffset = (int?)null,
+                    hasMore = shown.Count < totalCount,
+                    truncated = shown.Count < totalCount,
+                    rows = shown,
+                }, RemoteJson.Options);
+
+                return RemoteCommandResult.Create(reqId, RemoteOutcome.Done, "ok", FitQueuePayload(allRows, SerializeLegacy));
+            }
+
+            List<MergedQueueRowDto> filtered = allRows
+                .Where(r => MatchesQueueSection(r, section) && MatchesQueueQuery(r, query))
+                .ToList();
+            int filteredCount = filtered.Count;
+            List<MergedQueueRowDto> pageRows = offset >= filteredCount
+                ? new List<MergedQueueRowDto>()
+                : filtered.Skip(offset).Take(limit).ToList();
+
+            string SerializePaged(List<MergedQueueRowDto> shown)
+            {
+                bool hasMore = shown.Count > 0 && offset + shown.Count < filteredCount;
+                bool truncated = hasMore || shown.Count < pageRows.Count;
+                int? nextOffset = hasMore ? offset + shown.Count : (int?)null;
+                return JsonSerializer.Serialize(new
+                {
+                    project = resolvedProject,
+                    currentRelease = meta?.CurrentRelease,
+                    stamp = queue.Stamp,
+                    count = totalCount,
+                    totalCount,
+                    filteredCount,
+                    runnableCount,
+                    waitingCount,
+                    blockedCount,
+                    releaseReadyCount,
+                    packageCount,
+                    pagingSupported = true,
+                    offset,
+                    limit,
+                    nextOffset,
+                    hasMore,
+                    truncated,
+                    rows = shown,
+                }, RemoteJson.Options);
+            }
+
+            return RemoteCommandResult.Create(reqId, RemoteOutcome.Done, "ok", FitQueuePagePayload(pageRows, SerializePaged));
+        }
+
+        private static bool IsWaitingQueueRow(MergedQueueRowDto row) =>
+            row.status.StartsWith("Block", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsReleaseReadyQueueRow(MergedQueueRowDto row) =>
+            string.Equals(row.status, "Implemented", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(row.status, "Verified", StringComparison.OrdinalIgnoreCase);
+
+        private static bool MatchesQueueSection(MergedQueueRowDto row, string section) => section switch
+        {
+            "waiting" => IsWaitingQueueRow(row),
+            "release-ready" => IsReleaseReadyQueueRow(row),
+            "packages" => !IsWaitingQueueRow(row) && !IsReleaseReadyQueueRow(row),
+            _ => true,
+        };
+
+        private static bool MatchesQueueQuery(MergedQueueRowDto row, string query)
+        {
+            if (query.Length == 0) return true;
+            return ContainsIgnoreCase(row.id, query)
+                || ContainsIgnoreCase(row.title, query)
+                || ContainsIgnoreCase(row.status, query)
+                || ContainsIgnoreCase(row.package, query)
+                || ContainsIgnoreCase(row.blockerSummary, query);
+        }
+
+        private static bool ContainsIgnoreCase(string? value, string needle) =>
+            !string.IsNullOrEmpty(value) && value.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private static void ShortenQueueRowTexts(List<MergedQueueRowDto> rows)
+        {
+            foreach (MergedQueueRowDto row in rows)
+            {
+                if (row.title != null && row.title.Length > 70) row.title = row.title.Substring(0, 68) + "..";
+                if (row.blockerSummary != null && row.blockerSummary.Length > 60) row.blockerSummary = row.blockerSummary.Substring(0, 58) + "..";
+            }
+        }
+
+        private static string FitQueuePagePayload(List<MergedQueueRowDto> pageRows, Func<List<MergedQueueRowDto>, string> serialize)
+        {
+            const int Budget = RemoteWireFraming.MaxCommandPayloadBytes - 2048;
+            bool Fits(string text) => Encoding.UTF8.GetByteCount(text) <= Budget;
+
+            string json = serialize(pageRows);
+            if (Fits(json)) return json;
+
+            ShortenQueueRowTexts(pageRows);
+            json = serialize(pageRows);
+            if (Fits(json)) return json;
+
+            int low = 1;
+            int high = pageRows.Count - 1;
+            string best = serialize(new List<MergedQueueRowDto>());
+            while (low <= high)
+            {
+                int mid = low + ((high - low) / 2);
+                string candidate = serialize(pageRows.Take(mid).ToList());
+                if (Fits(candidate))
+                {
+                    best = candidate;
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid - 1;
+                }
+            }
+            return best;
+        }
+
+        // The wire caps a result and legacy unpaged callers have no paging, so a big queue is shortened, never refused:
+        // long texts first, then finished rows, then the tail. The kept rows stay in queue order.
+        private static string FitQueuePayload(List<MergedQueueRowDto> rows, Func<List<MergedQueueRowDto>, string> serialize)
+        {
+            const int Budget = RemoteWireFraming.MaxCommandPayloadBytes - 2048;
+            bool Fits(string text) => Encoding.UTF8.GetByteCount(text) <= Budget;
+
+            string json = serialize(rows);
+            if (Fits(json)) return json;
+
+            ShortenQueueRowTexts(rows);
+            json = serialize(rows);
+            if (Fits(json)) return json;
+
+            List<MergedQueueRowDto> preferred = rows.OrderBy(r => IsReleaseReadyQueueRow(r) ? 1 : 0).ToList();
+
+            for (int keep = rows.Count * 9 / 10; keep > 0; keep = keep * 9 / 10)
+            {
+                var kept = new HashSet<MergedQueueRowDto>(preferred.Take(keep));
+                json = serialize(rows.Where(kept.Contains).ToList());
+                if (Fits(json)) return json;
+            }
+            return serialize(new List<MergedQueueRowDto>());
         }
 
         private async Task<RemoteCommandResult> ExecuteWorkersListAsync(string reqId, CancellationToken ct)
@@ -879,6 +1072,9 @@ namespace PQShell.Modern.RemoteBridge
                     alertLevel = w.AlertLevel.ToString().ToLowerInvariant(),
                     alertReason = w.AlertReason,
                     errorCount = w.ErrorCount,
+                    startedAtUtc = obs.CapturedAtUtc != default
+                        ? (obs.CapturedAtUtc.ToUniversalTime() - (w.Elapsed > TimeSpan.Zero ? w.Elapsed : TimeSpan.Zero)).ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                        : null,
                     lastHeartbeatUtc = w.LastActivityUtc.HasValue
                         ? w.LastActivityUtc.Value.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
                         : null,
@@ -1215,12 +1411,98 @@ namespace PQShell.Modern.RemoteBridge
                 argError!.RequestId = reqId;
                 return argError;
             }
-            RemoteHookExecutionResult hookRes = await hooks.SubmitVoiceTaskAsync(parsed!.EffectiveText, args, ct).ConfigureAwait(false);
+            string packetId = parsed!.PacketId;
+            if (packetId.Length == 0)
+            {
+                return await ExecuteVoiceTaskCoreAsync(reqId, parsed, args, ct).ConfigureAwait(false);
+            }
+
+            Task<RemoteCommandResult>? inFlight = null;
+            TaskCompletionSource<RemoteCommandResult>? leaderTcs = null;
+            lock (voicePacketGate)
+            {
+                if (completedVoicePackets.TryGetValue(packetId, out RemoteCommandResult? cached))
+                {
+                    return CloneResultForRequest(cached, reqId);
+                }
+                if (inFlightVoicePackets.TryGetValue(packetId, out Task<RemoteCommandResult>? existing))
+                {
+                    inFlight = existing;
+                }
+                else
+                {
+                    leaderTcs = new TaskCompletionSource<RemoteCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    inFlightVoicePackets[packetId] = leaderTcs.Task;
+                }
+            }
+
+            if (inFlight != null)
+            {
+                RemoteCommandResult shared = await inFlight.WaitAsync(ct).ConfigureAwait(false);
+                return CloneResultForRequest(shared, reqId);
+            }
+
+            try
+            {
+                RemoteCommandResult result = await ExecuteVoiceTaskCoreAsync(reqId, parsed, args, ct).ConfigureAwait(false);
+                lock (voicePacketGate)
+                {
+                    inFlightVoicePackets.Remove(packetId);
+                    if (result.Outcome == RemoteOutcome.Done)
+                    {
+                        RecordCompletedVoicePacketUnlocked(packetId, result);
+                    }
+                }
+                leaderTcs!.TrySetResult(CloneResultForRequest(result, ""));
+                return result;
+            }
+            catch (Exception ex)
+            {
+                lock (voicePacketGate)
+                {
+                    inFlightVoicePackets.Remove(packetId);
+                }
+                leaderTcs!.TrySetException(ex);
+                _ = leaderTcs.Task.Exception;
+                throw;
+            }
+        }
+
+        private void RecordCompletedVoicePacketUnlocked(string packetId, RemoteCommandResult result)
+        {
+            RemoteCommandResult stored = CloneResultForRequest(result, "");
+            if (!completedVoicePackets.ContainsKey(packetId))
+            {
+                completedVoicePacketOrder.Enqueue(packetId);
+            }
+            completedVoicePackets[packetId] = stored;
+            while (completedVoicePacketOrder.Count > MaxCachedVoicePackets)
+            {
+                string oldest = completedVoicePacketOrder.Dequeue();
+                completedVoicePackets.Remove(oldest);
+            }
+        }
+
+        private static RemoteCommandResult CloneResultForRequest(RemoteCommandResult source, string reqId)
+        {
+            return new RemoteCommandResult
+            {
+                RequestId = reqId,
+                Outcome = source.Outcome,
+                ExitCode = source.ExitCode,
+                Reason = source.Reason,
+                Data = source.Data,
+            };
+        }
+
+        private async Task<RemoteCommandResult> ExecuteVoiceTaskCoreAsync(string reqId, ParsedVoiceTask parsed, Dictionary<string, string> args, CancellationToken ct)
+        {
+            RemoteHookExecutionResult hookRes = await hooks.SubmitVoiceTaskAsync(parsed.EffectiveText, args, ct).ConfigureAwait(false);
             if (!string.Equals(hookRes.Reason, "hook-not-wired", StringComparison.Ordinal)) return FromHook(reqId, hookRes);
             if (dataService == null) return RemoteCommandResult.Create(reqId, RemoteOutcome.Busy, "service-not-available");
 
             string project = parsed.Project.Length > 0 ? parsed.Project : ResolveDefaultVoiceProject();
-            string slug = BuildVoiceSlug(parsed.Text, parsed.EffectiveSlugPrefix, parsed.AudioFileName);
+            string slug = BuildVoiceSlug(parsed.Text, parsed.EffectiveSlugPrefix, parsed.AudioFileName, parsed.PacketId);
             string? tempDir = null;
             List<string>? attachments = null;
             try
@@ -1956,21 +2238,27 @@ namespace PQShell.Modern.RemoteBridge
             return ("", fallbackProject);
         }
 
-        private static string BuildVoiceSlug(string text, string slugPrefix, string audioFileName)
+        private static string BuildVoiceSlug(string text, string slugPrefix, string audioFileName, string packetId)
         {
-            string baseSlug;
-            if (text.Length > 0) baseSlug = BuildSlug(text);
-            else
+            if (text.Length > 0)
             {
-                string raw = BuildSlug(Path.GetFileNameWithoutExtension(audioFileName));
-                baseSlug = (raw.Length == 0 || string.Equals(raw, "voice-task", StringComparison.Ordinal)) ? "voice-note" : "voice-" + raw;
+                // Delegate text naming to spec-draft.ps1 (ConvertTo-SlugFromText transliterates Cyrillic
+                // and falls back to a timestamp when no words remain), matching VoiceTaskSubmissionService.SlugFor.
+                return slugPrefix;
+            }
+            string raw = BuildSlug(Path.GetFileNameWithoutExtension(audioFileName));
+            string baseSlug = (raw.Length == 0 || string.Equals(raw, "voice-task", StringComparison.Ordinal)) ? "voice-note" : "voice-" + raw;
+            if (packetId.Length > 0)
+            {
+                string suffix = BuildSlug(packetId);
+                if (suffix.Length > 16) suffix = suffix.Substring(suffix.Length - 16).TrimStart('-');
+                if (suffix.Length > 0) baseSlug = baseSlug + "-" + suffix;
             }
             if (slugPrefix.Length > 0 && !baseSlug.StartsWith(slugPrefix, StringComparison.Ordinal))
             {
-                string combined = slugPrefix + baseSlug;
-                baseSlug = (combined.Length > 56 ? combined.Substring(0, 56) : combined).TrimEnd('-');
+                baseSlug = slugPrefix + baseSlug;
             }
-            return baseSlug.Length == 0 ? "voice-task" : baseSlug;
+            return baseSlug.Length > 56 ? baseSlug.Substring(0, 56).TrimEnd('-') : baseSlug;
         }
 
         private static string BuildSlug(string text)
@@ -1991,8 +2279,7 @@ namespace PQShell.Modern.RemoteBridge
                 }
                 if (sb.Length >= 40) break;
             }
-            string result = sb.ToString().Trim('-');
-            return result.Length == 0 ? "voice-task" : result;
+            return sb.ToString().Trim('-');
         }
 
         private static string TruncateUtf8(string text, int maxBytes)

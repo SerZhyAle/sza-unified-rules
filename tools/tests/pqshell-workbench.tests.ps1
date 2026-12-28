@@ -280,9 +280,11 @@ namespace PQShell.Modern.Workbench.Tests
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $repoRoot
     $tempCsFiles.Add($feSupport.BridgeSourcePath)
 
-    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath, $atomicSupport.AssemblyPath)
     $typeSuffix = [guid]::NewGuid().ToString('N').Substring(0, 6)
     $dllPath = Join-Path $compileDir "pqworkbench-pure-$typeSuffix.dll"
     $pureCompiled = $false
@@ -1539,6 +1541,8 @@ namespace PQShell.Modern.Workbench.Tests
         $viewPath = Join-Path $modernRoot 'Ui\TicketWorkbenchView.cs'
         $modulePath = Join-Path $modernRoot 'Ui\TicketWorkbenchModule.cs'
         $hostPath = Join-Path $modernRoot 'Host\PqKitHost.cs'
+        . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+        $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $repoRoot
         $glyphsPath = Join-Path $modernRoot 'Host\PqKitGlyphs.cs'
         $view = [IO.File]::ReadAllText($viewPath)
         $module = [IO.File]::ReadAllText($modulePath)
@@ -1556,10 +1560,10 @@ namespace PQShell.Modern.Workbench.Tests
             Assert-That (-not [regex]::IsMatch($code, ':\s*(?:(?:Sza\.UiKit\.Shell\.)?KitWindow|(?:System\.Windows\.)?Window)\b')) "$($pair[0]): window subclass violation (W2)"
             Assert-That (-not [regex]::IsMatch($code, '\b(?:System\.Windows\.Forms|ElementHost|WindowsFormsHost|MessageBox\.Show|TaskDialog\.ShowDialog)\b')) "$($pair[0]): WinForms violation (W8)"
 
-            # Every Glyph/IconId literal must exist in PqKitGlyphs.cs
+            # Every Glyph/IconId literal must exist in PqKitGlyphs.cs or KitGlyphPack.Default
             foreach ($gm in [regex]::Matches($code, '(?:Glyph|IconId)\s*=\s*"([^"]+)"')) {
                 $gid = $gm.Groups[1].Value
-                Assert-That ($glyphs.Contains("`"$gid`"")) "$($pair[0]): missing glyph id '$gid' in PqKitGlyphs.cs"
+                Assert-That (Test-PqGlyphAvailable -GlyphId $gid -PqKitGlyphsText $glyphs -UiKitSupport $uikitSupport) "$($pair[0]): missing glyph id '$gid' in PqKitGlyphs.cs / KitGlyphPack.Default"
             }
         }
 

@@ -224,8 +224,8 @@ namespace PQShell.Modern.Data
 
         $aboutText = [IO.File]::ReadAllText((Join-Path $ModernRoot 'Ui\DoctorReportsAboutDialogs.cs'))
         Assert-That ($aboutText.Contains('new ReportLine("Build", snap.BuildStamp)')) 'AboutDialog ReportDialog must show Build line'
-        Assert-That ($aboutText.Contains('new InfoSetting("about.build", "Build")')) 'AboutDialog WindowSpec must show Build row'
-        Assert-That ($aboutText.Contains('about.freshness')) 'AboutDialog WindowSpec must show stale freshness row when stale'
+        Assert-That ($aboutText.Contains('BuildKitAboutModel') -and $aboutText.Contains('KitAboutView.CreateCustomPage') -and $aboutText.Contains('snap.BuildStamp')) 'AboutDialog WindowSpec must show Build stamp via KitAboutView'
+        Assert-That ($aboutText.Contains('snap.FreshnessNote') -and $aboutText.Contains('Build (stale)')) 'AboutDialog WindowSpec must show stale freshness note when stale'
     }
 }
 finally {

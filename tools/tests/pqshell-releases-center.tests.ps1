@@ -1230,16 +1230,9 @@ APP-0003_later 26-12-20 10:00 Draft
     )
 
     # ---- 15: ReleaseCenterThemeAdapter (CANONR-1086) ----
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $root 'tools\harness\portfolio\gui\modern\packages\uikit\Sza.UiKit.0.19.1.nupkg'))
-    try {
-        $sr = [IO.StreamReader]::new($zip.GetEntry('content/uikit-tokens.json').Open())
-        $tokens = $sr.ReadToEnd() | ConvertFrom-Json
-        $sr.Dispose()
-    }
-    finally {
-        $zip.Dispose()
-    }
+    . (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+    $uikitSupport = Get-PqUiKitTestSupport -RepoRoot $root
+    $tokens = $uikitSupport.Tokens
 
     function Get-Luminance([string]$Hex) {
         $h = $Hex.TrimStart('#')

@@ -8,7 +8,9 @@
     so contract tests run without a connected device. Contains no product-specific literals.
 #>
 
-. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Resolve-SzaFileDoCli')) {
+    . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
 
 function ConvertFrom-AndroidWmOverrideOutput {
     param([AllowEmptyString()][AllowNull()][string]$Text)

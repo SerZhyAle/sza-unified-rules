@@ -118,7 +118,9 @@ $moduleRegistryPath = Join-Path $guiRoot 'modern\Modules\PqModuleRegistry.cs'
 $modernShellWindowPath = Join-Path $guiRoot 'modern\Ui\ModernShellWindow.cs'
 $bootstrapShellSpecPath = Join-Path $guiRoot 'modern\Ui\BootstrapShellSpec.cs'
 $pqKitHostPath = Join-Path $guiRoot 'modern\Host\PqKitHost.cs'
-$uikitNupkgPath = Join-Path $guiRoot 'modern\packages\uikit\Sza.UiKit.0.19.1.nupkg'
+. (Join-Path $PSScriptRoot '_pqshell-uikit-ref.ps1')
+$uikitSupport = Get-PqUiKitTestSupport -RepoRoot $repoRoot
+$uikitNupkgPath = $uikitSupport.PackagePath
 $modernUiStatePath = Join-Path $guiRoot 'modern\State\ModernUiState.cs'
 
 $run = 0; $passed = 0; $failed = 0
@@ -573,7 +575,7 @@ try {
     Assert-That (Test-Path -LiteralPath $workerLaunchPolicyPath -PathType Leaf) 'Missing WorkerDeckLaunchPolicy.cs'
     Assert-That (Test-Path -LiteralPath $deckModulePath -PathType Leaf) 'Missing TerminalDeckModule.cs'
     Assert-That (Test-Path -LiteralPath $richSurfaceHostPath -PathType Leaf) 'Missing IRichSurfaceHost.cs'
-    Assert-That (Test-Path -LiteralPath $uikitNupkgPath -PathType Leaf) 'Missing vendored Sza.UiKit.0.19.1.nupkg'
+    Assert-That (Test-Path -LiteralPath $uikitNupkgPath -PathType Leaf) 'Missing vendored Sza.UiKit.26.1227.1748.nupkg'
     Assert-That (Test-Path -LiteralPath $modernUiStatePath -PathType Leaf) 'Missing ModernUiState.cs'
 
     $helperPath = Join-Path $scratch 'TerminalTestHelpers.cs'
@@ -612,7 +614,9 @@ try {
     $env:PQSHELL_FILEDO_DISABLE = '1'
     . (Join-Path $PSScriptRoot '_pqshell-fileengine-ref.ps1')
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $repoRoot -ScratchDir $scratch
-    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath)
+    . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
+    $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $repoRoot
+    $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath, $atomicSupport.AssemblyPath)
     $null = Add-Type -Path @(
         $feSupport.BridgeSourcePath,
         $conPtyNativePath,

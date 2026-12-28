@@ -26,6 +26,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_pqshell-android-text.ps1')
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $androidRoot = Join-Path $repoRoot 'tools\harness\portfolio\android'
@@ -141,7 +142,7 @@ Run-Case '2. selective session launcher models, controller, runtimes, presets, i
 }
 
 Run-Case '3. live desktop sessions projector, amber Waiting badge, accessibility, adaptive layout' {
-    $models = Get-Content -LiteralPath (Join-Path $domainDir 'SessionLauncherAndDeckModels.kt') -Raw
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $domainDir 'SessionLauncherAndDeckModels.kt') -Raw)
     $liveUi = Get-Content -LiteralPath (Join-Path $uiDir 'LiveDesktopSessionsScreen.kt') -Raw
 
     foreach ($tok in @(
@@ -165,14 +166,14 @@ Run-Case '3. live desktop sessions projector, amber Waiting badge, accessibility
 }
 
 Run-Case '4. offline and Missing High-Risk Grant inline guidance with negative fixture' {
-    $models = Get-Content -LiteralPath (Join-Path $domainDir 'SessionLauncherAndDeckModels.kt') -Raw
+    $models = Expand-PqKotlinText (Get-Content -LiteralPath (Join-Path $domainDir 'SessionLauncherAndDeckModels.kt') -Raw)
     $launcherUi = Get-Content -LiteralPath (Join-Path $uiDir 'SelectiveSessionLauncherSheet.kt') -Raw
     $liveUi = Get-Content -LiteralPath (Join-Path $uiDir 'LiveDesktopSessionsScreen.kt') -Raw
 
     foreach ($tok in @(
         'sealed interface SessionAccessGate', 'SessionAccessGate.Offline',
         'SessionAccessGate.MissingHighRiskGrant', 'SessionAccessGate.AuthRejected',
-        'HIGH_RISK_PC_GUIDANCE_STEPS', 'desktopSessionsPreserved = true'
+        'highRiskPcGuidanceSteps', 'desktopSessionsPreserved = true'
     )) {
         Assert-That ($models.Contains($tok)) "SessionLauncherAndDeckModels.kt missing: $tok"
     }

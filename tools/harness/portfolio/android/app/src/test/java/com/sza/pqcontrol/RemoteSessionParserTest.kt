@@ -18,21 +18,21 @@ class RemoteSessionParserTest {
         val redraw = "PS P${csi}4;1HPS P> echo m${csi}6Decho marker123"
         val expected = "PS P> echo marker123"
         for (split in 0..redraw.length) {
-            val parser = SessionOutputStreamParser()
+            val parser = SessionOutputStreamParser(XmlAppText())
             parser.appendChunk(1L, "", redraw.take(split))
             val partial = parser.appendChunk(2L, "", redraw.drop(split) + "\r")
             assertEquals(expected, partial.rawTerminal.partialLinePlainText)
-            assertEquals(expected, partial.chatItems.filterIsInstance<SessionChatItem.AgentMessage>.single().text)
+            assertEquals(expected, partial.chatItems.filterIsInstance<SessionChatItem.AgentMessage>().single().text)
 
             val done = parser.appendChunk(3L, "", "\nmarker123\r\n")
             assertEquals(listOf(expected, "marker123"), done.rawTerminal.lines.map { it.plainText })
-            assertEquals("$expected\nmarker123", done.chatItems.filterIsInstance<SessionChatItem.AgentMessage>.single().text)
+            assertEquals("$expected\nmarker123", done.chatItems.filterIsInstance<SessionChatItem.AgentMessage>().single().text)
         }
     }
 
     @Test
     fun editsStyledCellsAndErasesStalePromptAcrossChunks() {
-        val parser = SessionOutputStreamParser()
+        val parser = SessionOutputStreamParser(XmlAppText())
         val csi = "\u001B["
         parser.appendChunk(1L, "", "${csi}1ma${csi}31mZ${csi}0mc${csi}2G")
         val edited = parser.appendChunk(2L, "", "b${csi}CX\b!")
@@ -44,7 +44,7 @@ class RemoteSessionParserTest {
         val prompt = parser.appendChunk(3L, "", "\rApply? [Y/n] ")
         assertEquals(listOf("y", "n"), prompt.quickPromptChips.map { it.inputText })
         val cleared = parser.appendChunk(4L, "", "${csi}GOK${csi}K")
-        assertEquals("OK", cleared.chatItems.filterIsInstance<SessionChatItem.AgentMessage>.single().text)
+        assertEquals("OK", cleared.chatItems.filterIsInstance<SessionChatItem.AgentMessage>().single().text)
         assertTrue(cleared.quickPromptChips.isEmpty())
         assertFalse(cleared.waitingForInputHint)
 
@@ -58,7 +58,7 @@ class RemoteSessionParserTest {
 
     @Test
     fun parsesAgentMessagesCollapsibleToolCallPillsAndHighlightedErrorBlocks() {
-        val parser = SessionOutputStreamParser()
+        val parser = SessionOutputStreamParser(XmlAppText())
         val chunk = buildString {
             append("Starting ticket review.\n")
             append("Reading configuration now.\n")
@@ -104,7 +104,7 @@ class RemoteSessionParserTest {
 
     @Test
     fun preservesExactInteractivePromptTextAcrossChunkBoundariesAndAnsiCodes() {
-        val parser = SessionOutputStreamParser()
+        val parser = SessionOutputStreamParser(XmlAppText())
 
         // Split an ANSI SGR sequence and an OSC title sequence across chunk boundaries.
         parser.appendChunk(1L, "2026-12-25T18:01:00Z", "Step 1 done\r\n\u001B]0;PQShell\u0007\u001B[1;")
@@ -134,7 +134,7 @@ class RemoteSessionParserTest {
 
     @Test
     fun enforcesRawTerminalScrollbackBoundsAndTracksDroppedLines() {
-        val parser = SessionOutputStreamParser(maxTerminalLines = 5, maxChatItems = 50)
+        val parser = SessionOutputStreamParser(XmlAppText(), maxTerminalLines = 5, maxChatItems = 50)
         for (i in 1..12) {
             parser.appendChunk(i.toLong(), "2026-12-25T18:02:00Z", "line-$i\n")
         }
@@ -146,7 +146,7 @@ class RemoteSessionParserTest {
 
     @Test
     fun enforcesChatStreamItemBoundsAndDeterministicReset() {
-        val parser = SessionOutputStreamParser(maxTerminalLines = 10, maxChatItems = 3)
+        val parser = SessionOutputStreamParser(XmlAppText(), maxTerminalLines = 10, maxChatItems = 3)
         for (i in 1..6) {
             parser.appendChunk(i.toLong(), "2026-12-25T18:03:00Z", "Message $i\n\n")
         }

@@ -1,9 +1,11 @@
 package com.sza.pqcontrol.data.runner
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.data.bridge.WireStreamEvent
 import com.sza.pqcontrol.domain.model.BridgeCommandOutcome
 import com.sza.pqcontrol.domain.model.DoubleConfirmationProof
 import com.sza.pqcontrol.domain.model.OfflineReason
+import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.runner.ActiveRunnerExecution
 import com.sza.pqcontrol.domain.runner.MAX_RUN_OUTPUT_LINES
 import com.sza.pqcontrol.domain.runner.RUNNER_VERB_SCRIPTS_LIST
@@ -49,6 +51,7 @@ import java.util.UUID
  */
 class SkillScriptRunnerRepository(
     private val transport: SkillScriptRunnerTransport,
+    private val text: AppText,
     private val maxOutputLines: Int = MAX_RUN_OUTPUT_LINES,
     private val maxRecentRuns: Int = DEFAULT_MAX_RECENT_RUNS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
@@ -91,7 +94,7 @@ class SkillScriptRunnerRepository(
         if (!transport.isOnline) {
             return RemoteSessionOpResult.Offline(
                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                detail = "Офлайн - показаны последние синхронизированные навыки и скрипты только для чтения.",
+                detail = text.get(R.string.runner_repo_refresh_offline),
                 desktopSessionPreserved = true,
             )
         }
@@ -110,7 +113,7 @@ class SkillScriptRunnerRepository(
                 lastRequestId = skillsOutcome.requestId
                 val decoded = parseCatalogPayload(skillsOutcome.dataJson, RunnerEntryKind.SAFE_SKILL)
                 if (decoded == null) {
-                    return RemoteSessionOpResult.Failed("failed", 1, "Не удалось разобрать ответ каталога навыков.")
+                    return RemoteSessionOpResult.Failed("failed", 1, text.get(R.string.runner_repo_parse_skills_failed))
                 }
                 parsedSkills = decoded.items
                 allowRawShellRemote = allowRawShellRemote || decoded.allowRawShellRemote
@@ -124,7 +127,7 @@ class SkillScriptRunnerRepository(
                 lastRequestId = scriptsOutcome.requestId
                 val decoded = parseCatalogPayload(scriptsOutcome.dataJson, RunnerEntryKind.PROJECT_SCRIPT)
                 if (decoded == null) {
-                    return RemoteSessionOpResult.Failed("failed", 1, "Не удалось разобрать ответ каталога скриптов.")
+                    return RemoteSessionOpResult.Failed("failed", 1, text.get(R.string.runner_repo_parse_scripts_failed))
                 }
                 parsedScripts = decoded.items
                 allowRawShellRemote = allowRawShellRemote || decoded.allowRawShellRemote
@@ -150,7 +153,7 @@ class SkillScriptRunnerRepository(
         parameterValues: Map<String, String>,
         doubleConfirmation: DoubleConfirmationProof? = null,
     ): RemoteSessionOpResult<ActiveRunnerExecution> {
-        val paramError = SkillScriptSafetyPolicy.validateParameters(item, projectKey, ticketId, parameterValues)
+        val paramError = SkillScriptSafetyPolicy.validateParameters(item, projectKey, ticketId, parameterValues, text)
         if (paramError != null) {
             return RemoteSessionOpResult.InvalidInput(paramError)
         }
@@ -158,16 +161,16 @@ class SkillScriptRunnerRepository(
         val verb = if (item.kind == RunnerEntryKind.SAFE_SKILL) RUNNER_VERB_SKILL_RUN else RUNNER_VERB_SCRIPT_RUN
         val wireArgs = buildWireArgs(item, projectKey, ticketId, parameterValues, doubleConfirmation)
 
-        when (val verdict = SkillScriptSafetyPolicy.validateRunRequest(item, _catalog.value, wireArgs)) {
+        when (val verdict = SkillScriptSafetyPolicy.validateRunRequest(item, _catalog.value, wireArgs, text)) {
             RunnerSafetyVerdict.Allowed -> Unit
             is RunnerSafetyVerdict.RefusedOneWayRelease ->
-                return RemoteSessionOpResult.InvalidInput("Отклонено: односторонние публичные релизы заблокированы (${verdict.reason}).")
+                return RemoteSessionOpResult.InvalidInput(text.get(R.string.runner_repo_refused_one_way_release, verdict.reason))
 
             is RunnerSafetyVerdict.RefusedArbitraryShell ->
-                return RemoteSessionOpResult.InvalidInput("Отклонено: произвольные команды оболочки отключены по умолчанию (${verdict.reason}).")
+                return RemoteSessionOpResult.InvalidInput(text.get(R.string.runner_repo_refused_arbitrary_shell, verdict.reason))
 
             is RunnerSafetyVerdict.RefusedUndiscoveredTarget ->
-                return RemoteSessionOpResult.InvalidInput("Отклонено: '${item.id}' отсутствует в загруженном каталоге (${verdict.reason}).")
+                return RemoteSessionOpResult.InvalidInput(text.get(R.string.runner_repo_refused_undiscovered, item.id, verdict.reason))
 
             is RunnerSafetyVerdict.RefusedInvalidInput ->
                 return RemoteSessionOpResult.InvalidInput(verdict.reason)
@@ -181,7 +184,7 @@ class SkillScriptRunnerRepository(
             )
             if (confirmError != null) {
                 return RemoteSessionOpResult.InvalidInput(
-                    "Для '${item.id}' требуется двойное подтверждение ($confirmError).",
+                    text.get(R.string.runner_repo_double_confirm_required, item.id, confirmError),
                 )
             }
         }
@@ -189,7 +192,7 @@ class SkillScriptRunnerRepository(
         if (!transport.isOnline) {
             return RemoteSessionOpResult.Offline(
                 reason = OfflineReason.BRIDGE_OFF_OR_UNREACHABLE,
-                detail = "Офлайн - переподключитесь для запуска '${item.displayName}'.",
+                detail = text.get(R.string.runner_repo_offline_run, item.displayName),
                 desktopSessionPreserved = true,
             )
         }
@@ -332,7 +335,7 @@ class SkillScriptRunnerRepository(
                 ?: itemObj.stringField("summary")
                 ?: ""
             val category = itemObj.stringField("category")
-                ?: if (kind == RunnerEntryKind.SAFE_SKILL) "Навык" else "Скрипт"
+                ?: text.get(if (kind == RunnerEntryKind.SAFE_SKILL) R.string.runner_repo_category_skill else R.string.runner_repo_category_script)
             val projectKey = itemObj.stringField("project")
                 ?: itemObj.stringField("projectKey")
             val explicitHighImpact = itemObj.boolField("requiresDoubleConfirmation") == true ||
@@ -427,7 +430,7 @@ class SkillScriptRunnerRepository(
         val status = resolveExecutionStatus("", statusRaw, awaitingPc, RunnerExecutionStatus.RUNNING)
         val message = obj?.stringField("message")
             ?: obj?.stringField("reason")
-            ?: if (awaitingPc) "Ожидание подтверждения на ПК." else "Запущено: ${item.displayName}."
+            ?: if (awaitingPc) text.get(R.string.runner_repo_awaiting_pc_confirm) else text.get(R.string.runner_repo_started_item, item.displayName)
         val exitCode = obj?.intField("exitCode")
         val initialOutput = extractOutputText(obj)
 
@@ -561,9 +564,9 @@ class SkillScriptRunnerRepository(
                 requiredTier = if (isHighRisk) RequiredGrantTier.HIGH_RISK else RequiredGrantTier.READ_ONLY,
                 requiresPcGrant = true,
                 userGuidance = if (isHighRisk) {
-                    "Для '$verb' нет разрешения High-Risk Control. Свяжите телефон заново, переключите режим доступа на ПК на Личный или выдайте разрешение в PQShell External Control на ПК."
+                    text.get(R.string.runner_repo_grant_high_risk, verb)
                 } else {
-                    "Для '$verb' нет разрешения. Свяжите телефон заново, переключите режим доступа на ПК на Личный или проверьте права в PQShell External Control на ПК."
+                    text.get(R.string.runner_repo_grant_read_only, verb)
                 },
                 canSelfWiden = false,
             )
@@ -600,7 +603,7 @@ class SkillScriptRunnerRepository(
         }
 
         is BridgeCommandOutcome.Done -> {
-            RemoteSessionOpResult.Failed("failed", 1, "Неожиданный успешный ответ без данных.")
+            RemoteSessionOpResult.Failed("failed", 1, text.get(R.string.runner_repo_unexpected_ok))
         }
     }
 

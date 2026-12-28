@@ -5,6 +5,9 @@ import com.sza.pqcontrol.domain.text.AppText
 import com.sza.pqcontrol.domain.model.PortfolioRunState
 import com.sza.pqcontrol.domain.model.PortfolioSnapshot
 import com.sza.pqcontrol.domain.model.ProviderPoolStatus
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 enum class WorkerHealthSeverity {
@@ -29,6 +32,7 @@ data class WorkerStepEntry(
     val badge: String,
     val text: String,
     val isError: Boolean = false,
+    val timestampText: String = "",
 )
 
 data class WorkerScrollPinState(
@@ -90,7 +94,34 @@ data class LiveWorkerCardState(
     val steps: List<WorkerStepEntry>,
     val scrollState: WorkerScrollPinState,
     val stopAfterPassRequested: Boolean,
+    val startedAtText: String = "",
 )
+
+object WorkerTimestampFormatter {
+    private val timeFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
+    private val dateTimeFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", Locale.US)
+
+    fun formatTimestamp(
+        epochMs: Long,
+        referenceEpochMs: Long = epochMs,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        if (epochMs <= 0L) return ""
+        val zoned = Instant.ofEpochMilli(epochMs).atZone(zoneId)
+        val refZoned = if (referenceEpochMs > 0L) {
+            Instant.ofEpochMilli(referenceEpochMs).atZone(zoneId)
+        } else {
+            zoned
+        }
+        return if (zoned.toLocalDate() == refZoned.toLocalDate()) {
+            zoned.format(timeFormatter)
+        } else {
+            zoned.format(dateTimeFormatter)
+        }
+    }
+}
 
 object WorkerDurationFormatter {
     fun formatDuration(durationMs: Long, appText: AppText): String {

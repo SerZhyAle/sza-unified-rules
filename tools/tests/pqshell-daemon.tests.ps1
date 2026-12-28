@@ -2483,11 +2483,12 @@ public static class PqLauncherRaceOracle
                      $mainDaemonVb.Contains('If Not IsDaemonTransientReadFailure(daemonRes) Then')) `
             'MainForm.Daemon.vb must fall back to CLI on transient read failures and retry unhealthy startup probes on daemon PID change'
 
-        # 5. DaemonHost: serialize PersistCurrentMetadata and use unique temp filenames in WriteMetadataAtomic
+        # 5. DaemonHost: serialize PersistCurrentMetadata and write via Sza.AtomicFile.AtomicFile.WriteAllBytes
         Assert-That ($hostVb.Contains('Private ReadOnly _metadataWriteLock As New Object()') -and
                      $hostVb.Contains('SyncLock _metadataWriteLock') -and
-                     $hostVb.Contains('Guid.NewGuid().ToString("N").Substring(0, 8) & ".tmp"')) `
-            'DaemonHost.vb must serialize PersistCurrentMetadata with _metadataWriteLock and use unique temp files in WriteMetadataAtomic'
+                     $hostVb.Contains('Imports Sza.AtomicFile') -and
+                     $hostVb.Contains('AtomicFile.WriteAllBytes(metadataPath, Utf8NoBom.GetBytes(json))')) `
+            'DaemonHost.vb must serialize PersistCurrentMetadata with _metadataWriteLock and write via Sza.AtomicFile.AtomicFile.WriteAllBytes'
     }
 }
 finally {

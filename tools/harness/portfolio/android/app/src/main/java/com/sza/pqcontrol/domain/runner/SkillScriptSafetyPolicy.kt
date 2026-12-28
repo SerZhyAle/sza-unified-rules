@@ -1,6 +1,8 @@
 package com.sza.pqcontrol.domain.runner
 
+import com.sza.pqcontrol.R
 import com.sza.pqcontrol.domain.model.DoubleConfirmationProof
+import com.sza.pqcontrol.domain.text.AppText
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.Locale
@@ -158,19 +160,20 @@ object SkillScriptSafetyPolicy {
         projectKey: String,
         ticketId: String,
         values: Map<String, String>,
+        text: AppText,
     ): String? {
         val cleanProject = projectKey.trim()
         if (cleanProject.isNotEmpty()) {
-            val projectError = validateSafeToken("Проект", cleanProject)
+            val projectError = validateSafeToken(text.get(R.string.runner_field_project), cleanProject, text)
             if (projectError != null) return projectError
             if (isForbiddenOneWayRelease(cleanProject)) {
-                return "Слова одностороннего релиза или настройки запрещены в параметрах проекта."
+                return text.get(R.string.runner_policy_project_release_words)
             }
         }
 
         val cleanTicket = ticketId.trim()
         if (cleanTicket.isNotEmpty()) {
-            val ticketError = validateSafeToken("Тикет", cleanTicket)
+            val ticketError = validateSafeToken(text.get(R.string.runner_field_ticket), cleanTicket, text)
             if (ticketError != null) return ticketError
         }
 
@@ -182,48 +185,48 @@ object SkillScriptSafetyPolicy {
             }
 
             if (schema.required && rawValue.isEmpty()) {
-                return "Параметр '${schema.label}' обязателен."
+                return text.get(R.string.runner_policy_param_required, schema.label)
             }
             if (rawValue.isEmpty()) continue
 
             if (rawValue.length > MAX_PARAM_VALUE_CHARS) {
-                return "Параметр '${schema.label}' превышает лимит в $MAX_PARAM_VALUE_CHARS символов."
+                return text.get(R.string.runner_policy_param_too_long, schema.label, MAX_PARAM_VALUE_CHARS)
             }
             if (containsShellMetacharacter(rawValue)) {
-                return "Параметр '${schema.label}' не может содержать управляющие символы оболочки."
+                return text.get(R.string.runner_policy_param_shell_chars, schema.label)
             }
             if (rawValue.any { it.code < 0x20 || it.code == 0x7F }) {
-                return "Параметр '${schema.label}' содержит недопустимые управляющие символы."
+                return text.get(R.string.runner_policy_param_control_chars, schema.label)
             }
             if (isForbiddenOneWayRelease(rawValue)) {
-                return "Односторонние релизы и действия настройки заблокированы с телефона."
+                return text.get(R.string.runner_policy_release_blocked)
             }
 
             when (schema.kind) {
                 RunnerParameterKind.PROJECT -> {
-                    validateSafeToken(schema.label, rawValue)?.let { return it }
+                    validateSafeToken(schema.label, rawValue, text)?.let { return it }
                 }
 
                 RunnerParameterKind.TICKET -> {
-                    validateSafeToken(schema.label, rawValue)?.let { return it }
+                    validateSafeToken(schema.label, rawValue, text)?.let { return it }
                 }
 
                 RunnerParameterKind.ENUM -> {
                     if (schema.options.isNotEmpty() && schema.options.none { it.equals(rawValue, ignoreCase = true) }) {
-                        return "Параметр '${schema.label}' должен принимать одно из значений: ${schema.options.joinToString(", ")}."
+                        return text.get(R.string.runner_policy_enum_invalid, schema.label, schema.options.joinToString(", "))
                     }
                 }
 
                 RunnerParameterKind.BOOLEAN -> {
                     val lowered = rawValue.lowercase(Locale.US)
                     if (lowered != "true" && lowered != "false") {
-                        return "Параметр '${schema.label}' должен быть true или false."
+                        return text.get(R.string.runner_policy_bool_invalid, schema.label)
                     }
                 }
 
                 RunnerParameterKind.INTEGER -> {
                     if (rawValue.toLongOrNull() == null) {
-                        return "Параметр '${schema.label}' должен быть целым числом."
+                        return text.get(R.string.runner_policy_int_invalid, schema.label)
                     }
                 }
 
@@ -237,10 +240,11 @@ object SkillScriptSafetyPolicy {
         item: SkillOrScriptCatalogItem,
         catalog: SkillScriptCatalogSnapshot,
         wireArgs: Map<String, String>,
+        text: AppText,
     ): RunnerSafetyVerdict {
         val targetId = item.id.trim()
         if (targetId.isEmpty()) {
-            return RunnerSafetyVerdict.RefusedInvalidInput("Нужен ID целевого навыка или скрипта.")
+            return RunnerSafetyVerdict.RefusedInvalidInput(text.get(R.string.runner_policy_target_id_required))
         }
 
         // Unconditional Invariant 4 guard: silent one-way public releases are always refused,
@@ -267,7 +271,7 @@ object SkillScriptSafetyPolicy {
                 return RunnerSafetyVerdict.RefusedUndiscoveredTarget("target-not-in-discovered-catalog")
             }
         } else if (!SAFE_IDENTIFIER_REGEX.matches(targetId)) {
-            return RunnerSafetyVerdict.RefusedInvalidInput("Недопустимый идентификатор цели.")
+            return RunnerSafetyVerdict.RefusedInvalidInput(text.get(R.string.runner_policy_target_id_invalid))
         }
 
         return RunnerSafetyVerdict.Allowed
@@ -348,18 +352,18 @@ object SkillScriptSafetyPolicy {
         return ANSI_ESCAPE_REGEX.replace(raw, "").replace("\r", "")
     }
 
-    private fun validateSafeToken(label: String, value: String): String? {
+    private fun validateSafeToken(label: String, value: String, text: AppText): String? {
         if (value == "*" || value.equals("all", ignoreCase = true)) {
-            return "$label не может быть групповым шаблоном."
+            return text.get(R.string.runner_policy_token_wildcard, label)
         }
         if (value.contains("..") || value.contains('/') || value.contains('\\')) {
-            return "$label содержит недопустимые символы пути."
+            return text.get(R.string.runner_policy_token_path_chars, label)
         }
         if (value.any { it.code < 0x20 || it.code == 0x7F }) {
-            return "$label содержит недопустимые управляющие символы."
+            return text.get(R.string.runner_policy_token_control_chars, label)
         }
         if (containsShellMetacharacter(value)) {
-            return "$label не может содержать управляющие символы оболочки."
+            return text.get(R.string.runner_policy_token_shell_chars, label)
         }
         return null
     }
