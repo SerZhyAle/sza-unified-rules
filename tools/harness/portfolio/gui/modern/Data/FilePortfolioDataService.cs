@@ -1724,7 +1724,11 @@ namespace PQShell.Modern.Data
                         StrictRepo = GetBool(el, "strictRepo", false),
                         WorkMode = GetString(el, "workMode"),
                         Since = GetString(el, "since"),
-                        Seen = GetString(el, "seen")
+                        Seen = GetString(el, "seen"),
+                        Phase = GetString(el, "phase"),
+                        StepLine = GetString(el, "stepLine"),
+                        AlertLevel = GetString(el, "alertLevel"),
+                        AlertReason = GetString(el, "alertReason")
                     };
                     worker.Alive = IsStateOwnerAlive(worker.Pid, worker.StartedAt);
 

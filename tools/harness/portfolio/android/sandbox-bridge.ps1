@@ -76,6 +76,7 @@ $modernRoot = Join-Path $harnessRoot 'portfolio\gui\modern'
 $rbDir = Join-Path $modernRoot 'RemoteBridge'
 $fePackagePath = Join-Path $harnessRoot 'portfolio\gui\packages\fileenginekit\Sza.FileEngineKit.0.1.1.nupkg'
 $atomicFilePackagePath = Join-Path $harnessRoot 'portfolio\gui\packages\atomicfile\Sza.AtomicFile.26.1227.1405.nupkg'
+$exchangeKitPackagePath = Join-Path $harnessRoot 'portfolio\gui\packages\exchangekitcore\Sza.ExchangeKit.Core.26.1228.1204.nupkg'
 $pqScriptPath = Join-Path $harnessRoot 'portfolio\pq.ps1'
 $specDraftScriptPath = Join-Path $harnessRoot 'portfolio\spec-draft.ps1'
 $updateScriptPath = Join-Path $harnessRoot 'spec_catalog\update.ps1'
@@ -102,6 +103,38 @@ function Write-Utf8Atomic([string]$Path, [string]$Content) {
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         }
         throw
+    }
+}
+
+function Get-JsonOptionalProperty($Obj, [string]$Name, $Default = $null) {
+    if ($null -eq $Obj) { return $Default }
+    $prop = $Obj.PSObject.Properties[$Name]
+    if ($null -eq $prop -or $null -eq $prop.Value) { return $Default }
+    return $prop.Value
+}
+
+function Read-ControlFileText([string]$Path) {
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        try {
+            return [IO.File]::ReadAllText($Path)
+        }
+        catch [IO.IOException] {
+            if ($attempt -eq 2) { throw }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    return ''
+}
+
+function Write-ControlError([string]$ControlDir, [string]$CommandName, [string]$Message) {
+    $line = "{0} [{1}] {2}" -f ([DateTimeOffset]::UtcNow.ToString('o')), $CommandName, $Message
+    Write-Warning "sandbox-bridge control '$CommandName' failed: $Message"
+    try {
+        $errLog = Join-Path $ControlDir 'control-errors.log'
+        [IO.File]::AppendAllText($errLog, $line + "`n", [Text.UTF8Encoding]::new($false))
+    }
+    catch {
+        Write-Warning "sandbox-bridge failed to write control-errors.log: $($_.Exception.Message)"
     }
 }
 
@@ -257,6 +290,7 @@ function Initialize-RemoteBridgeTypes([string]$ModernRootPath, [string]$BridgeDi
         (Join-Path $ModernRootPath 'Engine\PqFileEngineBridge.cs'),
         (Join-Path $ModernRootPath 'State\ModernUiState.cs'),
         (Join-Path $ModernRootPath 'Data\PortfolioModels.cs'),
+        (Join-Path $ModernRootPath 'Data\PqCheckout.cs'),
         (Join-Path $ModernRootPath 'Data\IPortfolioDataService.cs'),
         (Join-Path $ModernRootPath 'Data\FilePortfolioDataService.cs'),
         (Join-Path $ModernRootPath 'Observatory\ObservatoryModels.cs'),
@@ -888,6 +922,7 @@ try {
     $packageDlls = @(
         Initialize-VendoredAssembly -NupkgPath $fePackagePath -AssemblyName 'Sza.FileEngineKit' -Framework 'net10.0-windows7.0'
         Initialize-VendoredAssembly -NupkgPath $atomicFilePackagePath -AssemblyName 'Sza.AtomicFile' -Framework 'net10.0'
+        Initialize-VendoredAssembly -NupkgPath $exchangeKitPackagePath -AssemblyName 'Sza.ExchangeKit.Core' -Framework 'net10.0-windows7.0'
     )
     Initialize-RemoteBridgeTypes -ModernRootPath $modernRoot -BridgeDirPath $rbDir -PackageDllPaths $packageDlls
 
@@ -1154,13 +1189,27 @@ try {
 
             $seedWorkerCmd = Join-Path $sandboxControlDir 'seed-worker.cmd'
             if ([IO.File]::Exists($seedWorkerCmd)) {
-                $rawWorker = [IO.File]::ReadAllText($seedWorkerCmd)
-                Remove-Item -LiteralPath $seedWorkerCmd -Force -ErrorAction SilentlyContinue
                 try {
+                    $rawWorker = Read-ControlFileText -Path $seedWorkerCmd
+                    Remove-Item -LiteralPath $seedWorkerCmd -Force -ErrorAction SilentlyContinue
                     $wSpec = $rawWorker | ConvertFrom-Json
-                    $slotNum = if ($null -ne $wSpec.slot) { [int]$wSpec.slot } else { 1 }
-                    $quietMins = if ($null -ne $wSpec.quietMinutes) { [int]$wSpec.quietMinutes } else { 0 }
-                    $elapsedMins = if ($null -ne $wSpec.elapsedMinutes) { [int]$wSpec.elapsedMinutes } else { [Math]::Max(2, $quietMins + 1) }
+                    $slotNum = [int](Get-JsonOptionalProperty $wSpec 'slot' 1)
+                    $quietMins = [int](Get-JsonOptionalProperty $wSpec 'quietMinutes' 0)
+                    $elapsedVal = Get-JsonOptionalProperty $wSpec 'elapsedMinutes' $null
+                    $elapsedMins = if ($null -ne $elapsedVal) { [int]$elapsedVal } else { [Math]::Max(2, $quietMins + 1) }
+                    $repoTxt = [string](Get-JsonOptionalProperty $wSpec 'repo' '')
+                    $ticketTxt = [string](Get-JsonOptionalProperty $wSpec 'ticket' '')
+                    $titleTxt = [string](Get-JsonOptionalProperty $wSpec 'title' '')
+                    $agentTxt = [string](Get-JsonOptionalProperty $wSpec 'agent' '')
+                    $modelTxt = [string](Get-JsonOptionalProperty $wSpec 'model' '')
+                    $rawAlertLv = [string](Get-JsonOptionalProperty $wSpec 'alertLevel' '')
+                    $rawAlertRsn = [string](Get-JsonOptionalProperty $wSpec 'alertReason' '')
+                    $rawPhase = [string](Get-JsonOptionalProperty $wSpec 'phase' '')
+                    $rawStep = [string](Get-JsonOptionalProperty $wSpec 'stepLine' '')
+                    $alertLv = if (-not [string]::IsNullOrWhiteSpace($rawAlertLv)) { $rawAlertLv } elseif ($quietMins -ge 3) { 'warning' } else { 'normal' }
+                    $alertRsn = if (-not [string]::IsNullOrWhiteSpace($rawAlertRsn)) { $rawAlertRsn } elseif ($quietMins -ge 3) { "Quiet for ${quietMins}m" } else { '' }
+                    $phaseTxt = if (-not [string]::IsNullOrWhiteSpace($rawPhase)) { $rawPhase } else { 'Implement' }
+                    $stepTxt = if (-not [string]::IsNullOrWhiteSpace($rawStep)) { $rawStep } else { "Working on $ticketTxt" }
                     $selfProc = [Diagnostics.Process]::GetCurrentProcess()
                     $startedAtIso = $selfProc.StartTime.ToUniversalTime().ToString('o')
                     $sinceIso = [DateTimeOffset]::UtcNow.AddMinutes(-$elapsedMins).ToString('o')
@@ -1168,24 +1217,24 @@ try {
                     $runDir = Join-Path $sandboxPortfolioDir 'run'
                     $null = [IO.Directory]::CreateDirectory($runDir)
                     $workerObj = [ordered]@{
-                        pid        = [int]$PID
-                        startedAt  = $startedAtIso
-                        repository = [string]$wSpec.repo
-                        ticket     = [string]$wSpec.ticket
-                        title      = [string]$wSpec.title
-                        agent      = [string]$wSpec.agent
-                        model      = [string]$wSpec.model
-                        since      = $sinceIso
-                        seen       = $seenIso
+                        pid         = [int]$PID
+                        startedAt   = $startedAtIso
+                        repository  = $repoTxt
+                        ticket      = $ticketTxt
+                        title       = $titleTxt
+                        agent       = $agentTxt
+                        model       = $modelTxt
+                        since       = $sinceIso
+                        seen        = $seenIso
+                        phase       = $phaseTxt
+                        stepLine    = $stepTxt
+                        alertLevel  = $alertLv
+                        alertReason = $alertRsn
                     }
                     Write-Utf8Atomic -Path (Join-Path $runDir "worker-$slotNum.json") -Content (($workerObj | ConvertTo-Json -Depth 4) + "`n")
                     $snapshot = $dataService.GetSnapshotAsync(30).GetAwaiter().GetResult()
                     $runtime.PublishPortfolioSnapshot($snapshot)
                     $runtime.StreamAdapters.FlushAll()
-                    $alertLv = if (-not [string]::IsNullOrWhiteSpace([string]$wSpec.alertLevel)) { [string]$wSpec.alertLevel } elseif ($quietMins -ge 3) { 'warning' } else { 'normal' }
-                    $alertRsn = if (-not [string]::IsNullOrWhiteSpace([string]$wSpec.alertReason)) { [string]$wSpec.alertReason } elseif ($quietMins -ge 3) { "Quiet for ${quietMins}m" } else { '' }
-                    $phaseTxt = if (-not [string]::IsNullOrWhiteSpace([string]$wSpec.phase)) { [string]$wSpec.phase } else { 'Implement' }
-                    $stepTxt = if (-not [string]::IsNullOrWhiteSpace([string]$wSpec.stepLine)) { [string]$wSpec.stepLine } else { "Working on $($wSpec.ticket)" }
                     $workerDelta = [ordered]@{
                         activeCount  = @($snapshot.Workers).Count
                         removedSlots = @()
@@ -1193,12 +1242,13 @@ try {
                             [ordered]@{
                                 slot             = $slotNum
                                 pid              = [int]$PID
-                                repo             = [string]$wSpec.repo
-                                ticketId         = [string]$wSpec.ticket
-                                title            = [string]$wSpec.title
-                                provider         = [string]$wSpec.agent
-                                model            = [string]$wSpec.model
+                                repo             = $repoTxt
+                                ticketId         = $ticketTxt
+                                title            = $titleTxt
+                                provider         = $agentTxt
+                                model            = $modelTxt
                                 phase            = $phaseTxt
+                                stepLine         = $stepTxt
                                 alertLevel       = $alertLv
                                 alertReason      = $alertRsn
                                 startedAtUtc     = $sinceIso
@@ -1208,7 +1258,13 @@ try {
                         )
                     }
                     $null = $runtime.StreamHub.Publish([PQShell.Modern.RemoteBridge.RemoteStreamTopics]::Workers, 'workers.delta', ($workerDelta | ConvertTo-Json -Compress -Depth 6))
-                } catch { }
+                }
+                catch {
+                    if ([IO.File]::Exists($seedWorkerCmd)) {
+                        Remove-Item -LiteralPath $seedWorkerCmd -Force -ErrorAction SilentlyContinue
+                    }
+                    Write-ControlError -ControlDir $sandboxControlDir -CommandName 'seed-worker.cmd' -Message $_.Exception.Message
+                }
                 $updated = $true
             }
 
@@ -1236,17 +1292,19 @@ try {
 
             $seedLimitCmd = Join-Path $sandboxControlDir 'seed-limit.cmd'
             if ([IO.File]::Exists($seedLimitCmd)) {
-                $rawLim = [IO.File]::ReadAllText($seedLimitCmd)
-                Remove-Item -LiteralPath $seedLimitCmd -Force -ErrorAction SilentlyContinue
                 try {
+                    $rawLim = Read-ControlFileText -Path $seedLimitCmd
+                    Remove-Item -LiteralPath $seedLimitCmd -Force -ErrorAction SilentlyContinue
                     $lSpec = $rawLim | ConvertFrom-Json
-                    if ($null -ne $lSpec.providers) {
-                        Write-Utf8Atomic -Path (Join-Path $sandboxPortfolioDir 'providers.json') -Content (($lSpec.providers | ConvertTo-Json -Depth 8) + "`n")
+                    $providersVal = Get-JsonOptionalProperty $lSpec 'providers' $null
+                    if ($null -ne $providersVal) {
+                        Write-Utf8Atomic -Path (Join-Path $sandboxPortfolioDir 'providers.json') -Content (($providersVal | ConvertTo-Json -Depth 8) + "`n")
                     }
-                    if ($null -ne $lSpec.holds) {
+                    $holdsVal = Get-JsonOptionalProperty $lSpec 'holds' $null
+                    if ($null -ne $holdsVal) {
                         $holdsDir = Join-Path $sandboxPortfolioDir 'holds'
                         $null = [IO.Directory]::CreateDirectory($holdsDir)
-                        foreach ($prop in $lSpec.holds.PSObject.Properties) {
+                        foreach ($prop in $holdsVal.PSObject.Properties) {
                             $hPath = Join-Path $holdsDir "$($prop.Name).json"
                             if ($null -eq $prop.Value) {
                                 if ([IO.File]::Exists($hPath)) { Remove-Item -LiteralPath $hPath -Force -ErrorAction SilentlyContinue }
@@ -1258,7 +1316,13 @@ try {
                     $snapshot = $dataService.GetSnapshotAsync(30).GetAwaiter().GetResult()
                     $runtime.PublishPortfolioSnapshot($snapshot)
                     $runtime.StreamAdapters.FlushAll()
-                } catch { }
+                }
+                catch {
+                    if ([IO.File]::Exists($seedLimitCmd)) {
+                        Remove-Item -LiteralPath $seedLimitCmd -Force -ErrorAction SilentlyContinue
+                    }
+                    Write-ControlError -ControlDir $sandboxControlDir -CommandName 'seed-limit.cmd' -Message $_.Exception.Message
+                }
                 $updated = $true
             }
 

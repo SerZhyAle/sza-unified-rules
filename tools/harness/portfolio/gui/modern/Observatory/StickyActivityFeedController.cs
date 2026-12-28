@@ -415,6 +415,7 @@ namespace PQShell.Modern.Observatory
     /// <summary>One stop request a card raises; the host turns it into the STOP marker through the portfolio data service.</summary>
     public sealed class WorkerStopRequest
     {
+        public const string LevelDrain = "drain";
         public const string LevelPass = "pass";
         public const string LevelHalt = "halt";
 
@@ -443,6 +444,12 @@ namespace PQShell.Modern.Observatory
         public static bool ShowsActions(ObservatoryAlertLevel level)
         {
             return level == ObservatoryAlertLevel.QuietWarning || level == ObservatoryAlertLevel.ThrashDanger;
+        }
+
+        /// <summary>Finish the current ticket, then take no new one.</summary>
+        public static WorkerStopRequest Stop(int slot)
+        {
+            return new WorkerStopRequest(slot, WorkerStopRequest.LevelDrain);
         }
 
         public static WorkerStopRequest StopAfterPass(int slot)

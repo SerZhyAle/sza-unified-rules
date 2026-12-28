@@ -159,8 +159,9 @@ namespace PQShell.Modern.Observatory
             AddAction("Inspect", "Inspect worker", () => ExpandRequested?.Invoke(this, Slot));
             AddAction("Stop after pass", "Stop worker after the current pass", () =>
                 WorkerCardActions.Dispatch(stopSink, WorkerCardActions.StopAfterPass(Slot), null));
-            AddAction("Halt", "Halt worker now", () =>
+            AddAction("Abort", "Abort worker now", () =>
                 WorkerCardActions.Dispatch(stopSink, WorkerCardActions.Halt(Slot), confirmHalt));
+            if (stopSink != null) ContextMenu = BuildContextMenu();
             actionPanel.Orientation = Orientation.Horizontal;
             actionPanel.Visibility = Visibility.Collapsed;
 
@@ -171,6 +172,24 @@ namespace PQShell.Modern.Observatory
             root.Children.Add(actionPanel);
             root.Children.Add(bodyGrid);
             Child = root;
+        }
+
+        private ContextMenu BuildContextMenu()
+        {
+            var menu = new ContextMenu();
+            AddMenuItem(menu, "Stop", "Finish the current ticket, then take no new one", () =>
+                WorkerCardActions.Dispatch(stopSink, WorkerCardActions.Stop(Slot), null));
+            AddMenuItem(menu, "Abort", "Cut off the running pass now", () =>
+                WorkerCardActions.Dispatch(stopSink, WorkerCardActions.Halt(Slot), confirmHalt));
+            return menu;
+        }
+
+        private static void AddMenuItem(ContextMenu menu, string caption, string hint, Action onClick)
+        {
+            var item = new MenuItem { Header = caption, ToolTip = hint };
+            AutomationProperties.SetName(item, caption + " worker");
+            item.Click += (_, _) => onClick();
+            menu.Items.Add(item);
         }
 
         private void AddAction(string caption, string automationName, Action onClick)
@@ -186,15 +205,15 @@ namespace PQShell.Modern.Observatory
             string who = current == null ? WorkerCardText.FormatSlot(request.Slot) : WorkerCardText.FormatSlot(request.Slot) + " " + current.TicketId;
             var dialog = new QuestionDialog(
                 "observatory.halt.confirm",
-                "Halt worker",
-                "Halt " + who + " now? The running pass is cut off without finishing.")
+                "Abort worker",
+                "Abort " + who + " now? The running pass is cut off without finishing.")
             {
                 Severity = Tone.Warning,
                 HelpSurface = "module.worker-observatory",
                 HelpAnchor = "stall-warnings",
                 Answers = new[]
                 {
-                    new DialogAnswer("halt", "Halt worker", AnswerRole.Destructive),
+                    new DialogAnswer("halt", "Abort", AnswerRole.Destructive),
                     new DialogAnswer("cancel", "Cancel", AnswerRole.Cancel) { IsDefault = true }
                 }
             };

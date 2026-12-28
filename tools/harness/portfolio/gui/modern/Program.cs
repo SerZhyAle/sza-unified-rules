@@ -20,6 +20,13 @@ namespace PQShell.Modern
                 return Stage.StageVerifyRunner.Run(args);
             }
 
+            // Set by the autostart task. Cleared at once, so nothing the panel launches inherits it.
+            bool startInTray = Environment.GetEnvironmentVariable("SZA_PQSHELL_TRAY") == "1";
+            Environment.SetEnvironmentVariable("SZA_PQSHELL_TRAY", null);
+            // The panel's own switch; the command handler below would read it as a CLI verb.
+            bool quitRequested = HasFlag(args, "--quit");
+            args = Array.FindAll(args, a => !IsFlag(a, "--quit"));
+
             if (ShouldRunHeadlessRemoteServer(args))
             {
                 return RunHeadlessRemoteServer();
@@ -38,6 +45,17 @@ namespace PQShell.Modern
 
             string? startupShowPage = ModernShellWindow.TryParseStartupShowPage(args);
             IPortfolioDataService dataService = new FilePortfolioDataService();
+            using PqSingleInstance instance = PqSingleInstance.Open(dataService.PortfolioRoot);
+            if (!instance.IsFirst)
+            {
+                if (quitRequested) instance.RequestQuit();
+                else instance.RequestShow(startupShowPage);
+                return 0;
+            }
+            if (quitRequested)
+            {
+                return 0;
+            }
             using PqTraceLogListener traceListener = PqTraceLogListener.Install(dataService.PortfolioRoot);
             // Deck-hosted workers die with the shell, so a failing view must not end the process.
             Dispatcher.CurrentDispatcher.UnhandledException += (_, e) =>
@@ -63,6 +81,20 @@ namespace PQShell.Modern
                     Application.Current?.Shutdown(0);
                 };
 
+                using var tray = new PqTrayController(shell, host, mainWindow);
+                instance.Listen(
+                    mainWindow.Dispatcher,
+                    page =>
+                    {
+                        shell.ShowMainWindow();
+                        shell.HandleShowPage(page);
+                    },
+                    tray.Exit);
+                if (startInTray && string.IsNullOrWhiteSpace(startupShowPage))
+                {
+                    mainWindow.Hide();
+                }
+
                 return Application.Current?.Run() ?? 0;
             }
             finally
@@ -70,6 +102,11 @@ namespace PQShell.Modern
                 KitApp.CloseAll();
             }
         }
+
+        private static bool IsFlag(string? arg, string flag) =>
+            string.Equals((arg ?? string.Empty).Trim(), flag, StringComparison.OrdinalIgnoreCase);
+
+        private static bool HasFlag(string[] args, string flag) => Array.Exists(args, a => IsFlag(a, flag));
 
         private static bool ShouldRunHeadlessRemoteServer(string[]? args)
         {

@@ -23,7 +23,7 @@ namespace PQShell.Modern.Ui.Panels
             };
         }
 
-        public static QuestionDialog BuildStopConfirmDialog(string id, string title, string message, string level, bool destructive)
+        public static QuestionDialog BuildStopConfirmDialog(string id, string title, string message, string level, bool destructive, string? confirmCaption = null)
         {
             return new QuestionDialog(id, title, message)
             {
@@ -31,7 +31,7 @@ namespace PQShell.Modern.Ui.Panels
                 Width = DialogWidth.Medium,
                 Answers = new[]
                 {
-                    new DialogAnswer("confirm", destructive ? $"Force {level}" : $"Stop ({level})", destructive ? AnswerRole.Destructive : AnswerRole.Affirmative)
+                    new DialogAnswer("confirm", confirmCaption ?? (destructive ? $"Force {level}" : $"Stop ({level})"), destructive ? AnswerRole.Destructive : AnswerRole.Affirmative)
                     {
                         IsDefault = !destructive
                     },

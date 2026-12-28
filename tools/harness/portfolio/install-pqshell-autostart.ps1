@@ -4,9 +4,9 @@
     Keep PQ Control Panel (PQShellModern.exe) running, and install (or remove) the task that does it.
 
 .DESCRIPTION
-    The remote bridge the phone connects to lives inside the running panel: it listens only while the panel's
-    main window exists, and only when External control is switched on. The scheduled task starts the panel
-    minimized at the owner's logon and repeats the same check every few minutes, so a closed or crashed panel
+    The remote bridge the phone connects to lives inside the running panel: it listens only while the panel runs
+    (in the notification area or with its window open), and only when External control is switched on. The
+    scheduled task starts the panel in the notification area at the owner's logon and repeats the same check every few minutes, so a closed or crashed panel
     comes back. This script never touches the External control switch.
 
 .PARAMETER Ensure
@@ -17,8 +17,8 @@
     With -Ensure: restore the panel window and bring it to the front.
 
 .PARAMETER RestartStale
-    With -Ensure: close and start again a panel that started before its exe was last written. The close is the
-    window's own close, never a kill; embedded terminal sessions end with it.
+    With -Ensure: close and start again a panel that started before its exe was last written. The panel is asked
+    to quit (and, when it does not, its window is closed), never killed; embedded terminal sessions end with it.
 
 .PARAMETER RepeatMinutes
     The backstop interval (2 minutes).
@@ -75,7 +75,8 @@ function Show-Panel([Diagnostics.Process]$Process) {
         Wait-SzaFileDoDuration -Duration '250ms'
         $Process.Refresh()
     }
-    if ($Process.MainWindowHandle -eq [IntPtr]::Zero) { return }
+    # No window: the panel is in the notification area, and a second launch asks it to come out.
+    if ($Process.MainWindowHandle -eq [IntPtr]::Zero) { $null = Start-Process -FilePath $panelExe -WorkingDirectory $deployRoot; return }
     Add-Type -Namespace Sza -Name PanelWindow -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr window, int command);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);
@@ -106,6 +107,10 @@ if ($Ensure) {
         $written = [IO.File]::GetLastWriteTime($panelExe)
         foreach ($process in @($running | Where-Object { $_.StartTime -lt $written })) {
             if ($DryRun) { Write-Host "install-pqshell-autostart: -DryRun - would restart the panel (pid $($process.Id))"; continue }
+            # A panel in the notification area has no window to close; one older than the tray ignores --quit.
+            $null = Start-Process -FilePath $panelExe -ArgumentList '--quit' -WorkingDirectory $deployRoot -PassThru -Wait
+            $null = $process.WaitForExit(8000)
+            $process.Refresh()
             # One close per window: a secondary window may be the current main window.
             for ($i = 0; $i -lt 10 -and -not $process.HasExited; $i++) {
                 $null = $process.CloseMainWindow()
@@ -118,6 +123,8 @@ if ($Ensure) {
     }
     if ($running.Count -eq 0) {
         if ($DryRun) { Write-Host "install-pqshell-autostart: -DryRun - would start $panelExe"; exit 0 }
+        # A variable, not a switch: a panel built before the tray would read an unknown switch as a CLI verb and exit.
+        $env:SZA_PQSHELL_TRAY = if ($Show) { $null } else { '1' }
         $style = if ($Show) { 'Normal' } else { 'Minimized' }
         $started = Start-Process -FilePath $panelExe -WorkingDirectory $deployRoot -WindowStyle $style -PassThru
         Write-Host "install-pqshell-autostart: panel started (pid $($started.Id))"

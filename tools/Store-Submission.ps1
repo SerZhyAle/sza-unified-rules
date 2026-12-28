@@ -43,6 +43,9 @@ $ErrorActionPreference = 'Stop'
 
 $script:StoreCliBin = $null
 $script:LastSubmissionResult = $null
+$script:StoreWideConsoleWidth = 32766
+$script:StoreWideConsoleHeight = 4000
+$script:StoreCliMockExact = $null
 $script:DefaultLocaleMap = [ordered]@{
     en = 'en-us'; ru = 'ru'; uk = 'uk'; de = 'de'; it = 'it'; es = 'es'; fr = 'fr'
     pt = 'pt-br'; ar = 'ar'; hi = 'hi'; bn = 'bn'; ur = 'ur'; zh = 'zh-hans'
@@ -117,48 +120,6 @@ function Test-StoreChannelUnavailable {
     return ($Text -match '(?i)(sellerid is not set|not configured|unauthorized|forbidden|authentication|\btoken\b|\bcredential\b|\b401\b|\b403\b|input directory does not exist|unrecognized command or argument|required argument missing|we could not find a project publisher|option .+ is not recognized)')
 }
 
-function Join-StoreCliJsonLines {
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$RawJson)
-    if ($RawJson -notmatch '[\r\n]') { return $RawJson }
-    $lines = @($RawJson -split '\r?\n')
-    if ($lines.Count -eq 1) { return $lines[0] }
-    # CANONR-0606: the msstore CLI renders the pretty-printed JSON through a console writer that
-    # wraps each logical line at the 80-column width forced onto redirected stdout. Word wrap keeps
-    # the separator space at the end of a line while it fits inside the 80 columns, consumes it
-    # once the line is already exactly 80 columns wide, and folds a whitespace-free run longer
-    # than 80 columns (escaped non-Latin text, the SAS upload URL) at exactly column 80. Rejoining
-    # therefore takes back nothing on pretty-print breaks and on breaks that kept their space, and
-    # one space on an exactly-80-column break between two non-space characters - unless that break
-    # is a fold: a split JSON escape sequence, a break between two complete \uXXXX escapes whose
-    # joined run exceeds 80 columns (word wrap never splits a shorter one; CANONR-1161), an
-    # unbroken URL in the line, or a whitespace-free fragment line that follows a fold. A multi-space separator that fell past column 80 comes
-    # back as one space.
-    $consumed = [bool[]]::new($lines.Count - 1)
-    $folded = [bool[]]::new($lines.Count - 1)
-    for ($i = 0; $i -lt $consumed.Count; $i++) {
-        $cur = $lines[$i]
-        $nxt = $lines[$i + 1]
-        if ($cur.Length -ne 80 -or $cur[$cur.Length - 1] -cmatch '\s' -or $nxt.Length -eq 0 -or $nxt[0] -cmatch '\s') { continue }
-        $consumed[$i] = $true
-        if ($cur -cmatch '(?i)https?://\S+$') { $folded[$i] = $true; continue }
-        if ($cur -cmatch '(\\+)(u[0-9a-fA-F]{0,3})?$' -and ($Matches[1].Length % 2) -eq 1) { $folded[$i] = $true; continue }
-        if ($cur -cmatch '(?<!\\)(?:\\\\)*\\u[0-9a-fA-F]{4}$' -and $nxt -cmatch '^\\u[0-9a-fA-F]{4}') {
-            $run = [regex]::Match($cur, '\S*$').Length + [regex]::Match($nxt, '^\S*').Length
-            if ($run -gt 80) { $folded[$i] = $true }
-        }
-    }
-    for ($i = 0; $i -lt $consumed.Count; $i++) {
-        if (-not $consumed[$i] -or $folded[$i]) { continue }
-        if ($i -gt 0 -and $folded[$i - 1] -and $lines[$i] -notmatch '\s') { $folded[$i] = $true }
-    }
-    $span = [System.Text.StringBuilder]::new()
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($i -gt 0 -and $consumed[$i - 1] -and -not $folded[$i - 1]) { [void]$span.Append(' ') }
-        [void]$span.Append($lines[$i])
-    }
-    return $span.ToString()
-}
-
 function ConvertFrom-StoreCliJson {
     param([AllowEmptyString()][string]$Text, [string]$What = 'submission')
     if ([string]::IsNullOrWhiteSpace($Text)) {
@@ -169,12 +130,276 @@ function ConvertFrom-StoreCliJson {
     if ($start -lt 0 -or $end -lt $start) {
         return @{ Ok = $false; Error = "no JSON resource in $What" }
     }
-    $span = Join-StoreCliJsonLines -RawJson ($Text.Substring($start, $end - $start + 1))
+    $span = $Text.Substring($start, $end - $start + 1)
     try {
+        # CANONR-1412: validate strictly with System.Text.Json (RFC 8259 rejects raw newlines
+        # inside string literals, unlike PowerShell's Newtonsoft-backed ConvertFrom-Json), with no
+        # line-rejoining heuristic.
+        $strictDoc = [System.Text.Json.JsonDocument]::Parse($span)
+        $strictDoc.Dispose()
         $parsed = $span | ConvertFrom-Json -ErrorAction Stop
         return @{ Ok = $true; Data = $parsed; Preamble = $Text.Substring(0, $start) }
     } catch {
-        return @{ Ok = $false; Error = "cannot parse JSON for $What" }
+        return @{ Ok = $false; Error = "cannot parse JSON for $What (output may be wrapped or truncated)" }
+    }
+}
+
+function Compare-StoreSubmissionObject {
+    param(
+        [object]$Expected,
+        [object]$Actual,
+        [string]$Path = '',
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Diffs
+    )
+    $label = if ($Path) { $Path } else { '<root>' }
+    if ($null -eq $Expected -and $null -eq $Actual) { return }
+    if ($null -eq $Expected -or $null -eq $Actual) {
+        $Diffs.Add("$label differs")
+        return
+    }
+    $leaf = if ($Path) { ($Path -split '\.')[-1] } else { '' }
+    if ($Expected -is [string] -and $Actual -is [string]) {
+        $eNorm = Normalize-StoreLineBreaks $Expected
+        $aNorm = Normalize-StoreLineBreaks $Actual
+        if ($eNorm -ceq $aNorm) { return }
+        if ($leaf -imatch '^(fileUploadUrl|uploadUrl|sasUrl)$' -and $eNorm -match '^(https?://[^?]+)' -and $aNorm -match '^(https?://[^?]+)') {
+            $eBase = ($eNorm -split '\?', 2)[0]
+            $aBase = ($aNorm -split '\?', 2)[0]
+            if ($eBase -ceq $aBase) { return }
+        }
+        $Diffs.Add("$label differs")
+        return
+    }
+    if ($Expected -is [bool] -and $Actual -is [bool]) {
+        if ($Expected -ne $Actual) { $Diffs.Add("$label differs") }
+        return
+    }
+    $numTypes = @([byte], [sbyte], [int16], [uint16], [int32], [uint32], [int64], [uint64], [single], [double], [decimal])
+    if (($numTypes -contains $Expected.GetType()) -and ($numTypes -contains $Actual.GetType())) {
+        if ([decimal]$Expected -ne [decimal]$Actual) { $Diffs.Add("$label differs") }
+        return
+    }
+    $expIsList = ($Expected -is [System.Collections.IList])
+    $actIsList = ($Actual -is [System.Collections.IList])
+    if ($expIsList -or $actIsList) {
+        if (-not ($expIsList -and $actIsList)) {
+            $Diffs.Add("$label differs")
+            return
+        }
+        if ($Expected.Count -ne $Actual.Count) {
+            $Diffs.Add("$label length differs ($($Expected.Count) vs $($Actual.Count))")
+            return
+        }
+        for ($i = 0; $i -lt $Expected.Count; $i++) {
+            Compare-StoreSubmissionObject -Expected $Expected[$i] -Actual $Actual[$i] -Path "$label[$i]" -Diffs $Diffs
+        }
+        return
+    }
+    $expIsObj = ($Expected -is [System.Collections.IDictionary]) -or ($Expected -is [System.Management.Automation.PSCustomObject])
+    $actIsObj = ($Actual -is [System.Collections.IDictionary]) -or ($Actual -is [System.Management.Automation.PSCustomObject])
+    if ($expIsObj -and $actIsObj) {
+        $expMap = [ordered]@{}
+        if ($Expected -is [System.Collections.IDictionary]) {
+            foreach ($k in $Expected.Keys) { $expMap[[string]$k] = $Expected[$k] }
+        } else {
+            foreach ($p in $Expected.PSObject.Properties) { $expMap[$p.Name] = $p.Value }
+        }
+        $actMap = @{}
+        $actKeyByLower = @{}
+        if ($Actual -is [System.Collections.IDictionary]) {
+            foreach ($k in $Actual.Keys) {
+                $ks = [string]$k
+                $actMap[$ks] = $Actual[$k]
+                $actKeyByLower[$ks.ToLowerInvariant()] = $ks
+            }
+        } else {
+            foreach ($p in $Actual.PSObject.Properties) {
+                $actMap[$p.Name] = $p.Value
+                $actKeyByLower[$p.Name.ToLowerInvariant()] = $p.Name
+            }
+        }
+        $seenAct = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($ek in $expMap.Keys) {
+            $childPath = if ($Path) { "$Path.$ek" } else { $ek }
+            $lk = $ek.ToLowerInvariant()
+            if (-not $actKeyByLower.ContainsKey($lk)) {
+                $Diffs.Add("$childPath missing")
+                continue
+            }
+            $ak = $actKeyByLower[$lk]
+            $null = $seenAct.Add($ak)
+            Compare-StoreSubmissionObject -Expected $expMap[$ek] -Actual $actMap[$ak] -Path $childPath -Diffs $Diffs
+        }
+        foreach ($ak in $actMap.Keys) {
+            if (-not $seenAct.Contains($ak)) {
+                $childPath = if ($Path) { "$Path.$ak" } else { $ak }
+                $Diffs.Add("$childPath unexpected")
+            }
+        }
+        return
+    }
+    if ((Normalize-StoreLineBreaks ([string]$Expected)) -cne (Normalize-StoreLineBreaks ([string]$Actual))) {
+        $Diffs.Add("$label differs")
+    }
+}
+
+function Invoke-StoreCliWideConsole {
+    param(
+        [Parameter(Mandatory)][string]$ExecutablePath,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [int]$Width = $script:StoreWideConsoleWidth,
+        [int]$Height = $script:StoreWideConsoleHeight,
+        [int]$TimeoutMs = 120000
+    )
+    if (-not ('SzaStoreWideConsoleLauncher' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SzaStoreWideConsoleLauncher {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct STARTUPINFO {
+        public int cb; public string lpReserved, lpDesktop, lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessW(string app, string cmd, IntPtr pa, IntPtr ta, bool inh, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(IntPtr h, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr h);
+    public static int RunNoWindow(string app, string cmd, int timeoutMs) {
+        var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>() };
+        if (!CreateProcessW(app, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000u, IntPtr.Zero, null, ref si, out var pi))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessW failed");
+        try {
+            if (WaitForSingleObject(pi.hProcess, (uint)timeoutMs) != 0) { TerminateProcess(pi.hProcess, 124); return 124; }
+            return GetExitCodeProcess(pi.hProcess, out uint code) ? unchecked((int)code) : 1;
+        } finally { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+    }
+}
+'@
+    }
+
+    $readerCs = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+public static class SzaStoreWideConsoleReader {
+    [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X; public short Y; }
+    [StructLayout(LayoutKind.Sequential)] public struct SMALL_RECT { public short Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct CONSOLE_SCREEN_BUFFER_INFO {
+        public COORD dwSize, dwCursorPosition; public ushort wAttributes; public SMALL_RECT srWindow; public COORD dwMaximumWindowSize;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr GetStdHandle(int n);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetConsoleOutputCP(uint cp);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetConsoleCP(uint cp);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetConsoleScreenBufferSize(IntPtr h, COORD sz);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetConsoleScreenBufferInfo(IntPtr h, out CONSOLE_SCREEN_BUFFER_INFO info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ReadConsoleOutputCharacterW(IntPtr h, [Out] char[] buf, uint len, COORD coord, out uint read);
+    public sealed class CaptureResult {
+        public int ExitCode, Width, Height, RowsUsed, MaxLineLen;
+        public bool Exact; public string Reason = "", Text = "";
+    }
+    public static CaptureResult Run(string exePath, string[] args, short targetWidth, short targetHeight, int timeoutMs) {
+        var res = new CaptureResult();
+        SetConsoleOutputCP(65001); SetConsoleCP(65001);
+        IntPtr hOut = GetStdHandle(-11);
+        if (hOut == IntPtr.Zero || hOut == new IntPtr(-1)) { res.ExitCode = 1; res.Reason = "invalid console stdout handle"; return res; }
+        if (!SetConsoleScreenBufferSize(hOut, new COORD { X = targetWidth, Y = targetHeight })) {
+            res.ExitCode = 1; res.Reason = "SetConsoleScreenBufferSize failed: " + Marshal.GetLastWin32Error(); return res;
+        }
+        if (!GetConsoleScreenBufferInfo(hOut, out var before) || before.dwSize.X < targetWidth || before.dwSize.Y < targetHeight) {
+            res.ExitCode = 1; res.Reason = "wide console buffer size was not applied"; return res;
+        }
+        res.Width = before.dwSize.X; res.Height = before.dwSize.Y;
+        string ext = Path.GetExtension(exePath) ?? "";
+        var psi = new ProcessStartInfo { UseShellExecute = false, RedirectStandardOutput = false, RedirectStandardError = false, RedirectStandardInput = false, CreateNoWindow = false };
+        if (ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase)) {
+            psi.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
+            var quoted = new List<string>(args.Length + 1) { "\"" + exePath + "\"" };
+            foreach (var a in args) quoted.Add(a.IndexOfAny(new[] { ' ', '\t', '&', '|', '<', '>', '^' }) >= 0 ? "\"" + a + "\"" : a);
+            psi.Arguments = "/d /c \"" + string.Join(" ", quoted) + "\"";
+        } else {
+            psi.FileName = exePath;
+            foreach (var a in args) psi.ArgumentList.Add(a);
+        }
+        using (var proc = Process.Start(psi)) {
+            if (proc == null) { res.ExitCode = 1; res.Reason = "failed to start store CLI process"; return res; }
+            if (!proc.WaitForExit(timeoutMs)) { try { proc.Kill(true); } catch {} res.ExitCode = 124; res.Reason = "store CLI timed out in wide console"; return res; }
+            res.ExitCode = proc.ExitCode;
+        }
+        if (!GetConsoleScreenBufferInfo(hOut, out var after)) { res.Reason = "GetConsoleScreenBufferInfo failed after run"; return res; }
+        int lastRow = after.dwCursorPosition.Y, width = after.dwSize.X;
+        res.RowsUsed = lastRow + 1;
+        bool scrolled = (lastRow >= after.dwSize.Y - 1), wrapped = false;
+        var buf = new char[width];
+        var lines = new List<string>(lastRow + 1);
+        for (short y = 0; y <= lastRow; y++) {
+            if (!ReadConsoleOutputCharacterW(hOut, buf, (uint)width, new COORD { X = 0, Y = y }, out uint read)) {
+                res.Reason = "ReadConsoleOutputCharacterW failed at row " + y; return res;
+            }
+            int end = (int)read;
+            while (end > 0 && buf[end - 1] == ' ') end--;
+            if (end > res.MaxLineLen) res.MaxLineLen = end;
+            if (end >= width - 1) wrapped = true;
+            lines.Add(new string(buf, 0, end));
+        }
+        while (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
+        res.Text = string.Join("\n", lines);
+        if (scrolled) { res.Reason = "wide console buffer scrolled (" + res.RowsUsed + "/" + res.Height + " rows)"; }
+        else if (wrapped) { res.Reason = "line reached wide console margin (" + res.MaxLineLen + "/" + width + " cols)"; }
+        else { res.Exact = true; }
+        return res;
+    }
+}
+'@
+
+    $pwshExe = (Get-Process -Id $PID).Path
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    $tmpDir = [IO.Path]::GetTempPath()
+    $csHash = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($utf8NoBom.GetBytes($readerCs))).Replace('-', '').Substring(0, 12)
+    $dllPath = Join-Path $tmpDir "sza-store-wc-$csHash.dll"
+    if (-not (Test-Path -LiteralPath $dllPath)) {
+        $tmpDll = Join-Path $tmpDir ("sza-store-wc-" + [guid]::NewGuid().ToString('N') + '.dll')
+        try {
+            Add-Type -TypeDefinition $readerCs -OutputAssembly $tmpDll -ErrorAction Stop
+            try { [IO.File]::Move($tmpDll, $dllPath) } catch { if (-not (Test-Path -LiteralPath $dllPath)) { throw } }
+        } finally {
+            if (Test-Path -LiteralPath $tmpDll) { Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    $tag = [guid]::NewGuid().ToString('N')
+    $helperPath = Join-Path $tmpDir "sza-store-wc-$tag.ps1"
+    $outFile = Join-Path $tmpDir "sza-store-wc-$tag.json"
+    $helperBody = @'
+param([string]$DllPath, [string]$ExePath, [int]$Width, [int]$Height, [int]$TimeoutMs, [string]$OutFile, [Parameter(ValueFromRemainingArguments = $true)][string[]]$CliArgs)
+$ErrorActionPreference = 'Stop'
+Add-Type -Path $DllPath
+$r = [SzaStoreWideConsoleReader]::Run($ExePath, $CliArgs, [int16]$Width, [int16]$Height, $TimeoutMs)
+[IO.File]::WriteAllText($OutFile, (ConvertTo-Json -InputObject $r -Depth 4 -Compress), [Text.UTF8Encoding]::new($false))
+exit 0
+'@
+    [IO.File]::WriteAllText($helperPath, $helperBody, $utf8NoBom)
+    try {
+        $argStr = ($Arguments | ForEach-Object { "`"$_`"" }) -join ' '
+        $cmdLine = "`"$pwshExe`" -NoProfile -NonInteractive -File `"$helperPath`" `"$dllPath`" `"$ExecutablePath`" $Width $Height $([Math]::Max(1000, $TimeoutMs - 10000)) `"$outFile`" $argStr"
+        $rc = [SzaStoreWideConsoleLauncher]::RunNoWindow($pwshExe, $cmdLine, $TimeoutMs)
+        if ($rc -ne 0 -or -not (Test-Path -LiteralPath $outFile)) {
+            return @{ Text = ''; ExitCode = $(if ($rc -ne 0) { $rc } else { 1 }); Exact = $false; ExactReason = "wide-console capture helper failed (exit $rc)" }
+        }
+        $parsed = [IO.File]::ReadAllText($outFile, $utf8NoBom) | ConvertFrom-Json -ErrorAction Stop
+        return @{ Text = [string]$parsed.Text; ExitCode = [int]$parsed.ExitCode; Exact = [bool]$parsed.Exact; ExactReason = [string]$parsed.Reason }
+    } catch {
+        return @{ Text = ''; ExitCode = 1; Exact = $false; ExactReason = "wide-console capture error: $($_.Exception.Message)" }
+    } finally {
+        if (Test-Path -LiteralPath $helperPath) { Remove-Item -LiteralPath $helperPath -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -203,6 +428,15 @@ function Invoke-StoreCli {
     }
     $bin = if ($script:StoreCliBin) { $script:StoreCliBin } else { 'msstore' }
     $hasStdin = $PSBoundParameters.ContainsKey('StdinText')
+    $isSubmissionGet = ($Arguments.Count -eq 3 -and $Arguments[0] -ceq 'submission' -and $Arguments[1] -ceq 'get' -and -not $hasStdin)
+    if ($isSubmissionGet) {
+        $cmdInfo = Get-Command -Name $bin -ErrorAction SilentlyContinue | Select-Object -First 1
+        $cmdType = if ($cmdInfo) { [string](Get-StoreObjProp $cmdInfo 'CommandType') } else { '' }
+        $cmdSrc = if ($cmdInfo) { [string](Get-StoreObjProp $cmdInfo 'Source') } else { '' }
+        if ($cmdType -in @('Application', 'ExternalScript') -and $cmdSrc) {
+            return (Invoke-StoreCliWideConsole -ExecutablePath $cmdSrc -Arguments $Arguments)
+        }
+    }
     $prevEap = $ErrorActionPreference
     $prevOutEnc = $OutputEncoding
     $ErrorActionPreference = 'Continue'
@@ -230,7 +464,11 @@ function Invoke-StoreCli {
         [Console]::OutputEncoding = $prevConsoleOut
         [Console]::InputEncoding = $prevConsoleIn
     }
-    return @{ Text = ($output -join "`n"); ExitCode = $code }
+    $isExact = if ($isSubmissionGet) {
+        if ($null -ne $script:StoreCliMockExact) { [bool]$script:StoreCliMockExact } else { $true }
+    } else { $false }
+    $exactReason = if ($isSubmissionGet -and -not $isExact) { 'mock read marked non-exact' } else { '' }
+    return @{ Text = ($output -join "`n"); ExitCode = $code; Exact = $isExact; ExactReason = $exactReason }
 }
 
 function Read-StoreCommitConfirmation {
@@ -831,11 +1069,15 @@ function Invoke-StoreSubmission {
 
     $resumingDraft = $false
     $draft = $null
+    $draftExact = $false
+    $draftExactReason = ''
     if ($status -cne 'Published') {
         $isKnownChannelId = ($submissionId -and $knownIds.Contains($submissionId))
         if ($isKnownChannelId -and $ResumeChannelDraft -and $status -ceq 'PendingCommit') {
             $resumingDraft = $true
             $draft = $submission
+            $draftExact = [bool]$getRes.Exact
+            $draftExactReason = [string]$getRes.ExactReason
         } elseif ($isKnownChannelId -and $status -ceq 'PendingCommit') {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'mixed-edit' }
             Write-Output "$($ProductName): pending channel-created submission; stop (pass -ResumeChannelDraft to continue it without creating a second submission)."
@@ -907,6 +1149,8 @@ function Invoke-StoreSubmission {
             return 1
         }
         $draft = $parsedDraft.Data
+        $draftExact = [bool]$draftGetRes.Exact
+        $draftExactReason = [string]$draftGetRes.ExactReason
         $submissionId = [string](Get-StoreObjProp $draft 'Id')
         $draftStatus = [string](Get-StoreObjProp $draft 'Status')
         $friendlyName = [string](Get-StoreObjProp $draft 'FriendlyName')
@@ -943,6 +1187,14 @@ function Invoke-StoreSubmission {
     $changedFields = [System.Collections.Generic.List[string]]::new()
     $replacedFields = [System.Collections.Generic.List[string]]::new()
     if ($ListingPath -ceq 'json-metadata' -and $listingPayload.Count -gt 0) {
+        if (-not $draftExact) {
+            $why = if ($draftExactReason) { $draftExactReason } else { 'draft read was not proven unwrapped' }
+            Set-SubmissionResult @{ mode = 'refused'; refusal = 'read-not-exact' }
+            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'read-not-exact'
+            Write-Output "$($ProductName): draft read is not proven exact ($why); refusing to write metadata so untouched listing copy cannot be damaged."
+            return 1
+        }
         $draftListings = Get-StoreObjProp $draft 'Listings'
         if ($null -eq $draftListings) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-listing-language' }
@@ -1010,7 +1262,9 @@ function Invoke-StoreSubmission {
                     }
                     $replacedFields.Add("$loc.$targetProp ($oldLen -> $newLen)")
                 }
-                $plannedWrites.Add(@{ Base = $baseObj; Prop = $targetProp; Value = $newVal; Label = "$loc.$targetProp" })
+                if (-not $sameValue) {
+                    $plannedWrites.Add(@{ Base = $baseObj; Prop = $targetProp; Value = $newVal; Label = "$loc.$targetProp" })
+                }
             }
         }
         if ($replaceRefusals.Count -gt 0) {
@@ -1020,73 +1274,71 @@ function Invoke-StoreSubmission {
             Write-Output "$($ProductName): existing non-empty listing copy would be replaced without -ReplaceExisting: $($replaceRefusals -join ', ') (rule 12)."
             return 1
         }
-        foreach ($pw in $plannedWrites) {
-            Set-StoreObjProp -Object $pw.Base -Name $pw.Prop -Value $pw.Value
-            $changedFields.Add($pw.Label)
-        }
-        Set-SubmissionResult @{ changedFields = @($changedFields); replacedFields = @($replacedFields) }
-        if ($replacedFields.Count -gt 0) {
-            Write-Output "$($ProductName): replaced listing fields: $($replacedFields -join ', ')"
-        }
-        Write-Output "$($ProductName): listing path json-metadata; updating: $($changedFields -join ', ')"
-
-        $sentJson = ConvertTo-Json -InputObject $draft -Depth 100 -Compress
-        $updRes = Invoke-StoreCli -Arguments @('submission', 'updateMetadata', $StoreId, '-s') -StdinText $sentJson
-        if ($updRes.ExitCode -ne 0) {
-            Set-SubmissionResult @{ mode = 'refused'; refusal = 'store-refused' }
-            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-                -Mode 'store-refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'submission updateMetadata failed'
-            Write-Output "$($ProductName): msstore submission updateMetadata refused the metadata update (exit $($updRes.ExitCode)); nothing was committed."
-            foreach ($d in @(Format-StoreDiagnostics $updRes.Text)) { Write-Output $d }
-            return 1
-        }
-
-        # Read-back verification (rules 24, 26).
-        $proofRes = Invoke-StoreCli -Arguments @('submission', 'get', $StoreId)
-        if ($proofRes.ExitCode -ne 0) {
-            Set-SubmissionResult @{ mode = 'refused'; refusal = 'store-refused' }
-            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'store-refused'
-            Write-Output "$($ProductName): msstore submission get failed on post-update read-back (exit $($proofRes.ExitCode))."
-            foreach ($d in @(Format-StoreDiagnostics $proofRes.Text)) { Write-Output $d }
-            return 1
-        }
-        $parsedProof = ConvertFrom-StoreCliJson -Text $proofRes.Text -What 'post-update draft'
-        if (-not $parsedProof.Ok) {
-            Set-SubmissionResult @{ mode = 'refused'; refusal = 'readback-mismatch' }
-            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'readback-mismatch'
-            Write-Output "$($ProductName): post-update draft did not parse; nothing was committed."
-            return 1
-        }
-        $proof = $parsedProof.Data
-        $proofPkgOk = Test-StoreDraftPackage -Submission $proof -PackageVersion $PackageVersion -PackageFileName $pkgLeafName
-        $mismatches = [System.Collections.Generic.List[string]]::new()
-        if (-not $proofPkgOk) { $mismatches.Add("package version $PackageVersion missing") }
-        $proofListings = Get-StoreObjProp $proof 'Listings'
-        foreach ($pw in $plannedWrites) {
-            $parts = $pw.Label.Split('.', 2)
-            $pLoc = if ($proofListings) { Get-StoreObjProp $proofListings $parts[0] } else { $null }
-            $pBase = if ($pLoc) { Get-StoreObjProp $pLoc 'BaseListing' } else { $null }
-            $got = if ($pBase) { Get-StoreObjProp $pBase $pw.Prop } else { $null }
-            if ($null -eq $got) {
-                $mismatches.Add("$($pw.Label) missing")
-            } elseif ($pw.Prop -ieq 'Features' -or $pw.Prop -ieq 'Keywords' -or $pw.Prop -ieq 'SearchTerms') {
-                $gStr = (@($got | ForEach-Object { Normalize-StoreLineBreaks ([string]$_) }) -join "`n")
-                $wStr = (@($pw.Value | ForEach-Object { Normalize-StoreLineBreaks ([string]$_) }) -join "`n")
-                if ($gStr -cne $wStr) { $mismatches.Add("$($pw.Label) differs") }
-            } else {
-                if ((Normalize-StoreLineBreaks ([string]$got)) -cne (Normalize-StoreLineBreaks ([string]$pw.Value))) {
-                    $mismatches.Add("$($pw.Label) differs")
-                }
+        if ($plannedWrites.Count -eq 0) {
+            Write-Output "$($ProductName): listing copy already matches draft; skipping metadata update."
+        } else {
+            foreach ($pw in $plannedWrites) {
+                Set-StoreObjProp -Object $pw.Base -Name $pw.Prop -Value $pw.Value
+                $changedFields.Add($pw.Label)
             }
-        }
-        if ($mismatches.Count -gt 0) {
-            Set-SubmissionResult @{ mode = 'refused'; refusal = 'readback-mismatch' }
-            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'readback-mismatch'
-            Write-Output "$($ProductName): draft read-back mismatch ($($mismatches -join '; ')); nothing was committed."
-            return 1
+            Set-SubmissionResult @{ changedFields = @($changedFields); replacedFields = @($replacedFields) }
+            if ($replacedFields.Count -gt 0) {
+                Write-Output "$($ProductName): replaced listing fields: $($replacedFields -join ', ')"
+            }
+            Write-Output "$($ProductName): listing path json-metadata; updating: $($changedFields -join ', ')"
+
+            $sentJson = ConvertTo-Json -InputObject $draft -Depth 100 -Compress
+            $updRes = Invoke-StoreCli -Arguments @('submission', 'updateMetadata', $StoreId, '-s') -StdinText $sentJson
+            if ($updRes.ExitCode -ne 0) {
+                Set-SubmissionResult @{ mode = 'refused'; refusal = 'store-refused' }
+                Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                    -Mode 'store-refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'submission updateMetadata failed'
+                Write-Output "$($ProductName): msstore submission updateMetadata refused the metadata update (exit $($updRes.ExitCode)); nothing was committed."
+                foreach ($d in @(Format-StoreDiagnostics $updRes.Text)) { Write-Output $d }
+                return 1
+            }
+
+            # Exact read-back and whole-object verification (rules 24, 26; CANONR-1412).
+            $proofRes = Invoke-StoreCli -Arguments @('submission', 'get', $StoreId)
+            if ($proofRes.ExitCode -ne 0) {
+                Set-SubmissionResult @{ mode = 'refused'; refusal = 'store-refused' }
+                Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                    -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'store-refused'
+                Write-Output "$($ProductName): msstore submission get failed on post-update read-back (exit $($proofRes.ExitCode))."
+                foreach ($d in @(Format-StoreDiagnostics $proofRes.Text)) { Write-Output $d }
+                return 1
+            }
+            if (-not $proofRes.Exact) {
+                $why = if ($proofRes.ExactReason) { $proofRes.ExactReason } else { 'post-update read-back was not proven unwrapped' }
+                Set-SubmissionResult @{ mode = 'refused'; refusal = 'read-not-exact' }
+                Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                    -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'read-not-exact'
+                Write-Output "$($ProductName): post-update draft read-back is not proven exact ($why); nothing was committed."
+                return 1
+            }
+            $parsedProof = ConvertFrom-StoreCliJson -Text $proofRes.Text -What 'post-update draft'
+            if (-not $parsedProof.Ok) {
+                Set-SubmissionResult @{ mode = 'refused'; refusal = 'readback-mismatch' }
+                Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                    -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'readback-mismatch'
+                Write-Output "$($ProductName): post-update draft did not parse; nothing was committed."
+                return 1
+            }
+            $proof = $parsedProof.Data
+            $proofPkgOk = Test-StoreDraftPackage -Submission $proof -PackageVersion $PackageVersion -PackageFileName $pkgLeafName
+            $mismatches = [System.Collections.Generic.List[string]]::new()
+            if (-not $proofPkgOk) { $mismatches.Add("package version $PackageVersion missing") }
+            Compare-StoreSubmissionObject -Expected $draft -Actual $proof -Diffs $mismatches
+            if ($mismatches.Count -gt 0) {
+                $shown = if ($mismatches.Count -gt 20) {
+                    @($mismatches | Select-Object -First 20) + @("... and $($mismatches.Count - 20) more")
+                } else { @($mismatches) }
+                Set-SubmissionResult @{ mode = 'refused'; refusal = 'readback-mismatch' }
+                Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
+                    -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'readback-mismatch'
+                Write-Output "$($ProductName): draft read-back mismatch ($($shown -join '; ')); nothing was committed."
+                return 1
+            }
         }
     }
 

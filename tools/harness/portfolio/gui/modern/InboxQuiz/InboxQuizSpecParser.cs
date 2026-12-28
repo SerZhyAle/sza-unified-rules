@@ -225,7 +225,11 @@ namespace PQShell.Modern.InboxQuiz
                 if (sub.Success)
                 {
                     string subText = sub.Groups[1].Value.Trim();
-                    if (activeQIdx >= 0 && activeQOptions != null) activeQOptions.Add(ParseQuestionOption(subText));
+                    if (activeQIdx >= 0 && activeQOptions != null)
+                    {
+                        // The rationale line is not an answer the owner can pick.
+                        if (!subText.StartsWith("Why owner must choose", StringComparison.OrdinalIgnoreCase)) activeQOptions.Add(ParseQuestionOption(subText));
+                    }
                     else if (activeApproveIdx >= 0 && activeApproveIdx < curApprovalDrafts.Count) ApplyApprovalSubBullet(curApprovalDrafts[activeApproveIdx], subText);
                     continue;
                 }
@@ -382,7 +386,20 @@ namespace PQShell.Modern.InboxQuiz
                 if (block.Version != "v1" || !block.IsAnswered || string.CompareOrdinal(block.Date, day) < 0 || string.CompareOrdinal(block.Answered, day) < 0) continue;
                 foreach (string q in block.Questions) answered.Add(FlattenText(q));
             }
-            var noteQuestions = ParseNoteQuestions(note).Where(q => !answered.Contains(q)).ToList();
+
+            // A recorded quiz decision settles its question even while the block stays open for other items (a DO:, an APPROVE:).
+            var decidedOn = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (ParsedDecisionBlock db in ParseDecisionBlocks(safeLines))
+            {
+                if (!string.IsNullOrEmpty(day) && string.CompareOrdinal(db.Date, day) < 0) continue;
+                foreach (ParsedDecisionEntry e in db.Entries)
+                {
+                    if (!QPrefixRegex.IsMatch(e.Subject) && (DoPrefixRegex.IsMatch(e.Subject) || !e.Subject.TrimEnd().EndsWith('?'))) continue;
+                    string key = ComputeShareKey(FlattenText(QPrefixRegex.Replace(e.Subject, string.Empty)), null);
+                    if (!decidedOn.TryGetValue(key, out string? known) || string.CompareOrdinal(db.Date, known) > 0) decidedOn[key] = db.Date;
+                }
+            }
+            var noteQuestions = ParseNoteQuestions(note).Where(q => !answered.Contains(q) && !decidedOn.ContainsKey(ComputeShareKey(q, null))).ToList();
 
             int ownerLevel = 0;
             bool freshAction = false, freshApproval = false;
@@ -471,8 +488,12 @@ namespace PQShell.Modern.InboxQuiz
                         blockState = "current"; blockReason = string.Empty;
                         if (includeCurrentBlock)
                         {
-                            blockQuestions.AddRange(current.Questions);
-                            blockQuestionDetails.AddRange(current.QuestionDetails);
+                            for (int qi = 0; qi < current.Questions.Count; qi++)
+                            {
+                                if (decidedOn.TryGetValue(ComputeShareKey(FlattenText(current.Questions[qi]), null), out string? on) && string.CompareOrdinal(on, current.Date) >= 0) continue;
+                                blockQuestions.Add(current.Questions[qi]);
+                                if (qi < current.QuestionDetails.Count) blockQuestionDetails.Add(current.QuestionDetails[qi]);
+                            }
                             foreach (string action in current.Actions)
                             {
                                 string flat = FlattenText(action);

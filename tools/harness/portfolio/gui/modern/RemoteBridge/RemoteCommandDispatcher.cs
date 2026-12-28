@@ -1069,6 +1069,7 @@ namespace PQShell.Modern.RemoteBridge
                     provider = w.Provider,
                     model = w.Model,
                     phase = w.PhasePill,
+                    stepLine = w.RecentEntries.Count > 0 ? w.RecentEntries[w.RecentEntries.Count - 1].Summary : "",
                     alertLevel = w.AlertLevel.ToString().ToLowerInvariant(),
                     alertReason = w.AlertReason,
                     errorCount = w.ErrorCount,
@@ -1107,9 +1108,10 @@ namespace PQShell.Modern.RemoteBridge
                     elapsed = w.Elapsed,
                     startedAtUtc = !string.IsNullOrWhiteSpace(w.Since) ? w.Since : null,
                     lastHeartbeatUtc = !string.IsNullOrWhiteSpace(w.Seen) ? w.Seen : (!string.IsNullOrWhiteSpace(w.Since) ? w.Since : null),
-                    phase = w.Alive ? "Running" : "Stopped",
-                    alertLevel = quietWarning ? "warning" : "normal",
-                    alertReason = quietWarning ? ("Quiet for " + w.SeenMinutes!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "m") : "",
+                    phase = !string.IsNullOrWhiteSpace(w.Phase) ? w.Phase : (w.Alive ? "Running" : "Stopped"),
+                    stepLine = !string.IsNullOrWhiteSpace(w.StepLine) ? w.StepLine : "",
+                    alertLevel = !string.IsNullOrWhiteSpace(w.AlertLevel) ? w.AlertLevel : (quietWarning ? "warning" : "normal"),
+                    alertReason = !string.IsNullOrWhiteSpace(w.AlertReason) ? w.AlertReason : (quietWarning ? ("Quiet for " + w.SeenMinutes!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "m") : ""),
                 };
             }).ToList();
             return RemoteCommandResult.Create(

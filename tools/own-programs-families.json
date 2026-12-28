@@ -1049,7 +1049,7 @@
     {
       "id": "proc_run",
       "program": "filedo",
-      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+run\\b",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:run|job\\s+run)\\b",
       "bypassHeads": ["start-job", "wait-job", "receive-job"],
       "bypassConditional": [
         {
@@ -1062,7 +1062,7 @@
         }
       ],
       "bypassExcludeRegex": "(?i)(?:^|\\s)-Verb\\s+['\"]?RunAs\\b",
-      "hookHint": "command runner/timeout/log capture: 'filedo run [--timeout <dur>] [--log <path>] [--lock <file>] --json -- <program> [args..]'"
+      "hookHint": "command runner/timeout/log/background: 'filedo run [--detach] [--timeout <dur>] [--log <path>] [--lock <file>] --json -- <program> [args..]' (check: 'filedo run wait|status <id> --json')"
     },
     {
       "id": "proc_manage",

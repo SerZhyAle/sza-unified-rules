@@ -1133,7 +1133,8 @@ namespace PQShell.Modern.Ui
                 HelpSurface = MainWindowId,
                 Searchable = true,
                 FirstPage = firstPage,
-                StatusLine = BuildStatusLine
+                StatusLine = BuildStatusLine,
+                CloseToTray = () => CloseToTrayPolicy?.Invoke() ?? false
             };
         }
 
@@ -1268,6 +1269,34 @@ namespace PQShell.Modern.Ui
                 MainWindow = null;
             };
             return window;
+        }
+
+        /// <summary>Set by the tray icon: true hides the main window on close. Unset, close really closes.</summary>
+        public Func<bool>? CloseToTrayPolicy { get; set; }
+
+        public PortfolioStopState CachedStopState => _cachedStopState;
+
+        public int CachedAliveWorkerCount => _cachedWorkers.Count(w => w.Alive);
+
+        /// <summary>Bring the open main window back from the tray or the taskbar.</summary>
+        public void ShowMainWindow()
+        {
+            KitWindow? window = MainWindow;
+            WindowSpec? spec = Catalog.Find(MainWindowId);
+            if (window == null || spec == null)
+            {
+                return;
+            }
+            KitApp.OpenWindow(spec, IntPtr.Zero);
+            if (!window.IsVisible)
+            {
+                window.Show();
+            }
+            if (window.WindowState == WindowState.Minimized)
+            {
+                SystemCommands.RestoreWindow(window);
+            }
+            window.Activate();
         }
 
         public KitWindow OpenExternalControlWindow(IntPtr ownerHandle = default, bool focusT3 = false)

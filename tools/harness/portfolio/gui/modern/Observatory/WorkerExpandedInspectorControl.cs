@@ -202,8 +202,8 @@ namespace PQShell.Modern.Observatory
                 stopPassBtn.Click += (_, _) => controller.StopAfterPass(stopSink);
                 stopPanel.Children.Add(stopPassBtn);
 
-                var haltBtn = new Button { Content = "Halt" };
-                AutomationProperties.SetName(haltBtn, "Halt worker immediately");
+                var haltBtn = new Button { Content = "Abort" };
+                AutomationProperties.SetName(haltBtn, "Abort worker immediately");
                 haltBtn.Click += (_, _) => controller.Halt(stopSink, confirmHalt);
                 stopPanel.Children.Add(haltBtn);
             }
@@ -259,15 +259,15 @@ namespace PQShell.Modern.Observatory
                 : WorkerCardText.FormatSlot(request.Slot) + " " + c.TicketId;
             var dialog = new QuestionDialog(
                 "observatory.halt.confirm",
-                "Halt worker",
-                "Halt " + who + " now? The running pass is cut off without finishing.")
+                "Abort worker",
+                "Abort " + who + " now? The running pass is cut off without finishing.")
             {
                 Severity = Tone.Warning,
                 HelpSurface = "module.worker-observatory",
                 HelpAnchor = "stall-warnings",
                 Answers = new[]
                 {
-                    new DialogAnswer("halt", "Halt worker", AnswerRole.Destructive),
+                    new DialogAnswer("halt", "Abort", AnswerRole.Destructive),
                     new DialogAnswer("cancel", "Cancel", AnswerRole.Cancel) { IsDefault = true }
                 }
             };

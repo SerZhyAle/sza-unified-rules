@@ -1195,6 +1195,11 @@ Instant filter recommended over submit button.
         $pCall = $recordedCli | Where-Object { $_.Args -contains 'ALPA-0011' } | Select-Object -First 1
         Assert-That ($pRes.TargetStatus -ceq 'BlockQuestions' -and $pCall.Args -contains 'Q: Second choice?') "Expected narrowed note 'Q: Second choice?'"
         Assert-That (-not ([IO.File]::ReadAllText($sPartialQ, $utf8).Contains(' - answered '))) 'Partial Q must not stamp heading answered'
+        $partLines = [IO.File]::ReadAllLines($sPartialQ, $utf8)
+        $partSrc = [PQShell.Modern.InboxQuiz.InboxQuizSpecParser]::ParseOpenQuizSources('Q: Second choice?', "$today 10:00", [string[]]$partLines, $true)
+        Assert-That (@($partSrc.BlockQuestions) -notcontains 'First choice?' -and @($partSrc.BlockQuestions) -contains 'Second choice?') 'Answered Q must leave the open block'
+        $partItems = @(Get-OpenQuizItems -Note 'Q: Second choice?' -Updated "$today 10:00" -Lines $partLines -IncludeCurrentBlock)
+        Assert-That ($partItems -notcontains 'Q: First choice?' -and $partItems -contains 'Q: Second choice?') 'PowerShell reader still lists the answered Q'
         Assert-That (-not ($writer.RecordQuestionAnswer($sPartialQ, 'Second choice?', '   ').Success)) 'Empty answer must be rejected'
     }
 

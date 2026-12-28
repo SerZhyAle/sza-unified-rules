@@ -1093,7 +1093,9 @@ try {
         $panelText.Contains('-Drain') -and
         $panelText.Contains('StartSinglePass()') -and
         $panelText.Contains('StartDrain()') -and
-        $pageBarCount -le 5 -and
+        $pageBarCount -le 7 -and
+        $pageCmdsText.Contains('observatory.stop-all') -and
+        $pageCmdsText.Contains('observatory.abort-all') -and
         $navHooksText.Contains('StartSinglePass') -and
         $navHooksText.Contains('StartDrain') -and
         $navHooksText.Contains('StartSinglePassHandler') -and

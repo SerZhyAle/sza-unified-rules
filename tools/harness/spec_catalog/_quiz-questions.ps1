@@ -208,9 +208,19 @@ function Get-OpenQuizItemSources {
             [void]$answered.Add((ConvertTo-QuizFlatText $question))
         }
     }
+    # A recorded quiz decision settles its question even while the block stays open for other items (a DO:, an APPROVE:).
+    $decidedOn = @{}
+    foreach ($decisions in @(Get-QuizDecisionBlocks -Lines $Lines)) {
+        if ($day -and $decisions.date -lt $day) { continue }
+        foreach ($entry in $decisions.entries) {
+            if ($entry.subject -cnotmatch '^Q:\s*' -and ($entry.subject -cmatch '^(?:\*\*)?DO:' -or -not $entry.subject.TrimEnd().EndsWith('?'))) { continue }
+            $key = Get-QuizShareKey ($entry.subject -creplace '^Q:\s*', '') @()
+            if (-not $decidedOn.ContainsKey($key) -or $decisions.date -gt $decidedOn[$key]) { $decidedOn[$key] = $decisions.date }
+        }
+    }
     $noteQuestions = [Collections.Generic.List[string]]::new()
     foreach ($question in (Get-QuizNoteQuestions $Note)) {
-        if (-not $answered.Contains($question)) { $noteQuestions.Add($question) }
+        if (-not $answered.Contains($question) -and -not $decidedOn.ContainsKey((Get-QuizShareKey $question @()))) { $noteQuestions.Add($question) }
     }
 
     $ownerLevel = 0
@@ -291,7 +301,10 @@ function Get-OpenQuizItemSources {
     if ($IncludeCurrentBlock) {
         $current = Get-QuizNewestOpenBlock $blocks
         if ($null -ne $current -and $current.version -ceq 'v1' -and -not (Get-QuizBlockStaleReason $current $Note $day)) {
-            foreach ($question in $current.questions) { $blockQuestions.Add($question) }
+            foreach ($question in $current.questions) {
+                $key = Get-QuizShareKey (ConvertTo-QuizFlatText $question) @()
+                if (-not $decidedOn.ContainsKey($key) -or $decidedOn[$key] -lt $current.date) { $blockQuestions.Add($question) }
+            }
             foreach ($action in $current.actions) {
                 $flat = ConvertTo-QuizFlatText $action
                 if (-not $completedActions.Contains($flat) -and -not $completedActionKeys.Contains((Get-QuizShareKey $flat @()))) {

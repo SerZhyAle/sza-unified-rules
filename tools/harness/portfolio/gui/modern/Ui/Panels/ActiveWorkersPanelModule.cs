@@ -128,7 +128,7 @@ namespace PQShell.Modern.Ui.Panels
 
             var workerCommands = new[]
             {
-                new KitCommand("workers.stop-drain", "Finish ticket & stop", async ctx =>
+                new KitCommand("workers.stop-drain", "Stop", async ctx =>
                 {
                     string? slot = SelectedWorkerSlot(ctx);
                     if (slot == null) return;
@@ -137,7 +137,7 @@ namespace PQShell.Modern.Ui.Panels
                 })
                 {
                     Glyph = "action.pause",
-                    Place = CommandPlace.Bar,
+                    Place = CommandPlace.Bar | CommandPlace.RowMenu,
                     NeedsSelection = true,
                     SingleSelection = true,
                     Description = "Let the selected worker finish its current ticket, then exit without taking another ('pq stop -Worker <slot> -Level drain')."
@@ -151,7 +151,7 @@ namespace PQShell.Modern.Ui.Panels
                 })
                 {
                     Glyph = "action.play",
-                    Place = CommandPlace.Bar,
+                    Place = CommandPlace.Bar | CommandPlace.RowMenu,
                     NeedsSelection = true,
                     SingleSelection = true,
                     Description = "Cancel a pending stop file for the selected worker ('pq stop -Worker <slot> -Cancel')."
@@ -170,7 +170,7 @@ namespace PQShell.Modern.Ui.Panels
                     SingleSelection = true,
                     Description = "Write STOP-worker__<slot> with level 'pass'."
                 },
-                new KitCommand("workers.stop-halt", "Halt worker", async ctx =>
+                new KitCommand("workers.stop-halt", "Abort", async ctx =>
                 {
                     string? slot = SelectedWorkerSlot(ctx);
                     if (slot == null) return;
@@ -179,15 +179,17 @@ namespace PQShell.Modern.Ui.Panels
                 })
                 {
                     Glyph = "action.stop",
-                    Place = CommandPlace.More,
+                    Place = CommandPlace.More | CommandPlace.RowMenu,
                     NeedsSelection = true,
                     SingleSelection = true,
+                    Description = "Cut off the running pass of the selected worker now ('pq stop -Worker <slot> -Level halt').",
                     Confirm = ctx => DashboardUiHelpers.BuildStopConfirmDialog(
                         "workers.halt.confirm",
-                        "Confirm halt worker",
-                        $"Halt worker slot {SelectedWorkerSlot(ctx)} immediately?",
+                        "Abort worker",
+                        $"Abort worker slot {SelectedWorkerSlot(ctx)} now? The running pass is cut off without finishing.",
                         "halt",
-                        destructive: false)
+                        destructive: false,
+                        confirmCaption: "Abort")
                 },
                 new KitCommand("workers.stop-kill", "Kill worker", async ctx =>
                 {

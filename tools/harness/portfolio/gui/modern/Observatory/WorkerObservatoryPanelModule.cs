@@ -400,6 +400,27 @@ namespace PQShell.Modern.Observatory
                     Place = CommandPlace.Bar,
                     Description = "Process every dispatchable ticket until the queue is empty ('pq start -Drain')."
                 },
+                new KitCommand("observatory.stop-all", "Stop all", ctx => StopAllAsync(ctx, "drain",
+                    "Stop requested: each worker finishes its current ticket and takes no new one."))
+                {
+                    Glyph = "action.stop",
+                    Place = CommandPlace.Bar,
+                    Description = "Every worker finishes its current ticket and takes no new one ('pq stop -Level drain')."
+                },
+                new KitCommand("observatory.abort-all", "Abort all", ctx => StopAllAsync(ctx, "halt",
+                    "Abort requested: every running pass is cut off now."))
+                {
+                    Glyph = "action.stop",
+                    Place = CommandPlace.Bar,
+                    Description = "Cut off every running pass now and stop all workers ('pq stop -Level halt').",
+                    Confirm = _ => DashboardUiHelpers.BuildStopConfirmDialog(
+                        "observatory.abort-all.confirm",
+                        "Abort all workers",
+                        "Abort every worker now? Each running pass is cut off without finishing.",
+                        "halt",
+                        destructive: true,
+                        confirmCaption: "Abort all")
+                },
                 // The view switches share one menu: side by side they push Shell and help off a 1200 px window.
                 new KitCommand("observatory.view", "View", _ => Task.CompletedTask)
                 {
@@ -412,6 +433,18 @@ namespace PQShell.Modern.Observatory
 
             // A torn-off window's header does not pass through the shell's own wiring.
             return commands.Select(ModernShellWindow.OpenSubmenuOnClick).ToArray();
+        }
+
+        private async Task StopAllAsync(CommandContext ctx, string level, string requested)
+        {
+            PortfolioCliResult res = await _actionCoordinator.StopPortfolioAsync(level).ConfigureAwait(true);
+            // 'pq stop' answers 3 when there is no worker to stop.
+            string message = res.Success
+                ? requested
+                : res.ExitCode == 3
+                    ? "No worker is running - nothing to stop."
+                    : $"Stop request failed (exit {res.ExitCode}): {res.ErrorOutput}";
+            ctx.Session.Notify(message, res.Success ? Tone.Ok : Tone.Warning);
         }
 
         private KitCommand[] BuildViewCommands()

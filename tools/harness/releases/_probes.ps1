@@ -304,9 +304,7 @@ function Invoke-RlStoreRead {
 }
 
 function ConvertFrom-RlStoreSubmission {
-    # The CLI's text around one submission resource. Published -> live; a *Failed status -> rejected; any other
-    # status is a submission in flight (certification, pre-processing, release) -> submitted. The version is the
-    # highest package version of the resource.
+    # Only committed submissions can change the ledger. Use the highest version among retained packages.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Raw, [Parameter(Mandatory)][string]$StoreId)
     if ($Raw -match '(?i)(no|could not find|not found|does not have).{0,100}(published submission|live submission)' -and
         $Raw -notmatch '(?i)found the last published submission') {
@@ -318,8 +316,12 @@ function ConvertFrom-RlStoreSubmission {
     catch { return (New-RlProbeResult -Ok $false -Reason 'the submission resource does not parse') }
     $status = [string](Get-RlProp $s 'Status')
     if (-not $status) { return (New-RlProbeResult -Ok $false -Reason 'the submission resource carries no Status') }
+    if ($status -eq 'PendingCommit') {
+        return (New-RlProbeResult -Ok $true -Reason 'uncommitted Store draft (PendingCommit)')
+    }
     $best = $null; $bestText = $null
     foreach ($p in @(Get-RlProp $s 'ApplicationPackages')) {
+        if ((Get-RlProp $p 'FileStatus') -eq 'PendingDelete') { continue }
         $t = [string](Get-RlProp $p 'Version'); $v = $null
         if ([version]::TryParse($t, [ref]$v) -and ($null -eq $best -or $v -gt $best)) { $best = $v; $bestText = $t }
     }

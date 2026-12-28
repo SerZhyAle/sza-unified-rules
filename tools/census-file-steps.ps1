@@ -10,7 +10,7 @@
 
       movable           no FileDO call near it: to be converted, or marked below
       kept              marked '# native-guard: <reason>' on a line of the step, or alone on the line above it
-      beside-filedo     the enclosing function, if or try names a FileDO wrapper: a fallback, to be verified
+      beside-filedo     in a proven FileDO fallback (else/elseif, catch, not-available guard, or after an exiting FileDO guard)
       non-filesystem    an Env:, Function:, Variable:, Alias:, registry, Cert: or WSMan: path
       wrapper-internal  the FileDO wrappers themselves
 
@@ -100,6 +100,170 @@ function Get-StepLayer {
     }
 }
 
+function Test-StepCallsFileDoWrapper {
+    param($AstNode)
+    if ($null -eq $AstNode) { return $false }
+    $hit = $AstNode.Find({ param($n)
+            if ($n -isnot [Management.Automation.Language.CommandAst]) { return $false }
+            $cmdName = $n.GetCommandName()
+            if (-not $cmdName) { return $false }
+            return ($cmdName -match '(?:Sza)?FileDo' -and $cmdName -notmatch '^Test-(?:Sza)?FileDoPaths?$')
+        }, $true)
+    return ($null -ne $hit)
+}
+
+function Test-StepSimpleVarOrMember {
+    param($CondAst)
+    if ($CondAst -isnot [Management.Automation.Language.PipelineAst]) { return $false }
+    if ($CondAst.PipelineElements.Count -ne 1) { return $false }
+    $elem = $CondAst.PipelineElements[0]
+    if ($elem -isnot [Management.Automation.Language.CommandExpressionAst]) { return $false }
+    $expr = $elem.Expression
+    while ($expr -is [Management.Automation.Language.ParenExpressionAst]) {
+        if ($expr.Pipeline -isnot [Management.Automation.Language.PipelineAst] -or $expr.Pipeline.PipelineElements.Count -ne 1) { return $false }
+        $inner = $expr.Pipeline.PipelineElements[0]
+        if ($inner -isnot [Management.Automation.Language.CommandExpressionAst]) { return $false }
+        $expr = $inner.Expression
+    }
+    return ($expr -is [Management.Automation.Language.VariableExpressionAst] -or
+        $expr -is [Management.Automation.Language.MemberExpressionAst])
+}
+
+function Test-StepFileDoGuardCondition {
+    param($CondAst, [bool]$AllowAvailableMember = $false)
+    if ($null -eq $CondAst) { return $false }
+    $text = $CondAst.Extent.Text
+    if ($text -match '(?i)function:[^\s''"]*FileDo') { return $true }
+    if ($text -match '(?i)\bGet-Command\b[^\r\n]*FileDo') { return $true }
+    if ($text -match '(?i)\bTest-(?:Sza)?FileDo(?!Paths?\b)\w*') { return $true }
+    if ($text -match '(?i)\$(?:(?:script|global|local|private|env):)?[\w]*FileDo[\w]*') { return $true }
+    if ($AllowAvailableMember -and $text -match '(?i)\$\w+\.Available\b') { return $true }
+    return $false
+}
+
+function Test-StepNegatedFileDoGuard {
+    param($CondAst, [bool]$AllowAvailableMember = $false)
+    if (-not (Test-StepFileDoGuardCondition -CondAst $CondAst -AllowAvailableMember $AllowAvailableMember)) { return $false }
+    $text = $CondAst.Extent.Text
+    $guardAtom = '(?:Test-Path\s+[^\r\n]*function:[^\s''"]*FileDo|Get-Command[^\r\n]*FileDo|Test-(?:Sza)?FileDo(?!Paths?\b)\w*|\$(?:(?:script|global|local|private|env):)?[\w]*FileDo[\w]*)'
+    if ($AllowAvailableMember) { $guardAtom = "(?:$guardAtom|\$\w+\.Available\b)" }
+    if ($text -match "(?i)(?:-not\s+|!)\s*\(?\s*$guardAtom") { return $true }
+    if ($text -match '(?i)\$null\s*-eq\s*\(?[^\r\n]*FileDo|FileDo[^\r\n]*-eq\s*\$null\b') { return $true }
+    if ($text -match '(?i)\$(?:(?:script|global|local|private):)?[\w]*FileDo[\w]*\s*-eq\s*\$false\b|\$false\s*-eq\s*\$(?:(?:script|global|local|private):)?[\w]*FileDo[\w]*') { return $true }
+    return $false
+}
+
+function Test-StepPositiveFileDoClause {
+    param($CondAst, $BodyAst, [bool]$AllowAvailableMember = $false)
+    if ((Test-StepFileDoGuardCondition -CondAst $CondAst -AllowAvailableMember $AllowAvailableMember) -and
+        -not (Test-StepNegatedFileDoGuard -CondAst $CondAst -AllowAvailableMember $AllowAvailableMember)) {
+        return $true
+    }
+    if ((Test-StepSimpleVarOrMember -CondAst $CondAst) -and (Test-StepCallsFileDoWrapper -AstNode $BodyAst)) {
+        return $true
+    }
+    return $false
+}
+
+function Test-StepBlockExits {
+    param($BlockAst)
+    if ($null -eq $BlockAst) { return $false }
+    $hit = $BlockAst.Find({ param($n)
+            $n -is [Management.Automation.Language.ReturnStatementAst] -or
+            $n -is [Management.Automation.Language.ThrowStatementAst] -or
+            $n -is [Management.Automation.Language.ContinueStatementAst] -or
+            $n -is [Management.Automation.Language.BreakStatementAst] -or
+            $n -is [Management.Automation.Language.ExitStatementAst]
+        }, $false)
+    return ($null -ne $hit)
+}
+
+function Get-StepNullGuardVar {
+    param($CondAst)
+    if ($null -eq $CondAst) { return $null }
+    $text = $CondAst.Extent.Text.Trim()
+    if ($text -match '^\$null\s*-eq\s*\$([A-Za-z_]\w*)$') { return $Matches[1] }
+    if ($text -match '^\$([A-Za-z_]\w*)\s*-eq\s*\$null$') { return $Matches[1] }
+    return $null
+}
+
+function Test-StepHasPrecedingFileDoCall {
+    param($StatementAst)
+    $block = $StatementAst.Parent
+    if ($block -isnot [Management.Automation.Language.StatementBlockAst] -and
+        $block -isnot [Management.Automation.Language.NamedBlockAst]) { return $false }
+    foreach ($s in $block.Statements) {
+        if ([object]::ReferenceEquals($s, $StatementAst)) { break }
+        if (Test-StepCallsFileDoWrapper -AstNode $s) { return $true }
+    }
+    return $false
+}
+
+function Test-StepFallbackPosition {
+    param($Node)
+    for ($child = $Node; $null -ne $child.Parent; $child = $child.Parent) {
+        $p = $child.Parent
+        if ($p -is [Management.Automation.Language.TryStatementAst]) {
+            foreach ($cc in $p.CatchClauses) {
+                if ([object]::ReferenceEquals($cc, $child)) {
+                    if (Test-StepCallsFileDoWrapper -AstNode $p.Body) { return $true }
+                    break
+                }
+            }
+        } elseif ($p -is [Management.Automation.Language.IfStatementAst]) {
+            $hasPrevFd = Test-StepHasPrecedingFileDoCall -StatementAst $p
+            if ($null -ne $p.ElseClause -and [object]::ReferenceEquals($p.ElseClause, $child)) {
+                foreach ($c in $p.Clauses) {
+                    if (Test-StepPositiveFileDoClause -CondAst $c.Item1 -BodyAst $c.Item2 -AllowAvailableMember $hasPrevFd) { return $true }
+                }
+            } else {
+                for ($k = 0; $k -lt $p.Clauses.Count; $k++) {
+                    if (-not [object]::ReferenceEquals($p.Clauses[$k].Item2, $child)) { continue }
+                    if (Test-StepNegatedFileDoGuard -CondAst $p.Clauses[$k].Item1 -AllowAvailableMember $hasPrevFd) { return $true }
+                    for ($j = 0; $j -lt $k; $j++) {
+                        if (Test-StepPositiveFileDoClause -CondAst $p.Clauses[$j].Item1 -BodyAst $p.Clauses[$j].Item2 -AllowAvailableMember $hasPrevFd) { return $true }
+                    }
+                    $nullVar = Get-StepNullGuardVar -CondAst $p.Clauses[$k].Item1
+                    if ($nullVar -and ($p.Parent -is [Management.Automation.Language.StatementBlockAst] -or
+                            $p.Parent -is [Management.Automation.Language.NamedBlockAst])) {
+                        $assignRe = '(?i)\$' + [regex]::Escape($nullVar) + '\s*='
+                        foreach ($s in $p.Parent.Statements) {
+                            if ([object]::ReferenceEquals($s, $p)) { break }
+                            if ($s -is [Management.Automation.Language.IfStatementAst] -and $s.Extent.Text -match $assignRe) {
+                                foreach ($sc in $s.Clauses) {
+                                    if ((Test-StepFileDoGuardCondition -CondAst $sc.Item1 -AllowAvailableMember $hasPrevFd) -or
+                                        (Test-StepCallsFileDoWrapper -AstNode $sc.Item2)) { return $true }
+                                }
+                            }
+                        }
+                    }
+                    break
+                }
+            }
+        } elseif ($p -is [Management.Automation.Language.StatementBlockAst] -or
+            $p -is [Management.Automation.Language.NamedBlockAst]) {
+            $curIdx = -1
+            for ($i = 0; $i -lt $p.Statements.Count; $i++) {
+                if ([object]::ReferenceEquals($p.Statements[$i], $child)) { $curIdx = $i; break }
+            }
+            if ($curIdx -gt 0) {
+                $seenFdCall = $false
+                for ($i = 0; $i -lt $curIdx; $i++) {
+                    $prev = $p.Statements[$i]
+                    if ($prev -is [Management.Automation.Language.IfStatementAst]) {
+                        foreach ($c in $prev.Clauses) {
+                            if ((Test-StepPositiveFileDoClause -CondAst $c.Item1 -BodyAst $c.Item2 -AllowAvailableMember $seenFdCall) -and
+                                (Test-StepBlockExits -BlockAst $c.Item2)) { return $true }
+                        }
+                    }
+                    if (-not $seenFdCall -and (Test-StepCallsFileDoWrapper -AstNode $prev)) { $seenFdCall = $true }
+                }
+            }
+        }
+    }
+    return $false
+}
+
 function Get-StepSite {
     param($File, [string]$Source)
     $tokens = $null
@@ -145,15 +309,10 @@ function Get-StepSite {
         if (-not $api) { continue }
 
         $inLoop = $false
-        $beside = $false
-        $inFunction = $false
         for ($p = $node.Parent; $p; $p = $p.Parent) {
-            if ($p -is [Management.Automation.Language.LoopStatementAst]) { $inLoop = $true }
-            $isFunction = -not $inFunction -and $p -is [Management.Automation.Language.FunctionDefinitionAst]
-            if ($isFunction) { $inFunction = $true }
-            if (($isFunction -or $p -is [Management.Automation.Language.IfStatementAst] -or
-                    $p -is [Management.Automation.Language.TryStatementAst]) -and $p.Extent.Text -match '(?:Sza)?FileDo') { $beside = $true }
+            if ($p -is [Management.Automation.Language.LoopStatementAst]) { $inLoop = $true; break }
         }
+        $beside = Test-StepFallbackPosition -Node $node
 
         $first = $node.Extent.StartLineNumber
         $reason = ''

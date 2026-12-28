@@ -68,6 +68,10 @@ namespace PQShell.Modern.Data
         public string WorkMode { get; set; } = string.Empty;
         public string Since { get; set; } = string.Empty;
         public string Seen { get; set; } = string.Empty;
+        public string Phase { get; set; } = string.Empty;
+        public string StepLine { get; set; } = string.Empty;
+        public string AlertLevel { get; set; } = string.Empty;
+        public string AlertReason { get; set; } = string.Empty;
         public int? SeenMinutes { get; set; }
         public bool Alive { get; set; }
         public string Elapsed { get; set; } = string.Empty;

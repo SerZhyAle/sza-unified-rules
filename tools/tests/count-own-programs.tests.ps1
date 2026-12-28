@@ -640,6 +640,25 @@ try {
             else { $env:SZA_PORTFOLIO_ROOT = $savedPqRoot }
         }
     }
+    Test-Case '18. CANONR-1411 proc_run recognizes filedo run --detach, run wait, run --log, and job run --place queue' {
+        $bgHome = Join-Path $scratch 'bg-proc-home'
+        $cmds = @(
+            'filedo run --detach --json -- make build'
+            'filedo run wait 42 --json'
+            'filedo run --log build.log --timeout 5m --json -- make test'
+            'filedo job run --place queue --queue state --json -- data append state.jsonl'
+            'Start-Job { make build }'
+            'Start-Process make -Wait'
+        )
+        $lines = foreach ($c in $cmds) {
+            @{ timestamp = '2026-12-28T10:00:00Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash'; input = @{ command = $c } }) } } | ConvertTo-Json -Compress -Depth 6
+        }
+        Write-Utf8 (Join-Path $bgHome '.claude/projects/demo/bg.jsonl') (($lines -join "`n") + "`n")
+        $out = (& python $counter --home $bgHome --agents claude --since 2026-12-28 --until 2026-12-28 --json 2>&1) -join "`n"
+        Assert ($LASTEXITCODE -eq 0) "bg proc_run exit $LASTEXITCODE : $out"
+        $j = $out | ConvertFrom-Json
+        Assert ($j.byKind.proc_run.own -eq 4 -and $j.byKind.proc_run.bypass -eq 2) "proc_run bg mismatch: $($j.byKind.proc_run | ConvertTo-Json -Compress)"
+    }
 }
 finally {
     if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }

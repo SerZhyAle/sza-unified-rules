@@ -198,30 +198,32 @@ try {
         $script:lastStdin = ''
         $script:cliPresent = $true
         $script:confirmReply = ''
+        $script:StoreCliMockExact = $null
         $script:storeState = @{
-            GetResponse        = ''
-            GetExit            = 0
-            PublishExit        = 0
-            PublishText        = 'Draft created'
-            UpdateExit         = 0
-            UpdateText         = 'Updated'
-            CommitExit         = 0
-            CommitText         = 'Committed'
-            PollExit           = 0
-            PollText           = 'Polled'
-            StatusExit         = 0
-            StatusText         = "Status: $PostCommitStatus"
-            DraftJson          = $null
-            PostCommitStatus     = $PostCommitStatus
-            PostCommitDetails    = $PostCommitDetails
-            ExistingNotes        = $ExistingNotes
-            CorruptReadbackVer   = $false
-            CorruptReadbackNotes = $false
-            PubDraftId           = '22222222-3333-4444-5555-666666666666'
-            PubDraftPackages     = $null
+            GetResponse              = ''
+            GetExit                  = 0
+            PublishExit              = 0
+            PublishText              = 'Draft created'
+            UpdateExit               = 0
+            UpdateText               = 'Updated'
+            CommitExit               = 0
+            CommitText               = 'Committed'
+            PollExit                 = 0
+            PollText                 = 'Polled'
+            StatusExit               = 0
+            StatusText               = "Status: $PostCommitStatus"
+            DraftJson                = $null
+            PostCommitStatus         = $PostCommitStatus
+            PostCommitDetails        = $PostCommitDetails
+            ExistingNotes            = $ExistingNotes
+            CorruptReadbackVer       = $false
+            CorruptReadbackNotes     = $false
+            CorruptReadbackUntouched = $false
+            PubDraftId               = '22222222-3333-4444-5555-666666666666'
+            PubDraftPackages         = $null
         }
         $body = New-SubmissionJson -Status $LiveStatus -Id $LiveId -Price $Price -PkgVersion $LiveVersion `
-            -Mandatory:$Mandatory -Consumables:$Consumables -NoPrice:$NoPrice -ExistingNotes $ExistingNotes -Wrap80
+            -Mandatory:$Mandatory -Consumables:$Consumables -NoPrice:$NoPrice -ExistingNotes $ExistingNotes
         $prefix = if ($LiveStatus -ceq 'Published') {
             'Could not find a Pending Submission, but found the Last Published Submission'
         } else {
@@ -243,6 +245,9 @@ try {
                 }
                 if ($script:storeState.CorruptReadbackNotes) {
                     $outJson = $outJson.Replace('New notes', 'Tampered notes')
+                }
+                if ($script:storeState.CorruptReadbackUntouched -and $script:lastStdin) {
+                    $outJson = $outJson.Replace('Ukrainian description', 'Ukrainian  description')
                 }
                 return "Found a Pending Submission`n$outJson"
             }
@@ -381,52 +386,32 @@ try {
     Run-Case 'channel draft without -ResumeChannelDraft (23f)' 1 'pending channel-created submission' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ChannelSubmissionIds = @('CHAN-ID-1') } | Out-Null
 
     Reset-MockStore
-    # CANONR-0606: a separator space that falls past column 80 is consumed by the wrap and a
-    # space kept at a line end stays - the unwrap must restore the first and keep the second,
-    # with escaped line breaks inside the string untouched.
-    $consumedValue = ('A' * 68) + ' first second' + "`r`n" + 'third line'
-    $consumedJson = ConvertTo-Json -InputObject ([ordered]@{ v = $consumedValue }) -Compress
-    $consumedWrapped = (Wrap-Cli80 -Line $consumedJson) -join "`n"
-    $consumedLine = (Wrap-Cli80 -Line $consumedJson)[0]
-    Assert-Sub ($consumedLine.Length -eq 80 -and $consumedLine[-1] -cne ' ') 'consumed-space fixture must end its first line at column 80 on a word'
-    $consumedParsed = ConvertFrom-StoreCliJson -Text $consumedWrapped -What 'consumed-space regression'
-    Assert-Sub ($consumedParsed.Ok -and $consumedParsed.Data.v -ceq $consumedValue) 'wrapped JSON must restore a space consumed at a wrap column and preserve escaped string line breaks'
+    # CANONR-1412: wrapped 80-column JSON must be rejected strictly (no heuristic space guessing).
+    $longDescJson = ConvertTo-Json -InputObject ([ordered]@{ Description = ('Standing description word ' * 6) }) -Compress
+    $wrappedSample = (Wrap-Cli80 -Line $longDescJson) -join "`n"
+    $wrappedParsed = ConvertFrom-StoreCliJson -Text $wrappedSample -What 'wrapped-json refusal'
+    Assert-Sub (-not $wrappedParsed.Ok) '80-column wrapped JSON must be rejected by strict ConvertFrom-StoreCliJson'
 
-    # CANONR-0606: a whitespace-free run longer than 80 columns is folded at column 80, even
-    # inside a JSON escape sequence - the unwrap must rejoin the fold with no space.
     $foldEscaped = '{"v":"' + ('\u0440' * 20) + '"}'
     $foldEscLines = for ($i = 0; $i -lt $foldEscaped.Length; $i += 80) { $foldEscaped.Substring($i, [Math]::Min(80, $foldEscaped.Length - $i)) }
-    $foldEscTail = $foldEscLines[0]
-    Assert-Sub ($foldEscLines.Count -ge 2 -and $foldEscTail -cmatch '\\u[0-9a-fA-F]{0,3}$') 'escape-fold fixture must split a \uXXXX escape at column 80'
-    $foldEscParsed = ConvertFrom-StoreCliJson -Text ($foldEscLines -join "`n") -What 'escape-fold regression'
-    $rrr = ([string][char]0x440) * 20
-    Assert-Sub ($foldEscParsed.Ok -and $foldEscParsed.Data.v -ceq $rrr) 'folded \uXXXX run must rejoin with no inserted space'
+    $foldEscParsed = ConvertFrom-StoreCliJson -Text ($foldEscLines -join "`n") -What 'wrapped-escape refusal'
+    Assert-Sub (-not $foldEscParsed.Ok) '80-column wrapped \uXXXX JSON must be rejected by strict ConvertFrom-StoreCliJson'
 
-    # CANONR-1161: a fold that lands exactly between two complete \uXXXX escapes takes no space.
-    $edgeJson = '{"vvv":"' + ('\u0440' * 20) + '"}'
-    $edgeLines = @($edgeJson.Substring(0, 80), $edgeJson.Substring(80))
-    Assert-Sub ($edgeLines[0] -cmatch '\\u0440$' -and $edgeLines[1] -cmatch '^\\u0440') 'escape-boundary fixture must split between two complete escapes'
-    $edgeParsed = ConvertFrom-StoreCliJson -Text ($edgeLines -join "`n") -What 'escape-boundary regression'
-    Assert-Sub ($edgeParsed.Ok -and $edgeParsed.Data.vvv -ceq $rrr) 'run folded between two \uXXXX escapes must rejoin with no inserted space'
-
-    # CANONR-1161 control: a space consumed at column 80 between two short escaped words comes back.
-    $wordLines = @(('{"vvv":"' + ('A' * 41) + ' ' + ('\u0440' * 5)), (('\u0440' * 3) + '"}'))
-    Assert-Sub ($wordLines[0].Length -eq 80) 'consumed-space escape fixture must end its first line at column 80'
-    $wordParsed = ConvertFrom-StoreCliJson -Text ($wordLines -join "`n") -What 'consumed-space escape control'
-    $wordValue = ('A' * 41) + ' ' + $rrr.Substring(0, 5) + ' ' + $rrr.Substring(0, 3)
-    Assert-Sub ($wordParsed.Ok -and $wordParsed.Data.vvv -ceq $wordValue) 'space consumed between two escaped words must be restored'
-
-    # CANONR-0606: an SAS upload URL longer than 160 columns folds across several 80-column
-    # lines - the unwrap must reassemble it without any inserted space.
-    $foldUrlValue = 'https://blob.core.windows.net/upload/pkg.zip?sv=2026&sig=' + ('Zb3TxG' * 30)
-    $foldUrlJson = ConvertTo-Json -InputObject ([ordered]@{ fileUploadUrl = $foldUrlValue }) -Compress
-    $foldUrlLines = for ($i = 0; $i -lt $foldUrlJson.Length; $i += 80) { $foldUrlJson.Substring($i, [Math]::Min(80, $foldUrlJson.Length - $i)) }
-    Assert-Sub ($foldUrlLines.Count -ge 4) 'URL-fold fixture must span at least four 80-column lines'
-    $foldUrlParsed = ConvertFrom-StoreCliJson -Text ($foldUrlLines -join "`n") -What 'url-fold regression'
-    Assert-Sub ($foldUrlParsed.Ok -and $foldUrlParsed.Data.fileUploadUrl -ceq $foldUrlValue) 'folded upload URL must reassemble with no inserted space'
+    # CANONR-1412: Compare-StoreSubmissionObject catches untouched-field differences and allows SAS query rotation only.
+    $cmpA = New-SubmissionJson -Status 'PendingCommit' -PkgVersion '2.0.0.0' | ConvertFrom-Json
+    $cmpB = New-SubmissionJson -Status 'PendingCommit' -PkgVersion '2.0.0.0' | ConvertFrom-Json
+    $cmpDiffs = [System.Collections.Generic.List[string]]::new()
+    Compare-StoreSubmissionObject -Expected $cmpA -Actual $cmpB -Diffs $cmpDiffs
+    Assert-Sub ($cmpDiffs.Count -eq 0) "identical submission objects must have 0 diffs (got: $($cmpDiffs -join '; '))"
+    $cmpB.fileUploadUrl = 'https://storeblob.blob.core.windows.net/upload/pkg.zip?sv=2026&sig=ROTATED'
+    Compare-StoreSubmissionObject -Expected $cmpA -Actual $cmpB -Diffs $cmpDiffs
+    Assert-Sub ($cmpDiffs.Count -eq 0) 'SAS query rotation on same base fileUploadUrl must be tolerated'
+    $cmpB.Listings.uk.BaseListing.Description = 'Ukrainian  description'
+    Compare-StoreSubmissionObject -Expected $cmpA -Actual $cmpB -Diffs $cmpDiffs
+    Assert-Sub ($cmpDiffs.Count -eq 1 -and $cmpDiffs[0] -ceq 'Listings.uk.BaseListing.Description differs') "untouched locale Description diff not reported: $($cmpDiffs -join '; ')"
 
     Reset-MockStore
-    $script:storeState.GetResponse = "Found pending submission`n" + (New-SubmissionJson -Status 'Published' -Wrap80)
+    $script:storeState.GetResponse = "Found pending submission`n" + (New-SubmissionJson -Status 'Published')
     Run-Case 'conflicting preamble' 1 'conflicting submission state' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile } | Out-Null
 
     Reset-MockStore -LiveVersion '2.0.0.0'
@@ -496,11 +481,24 @@ try {
     Assert-Sub ($sentObj.Listings.'en-us'.UnknownLocaleMeta -ceq 'keep-me' -and $sentObj.Listings.'en-us'.BaseListing.Images[0].FileName -ceq 'shot1.png') 'locale untouched fields not preserved'
     Assert-Sub ($sentObj.Listings.'en-us'.BaseListing.ReleaseNotes -ceq 'New notes' -and $sentObj.Listings.uk.BaseListing.ReleaseNotes -ceq 'Нові нотатки') 'updated ReleaseNotes not written'
 
-    # Read-back mismatch refusal before commit
+    # Read-back mismatch refusal before commit (planned field AND untouched field)
     Reset-MockStore
     $script:storeState.CorruptReadbackNotes = $true
     Run-Case 'read-back mismatch refuses before commit' 1 'draft read-back mismatch' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; Commit = $true; PreAuthorized = $true; PreAuthorizationRef = 'CANONR-0499' } | Out-Null
     Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^submission publish ' }).Count -eq 0) 'read-back mismatch must block commit'
+
+    # CANONR-1412: whole-object read-back catches damage in an untouched locale/field and blocks commit
+    Reset-MockStore
+    $script:storeState.CorruptReadbackUntouched = $true
+    Run-Case 'untouched-field read-back mismatch refuses before commit' 1 'Listings\.uk\.BaseListing\.Description differs' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; Commit = $true; PreAuthorized = $true; PreAuthorizationRef = 'CANONR-1412' } | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^submission publish ' }).Count -eq 0) 'untouched-field mismatch must block commit'
+
+    # CANONR-1412: non-exact draft read refuses to write metadata
+    Reset-MockStore
+    $script:StoreCliMockExact = $false
+    Run-Case 'non-exact draft read refuses metadata write' 1 'draft read is not proven exact' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir } | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^submission updateMetadata ' }).Count -eq 0) 'non-exact read must never call updateMetadata'
+    $script:StoreCliMockExact = $null
 
     # Resume own channel draft with -ResumeChannelDraft (skips publish -nc)
     Reset-MockStore -LiveStatus 'PendingCommit' -LiveId '22222222-3333-4444-5555-666666666666' -LiveVersion '2.0.0.0'
@@ -508,6 +506,18 @@ try {
         ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; ReplaceExisting = $true; EvidencePath = $evPath; ResumeChannelDraft = $true
     } | Out-Null
     Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 0) 'resumed channel draft must not re-run publish -nc'
+
+    # CANONR-1412: -ResumeChannelDraft with already-matching listing skips updateMetadata (never re-damages a corrected draft)
+    $correctedObj = New-SubmissionJson -Status 'PendingCommit' -Id '22222222-3333-4444-5555-666666666666' -PkgVersion '2.0.0.0' | ConvertFrom-Json
+    $correctedObj.Listings.'en-us'.BaseListing.ReleaseNotes = 'New notes'
+    $correctedObj.Listings.uk.BaseListing.ReleaseNotes = 'Нові нотатки'
+    Reset-MockStore
+    $script:storeState.GetResponse = "Found a Pending Submission`n" + ($correctedObj | ConvertTo-Json -Depth 12 -Compress)
+    Run-Case 'resume corrected draft with matching listing skips updateMetadata' 0 'listing copy already matches draft; skipping metadata update' @{
+        ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingDir = $deckDir; EvidencePath = $evPath; ResumeChannelDraft = $true
+    } | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^submission updateMetadata ' }).Count -eq 0) 'matching resumed draft must not call updateMetadata'
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 0) 'matching resumed draft must not call publish -nc'
 
     # --- 5b. CANONR-0506: PendingUpload draft acceptance & post-draft evidence recording ---
     $pendingPkgs = @(
@@ -524,7 +534,7 @@ try {
     Assert-Sub (([IO.File]::ReadAllText($evPending)) -match '"submissionId":"1152921505702738677"') 'PendingUpload draft submissionId missing from evidence'
 
     # Resume PendingUpload draft from evidence file
-    $pendingDraftBody = New-SubmissionJson -Status 'PendingCommit' -Id '1152921505702738677' -Packages $pendingPkgs -Wrap80
+    $pendingDraftBody = New-SubmissionJson -Status 'PendingCommit' -Id '1152921505702738677' -Packages $pendingPkgs
     Reset-MockStore
     $script:storeState.GetResponse = "Found a Pending Submission`n$pendingDraftBody"
     Run-Case 'resume PendingUpload channel draft from evidence' 0 'Store draft prepared \(submission 1152921505702738677' @{
@@ -614,12 +624,13 @@ try {
     $draftFile = Join-Path $scratch 'stub-draft.txt'
     $stdinLenFile = Join-Path $scratch 'stub-stdin-len.txt'
     [IO.File]::WriteAllText($pyHelper, @'
-import sys, os
+import sys, os, json
 payload = sys.stdin.buffer.read().decode('utf-8')
 with open(os.environ['SZA_TEST_STDIN_LEN'], 'w', encoding='utf-8') as f:
     f.write(str(len(payload)))
+pretty = json.dumps(json.loads(payload), indent=2, ensure_ascii=True)
 with open(os.environ['SZA_TEST_DRAFT_FILE'], 'w', encoding='utf-8') as f:
-    f.write('Found a Pending Submission\n' + payload)
+    f.write('Found a Pending Submission\n' + pretty)
 print('Updated')
 '@, [Text.UTF8Encoding]::new($false))
 
@@ -658,18 +669,20 @@ exit /b 1
     $liveObjJson = New-SubmissionJson -Status 'Published' -PkgVersion '1.0.0.0'
     $scriptFull = (Resolve-Path -LiteralPath $submissionScript).Path
 
-    # 7a: Process run with >65,000-char UTF-8 (Cyrillic + Chinese) metadata + -Json output
+    # 7a: Process run with >65,000-char UTF-8 (Cyrillic + Chinese) metadata + -Json output via wide console
     $bigListingJson = Join-Path $scratch 'big-listing.json'
-    $bigFiller = 'Привет мир 你好世界 ' * 4000
-    [IO.File]::WriteAllText($bigListingJson, (ConvertTo-Json @{ 'en-us' = @{ Description = $bigFiller.Substring(0, 9900); ReleaseNotes = 'Привет мир 你好世界' }; 'uk' = @{ ReleaseNotes = 'Оновлення' } }), [Text.UTF8Encoding]::new($false))
+    $bigFiller = 'Привет мир 你好世界 ' * 400
+    [IO.File]::WriteAllText($bigListingJson, (ConvertTo-Json @{ 'en-us' = @{ Description = $bigFiller.Substring(0, 4500); ReleaseNotes = 'Привет мир 你好世界' }; 'uk' = @{ ReleaseNotes = 'Оновлення' } }), [Text.UTF8Encoding]::new($false))
     $padObj = $liveObjJson | ConvertFrom-Json
-    $padObj | Add-Member -Name 'LargeExistingPad' -Value ('X' * 65000) -MemberType NoteProperty -Force
-    $paddedLiveJson = $padObj | ConvertTo-Json -Depth 12 -Compress
+    for ($pi = 1; $pi -le 5; $pi++) {
+        $padObj | Add-Member -Name "LargeExistingPad$pi" -Value ('X' * 14000) -MemberType NoteProperty -Force
+    }
+    $paddedLiveJson = $padObj | ConvertTo-Json -Depth 12
     $pubDraftObj = $paddedLiveJson | ConvertFrom-Json
     $pubDraftObj.Status = 'PendingCommit'
     $pubDraftObj.Id = '33333333-4444-5555-6666-777777777777'
     $pubDraftObj.ApplicationPackages = @(@{ Version = '2.0.0.0'; FileName = 'Sample.msix' })
-    $pubDraftJson = $pubDraftObj | ConvertTo-Json -Depth 12 -Compress
+    $pubDraftJson = $pubDraftObj | ConvertTo-Json -Depth 12
     [IO.File]::WriteAllText($liveFile, "Could not find a Pending Submission, but found the Last Published Submission`n$paddedLiveJson", [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($pubDraftFile, "Found a Pending Submission`n$pubDraftJson", [Text.UTF8Encoding]::new($false))
     if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
@@ -683,6 +696,15 @@ exit /b 1
     Assert-Sub (($procOut -join ' ') -notmatch 'SELLER-SECRET|TENANT-SECRET|CLIENT-SECRET|sig=SECRETVALUE') 'process -Json leaked secret/SAS'
     $stdinLen = [int]([IO.File]::ReadAllText($stdinLenFile).Trim())
     Assert-Sub ($stdinLen -gt 65000) "stdin payload was not >65000 chars (got $stdinLen)"
+
+    # 7d: CANONR-1412 wide-console overflow detection (margin hit -> Exact=$false)
+    $overflowFile = Join-Path $scratch 'stub-overflow.txt'
+    [IO.File]::WriteAllText($overflowFile, ('{"v":"' + ('A' * 450) + '"}'), [Text.UTF8Encoding]::new($false))
+    $env:SZA_TEST_LIVE_FILE = $overflowFile
+    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
+    $wcOverflow = Invoke-StoreCliWideConsole -ExecutablePath (Join-Path $stubDir 'msstore.cmd') -Arguments @('submission', 'get', 'ABCDEFGHIJKL') -Width 400 -Height 400
+    Assert-Sub (-not $wcOverflow.Exact -and $wcOverflow.ExactReason -match 'margin') "wide-console overflow must return Exact=false (got Exact=$($wcOverflow.Exact) Reason=$($wcOverflow.ExactReason))"
+    $env:SZA_TEST_LIVE_FILE = $liveFile
 
     # 7b + 7c: Child pwsh with redirected stdin tests non-interactive -Commit refusal (exit 1) and manual fallback (exit 2, single line)
     [IO.File]::WriteAllText($liveFile, "Could not find a Pending Submission, but found the Last Published Submission`n$liveObjJson", [Text.UTF8Encoding]::new($false))
