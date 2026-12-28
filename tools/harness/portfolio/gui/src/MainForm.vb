@@ -1090,7 +1090,11 @@ Partial Class MainForm
                             End If
                         End If
                         Dim idle = w.Alive AndAlso repoText = ""
+                        Dim pinLabel = PortfolioState.FormatWorkerPinLabel(w)
                         Dim titleText = If(idle, "idle - waiting for work", w.Title)
+                        If pinLabel <> "" Then
+                            titleText = If(titleText <> "", $"{pinLabel} - {titleText}", pinLabel)
+                        End If
                         Dim seenText = w.LastSeenText.Replace("last seen ", "")
                         Dim agentModel = FormatAgentModel(w.Agent, w.Model)
                         Dim effectiveStop = PortfolioState.GetEffectiveWorkerStopLevel(stopInfo, w)
@@ -1113,6 +1117,7 @@ Partial Class MainForm
                         End If
                         wRow.Tag = w
                         SetCellToolTipIfChanged(wRow.Cells("colSlot"), $"PID {w.Pid}")
+                        SetCellToolTipIfChanged(wRow.Cells("colWorkerTitle"), pinLabel)
                         Dim stateTip = ""
                         If w.Alive AndAlso effectiveStop <> "" Then
                             Select Case effectiveStop
@@ -1125,6 +1130,9 @@ Partial Class MainForm
                                 Case "kill"
                                     stateTip = $"Worker #{w.Slot} is being force-killed"
                             End Select
+                        End If
+                        If pinLabel <> "" Then
+                            stateTip = If(stateTip <> "", stateTip & Environment.NewLine & pinLabel, pinLabel)
                         End If
                         SetCellToolTipIfChanged(wRow.Cells("colWorkerAlive"), stateTip)
                         Dim desiredFore = If(w.Alive AndAlso effectiveStop <> "", p.StatusWarning, If(idle, p.TextMuted, If(w.Alive, p.StatusSuccess, p.TextMuted)))
@@ -2788,6 +2796,7 @@ Partial Class MainForm
                 sb.Append(w.Slot).Append(":"c).Append(w.Pid).Append(":"c).Append(If(w.Alive, "1", "0")).Append(":"c) _
                   .Append(directStop).Append(":"c).Append(effectiveStop).Append(":"c) _
                   .Append(w.Repository).Append(":"c).Append(w.Ticket).Append(":"c).Append(w.DrainCarry).Append(":"c) _
+                  .Append(w.PinnedRepo).Append(":"c).Append(If(w.StrictRepo, "1", "0")).Append(":"c).Append(w.WorkMode).Append(":"c) _
                   .Append(w.Title).Append(":"c).Append(w.Agent).Append(":"c).Append(w.Model).Append(":"c) _
                   .Append(w.Elapsed).Append(":"c).Append(w.LastSeenText).Append(";"c)
             Next
@@ -3051,7 +3060,7 @@ Partial Class MainForm
         End If
 
         Dim mStart As New ToolStripMenuItem("Start continuous worker here..") With {
-            .ToolTipText = $"Opens a new terminal running a continuous worker for '{r.Key}' only (asks to confirm first; 'pq start -Repo {r.Key}')"
+            .ToolTipText = $"Opens a new terminal running a continuous worker that prioritizes '{r.Key}' and takes work from the general queue when '{r.Key}' has nothing ready, returning automatically when ready tickets appear (asks to confirm first; 'pq start -Repo {r.Key}'; add -StrictRepo to keep strict one-project mode)"
         }
         AddHandler mStart.Click, Sub() StartProjectWorker(r)
 
@@ -3100,10 +3109,10 @@ Partial Class MainForm
     End Sub
 
     Private Sub StartProjectWorker(r As RepoInfo)
-        ' A worker for one project runs for as long as the project has tickets: a visible terminal like Start,
-        ' where pq's own refusal (unknown or held project, STOP, no agent) stays on screen.
+        ' A pinned worker prioritizes this project, takes general-queue work when nothing here is ready, and
+        ' returns automatically when ready tickets appear (add -StrictRepo for strict one-project mode).
         ' A click anywhere in the cell, or a double click, must not start two workers that spend tokens: ask first.
-        If MessageBox.Show(Me, $"Start a worker that takes tickets of '{r.Key}' only?", "Start on this project", MessageBoxButtons.YesNo, MessageBoxIcon.Question) <> DialogResult.Yes Then Return
+        If MessageBox.Show(Me, $"Start a worker that prioritizes '{r.Key}'? When '{r.Key}' has nothing ready, it takes work from the general queue and returns automatically when '{r.Key}' has ready tickets again. Use 'pq start -Repo {r.Key} -StrictRepo' to keep strict one-project mode.", "Start on this project", MessageBoxButtons.YesNo, MessageBoxIcon.Question) <> DialogResult.Yes Then Return
         LogConsole($"Launching 'pq start -Repo {r.Key}' in a new terminal..")
         Dim err = PqCli.LaunchInteractive("start", "-Repo", r.Key)
         If err IsNot Nothing Then

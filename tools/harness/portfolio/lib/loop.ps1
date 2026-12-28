@@ -7,7 +7,11 @@
 #   Get-PqStoppedRepos          keys of enabled repositories whose shared queue stop file exists (rule 26).
 #   Get-PqOccupiedRepos         checks run\repo-*.lock; returns keys of non-concurrent repositories held by live PIDs.
 #   Get-PqWorkerSlot            reserves the first available worker slot k in 1..maxWorkers.
-#   Set-PqWorkerState           updates run\worker-<k>.json with the worker's current repository and ticket.
+#   Set-PqWorkerState           updates run\worker-<k>.json with the worker's current repository, ticket, and privateMb.
+#   Get-PqWorkerMemoryMb        returns this process's private memory in MB rounded to 1 decimal (or $null).
+#   Get-PqWorkerMemorySnapshot  read-only snapshot of live worker memory rows from run\worker-*.json.
+#   Test-PqWorkerRecycleDue     pure check for between-passes workerRecycle age/memory limits (TASK-FLOW 0.95).
+#   Invoke-PqTurnMemoryTrim     clears turn/text/preflight caches and compacts the GC heap between passes and waits.
 #   Remove-PqWorkerState        removes run\worker-<k>.json.
 #   Lock-PqRepo                 takes run\repo-<key>.lock for a non-concurrent repository pass.
 #   Set-PqRepoLockPass          records the pass's runner process on that lock, so an orphaned pass keeps it held.
@@ -34,6 +38,8 @@ $script:PqLaunchFailBackoffSeconds = @(30, 120)
 $script:PqResourceWaitRecheckSeconds = 60
 # Test seam: when > 0, overrides the wait-loop poll slice duration in milliseconds (0 = use $poll * 1000).
 $script:PqWaitPollMsOverride = 0
+# Default idle, slot-wait, noAgent, and pause wait slice duration in milliseconds (5 s reduces FileDO wait spawns 5x).
+$script:PqIdleWaitSliceMs = 5000
 # Cooldown before retrying a failed code-change reload when watched file write times have not changed (CANONR-0696).
 $script:PqCodeRetryCooldownSeconds = 30
 
@@ -719,7 +725,7 @@ function Remove-PqStaleWorkerFiles {
     return [int[]]@($removed)
 }
 
-function Get-PqWorkerSlot($Registry) {
+function Get-PqWorkerSlot($Registry, [string]$PinnedRepo = '', [switch]$StrictRepo) {
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
@@ -733,11 +739,124 @@ function Get-PqWorkerSlot($Registry) {
                 if ($null -ne $st -and $st.ticket) {
                     Reclaim-PqDeadWorker -WorkerState $st -Slot $k -Root $root
                 }
-                Set-PqWorkerState -Slot $k
+                Set-PqWorkerState -Slot $k -PinnedRepo $PinnedRepo -StrictRepo ([bool]$StrictRepo)
                 return $k
             }
         }
         return $null
+    }
+}
+
+function Get-PqWorkerMemoryMb {
+    $proc = $null
+    try {
+        $proc = [Diagnostics.Process]::GetCurrentProcess() # native-guard: self-process telemetry polled on heartbeats; avoids spawning filedo or reopening engine serve
+        $proc.Refresh()
+        return [Math]::Round([double]$proc.PrivateMemorySize64 / 1MB, 1)
+    }
+    catch {
+        return $null
+    }
+    finally {
+        if ($null -ne $proc) { $proc.Dispose() }
+    }
+}
+
+function Get-PqWorkerMemorySnapshot {
+    param(
+        [string]$Root = '',
+        [switch]$IncludeLive
+    )
+    if (-not $Root) { $Root = Get-PqRoot }
+    $runDir = Join-Path $Root 'run'
+    if (-not [IO.Directory]::Exists($runDir)) { return @() } # native-guard: read-only helper matches Get-PqOccupiedRepos / Remove-PqStaleWorkerFiles
+    $nowUtc = [DateTimeOffset]::UtcNow
+    $rows = [Collections.Generic.List[object]]::new()
+    foreach ($wfi in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden)) {
+        if ($wfi.Name -notmatch '^worker-(\d+)\.json$') { continue }
+        $slotNum = [int]$Matches[1]
+        $st = Read-PqState $wfi.FullName
+        if ($null -eq $st) { continue }
+        $wpid = [int](Get-PqValue $st 'pid' 0)
+        $startedAt = [string](Get-PqValue $st 'startedAt' '')
+        if ($wpid -le 0) { continue }
+        $liveRec = $null
+        if ($IncludeLive) {
+            try {
+                $found = @(Get-SzaFileDoProcesses -ProcessId $wpid -Details)
+                if ($found.Count -eq 0) { continue }
+                $cand = $found[0]
+                if ($startedAt) {
+                    if ($cand.ExactStartTime -and $cand.StartedAtUtc.ToString('o') -cne $startedAt) { continue }
+                    if (-not $cand.ExactStartTime -and $null -ne $cand.StartedAtUtc) {
+                        $expectedUtc = [DateTimeOffset]::Parse($startedAt, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+                        if ([Math]::Abs(($cand.StartedAtUtc - $expectedUtc).TotalSeconds) -ge 2) { continue }
+                    }
+                }
+                $liveRec = $cand
+            }
+            catch { continue }
+        }
+        elseif (-not (Test-PqProcessAlive $wpid $startedAt)) {
+            continue
+        }
+        $ageMinutes = $null
+        $ageBasis = if ($startedAt) { $startedAt } else { [string](Get-PqValue $st 'since' '') }
+        if ($ageBasis) {
+            $parsedAge = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($ageBasis, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsedAge)) {
+                $ageMinutes = [Math]::Round([Math]::Max(0.0, ($nowUtc - $parsedAge.ToUniversalTime()).TotalMinutes), 1)
+            }
+        }
+        $privRaw = Get-PqValue $st 'privateMb' $null
+        $privMb = if ($null -ne $privRaw) { [Math]::Round([double]$privRaw, 1) } else { $null }
+        $livePrivMb = if ($null -ne $liveRec -and $null -ne $liveRec.PrivateBytes) { [Math]::Round([double]$liveRec.PrivateBytes / 1MB, 1) } else { $null }
+        $liveWsMb = if ($null -ne $liveRec -and $null -ne $liveRec.WorkingSetBytes) { [Math]::Round([double]$liveRec.WorkingSetBytes / 1MB, 1) } else { $null }
+        $rows.Add([pscustomobject]@{
+            slot             = $slotNum
+            pid              = $wpid
+            repository       = (Get-PqValue $st 'repository' $null)
+            ticket           = (Get-PqValue $st 'ticket' $null)
+            startedAt        = $startedAt
+            since            = [string](Get-PqValue $st 'since' '')
+            seen             = [string](Get-PqValue $st 'seen' '')
+            ageMinutes       = $ageMinutes
+            privateMb        = $privMb
+            livePrivateMb    = $livePrivMb
+            liveWorkingSetMb = $liveWsMb
+        })
+    }
+    return @($rows | Sort-Object -Property slot)
+}
+
+function Invoke-PqTurnMemoryTrim {
+    param(
+        [hashtable]$PickerCache = $null,
+        [hashtable]$RankSnapshots = $null,
+        [switch]$NoCollect
+    )
+    if ($null -ne $PickerCache) { try { $PickerCache.Clear() } catch { } }
+    if ($null -ne $RankSnapshots) { try { $RankSnapshots.Clear() } catch { } }
+    try {
+        if (Test-SzaFunction Clear-SzaFileDoTextCache) { Clear-SzaFileDoTextCache }
+        else { $global:SzaFileDoTextStore = $null }
+    }
+    catch { }
+    try {
+        if (Test-SzaFunction Reset-PqPreflightCache) { Reset-PqPreflightCache }
+        else {
+            $jc = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaSpecCatalogJsonlCache')
+            if ($null -ne $jc) { $jc.Clear() }
+            $global:SzaProfileAppCache = $null
+        }
+    }
+    catch { }
+    if (-not $NoCollect) {
+        try {
+            [Runtime.GCSettings]::LargeObjectHeapCompactionMode = [Runtime.GCLargeObjectHeapCompactionMode]::CompactOnce
+            [GC]::Collect(2, [GCCollectionMode]::Aggressive, $true, $true)
+        }
+        catch { }
     }
 }
 
@@ -755,6 +874,10 @@ function Update-PqWorkerSeen([int]$Slot) {
                 } else {
                     $state | Add-Member -NotePropertyName 'seen' -NotePropertyValue $now
                 }
+                $privMb = Get-PqWorkerMemoryMb
+                if ($null -ne $privMb) {
+                    $state | Add-Member -NotePropertyName 'privateMb' -NotePropertyValue $privMb -Force
+                }
                 $tmp = "$wf.$PID.tmp"
                 Set-SzaFileDoText -Path $tmp -Content ($state | ConvertTo-Json -Compress) -Bom -Replace
                 Move-PqStateFile -TempPath $tmp -TargetPath $wf
@@ -763,12 +886,27 @@ function Update-PqWorkerSeen([int]$Slot) {
     }
 }
 
-function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = $null, [string]$Title = $null, [string]$Agent = $null, [string]$Carry = $null, [string]$CarryAgent = $null, [string]$WaitAgent = $null, [string[]]$WaitAgents = @(), [string]$WaitSince = $null, [string[]]$Domains = @(), [string[]]$BuildDomains = @(), [string]$DomainMode = '') {
+function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = $null, [string]$Title = $null, [string]$Agent = $null, [string]$Carry = $null, [string]$CarryAgent = $null, [string]$WaitAgent = $null, [string[]]$WaitAgents = @(), [string]$WaitSince = $null, [string[]]$Domains = @(), [string[]]$BuildDomains = @(), [string]$DomainMode = '', [string]$PinnedRepo = $null, [Nullable[bool]]$StrictRepo = $null, [string]$WorkMode = $null) {
+    $hasPinnedParam = $PSBoundParameters.ContainsKey('PinnedRepo')
+    $hasStrictParam = $PSBoundParameters.ContainsKey('StrictRepo')
     Invoke-PqStateLock {
         $root = Get-PqRoot
         $runDir = Join-Path $root 'run'
         New-SzaFileDoDirectory -Path $runDir -Permanent
         $wf = Join-Path $runDir "worker-$Slot.json"
+        $effPinned = ''
+        $effStrict = $false
+        if ($hasPinnedParam) {
+            $effPinned = [string]$PinnedRepo
+            $effStrict = if ($hasStrictParam -and $null -ne $StrictRepo) { [bool]$StrictRepo } else { $false }
+        }
+        else {
+            $existing = Read-PqState $wf
+            if ($null -ne $existing -and [int](Get-PqValue $existing 'pid' 0) -eq $PID -and (Test-PqStateOwner $existing)) {
+                $effPinned = [string](Get-PqValue $existing 'pinnedRepo' '')
+                $effStrict = if ($hasStrictParam -and $null -ne $StrictRepo) { [bool]$StrictRepo } else { [bool](Get-PqValue $existing 'strictRepo' $false) }
+            }
+        }
         $now = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         $obj = [ordered]@{
             pid = $PID
@@ -781,6 +919,22 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
             seen = $now
             dirtySpool = $true
         }
+        if ($effPinned) {
+            $effMode = if ($WorkMode) {
+                $WorkMode
+            }
+            elseif ($Repo) {
+                if ($effStrict -or $Repo -ieq $effPinned) { 'pinned' } else { 'fallback' }
+            }
+            else {
+                'idle'
+            }
+            $obj.pinnedRepo = $effPinned
+            $obj.strictRepo = [bool]$effStrict
+            $obj.workMode = $effMode
+        }
+        $privMb = Get-PqWorkerMemoryMb
+        if ($null -ne $privMb) { $obj.privateMb = $privMb }
         # TASK-FLOW 0.89 section 64 item D: the code this pass may change. Without the fields a reader takes all of it as held.
         if ($DomainMode) {
             $obj.domains = [string[]]@($Domains)
@@ -1845,6 +1999,7 @@ function Select-PqPendingCrossAuditCandidate {
         [string[]]$CapRepos = @(),
         [string[]]$Exclude = @(),
         [string]$OnlyRepo = '',
+        [string]$PinnedRepo = '',
         $Log = $null,
         [string]$RunId = '',
         [int]$Slot = 0,
@@ -1900,7 +2055,8 @@ function Select-PqPendingCrossAuditCandidate {
             continue
         }
         if (-not $SkipOccupancy) {
-            $namedRepo = [bool]$OnlyRepo -and $rKey -ieq $OnlyRepo
+            $exemptRepo = if ($PinnedRepo) { $PinnedRepo } else { $OnlyRepo }
+            $namedRepo = [bool]$exemptRepo -and $rKey -ieq $exemptRepo
             $occ = Get-PqRepoOccupancy -Repo $repoRec -Registry $Registry -HarnessRoot $HarnessRoot -SkipTranscript:$namedRepo -TicketId $tId
             if ($occ.occupied) { continue }
         }
@@ -2048,10 +2204,49 @@ function Invoke-PqPostPassCrossAudit {
     return @{ action = 'none'; why = $qual.why }
 }
 
-# The exit code of a worker that ends because its own code changed (run.codeChanged). It is not 0 on purpose: the supervisor
-# below starts the worker again on this code alone, so an owner stop, a reached ceiling or an error (all other codes) ends
-# the window instead of starting the worker again. EX_TEMPFAIL of sysexits.h.
+# The exit code of a worker that ends because its own code changed (run.codeChanged) or recycled (run.recycle). It is
+# not 0 on purpose: the supervisor below starts the worker again on this code alone, so an owner stop, a reached ceiling
+# or an error (all other codes) ends the window instead of starting the worker again. EX_TEMPFAIL of sysexits.h.
 function Get-PqRestartExitCode { return 75 }
+
+# Pure helper for bounded between-passes worker recycle (TASK-FLOW 0.95 section 70).
+# 0 disables either limit; returns @{ due; reason; ageHours; privateMb; maxAgeHours; maxMemoryMb }.
+function Test-PqWorkerRecycleDue {
+    param(
+        [AllowNull()]$Registry,
+        [Parameter(Mandatory)][double]$ElapsedHours,
+        [Nullable[double]]$PrivateMb = $null
+    )
+    $defaults = Get-Variable -Name PqWorkerRecycleDefaults -Scope Script -ValueOnly -ErrorAction Ignore
+    $maxAge = if ($null -ne $defaults) { [double]$defaults.maxAgeHours } else { 6.0 }
+    $maxMem = if ($null -ne $defaults) { [double]$defaults.maxMemoryMb } else { 1024.0 }
+    $wr = Get-PqValue $Registry 'workerRecycle'
+    if (Test-PqObjectValue $wr) {
+        $rawAge = Get-PqValue $wr 'maxAgeHours' $null
+        if ($null -ne $rawAge -and (Test-PqNumberValue $rawAge) -and [double]::IsFinite([double]$rawAge) -and [double]$rawAge -ge 0) {
+            $maxAge = [double]$rawAge
+        }
+        $rawMem = Get-PqValue $wr 'maxMemoryMb' $null
+        if ($null -ne $rawMem -and (Test-PqNumberValue $rawMem) -and [double]::IsFinite([double]$rawMem) -and [double]$rawMem -ge 0) {
+            $maxMem = [double]$rawMem
+        }
+    }
+    $ageFinite = [double]::IsFinite($ElapsedHours)
+    $ageRaw = if ($ageFinite) { [Math]::Max(0.0, $ElapsedHours) } else { 0.0 }
+    $memValid = ($null -ne $PrivateMb -and [double]::IsFinite([double]$PrivateMb))
+    $memRaw = if ($memValid) { [Math]::Max(0.0, [double]$PrivateMb) } else { $null }
+    $ageHit = ($maxAge -gt 0 -and $ageFinite -and $ageRaw -ge $maxAge)
+    $memHit = ($maxMem -gt 0 -and $memValid -and $memRaw -ge $maxMem)
+    $reason = if ($ageHit -and $memHit) { 'both' } elseif ($ageHit) { 'age' } elseif ($memHit) { 'memory' } else { '' }
+    return @{
+        due         = ($ageHit -or $memHit)
+        reason      = $reason
+        ageHours    = [Math]::Round($ageRaw, 3)
+        privateMb   = $(if ($null -ne $memRaw) { [Math]::Round($memRaw, 1) } else { $null })
+        maxAgeHours = $maxAge
+        maxMemoryMb = $maxMem
+    }
+}
 
 # An open-ended worker (`pq start` with no -Ticket and no -MaxTickets) runs in a child process of the one the owner launched,
 # and the child is started again while it ends with the restart code, so it picks up its own new code. The restart lives in
@@ -2090,7 +2285,7 @@ function Invoke-PqSupervised {
         $child.Dispose()
         if ($code -ne (Get-PqRestartExitCode)) { return $code }
         $restarted = $true
-        Write-Host 'pq code changed - the worker starts again with the new code'
+        Write-Host 'pq worker restart requested (code changed or age/memory recycle) - starting a fresh worker'
         if ($ThrottleSeconds -gt 0 -and $sw.Elapsed.TotalSeconds -lt 20) { Wait-SzaFileDoDuration -Duration "${ThrottleSeconds}s" }
     }
 }
@@ -2373,13 +2568,14 @@ function Start-PqLoop {
         # S0027: 'key:id' = exactly one pass on that ticket whatever its rank, then exit (never waits, never another
         # ticket; exit 3 with a reason when it is not run); 'key' = a normal worker that ranks only that project.
         [string]$OnlyTicket = '',
-        [string]$OnlyRepo = ''
+        [string]$OnlyRepo = '',
+        [switch]$StrictRepo
     )
     $named = $null
     $namedFail = ''
     $namedPassRan = $false
-    if ($OnlyTicket -or $OnlyRepo) {
-        $tv = Test-PqStartTarget -Registry $Registry -Ticket $OnlyTicket -Repo $OnlyRepo -MaxTickets $MaxTickets
+    if ($OnlyTicket -or $OnlyRepo -or $StrictRepo) {
+        $tv = Test-PqStartTarget -Registry $Registry -Ticket $OnlyTicket -Repo $OnlyRepo -MaxTickets $MaxTickets -StrictRepo:$StrictRepo
         if (-not $tv.ok) { Write-PqError $tv.name $tv.message; return 2 }
         $named = $tv.named
     }
@@ -2404,7 +2600,7 @@ function Start-PqLoop {
             Remove-SzaFileDoItem -Path $stopPath -Permanent -NoUndo
             Write-Host 'cleared STOP file'
         }
-        Get-PqWorkerSlot $Registry
+        Get-PqWorkerSlot -Registry $Registry -PinnedRepo $OnlyRepo -StrictRepo:$StrictRepo
     }
     if ($slot -eq -1) { Write-PqError 'StopInProgress' 'STOP is still draining live workers'; return 3 }
     if ($null -eq $slot) {
@@ -2441,17 +2637,18 @@ function Start-PqLoop {
     $startD.queueHash = $(try { $qpStart = Get-PqQueuePath $Registry; if ([IO.File]::Exists($qpStart)) { Get-SzaFileDoSha256 -Path $qpStart } else { $null } } catch { $null }) # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
     $startD.host = Get-PqHostInfo
     if ($null -ne $named) { $startD.target = "ticket:$($named.repo):$($named.id)" }
-    elseif ($OnlyRepo) { $startD.target = "repo:$OnlyRepo" }
+    elseif ($OnlyRepo) {
+        $startD.target = "repo:$OnlyRepo"
+        $startD.strictRepo = [bool]$StrictRepo
+    }
     $null = Write-PqEvent -Log $log -Ev 'run.start' -Run $runId -Worker $slot -D $startD
-    $repoOnly = @{}
-    if ($OnlyRepo) { $repoOnly.OnlyRepo = $OnlyRepo }
     Write-PqOwnerAction 'start'
     $compactConsole = ($env:SZA_PQ_VERBOSE -cne '1')
     if ($compactConsole) {
         $ordText = if (Test-SzaFunction Get-PqQueueOrder) { Get-PqQueueOrder $Registry } else { 'rank' }
         $provText = @(@($Registry.agentOrder) | ForEach-Object { [string]$_ }) -join ' > '
         $extras = [Collections.Generic.List[string]]::new()
-        if ($OnlyRepo) { $extras.Add("repo=$OnlyRepo") }
+        if ($OnlyRepo) { $extras.Add($(if ($StrictRepo) { "repo=$OnlyRepo (strict)" } else { "repo=$OnlyRepo" })) }
         if ($OnlyTicket) { $extras.Add("ticket=$OnlyTicket") }
         if ($Drain) { $extras.Add('drain') }
         if ($null -ne $Until) { $extras.Add("until=$($Until.ToString('HH:mm'))") }
@@ -2459,7 +2656,10 @@ function Start-PqLoop {
         Write-Host "[pq$slot] worker started | order=$ordText | providers: $provText$exText" -ForegroundColor Cyan
         try { $host.UI.RawUI.WindowTitle = "[pq$slot] starting" } catch { }
     }
-    if ($OnlyRepo) { Write-PqPickupLine 'pickup' "repo $OnlyRepo pinned at start (own sessions ignored; lease/lock/hold still apply)" 'DarkCyan' }
+    if ($OnlyRepo) {
+        if ($StrictRepo) { Write-PqPickupLine 'pickup' "repo $OnlyRepo pinned (strict: no fallback; own sessions ignored; lease/lock/hold still apply)" 'DarkCyan' }
+        else { Write-PqPickupLine 'pickup' "repo $OnlyRepo pinned at start (general fallback when empty; own sessions ignored; lease/lock/hold still apply)" 'DarkCyan' }
+    }
 
     $harness = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 
@@ -2536,6 +2736,7 @@ function Start-PqLoop {
     $sameRunErrStreak = 0
     $loggedBadQueueRows = [hashtable]::new([StringComparer]::Ordinal)
     $turnPickerCache = @{}
+    $xrepoSnaps = @{}
     $rerankAfterSkip = $false
     $activeCacheClaim = $null
 
@@ -2586,6 +2787,31 @@ function Start-PqLoop {
                             Write-Host "  $line" -ForegroundColor Yellow
                         }
                     }
+                }
+            }
+
+            # Bounded between-passes worker recycle (TASK-FLOW 0.95 section 70, EVENTS.md section 31).
+            # Only open-ended supervised workers recycle; a pending STOP, worker stop, or active drain carry wins.
+            if ($null -eq $named -and $MaxTickets -le 0 -and $env:SZA_PQ_SUPERVISED -ceq '1' -and -not $drainCarry -and -not [IO.File]::Exists($stopPath) -and $null -eq (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                $recycleDue = Test-PqWorkerRecycleDue -Registry $Registry -ElapsedHours $runSw.Elapsed.TotalHours -PrivateMb (Get-PqWorkerMemoryMb)
+                if ($recycleDue.due -and $recycleDue.reason -in @('memory', 'both')) {
+                    Invoke-PqTurnMemoryTrim -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps
+                    $recycleDue = Test-PqWorkerRecycleDue -Registry $Registry -ElapsedHours $runSw.Elapsed.TotalHours -PrivateMb (Get-PqWorkerMemoryMb)
+                }
+                if ($recycleDue.due) {
+                    $null = Write-PqEvent -Log $log -Ev 'run.recycle' -Run $runId -Worker $slot -D ([ordered]@{
+                        reason = $recycleDue.reason
+                        ageHours = $recycleDue.ageHours
+                        privateMb = $recycleDue.privateMb
+                        maxAgeHours = $recycleDue.maxAgeHours
+                        maxMemoryMb = $recycleDue.maxMemoryMb
+                        passes = $passCount
+                        action = 'restart'
+                    })
+                    $memLabel = if ($null -ne $recycleDue.privateMb) { $recycleDue.privateMb } else { 'n/a' }
+                    Write-Host "pq worker recycle ($($recycleDue.reason): age=$($recycleDue.ageHours)h/$($recycleDue.maxAgeHours)h, mem=${memLabel}MB/$($recycleDue.maxMemoryMb)MB, passes=$passCount) - ending run for automatic restart (exit $(Get-PqRestartExitCode))"
+                    $exitCode = Get-PqRestartExitCode
+                    break
                 }
             }
 
@@ -2676,7 +2902,10 @@ function Start-PqLoop {
                         $paused = $true
                     }
                     $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -DebounceMs 2500 -MaxWaitMs 10000 -Log
-                    Wait-SzaFileDoDuration -Duration '1s'
+                    if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
+                    $pauseWaitMs = if ($script:PqWaitPollMsOverride -gt 0) { [int]$script:PqWaitPollMsOverride } else { [int]$script:PqIdleWaitSliceMs }
+                    if ($pauseWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${pauseWaitMs}ms" }
+                    else { Start-Sleep -Milliseconds $pauseWaitMs }
                     continue
                 }
                 if ($paused) {
@@ -2705,9 +2934,9 @@ function Start-PqLoop {
                     # sync (the owner saving the file at that moment) is retried on the next turn and never stops the loop.
                     try {
                         $qpSync = Get-PqQueuePath $Registry
-                        # A named start and a -Repo worker (S0027) sync the target project only (-Key): other projects' ledgers
-                        # and rows are not touched; the target's own file->ledger registration (rule 65) still runs.
-                        $syncKey = if ($null -ne $named) { [string]$named.repo } else { [string]$OnlyRepo }
+                        # A named start and a -StrictRepo worker leave other projects alone (-Key); a fallback-enabled -Repo
+                        # worker syncs the full queue so general-queue rows are current.
+                        $syncKey = if ($null -ne $named) { [string]$named.repo } elseif ($StrictRepo) { [string]$OnlyRepo } else { '' }
                         if ([IO.File]::Exists($qpSync)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             if ($syncKey) { $null = Sync-PqRegisteredQueues -Path $qpSync -Registry $Registry -Key $syncKey -Log }
                             else { $null = Sync-PqRegisteredQueues -Path $qpSync -Registry $Registry -Log }
@@ -2798,9 +3027,10 @@ function Start-PqLoop {
                 # A `pq start -Repo` worker (TASK-FLOW 0.40 section 18) ranks one repository and does not wait for the
                 # owner's transcript in it, so it reads no transcript at all: the other repositories are never ranked, and
                 # a line about them (one per enabled repository) was noise on the console of a scoped start.
-                if (-not $rerankAfterSkip -and $null -eq $named -and -not $OnlyRepo) {
-                    $ownerIn = Get-PqTranscriptOccupiedRepos -Registry $Registry -HarnessRoot $harness
+                if (-not $rerankAfterSkip -and $null -eq $named -and -not $StrictRepo) {
+                    $ownerIn = if ($OnlyRepo) { Get-PqTranscriptOccupiedRepos -Registry $Registry -HarnessRoot $harness -SkipRepos @($OnlyRepo) } else { Get-PqTranscriptOccupiedRepos -Registry $Registry -HarnessRoot $harness }
                     foreach ($ownerKey in @($ownerIn.Keys)) {
+                        if ($OnlyRepo -and $ownerKey -ieq $OnlyRepo) { continue }
                         $ownerOcc = $ownerIn[$ownerKey]
                         $occupiedMarks[$ownerKey] = @{ until = [DateTime]::UtcNow.AddSeconds([Math]::Max(30, [int]$ownerOcc.freeInSeconds)); why = 'occupied' }
                         if (-not $occupancyState.ContainsKey($ownerKey)) {
@@ -2840,7 +3070,7 @@ function Start-PqLoop {
                     $stoppedCaRepos = @()
                     try { $stoppedCaRepos = @(Get-PqStoppedRepos $Registry) } catch { $stoppedCaRepos = @() }
                     $caExclude = [string[]]@(@($stopTickets) + @($caBackoff.Keys))
-                    $caCand = Select-PqPendingCrossAuditCandidate -Registry $Registry -HarnessRoot $harness -Occupied $rankOccupied -StoppedRepos $stoppedCaRepos -QueueHeldRepos $queueHeldRepos -StopRepos $stopRepos -StopAgents $stopAgents -StopTickets $stopTickets -CapRepos $capRepos -Exclude $caExclude -OnlyRepo $OnlyRepo -Log $log -RunId $runId -Slot $slot
+                    $caCand = Select-PqPendingCrossAuditCandidate -Registry $Registry -HarnessRoot $harness -Occupied $rankOccupied -StoppedRepos $stoppedCaRepos -QueueHeldRepos $queueHeldRepos -StopRepos $stopRepos -StopAgents $stopAgents -StopTickets $stopTickets -CapRepos $capRepos -Exclude $caExclude -OnlyRepo $OnlyRepo -PinnedRepo $OnlyRepo -Log $log -RunId $runId -Slot $slot
                     if ($null -ne $caCand) {
                         $isCrossAuditPass = $true
                         $crossAuditEntry = $caCand.entry
@@ -3021,117 +3251,154 @@ function Start-PqLoop {
                     if (-not $cacheOrder) { $cacheOrder = 'rank' }
                     $cacheFill = [string](Get-PqValue $Registry 'fill' 'depth')
                     if (-not $cacheFill) { $cacheFill = 'depth' }
-                    $cacheKeyObj = $null
-                    $claimRes = $null
-                    if ($cacheEnabled) {
-                        try {
-                            $cacheKeyObj = Get-PqRankCacheKey -Registry $Registry -PathsCache $pathsCache -Order $cacheOrder -Fill $cacheFill -OnlyRepo $OnlyRepo
-                            if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
-                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -ResourceSnapshot $availResSnap @cacheCheck
-                                if (-not $claimRes.hit -and $claimRes.reason -ceq 'exhausted') {
+                    # Dynamic-scope helper (no .GetNewClosure(), per CANONR-0647) shared between the pinned scope and general fallback.
+                    $invokeScopeRank = {
+                        param([string]$ScopeRepo)
+                        $scopeRepoOnly = if ($ScopeRepo) { @{ OnlyRepo = $ScopeRepo } } else { @{} }
+                        $scopeRank = $null
+                        $scopeClaim = $null
+                        $cacheKeyObj = $null
+                        $claimRes = $null
+                        if ($cacheEnabled) {
+                            try {
+                                $cacheKeyObj = Get-PqRankCacheKey -Registry $Registry -PathsCache $pathsCache -Order $cacheOrder -Fill $cacheFill -OnlyRepo $ScopeRepo
+                                if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
+                                    $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -ResourceSnapshot $availResSnap @cacheCheck
+                                    if (-not $claimRes.hit -and $claimRes.reason -ceq 'exhausted') {
+                                        $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap @cacheCheck
+                                    }
+                                }
+                                else {
                                     $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap @cacheCheck
                                 }
                             }
-                            else {
-                                $claimRes = Try-PqClaimFromRankCache -Registry $Registry -CacheKey $cacheKeyObj -Slot $slot -Exclude $rankExclude -Occupied $rankOccupied -ResourceSnapshot $availResSnap @cacheCheck
+                            catch {
+                                $claimRes = $null
+                                $cacheKeyObj = $null
+                            }
+                            if ($null -ne $claimRes -and $claimRes.hit -and $null -ne $claimRes.candidate) {
+                                $scopeClaim = $claimRes.claim
+                                $scopeRank = @{
+                                    events              = @()
+                                    skipped             = @()
+                                    autoSkipReasons     = $null
+                                    heads               = @()
+                                    lifts               = @()
+                                    thrashHeld          = @()
+                                    headRefused         = @()
+                                    availabilityRefused = @()
+                                    ms                  = $null
+                                    fromCache           = $true
+                                    candidates          = @($claimRes.candidate)
+                                }
                             }
                         }
-                        catch {
-                            $claimRes = $null
-                            $cacheKeyObj = $null
+                        if ($null -eq $scopeRank) {
+                            $cacheDepth = 1
+                            if ($cacheEnabled -and (Test-SzaFunction Get-PqRankCacheDepth)) {
+                                $isMonoScope = [bool]($ScopeRepo -and $byKey.ContainsKey($ScopeRepo) -and (Get-PqRepoConcurrencyMode $byKey[$ScopeRepo]) -ceq 'serial')
+                                $cacheDepth = Get-PqRankCacheDepth -Registry $Registry -WorkerFiles $workerFiles -Mono:$isMonoScope
+                            }
+                            $firstHeadArg = @{}
+                            if ($cacheDepth -gt 1 -and $cacheOrder -cne 'list') {
+                                $anyConcEnabled = (@($Registry.repos | Where-Object { (Get-PqValue $_ 'enabled' $false) -eq $true -and (Get-PqRepoConcurrencyMode $_) -cne 'serial' }).Count -gt 0)
+                                if (-not $anyConcEnabled) { $firstHeadArg.FirstHead = $true }
+                            }
+                            if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
+                                $scopeRank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -Slots $cacheDepth -StopAfter $cacheDepth -HeadFilter $xrepoFilter -HeadLift $xrepoLift -AvailabilityFilter $availFilter -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @firstHeadArg @scopeRepoOnly
+                                if (@($scopeRank.candidates).Count -eq 0) { $scopeRank = $null }
+                            }
+                            if ($null -eq $scopeRank) { $scopeRank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots $cacheDepth -StopAfter $cacheDepth -HeadFilter $xrepoFilter -HeadLift $xrepoLift -AvailabilityFilter $availFilter -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @firstHeadArg @scopeRepoOnly }
+                            if ($cacheEnabled -and $null -ne $cacheKeyObj -and @($scopeRank.candidates).Count -gt 0 -and (Test-SzaFunction Write-PqRankCache)) {
+                                try {
+                                    $verifyMap = @{}
+                                    foreach ($rc in @($scopeRank.candidates)) {
+                                        $rcRepo = [string](Get-PqValue $rc 'repo' '')
+                                        $rcId = [string](Get-PqValue $rc 'id' '')
+                                        if (-not $rcRepo -or -not $rcId) { continue }
+                                        $rRec = if ($byKey.ContainsKey($rcRepo)) { $byKey[$rcRepo] } else { $null }
+                                        if ($null -eq $rRec) { continue }
+                                        $rcVer = 'edit'
+                                        try { $rcVer = [string](Get-PqTicketVerify -RepoPath ([string]$rRec.path) -TicketId $rcId -Snapshots $xrepoSnaps -RepoKey $rcRepo) }
+                                        catch { try { $rcVer = [string](Get-PqTicketVerify -RepoPath ([string]$rRec.path) -TicketId $rcId) } catch { $rcVer = 'edit' } }
+                                        $verifyMap["$rcRepo`:$rcId"] = if ($rcVer) { $rcVer } else { 'edit' }
+                                    }
+                                    $fromMiss = ($null -ne $claimRes -and $claimRes.reason -ceq 'missing')
+                                    $writeRes = Write-PqRankCache -Registry $Registry -CacheKey $cacheKeyObj -Rank $scopeRank -WriterSlot $slot -Depth $cacheDepth -ClaimSlot $slot -VerifyMap $verifyMap -FromMiss:$fromMiss
+                                    if ($null -ne $writeRes -and $null -ne $writeRes.claim) {
+                                        $scopeClaim = $writeRes.claim
+                                        # Another worker that walked at the same moment may hold the head: take the claimed entry.
+                                        $claimedKey = [string]$writeRes.claim.key
+                                        $scopeRank.candidates = @(@($scopeRank.candidates | Where-Object { "$($_.repo):$($_.id)" -ceq $claimedKey }) + @($scopeRank.candidates | Where-Object { "$($_.repo):$($_.id)" -cne $claimedKey }))
+                                    }
+                                }
+                                catch { }
+                            }
                         }
-                        if ($null -ne $claimRes -and $claimRes.hit -and $null -ne $claimRes.candidate) {
-                            $activeCacheClaim = $claimRes.claim
+                        return @{ rank = $scopeRank; claim = $scopeClaim }
+                    }
+                    $scopeRes = & $invokeScopeRank $OnlyRepo
+                    $rank = $scopeRes.rank
+                    $activeCacheClaim = $scopeRes.claim
+                    if ($OnlyRepo -and -not $StrictRepo -and ($null -eq $rank -or @($rank.candidates).Count -eq 0)) {
+                        $caCand = Select-PqPendingCrossAuditCandidate -Registry $Registry -HarnessRoot $harness -Occupied $rankOccupied -StoppedRepos $stoppedCaRepos -QueueHeldRepos $queueHeldRepos -StopRepos $stopRepos -StopAgents $stopAgents -StopTickets $stopTickets -CapRepos $capRepos -Exclude $caExclude -OnlyRepo '' -PinnedRepo $OnlyRepo -Log $log -RunId $runId -Slot $slot
+                        if ($null -ne $caCand) {
+                            $isCrossAuditPass = $true
+                            $crossAuditEntry = $caCand.entry
+                            $caTitle = if ($caCand.record.PSObject.Properties['name'] -and $caCand.record.name) { [string]$caCand.record.name } elseif ($caCand.record.PSObject.Properties['title'] -and $caCand.record.title) { [string]$caCand.record.title } else { '' }
                             $rank = @{
-                                events              = @()
-                                skipped             = @()
-                                autoSkipReasons     = $null
-                                heads               = @()
-                                lifts               = @()
-                                thrashHeld          = @()
-                                headRefused         = @()
-                                availabilityRefused = @()
-                                ms                  = $null
-                                fromCache           = $true
-                                candidates          = @($claimRes.candidate)
+                                events = @(); skipped = @(); autoSkipReasons = $null; heads = @(); lifts = @(); thrashHeld = @()
+                                candidates = @([ordered]@{
+                                    repo = [string]$caCand.entry.repo
+                                    id = [string]$caCand.entry.id
+                                    status = [string]$caCand.record.status
+                                    title = $caTitle
+                                    priority = (Get-PqValue $caCand.record 'priority' 50)
+                                    rule = 'crossAudit'
+                                })
                             }
                         }
+                        else {
+                            $scopeRes = & $invokeScopeRank ''
+                            $rank = $scopeRes.rank
+                            $activeCacheClaim = $scopeRes.claim
+                        }
                     }
-                    if ($null -eq $rank) {
-                        $cacheDepth = 1
-                        if ($cacheEnabled -and (Test-SzaFunction Get-PqRankCacheDepth)) {
-                            $isMonoScope = [bool]($OnlyRepo -and $byKey.ContainsKey($OnlyRepo) -and (Get-PqRepoConcurrencyMode $byKey[$OnlyRepo]) -ceq 'serial')
-                            $cacheDepth = Get-PqRankCacheDepth -Registry $Registry -WorkerFiles $workerFiles -Mono:$isMonoScope
-                        }
-                        $firstHeadArg = @{}
-                        if ($cacheDepth -gt 1 -and $cacheOrder -cne 'list') {
-                            $anyConcEnabled = (@($Registry.repos | Where-Object { (Get-PqValue $_ 'enabled' $false) -eq $true -and (Get-PqRepoConcurrencyMode $_) -cne 'serial' }).Count -gt 0)
-                            if (-not $anyConcEnabled) { $firstHeadArg.FirstHead = $true }
-                        }
-                        if ($cacheFill -ceq 'breadth' -and $busyRepos.Count -gt 0) {
-                            $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied (@($rankOccupied) + @($busyRepos)) -Slots $cacheDepth -StopAfter $cacheDepth -HeadFilter $xrepoFilter -HeadLift $xrepoLift -AvailabilityFilter $availFilter -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @firstHeadArg @repoOnly
-                            if (@($rank.candidates).Count -eq 0) { $rank = $null }
-                        }
-                        if ($null -eq $rank) { $rank = Get-PqNextRank -Registry $Registry -HarnessRoot $harness -Exclude $rankExclude -Occupied $rankOccupied -Slots $cacheDepth -StopAfter $cacheDepth -HeadFilter $xrepoFilter -HeadLift $xrepoLift -AvailabilityFilter $availFilter -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps @firstHeadArg @repoOnly }
-                        if ($cacheEnabled -and $null -ne $cacheKeyObj -and @($rank.candidates).Count -gt 0 -and (Test-SzaFunction Write-PqRankCache)) {
-                            try {
-                                $verifyMap = @{}
-                                foreach ($rc in @($rank.candidates)) {
-                                    $rcRepo = [string](Get-PqValue $rc 'repo' '')
-                                    $rcId = [string](Get-PqValue $rc 'id' '')
-                                    if (-not $rcRepo -or -not $rcId) { continue }
-                                    $rRec = if ($byKey.ContainsKey($rcRepo)) { $byKey[$rcRepo] } else { $null }
-                                    if ($null -eq $rRec) { continue }
-                                    $rcVer = 'edit'
-                                    try { $rcVer = [string](Get-PqTicketVerify -RepoPath ([string]$rRec.path) -TicketId $rcId -Snapshots $xrepoSnaps -RepoKey $rcRepo) }
-                                    catch { try { $rcVer = [string](Get-PqTicketVerify -RepoPath ([string]$rRec.path) -TicketId $rcId) } catch { $rcVer = 'edit' } }
-                                    $verifyMap["$rcRepo`:$rcId"] = if ($rcVer) { $rcVer } else { 'edit' }
-                                }
-                                $fromMiss = ($null -ne $claimRes -and $claimRes.reason -ceq 'missing')
-                                $writeRes = Write-PqRankCache -Registry $Registry -CacheKey $cacheKeyObj -Rank $rank -WriterSlot $slot -Depth $cacheDepth -ClaimSlot $slot -VerifyMap $verifyMap -FromMiss:$fromMiss
-                                if ($null -ne $writeRes -and $null -ne $writeRes.claim) {
-                                    $activeCacheClaim = $writeRes.claim
-                                    # Another worker that walked at the same moment may hold the head: take the claimed entry.
-                                    $claimedKey = [string]$writeRes.claim.key
-                                    $rank.candidates = @(@($rank.candidates | Where-Object { "$($_.repo):$($_.id)" -ceq $claimedKey }) + @($rank.candidates | Where-Object { "$($_.repo):$($_.id)" -cne $claimedKey }))
-                                }
+                    if (-not $isCrossAuditPass) {
+                        $liftRows = @{}
+                        foreach ($lf in @(Get-PqValue $rank 'lifts' @())) { $liftRows[[string]$lf.blocked] = $lf }
+                        foreach ($hr in @(Get-PqValue $rank 'headRefused' @())) {
+                            $xb = $hr.refusal
+                            $xbKey = "$($hr.repo):$($hr.id)"
+                            $lf = if ($liftRows.ContainsKey($xbKey)) { $liftRows[$xbKey] } else { $null }
+                            $rootKey = if ($null -ne $lf) { [string]$lf.root } else { '' }
+                            # What became of the root is part of the key (CANONR-0196 C-G11): a root first offered and later
+                            # refused by a gate (idle-hold, a status) is reported again with the gate's word (0.38 section 16).
+                            $liftKey = if ($null -eq $lf) { '' } elseif ($lf.offered) { 'offered' } else { "notOffered:$([string]$lf.why)" }
+                            # Not added to $exclude: keeping the refused ticket in the walk lets -HeadFilter and -HeadLift offer
+                            # its chain root on every turn while the blocker holds; $xblocked keeps the notice and event once per
+                            # (blocker, root, outcome).
+                            if ($xblocked.ContainsKey($xbKey) -and $xblocked[$xbKey].blocker -ceq $xb.blocker -and [string]$xblocked[$xbKey].root -ceq $rootKey -and [string]$xblocked[$xbKey].lift -ceq $liftKey) { continue }
+                            $xblocked[$xbKey] = @{ repo = [string]$hr.repo; id = [string]$hr.id; blocker = $xb.blocker; root = $rootKey; lift = $liftKey }
+                            # The root of the chain and what became of it (TASK-FLOW 0.38 section 16): optional keys of the event
+                            # and a tail of the printed line, so the owner sees what the waiting ticket is really waiting for.
+                            $xd = [ordered]@{ blocked = $xbKey; blocker = $xb.blocker; state = $xb.state; blockerStatus = $xb.status }
+                            $liftTail = ''
+                            if ($null -ne $lf) {
+                                $xd.root = [string]$lf.root
+                                $xd.rootStatus = [string]$lf.status
+                                $xd.lift = $(if ($lf.offered) { 'offered' } else { 'notOffered' })
+                                if (-not $lf.offered) { $xd.liftWhy = [string]$lf.why }
+                                $liftTail = "; root $($lf.root) ($($lf.status)): " + $(if ($lf.offered) { 'offered first' } else { "not worked ($($lf.why))" })
                             }
-                            catch { }
+                            # Written when the result is news to the log, whichever worker saw it (TASK-FLOW 0.51 item E).
+                            if (Request-PqSay 'xrepo-said' $xbKey (Get-PqXrepoSignature $xd)) {
+                                $null = Write-PqEvent -Log $log -Ev 'xrepo.resolve' -Run $runId -Repo $hr.repo -Id $hr.id -Worker $slot -D $xd
+                                if ($xb.state -ceq 'cycle') { $null = Write-PqEvent -Log $log -Ev 'xrepo.cycle' -Run $runId -Worker $slot -D ([ordered]@{ members = @($xbKey, $xb.blocker) }) }
+                                $null = Write-PqEvent -Log $log -Ev 'ticket.blocked' -Run $runId -Repo $hr.repo -Id $hr.id -Worker $slot -D ([ordered]@{ status = [string]$hr.status; why = (ConvertTo-PqCut $xb.why 80); blocker = $xb.blocker })
+                            }
+                            Write-Host "ticket $xbKey waits on $($xb.blocker) ($($xb.state): $($xb.why))$liftTail"
                         }
-                    }
-                    $liftRows = @{}
-                    foreach ($lf in @(Get-PqValue $rank 'lifts' @())) { $liftRows[[string]$lf.blocked] = $lf }
-                    foreach ($hr in @(Get-PqValue $rank 'headRefused' @())) {
-                        $xb = $hr.refusal
-                        $xbKey = "$($hr.repo):$($hr.id)"
-                        $lf = if ($liftRows.ContainsKey($xbKey)) { $liftRows[$xbKey] } else { $null }
-                        $rootKey = if ($null -ne $lf) { [string]$lf.root } else { '' }
-                        # What became of the root is part of the key (CANONR-0196 C-G11): a root first offered and later
-                        # refused by a gate (idle-hold, a status) is reported again with the gate's word (0.38 section 16).
-                        $liftKey = if ($null -eq $lf) { '' } elseif ($lf.offered) { 'offered' } else { "notOffered:$([string]$lf.why)" }
-                        # Not added to $exclude: keeping the refused ticket in the walk lets -HeadFilter and -HeadLift offer
-                        # its chain root on every turn while the blocker holds; $xblocked keeps the notice and event once per
-                        # (blocker, root, outcome).
-                        if ($xblocked.ContainsKey($xbKey) -and $xblocked[$xbKey].blocker -ceq $xb.blocker -and [string]$xblocked[$xbKey].root -ceq $rootKey -and [string]$xblocked[$xbKey].lift -ceq $liftKey) { continue }
-                        $xblocked[$xbKey] = @{ repo = [string]$hr.repo; id = [string]$hr.id; blocker = $xb.blocker; root = $rootKey; lift = $liftKey }
-                        # The root of the chain and what became of it (TASK-FLOW 0.38 section 16): optional keys of the event
-                        # and a tail of the printed line, so the owner sees what the waiting ticket is really waiting for.
-                        $xd = [ordered]@{ blocked = $xbKey; blocker = $xb.blocker; state = $xb.state; blockerStatus = $xb.status }
-                        $liftTail = ''
-                        if ($null -ne $lf) {
-                            $xd.root = [string]$lf.root
-                            $xd.rootStatus = [string]$lf.status
-                            $xd.lift = $(if ($lf.offered) { 'offered' } else { 'notOffered' })
-                            if (-not $lf.offered) { $xd.liftWhy = [string]$lf.why }
-                            $liftTail = "; root $($lf.root) ($($lf.status)): " + $(if ($lf.offered) { 'offered first' } else { "not worked ($($lf.why))" })
-                        }
-                        # Written when the result is news to the log, whichever worker saw it (TASK-FLOW 0.51 item E).
-                        if (Request-PqSay 'xrepo-said' $xbKey (Get-PqXrepoSignature $xd)) {
-                            $null = Write-PqEvent -Log $log -Ev 'xrepo.resolve' -Run $runId -Repo $hr.repo -Id $hr.id -Worker $slot -D $xd
-                            if ($xb.state -ceq 'cycle') { $null = Write-PqEvent -Log $log -Ev 'xrepo.cycle' -Run $runId -Worker $slot -D ([ordered]@{ members = @($xbKey, $xb.blocker) }) }
-                            $null = Write-PqEvent -Log $log -Ev 'ticket.blocked' -Run $runId -Repo $hr.repo -Id $hr.id -Worker $slot -D ([ordered]@{ status = [string]$hr.status; why = (ConvertTo-PqCut $xb.why 80); blocker = $xb.blocker })
-                        }
-                        Write-Host "ticket $xbKey waits on $($xb.blocker) ($($xb.state): $($xb.why))$liftTail"
                     }
                 }
                 # TASK-FLOW 0.51 item D / 0.59 section 35: the hold or quarantine of a ticket that advances nothing is written once per newest counted run / quarantine reason.
@@ -3315,6 +3582,7 @@ function Start-PqLoop {
                     }
                     $null = Write-PqEvent -Log $log -Ev 'wait.enter' -Run $runId -Worker $slot -D ([ordered]@{ open = 0; why = $whyCounts })
                     if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
+                    Invoke-PqTurnMemoryTrim -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps
                     if (-not $waiting -or $consoleWaitLine -cne $waitSaid) {
                         if ($compactConsole) {
                             Write-PqPickupLine 'wait' $consoleWaitLine 'DarkGray'
@@ -3334,12 +3602,10 @@ function Start-PqLoop {
                         while ($waitSw.ElapsedMilliseconds -lt $sliceEnd) {
                             if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
-                            $sliceWaitMs = [Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
+                            $sliceWaitMs = [Math]::Min([int]$script:PqIdleWaitSliceMs, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
                             if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
                             else { Start-Sleep -Milliseconds $sliceWaitMs }
                             $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -DebounceMs 2500 -MaxWaitMs 10000 -Log
-                            if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
-                            if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                         }
                         if ($interrupted) { break }
                         try { Update-PqWorkerSeen -Slot $slot } catch { }
@@ -3621,12 +3887,9 @@ function Start-PqLoop {
                                 if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                                     $stopFired = $true; break
                                 }
-                                $sliceWaitMs = [Math]::Min(1000, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
+                                $sliceWaitMs = [Math]::Min([int]$script:PqIdleWaitSliceMs, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
                                 if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
                                 else { Start-Sleep -Milliseconds $sliceWaitMs }
-                                if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) { # native-guard: loop or wait path, the wrapper costs about 21 ms a call
-                                    $stopFired = $true; break
-                                }
                             }
                             if ($stopFired) { break }
                             foreach ($ba in $busyAgents) {
@@ -3656,7 +3919,14 @@ function Start-PqLoop {
                         $noAgentSaid = $noAgentKey
                     }
                     if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
-                    for ($w = 0; $w -lt 30 -and -not [IO.File]::Exists($stopPath); $w++) { Wait-SzaFileDoDuration -Duration '1s' } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                    $noAgentWaitMs = if ($script:PqWaitPollMsOverride -gt 0) { [long]$script:PqWaitPollMsOverride } else { [long]30000 }
+                    $noAgentSw = [Diagnostics.Stopwatch]::StartNew()
+                    while ($noAgentSw.ElapsedMilliseconds -lt $noAgentWaitMs) {
+                        if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) { break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                        $sliceWaitMs = [Math]::Min([int]$script:PqIdleWaitSliceMs, [Math]::Max(50, [int]($noAgentWaitMs - $noAgentSw.ElapsedMilliseconds)))
+                        if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
+                        else { Start-Sleep -Milliseconds $sliceWaitMs }
+                    }
                     try { Update-PqWorkerSeen -Slot $slot } catch { }
                     continue
                 }
@@ -3856,6 +4126,7 @@ function Start-PqLoop {
                 if (-not $permMode) { $permMode = Get-PqValue $Registry 'permissionMode' }
                 if (-not $permMode) { throw "PermissionModeMissing: set permissionMode for $repoKey before starting unattended work" }
 
+                $headsCount = @(Get-PqValue $rank 'heads' @()).Count
                 $onStarted = {
                     param($childPid, [string[]]$childArgv)
                     # S0082 (EVENTS 3.4): argvHash, promptForm, cxSource, profileHash and heads; model and cx in the envelope.
@@ -3871,7 +4142,7 @@ function Start-PqLoop {
                         scale = 100
                         profileHash = $profileHash
                         pid = $childPid
-                        heads = @(Get-PqValue $rank 'heads' @()).Count
+                        heads = $headsCount
                     }
                     if ($pickEffort) { $launchD.effort = $pickEffort }
                     if ($pickParallel) { $launchD.parallel = $pickParallel }
@@ -3989,7 +4260,11 @@ function Start-PqLoop {
                     }
                 } else { @{} }
                 if (@($passAllowedDomains).Count -gt 0) { $caChildArgs.AllowedDomains = [string[]]@($passAllowedDomains) }
+                $rank = $null
+                $availProvSnap = $null
+                $availResSnap = $null
                 if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
+                Invoke-PqTurnMemoryTrim -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps
                 $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -LogPath $followLogPath -Compact:$compactConsole -StatusBefore $statusBefore -Slot $slot -PassNum $passNum -Agent $agentName -PermitRepo $repoKey -PermitPass $passId -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
                 $passSw.Stop()
                 $elapsedSec = [Math]::Round($passSw.ElapsedMilliseconds / 1000, 1)
@@ -4342,6 +4617,7 @@ function Start-PqLoop {
                 $sNow = Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot -Repo $repoKey -Agent $agentName -Ticket "$repoKey`:$ticketId"
                 if (-not $isCrossAuditPass -and (Test-PqDrainCarry $sNow $advanced ([bool]$childRes.killed))) { $drainCarry = "$repoKey`:$ticketId"; $drainCarryAgent = [string]$agentName }
                 Set-PqWorkerState -Slot $slot -Repo $null -Ticket $null -Carry $drainCarry -CarryAgent $drainCarryAgent
+                Invoke-PqTurnMemoryTrim -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps
                 $slotWaitSince = ''
                 $slotWaitAgents = @()
                 $slotYielded.Clear()
@@ -4460,6 +4736,7 @@ function Start-PqLoop {
                     $heldResources = $null
                 }
                 try { Set-PqWorkerState -Slot $slot -Repo $null -Ticket $null } catch { }
+                Invoke-PqTurnMemoryTrim -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps
                 $slotWaitSince = ''
                 $slotWaitAgents = @()
                 $slotYielded.Clear()

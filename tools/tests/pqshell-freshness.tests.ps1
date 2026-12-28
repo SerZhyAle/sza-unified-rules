@@ -166,8 +166,10 @@ try {
     Run-Case '3 AboutDialogModel.EvaluatePanelFreshness, BuildSnapshot, and DoctorController pqshell hint' {
         $idsPath = Join-Path $ModernRoot 'Dialogs\OperationalDialogIds.cs'
         $modelPath = Join-Path $ModernRoot 'Dialogs\DoctorReportsAboutModel.cs'
+        $checkoutPath = Join-Path $ModernRoot 'Data\PqCheckout.cs'
         $idsSrc = [IO.File]::ReadAllText($idsPath)
         $modelSrc = [IO.File]::ReadAllText($modelPath)
+        $checkoutSrc = [IO.File]::ReadAllText($checkoutPath)
         $stub = @"
 namespace PQShell.Modern.Data
 {
@@ -178,7 +180,7 @@ namespace PQShell.Modern.Data
 }
 "@
         if (-not ([System.Management.Automation.PSTypeName]'PQShell.Modern.Dialogs.AboutDialogModel').Type) {
-            Add-Type -TypeDefinition ($modelSrc + "`n" + ($idsSrc -replace '(?m)^(#nullable\b|using\s+[^;]+;)\s*$', '') + "`n" + $stub)
+            Add-Type -TypeDefinition ($modelSrc + "`n" + ($idsSrc -replace '(?m)^(#nullable\b|using\s+[^;]+;)\s*$', '') + "`n" + ($checkoutSrc -replace '(?m)^(#nullable\b|using\s+[^;]+;)\s*$', '') + "`n" + $stub)
         }
 
         $srcDir = Join-Path $scratch 'cs-src'

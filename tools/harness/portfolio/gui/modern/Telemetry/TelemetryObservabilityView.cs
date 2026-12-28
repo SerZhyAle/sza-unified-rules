@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -170,6 +171,18 @@ namespace PQShell.Modern.Telemetry
                     CanRun = _ => !_coordinator.IsExportingWebReport,
                     LiveCaption = () => _coordinator.IsExportingWebReport ? "Exporting.." : "Export Web Report..",
                     Description = "Export and open the offline HTML dashboard via pq charts."
+                },
+                new KitCommand("telemetry.project-stats", "Project Stats..", async ctx =>
+                {
+                    _ = await _coordinator.ExportProjectStatsReportAsync().ConfigureAwait(true);
+                })
+                {
+                    Glyph = "action.report",
+                    Place = CommandPlace.Bar,
+                    Shortcut = "Ctrl+T",
+                    CanRun = _ => !_coordinator.IsExportingProjectStats,
+                    LiveCaption = () => _coordinator.IsExportingProjectStats ? "Collecting Stats.." : "Project Stats..",
+                    Description = "Collect today's project statistics and open the offline HTML report via pq project-stats (Ctrl+T)."
                 }
             };
         }
@@ -214,6 +227,13 @@ namespace PQShell.Modern.Telemetry
                     case Key.D4: _coordinator.SetActiveSubSection(TelemetrySubSection.AuditAdoption); e.Handled = true; break;
                     case Key.D5: _coordinator.SetActiveSubSection(TelemetrySubSection.AgentChat); e.Handled = true; break;
                     case Key.D6: _coordinator.SetActiveSubSection(TelemetrySubSection.RecentPasses); e.Handled = true; break;
+                    case Key.T:
+                        if (!_coordinator.IsExportingProjectStats)
+                        {
+                            _ = _coordinator.ExportProjectStatsReportAsync();
+                        }
+                        e.Handled = true;
+                        break;
                 }
             }
         }
@@ -311,6 +331,34 @@ namespace PQShell.Modern.Telemetry
             AutomationProperties.SetAutomationId(this, "pq.telemetry.status");
         }
 
+        protected override AutomationPeer OnCreateAutomationPeer()
+        {
+            return new TelemetrySectionStatusAutomationPeer(this);
+        }
+
+        internal string BuildStatusText()
+        {
+            string refreshed = _coordinator.LastRefreshedAtUtc.HasValue
+                ? _coordinator.LastRefreshedAtUtc.Value.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)
+                : "not loaded";
+            string windowLabel = TelemetryFilter.GetWindowLabel(_coordinator.Filter.Window);
+
+            if (_coordinator.IsExportingProjectStats)
+            {
+                return $"[BUSY] Collecting project statistics..  |  Window: {windowLabel}  |  Refreshed: {refreshed}";
+            }
+
+            if (_coordinator.IsExportingWebReport)
+            {
+                return $"[BUSY] Exporting web telemetry report..  |  Window: {windowLabel}  |  Refreshed: {refreshed}";
+            }
+
+            TelemetryActionFeedback? fb = _coordinator.LastFeedback;
+            return fb != null
+                ? $"{(fb.Success ? "[OK]" : "[ERROR]")} {fb.Message}  |  Window: {windowLabel}  |  Refreshed: {refreshed}"
+                : $"Window: {windowLabel}  |  Runs: {_coordinator.AllRuns.Count}  |  Refreshed: {refreshed}";
+        }
+
         protected override void OnRender(DrawingContext dc)
         {
             double width = ActualWidth;
@@ -327,6 +375,7 @@ namespace PQShell.Modern.Telemetry
             Brush? accentInk = _resolver.ResolveBrush(this, "AccentInk");
             Brush? accent = _resolver.ResolveBrush(this, "Accent");
             Brush? textMuted = _resolver.ResolveBrush(this, "TextMuted");
+            Brush? infoBrush = _resolver.ResolveBrush(this, "Info");
             Brush? okBrush = _resolver.ResolveBrush(this, "Success");
             Brush? dangerBrush = _resolver.ResolveBrush(this, "Danger");
             Pen? hairlinePen = _resolver.CreatePen(this, "Hairline", 1.0);
@@ -346,14 +395,11 @@ namespace PQShell.Modern.Telemetry
             dc.DrawRoundedRectangle(accent, null, new Rect(m.Gutter, pillY, pillW, pillH), 3.0, 3.0);
             dc.DrawText(pillFt, new Point(m.Gutter + 6.0, pillY + (pillH - pillFt.Height) / 2.0));
 
-            string refreshed = _coordinator.LastRefreshedAtUtc.HasValue
-                ? _coordinator.LastRefreshedAtUtc.Value.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)
-                : "not loaded";
             TelemetryActionFeedback? fb = _coordinator.LastFeedback;
-            string statusText = fb != null
-                ? $"{(fb.Success ? "[OK]" : "[ERROR]")} {fb.Message}  |  Window: {TelemetryFilter.GetWindowLabel(_coordinator.Filter.Window)}  |  Refreshed: {refreshed}"
-                : $"Window: {TelemetryFilter.GetWindowLabel(_coordinator.Filter.Window)}  |  Runs: {_coordinator.AllRuns.Count}  |  Refreshed: {refreshed}";
-            Brush? statusBrush = fb != null ? (fb.Success ? okBrush : dangerBrush) : textMuted;
+            string statusText = BuildStatusText();
+            Brush? statusBrush = (_coordinator.IsExportingProjectStats || _coordinator.IsExportingWebReport)
+                ? (infoBrush ?? accent)
+                : (fb != null ? (fb.Success ? okBrush : dangerBrush) : textMuted);
 
             double tx = m.Gutter + pillW + m.Gap * 2;
             FormattedText stFt = MakeText(statusText, m.SmallTextSize, statusBrush, FontWeights.Normal, ppd, Math.Max(40.0, width - tx - m.Gutter));
@@ -376,5 +422,21 @@ namespace PQShell.Modern.Telemetry
                 Trimming = TextTrimming.CharacterEllipsis
             };
         }
+    }
+
+    internal sealed class TelemetrySectionStatusAutomationPeer : FrameworkElementAutomationPeer
+    {
+        private readonly TelemetrySectionStatusElement _owner;
+
+        public TelemetrySectionStatusAutomationPeer(TelemetrySectionStatusElement owner)
+            : base(owner)
+        {
+            _owner = owner;
+        }
+
+        protected override string GetNameCore() => "Active telemetry section status";
+        protected override string GetAutomationIdCore() => "pq.telemetry.status";
+        protected override string GetItemStatusCore() => _owner.BuildStatusText();
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.StatusBar;
     }
 }

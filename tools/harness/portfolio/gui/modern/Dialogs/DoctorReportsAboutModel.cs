@@ -1026,7 +1026,7 @@ namespace PQShell.Modern.Dialogs
                 }
                 dir = dir.Parent;
             }
-            return null;
+            return PQShell.Modern.Data.PqCheckout.Find("..", "..", "CANON_VERSION");
         }
     }
 }

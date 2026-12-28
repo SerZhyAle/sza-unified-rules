@@ -80,6 +80,7 @@ Three passes, then self-review:
 2. Confirm every referenced symbol exists at the stated path; never invent a path.
 3. Resolve ambiguity by the silent-assumption rule of Stage 1.
 4. Pre-edit guards: respect read-only zones, back up oversized files into `temp/<ticket>/`, stay under the file-size ceiling, guard paired files.
+   Before a script edits more than 3 files, copy each target to `temp/<ticket>/` with its relative path. Compile or check the diff immediately afterward. Restore damaged files from your own copies without asking the owner.
 5. Mark step in-progress, edit strictly to scope (no drive-by refactors), and run step verifications (PASS -> done; any FAIL -> leave in-progress and hard stop). Mark through `spec_catalog/plan-tick.ps1`, never by hand: `-State Done` runs the step's `**Check:**` and refuses the tick when it fails.
 
 A pass may end `In Progress` after a phase or two: a ticked `[x]` step is real progress (`TASK-FLOW` 0.71). A blocker is not such a checkpoint - it takes its `Block*` status.

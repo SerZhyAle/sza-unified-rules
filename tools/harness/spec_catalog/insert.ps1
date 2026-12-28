@@ -4,7 +4,9 @@
   -Slug to auto-build PLAN/Sxxxx_<slug>.md from the freshly allocated id.
 .NOTES
   Exit codes: 0 ok; 1 error (bad call shape, invalid slug, duplicate id,
-  active name clash, or record validation failure).
+  active name clash, or record validation failure); 4 the robot filing throttle
+  refused the request (TASK-FLOW section 71; only when the effective source is
+  robot and no critical defect is claimed).
 #>
 # PositionalBinding = $false (S1504): same exposure as update.ps1 - $Name leads the param block,
 # so any stray unnamed token would become the new record's name rather than failing the call.
@@ -27,6 +29,10 @@ param(
     <# How the ticket was born (TASK-FLOW rule 3): owner, robot, import, inbox or campaign. Left out, it is
        resolved by Resolve-TicketSource: the queue sync's child, then SZA_TICKET_SOURCE, then owner. #>
     [string] $Source = '',
+    [ValidateSet('', 'data-loss', 'build-break')]
+    [string] $CriticalDefect = '',
+    [ValidateSet('finding', 'split')]
+    [string] $FollowUpKind = 'finding',
     [Alias('Note')]
     [string] $StatusNote = '',
     [switch] $Sync,
@@ -55,6 +61,7 @@ trap {
 
 . (Join-Path $PSScriptRoot '_lib.ps1')
 . (Join-Path $PSScriptRoot '_ticket-source.ps1')
+. (Join-Path $PSScriptRoot '_robot-throttle.ps1')
 $script:SzaWriteSync = [bool]$Sync
 $cmdTimer = Start-SzaCommandTiming -Command 'insert'
 Repair-PendingOverviewRefresh
@@ -81,6 +88,19 @@ if ($Status -eq 'BlockQuestions' -and $ticketSource -cne 'import') {
     if ([string]::IsNullOrWhiteSpace($StatusNote) -or $StatusNote -cnotmatch '(?<![A-Za-z])(?:Q:\s*[^?]*\?|DO:\s*\S|APPROVE:\s*\S)') {
         throw "Status 'BlockQuestions' at insert requires -StatusNote carrying a literal Q: ..?, DO: <action>, or APPROVE: <summary> token."
     }
+}
+
+<# TASK-FLOW section 71. The throttle is checked after validation (a malformed call keeps its own
+   error) and before Enter-CatalogLock, so a refusal burns no id and leaves the journals alone.
+   A nested call from capture-draft carries the guard and is allowed through once. #>
+$throttleRoot = ''
+try { $throttleRoot = Get-SzaProjectRoot } catch { $throttleRoot = '' }
+$throttle = Test-RobotFilingAllowed -RepoRoot $throttleRoot -EffectiveSource $ticketSource `
+    -FollowUpKind $FollowUpKind -CriticalDefect $CriticalDefect -BatchCount 1
+if (-not [bool]$throttle.Allowed) {
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 4
+    Write-Host "insert: $($throttle.Diagnostic)" -ForegroundColor Red
+    exit 4
 }
 
 # S1437: the read, the id allocation, the duplicate check and the write are one critical section.
@@ -136,6 +156,14 @@ $record | Add-Member -NotePropertyName 'source' -NotePropertyValue $ticketSource
 $born = Resolve-TicketKind -Source $ticketSource -Name $Name
 foreach ($field in 'origin', 'kind') {
     if ($born[$field]) { $record | Add-Member -NotePropertyName $field -NotePropertyValue $born[$field] }
+}
+if ($CriticalDefect -ne '') {
+    $record | Add-Member -NotePropertyName 'criticalDefect' -NotePropertyValue $CriticalDefect
+}
+if ($FollowUpKind -ceq 'split') {
+    if ($null -eq $record.PSObject.Properties['kind']) {
+        $record | Add-Member -NotePropertyName 'kind' -NotePropertyValue 'split'
+    } else { $record.kind = 'split' }
 }
 if (-not [string]::IsNullOrWhiteSpace($StatusNote)) {
     $record | Add-Member -NotePropertyName 'statusNote' -NotePropertyValue $StatusNote

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "product": "CyrFlip",
+  "exe": "CyrFlip.exe",
+  "cliVersion": "1.25",
+  "commands": [
+    {
+      "name": "commands",
+      "aliases": [],
+      "summary": "Print the list of commands this copy of CyrFlip accepts.",
+      "synopsis": "CyrFlip.exe commands [--json] [--lang <tag>]",
+      "args": [
+        { "name": "json", "kind": "bool", "required": false, "default": false, "description": "Print this manifest itself as JSON instead of a readable list." },
+        { "name": "lang", "kind": "string", "required": false, "description": "Language tag for controller-facing remote titles when answered remotely (e.g. en, ru, uk); unknown tags fall back to English." }
+      ],
+      "returns": [],
+      "remote": { "confirm": "grant", "since": "1.1" },
+      "risk": "safe",
+      "coldStart": "oneshot",
+      "forward": "never",
+      "wait": "done",
+      "timeoutMs": 5000,
+      "interactive": false,
+      "idempotent": true,
+      "exitCodes": [
+        { "code": 0, "meaning": "printed" },
+        { "code": 10, "meaning": "an unknown option" }
+      ],
+      "examples": [
+        { "shell": "powershell", "line": "& .\\CyrFlip.exe commands --json | Out-File cli.json", "expect": "exit 0; the file holds this manifest; no tray icon app
+apps
+jobs
+tools
+vdd
+work
+FastMediaSorter-26.12.20.1850-windows-x64-setup.exe
+fms-setup.log
+FMSWIN-1036-install.log

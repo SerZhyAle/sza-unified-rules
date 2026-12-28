@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -62,7 +64,15 @@ namespace PQShell.Modern.Data
             string? expectedStatus = null,
             CancellationToken ct = default);
         Task<PortfolioCliResult> RunPqCommandAsync(IReadOnlyList<string> arguments, CancellationToken ct = default);
+        Task<PortfolioCliResult> OpenPortfolioQueueAsync(bool init = false, CancellationToken ct = default)
+        {
+            return RunPqCommandAsync(init ? new[] { "queue", "-Init" } : new[] { "queue" }, ct);
+        }
 
+        string GetPortfolioQueuePath()
+        {
+            return Path.Combine(PortfolioRoot, "PORTFOLIO_QUEUE.md");
+        }
         string? FindTicketSpecPath(string repoKey, string ticketId);
         string? GetProjectTicketQueuePath(string repoKey);
         string? GetProjectReleaseNotesPath(PortfolioReleaseRepoItem releaseRepo);

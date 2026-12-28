@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -602,6 +603,25 @@ namespace PQShell.Modern.Dashboard
     /// <see cref="CommandLogConsoleController"/>. Owner controls (pause/resume/stop) bypass
     /// <see cref="IsCliBusy"/> so a slow read never blocks stopping workers.
     /// </summary>
+    public enum OpenPortfolioQueueOutcome
+    {
+        Opened = 0,
+        Initialized = 1,
+        Cancelled = 2,
+        Failed = 3
+    }
+
+    public sealed class OpenPortfolioQueueResult
+    {
+        public OpenPortfolioQueueOutcome Outcome { get; set; }
+        public string QueuePath { get; set; } = string.Empty;
+        public bool FileExisted { get; set; }
+        public bool UsedInit { get; set; }
+        public PortfolioCliResult? CliResult { get; set; }
+        public string Message { get; set; } = string.Empty;
+        public bool Succeeded => Outcome == OpenPortfolioQueueOutcome.Opened || Outcome == OpenPortfolioQueueOutcome.Initialized;
+    }
+
     public sealed class DashboardActionCoordinator
     {
         private readonly IPortfolioDataService _dataService;
@@ -823,6 +843,71 @@ namespace PQShell.Modern.Dashboard
         public Task<PortfolioCliResult> ArrangeQueueAsync(CancellationToken ct = default)
         {
             return RunCliGuardedAsync("pq arrange", () => _dataService.ArrangeQueueAsync(ct));
+        }
+
+        public async Task<OpenPortfolioQueueResult> OpenPortfolioQueueAsync(
+            Func<string, Task<bool>>? confirmInitAsync = null,
+            CancellationToken ct = default)
+        {
+            string queuePath = _dataService.GetPortfolioQueuePath();
+            bool exists = !string.IsNullOrWhiteSpace(queuePath) && File.Exists(queuePath);
+
+            if (!exists)
+            {
+                if (confirmInitAsync != null)
+                {
+                    bool confirmed = await confirmInitAsync(queuePath).ConfigureAwait(false);
+                    if (!confirmed)
+                    {
+                        const string cancelMsg = "Cancelled creating PORTFOLIO_QUEUE.md.";
+                        _console.Append(cancelMsg, CommandLogTone.Info);
+                        return new OpenPortfolioQueueResult
+                        {
+                            Outcome = OpenPortfolioQueueOutcome.Cancelled,
+                            QueuePath = queuePath,
+                            FileExisted = false,
+                            UsedInit = false,
+                            Message = cancelMsg
+                        };
+                    }
+                }
+
+                PortfolioCliResult initRes = await RunCliGuardedAsync(
+                    "pq queue -Init",
+                    () => _dataService.OpenPortfolioQueueAsync(init: true, ct)).ConfigureAwait(false);
+
+                string initMsg = initRes.Success
+                    ? "Created and opened PORTFOLIO_QUEUE.md ('pq queue -Init')."
+                    : $"Could not create PORTFOLIO_QUEUE.md: {FilePortfolioDataService.StripAnsi(initRes.Message)}";
+
+                return new OpenPortfolioQueueResult
+                {
+                    Outcome = initRes.Success ? OpenPortfolioQueueOutcome.Initialized : OpenPortfolioQueueOutcome.Failed,
+                    QueuePath = queuePath,
+                    FileExisted = false,
+                    UsedInit = true,
+                    CliResult = initRes,
+                    Message = initMsg
+                };
+            }
+
+            PortfolioCliResult openRes = await RunCliGuardedAsync(
+                "pq queue",
+                () => _dataService.OpenPortfolioQueueAsync(init: false, ct)).ConfigureAwait(false);
+
+            string openMsg = openRes.Success
+                ? "Synced and opened PORTFOLIO_QUEUE.md ('pq queue')."
+                : $"Could not open PORTFOLIO_QUEUE.md: {FilePortfolioDataService.StripAnsi(openRes.Message)}";
+
+            return new OpenPortfolioQueueResult
+            {
+                Outcome = openRes.Success ? OpenPortfolioQueueOutcome.Opened : OpenPortfolioQueueOutcome.Failed,
+                QueuePath = queuePath,
+                FileExisted = true,
+                UsedInit = false,
+                CliResult = openRes,
+                Message = openMsg
+            };
         }
 
         public Task<PortfolioCliResult> MoveProjectRankAsync(

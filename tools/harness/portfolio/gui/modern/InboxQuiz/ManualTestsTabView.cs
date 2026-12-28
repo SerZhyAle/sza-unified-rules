@@ -1007,7 +1007,7 @@ namespace PQShell.Modern.InboxQuiz
                 ManualTestPlatform target = info.Platform;
                 string prefix = info.IsActive ? "[x] " : string.Empty;
                 string label = string.Format(CultureInfo.InvariantCulture, "{0}{1} ({2})", prefix, info.Label, info.Count);
-                chips[i] = new KitChip("platform-" + info.Label, label, label)
+                chips[i] = new KitChip("platform-" + info.Label, string.Empty, label)
                 {
                     Tone = info.IsActive ? Tone.Info : Tone.Neutral,
                     ToolTip = $"Filter manual device checks by {info.Label}.",
@@ -1028,7 +1028,7 @@ namespace PQShell.Modern.InboxQuiz
             {
                 int idx = i;
                 string name = Path.GetFileName(_controller.PendingAttachmentPaths[i]);
-                chips.Add(new KitChip("att-" + idx, name, name + " [x]")
+                chips.Add(new KitChip("att-" + idx, string.Empty, name + " [x]")
                 {
                     Tone = Tone.Info,
                     ToolTip = $"Remove staged file {_controller.PendingAttachmentPaths[i]}.",
@@ -1041,7 +1041,7 @@ namespace PQShell.Modern.InboxQuiz
             }
             if (_controller.PendingClipboardPngBytes != null && _controller.PendingClipboardPngBytes.Length > 0)
             {
-                chips.Add(new KitChip("att-clip", "Clipboard PNG", "Clipboard PNG [x]")
+                chips.Add(new KitChip("att-clip", string.Empty, "Clipboard PNG [x]")
                 {
                     Tone = Tone.Info,
                     ToolTip = "Remove staged clipboard screenshot.",

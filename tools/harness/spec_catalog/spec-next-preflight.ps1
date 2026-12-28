@@ -246,7 +246,9 @@ $portfolioOrder = @{ key = $null; file = $null; ids = [string[]]@() }
 if ($env:SZA_PQ_PICKER -cne '1') { $portfolioOrder = Get-PortfolioQueueOrder -ProjectRoot $projectRoot }
 $portfolioRank = @{}
 foreach ($orderedId in $portfolioOrder.ids) { $portfolioRank[[string]$orderedId] = $portfolioRank.Count }
+$nightPriorityId = Get-PortfolioNightPriorityId -ProjectRoot $projectRoot -RepoKey ([string]$portfolioOrder.key)
 $ranked = @($eligible | Sort-Object `
+    @{ Expression = { if ($nightPriorityId -and [string]$_.id -ceq $nightPriorityId) { 0 } else { 1 } }; Descending = $false }, `
     @{ Expression = { if ($null -ne $finishingBuckets -and $finishingBuckets.ContainsKey([string]$_.id)) { [int]$finishingBuckets[[string]$_.id] } else { 0 } }; Descending = $false }, `
     @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { 0 } else { 1 } }; Descending = $false }, `
     @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { $portfolioRank[[string]$_.id] } else { 0 } }; Descending = $false }, `

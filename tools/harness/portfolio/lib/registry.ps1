@@ -88,6 +88,12 @@ $script:PqCrossAuditDefaults = [ordered]@{
     allowMetered = $false
     maxBounces = 2
 }
+# Bounded between-passes worker recycle defaults (TASK-FLOW 0.95 section 70 item A), the one copy:
+# Get-PqRegistryWithDefaults and Test-PqWorkerRecycleDue both read it. 0 disables either limit.
+$script:PqWorkerRecycleDefaults = [ordered]@{
+    maxAgeHours = 6
+    maxMemoryMb = 1024
+}
 
 function Test-PqIntValue($Value) {
     return ($Value -is [int] -or $Value -is [long]) -and $Value -isnot [bool]
@@ -226,6 +232,20 @@ function Test-PqRegistry {
     $escalateMax = if ($grade100) { 100 } else { 9 }
     $escalateRange = if ($grade100) { '0-100' } else { '0-9' }
 
+    if (Test-PqHasKey $Registry 'robotFiling') {
+        $filing = $Registry.robotFiling
+        if (-not (Test-PqObjectValue $filing)) {
+            & $add 'RobotFilingInvalid' 'robotFiling' 'robotFiling must be an object'
+        }
+        else {
+            foreach ($name in (New-PqRobotFilingDefault).PSObject.Properties.Name) {
+                if ((Test-PqHasKey $filing $name) -and -not (Test-PqRobotFilingMember $name $filing.$name)) {
+                    & $add 'RobotFilingInvalid' "robotFiling.$name" "Invalid robotFiling.$name. Use a finite threshold, a positive integer window and non-negative integer limits."
+                }
+            }
+        }
+    }
+
     $top = 5
     if (Test-PqHasKey $Registry 'maxWorkers') {
         $v = $Registry.maxWorkers
@@ -277,6 +297,23 @@ function Test-PqRegistry {
             if (Test-PqHasKey $cma 'maxBounces') {
                 $v = Get-PqValue $cma 'maxBounces'
                 if (-not (Test-PqIntValue $v) -or $v -lt 1 -or $v -gt 5) { & $add 'CrossModelAuditInvalid' 'crossModelAudit.maxBounces' "crossModelAudit.maxBounces '$v' is not an integer 1-5" }
+            }
+        }
+    }
+    # TASK-FLOW 0.95 section 70 item A: optional top-level workerRecycle policy object.
+    if (Test-PqHasKey $Registry 'workerRecycle') {
+        $wr = Get-PqValue $Registry 'workerRecycle'
+        if (-not (Test-PqObjectValue $wr)) {
+            & $add 'WorkerRecycleInvalid' 'workerRecycle' 'workerRecycle is not an object'
+        }
+        else {
+            foreach ($n in @('maxAgeHours', 'maxMemoryMb')) {
+                if (Test-PqHasKey $wr $n) {
+                    $v = Get-PqValue $wr $n
+                    if (-not (Test-PqNumberValue $v) -or -not [double]::IsFinite([double]$v) -or $v -lt 0) {
+                        & $add 'WorkerRecycleInvalid' "workerRecycle.$n" "workerRecycle.$n '$v' is not a non-negative number"
+                    }
+                }
             }
         }
     }
@@ -597,6 +634,39 @@ function Resolve-PqAnalysisThreshold {
     return $null
 }
 
+function New-PqRobotFilingDefault {
+    [pscustomobject][ordered]@{
+        windowDays = 3
+        growthThresholdPerDay = 0
+        growingMaxPerPass = 0
+        shrinkingMaxPerPass = 2
+        growingDailyCap = 0
+        shrinkingDailyCap = 10
+        maxSplitChildrenPerPass = 6
+    }
+}
+
+function Test-PqRobotFilingMember($Name, $Value) {
+    if ($Name -eq 'growthThresholdPerDay') {
+        return (Test-PqNumberValue $Value) -and [double]::IsFinite($Value)
+    }
+    if ($Name -eq 'windowDays') { return (Test-PqIntValue $Value) -and $Value -ge 1 }
+    return (Test-PqIntValue $Value) -and $Value -ge 0
+}
+
+function Get-PqRobotFilingConfig($Registry = $null) {
+    $config = New-PqRobotFilingDefault
+    if ((Test-PqHasKey $Registry 'robotFiling') -and (Test-PqObjectValue $Registry.robotFiling)) {
+        $raw = $Registry.robotFiling
+        foreach ($name in $config.PSObject.Properties.Name) {
+            if ((Test-PqHasKey $raw $name) -and (Test-PqRobotFilingMember $name $raw.$name)) {
+                $config.$name = $raw.$name
+            }
+        }
+    }
+    return $config
+}
+
 function Get-PqCrossAuditConfig {
     param($Registry = $null)
     $cfg = [ordered]@{}
@@ -643,6 +713,13 @@ function New-PqCrossAuditDefault {
     return [pscustomobject]$cfg
 }
 
+# A fresh object of the built-in workerRecycle values (TASK-FLOW 0.95 section 70 item A).
+function New-PqWorkerRecycleDefault {
+    $cfg = [ordered]@{}
+    foreach ($name in $script:PqWorkerRecycleDefaults.Keys) { $cfg[$name] = $script:PqWorkerRecycleDefaults[$name] }
+    return [pscustomobject]$cfg
+}
+
 # TASK-FLOW 0.71 item C: the values of a registry without gradeScale, moved to the 0-100 scale in place (routes
 # max*10+9 with 9 as 100, escalateBy*10). The key gradeScale itself is the caller's: the loader converts a copy, a
 # writer that sets gradeScale converts the document first (CANONR-0568).
@@ -676,6 +753,7 @@ function Get-PqRegistryWithDefaults($Document) {
     Add-PqDefault $r 'autoEnable' $true
     Add-PqDefault $r 'pollSeconds' 60
     Add-PqDefault $r 'robotDraftCap' 20
+    $r | Add-Member -NotePropertyName robotFiling -NotePropertyValue (Get-PqRobotFilingConfig $r) -Force
     Add-PqDefault $r 'fill' 'depth'
     Add-PqDefault $r 'queueOrder' 'rank'
     Add-PqDefault $r 'occupiedMinutes' 10
@@ -688,6 +766,10 @@ function Get-PqRegistryWithDefaults($Document) {
     if (-not (Test-PqHasKey $r 'crossModelAudit')) { Add-PqDefault $r 'crossModelAudit' (New-PqCrossAuditDefault) }
     elseif (Test-PqObjectValue $r.crossModelAudit) {
         foreach ($name in $script:PqCrossAuditDefaults.Keys) { Add-PqDefault $r.crossModelAudit $name $script:PqCrossAuditDefaults[$name] }
+    }
+    if (-not (Test-PqHasKey $r 'workerRecycle')) { Add-PqDefault $r 'workerRecycle' (New-PqWorkerRecycleDefault) }
+    elseif (Test-PqObjectValue $r.workerRecycle) {
+        foreach ($name in $script:PqWorkerRecycleDefaults.Keys) { Add-PqDefault $r.workerRecycle $name $script:PqWorkerRecycleDefaults[$name] }
     }
     if (-not (Test-PqHasKey $r 'agents')) {
         $claude = [pscustomobject][ordered]@{

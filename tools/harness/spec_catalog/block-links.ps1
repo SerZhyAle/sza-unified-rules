@@ -596,6 +596,18 @@ function Invoke-BlRelease([string] $TicketId) {
 
 function Invoke-BlSweep {
     $rc = 0
+    # CANONR-1403: a stale damaged-file BlockQuestions wait holds downstream BlockByOtherTask
+    # chains, so re-check it offline (never a compile) before evaluating them. -DryRun is
+    # honored; rows are reported only, a failed row never fails the sweep. Under -AllRepos the
+    # parent already re-checked every repository, so children guarded by SZA_DAMAGED_SWEEP_DONE skip.
+    if ($env:SZA_DAMAGED_SWEEP_DONE -ne '1') {
+        $damagedArgs = @{ NoCompile = $true }
+        if ($DryRun) { $damagedArgs['DryRun'] = $true }
+        try {
+            $global:LASTEXITCODE = 0
+            & (Join-Path $PSScriptRoot 'check-damaged-file-blocks.ps1') @damagedArgs | ForEach-Object { Write-BlLine "damaged-file: $_" }
+        } catch { Write-BlLine "damaged-file re-check failed: $($_.Exception.Message)" 'Yellow' }
+    }
     # foreach, not a pipeline: Read-Catalog hands back its array as one object.
     $blocked = @(foreach ($r in (Read-Catalog)) { if ([string]$r.status -ceq 'BlockByOtherTask') { $r } })
     if ($blocked.Count -eq 0) { Write-BlLine "no BlockByOtherTask ticket in $($script:SelfRoot)."; return 0 }
@@ -721,6 +733,16 @@ function Invoke-BlCycleReport([string[]] $TicketIds) {
 if ($Sweep -and $AllRepos) {
     $rc = 0
     # A cross-repository cycle is found from every repository on it; print it once.
+    # CANONR-1403: one offline damaged-file re-check across every repository before the
+    # per-repository sweeps, so stale BlockQuestions waits unblock first and stop holding
+    # downstream chains. Children skip their own run via SZA_DAMAGED_SWEEP_DONE.
+    $damagedAllArgs = @{ AllRepos = $true; NoCompile = $true }
+    if ($DryRun) { $damagedAllArgs['DryRun'] = $true }
+    try {
+        $global:LASTEXITCODE = 0
+        & (Join-Path $PSScriptRoot 'check-damaged-file-blocks.ps1') @damagedAllArgs | ForEach-Object { Write-BlLine "damaged-file: $_" }
+    } catch { Write-BlLine "damaged-file re-check failed: $($_.Exception.Message)" 'Yellow' }
+    # A cross-repository cycle is found from every repository on it; print it once.
     $seenCycles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $blRepos = @(Get-BlRegistry)
     $blPaths = [string[]]@($blRepos | ForEach-Object { [string]$_.path })
@@ -732,9 +754,12 @@ if ($Sweep -and $AllRepos) {
         $argv = @('-NoProfile', '-File', $PSCommandPath, '-Sweep')
         if ($DryRun) { $argv += '-DryRun' }
         $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH; $savedGraph = $env:SZA_BLOCK_LINKS_GRAPH
+        $savedDamagedSweep = $env:SZA_DAMAGED_SWEEP_DONE
         try {
             $env:SZA_PROJECT_ROOT = $r.path; $env:SZA_PROFILE_PATH = $null
             $env:SZA_BLOCK_LINKS_GRAPH = '1'
+            # The parent already re-checked every repository above: children stay quiet.
+            $env:SZA_DAMAGED_SWEEP_DONE = '1'
             & $script:PwshExe @argv | ForEach-Object {
                 if ([string]$_ -match '^BLOCKLINKS-GRAPH (\{.*\})$') {
                     $n = $Matches[1] | ConvertFrom-Json
@@ -744,7 +769,7 @@ if ($Sweep -and $AllRepos) {
                 elseif ([string]$_ -notmatch '^block-links: CYCLE ' -or $seenCycles.Add([string]$_)) { Write-Host $_ }
             }
             if ($LASTEXITCODE -ne 0) { $rc = 1 }
-        } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile; $env:SZA_BLOCK_LINKS_GRAPH = $savedGraph }
+        } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile; $env:SZA_BLOCK_LINKS_GRAPH = $savedGraph; $env:SZA_DAMAGED_SWEEP_DONE = $savedDamagedSweep }
     }
     if ($DryRun) { Write-BlRoots }
     Write-BlHeld

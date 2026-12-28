@@ -63,11 +63,57 @@ namespace PQShell.Modern.Data
         public string Agent { get; set; } = string.Empty;
         public string Model { get; set; } = string.Empty;
         public string DrainCarry { get; set; } = string.Empty;
+        public string PinnedRepo { get; set; } = string.Empty;
+        public bool StrictRepo { get; set; }
+        public string WorkMode { get; set; } = string.Empty;
         public string Since { get; set; } = string.Empty;
         public string Seen { get; set; } = string.Empty;
         public int? SeenMinutes { get; set; }
         public bool Alive { get; set; }
         public string Elapsed { get; set; } = string.Empty;
+
+        public string FormatPinModeLabel() => FormatPinModeLabel(PinnedRepo, StrictRepo, WorkMode);
+
+        public string FormatPinLabel() => FormatPinLabel(PinnedRepo, StrictRepo, WorkMode);
+
+        public static string FormatPinModeLabel(string? pinnedRepo, bool strictRepo, string? workMode)
+        {
+            string pinned = (pinnedRepo ?? string.Empty).Trim();
+            if (pinned.Length == 0)
+            {
+                return string.Empty;
+            }
+            string mode = workMode ?? string.Empty;
+            if (!string.Equals(mode, "pinned", StringComparison.Ordinal)
+                && !string.Equals(mode, "fallback", StringComparison.Ordinal)
+                && !string.Equals(mode, "idle", StringComparison.Ordinal))
+            {
+                return string.Empty;
+            }
+            if (strictRepo && string.Equals(mode, "fallback", StringComparison.Ordinal))
+            {
+                return string.Empty;
+            }
+            if (strictRepo)
+            {
+                return string.Equals(mode, "idle", StringComparison.Ordinal) ? "strict, idle" : "strict, pinned";
+            }
+            if (string.Equals(mode, "fallback", StringComparison.Ordinal))
+            {
+                return "general fallback";
+            }
+            return mode;
+        }
+
+        public static string FormatPinLabel(string? pinnedRepo, bool strictRepo, string? workMode)
+        {
+            string modeLabel = FormatPinModeLabel(pinnedRepo, strictRepo, workMode);
+            if (modeLabel.Length == 0)
+            {
+                return string.Empty;
+            }
+            return $"pinned={(pinnedRepo ?? string.Empty).Trim()} [{modeLabel}]";
+        }
 
         public string Target
         {

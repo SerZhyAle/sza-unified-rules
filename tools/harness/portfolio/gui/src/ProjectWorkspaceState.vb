@@ -866,7 +866,7 @@ Public NotInheritable Class ProjectWorkspaceState
                 If rootEl.TryGetProperty("rows", rowsEl) AndAlso rowsEl.ValueKind = JsonValueKind.Object Then
                     Dim rowEl As JsonElement
                     If rowsEl.TryGetProperty(repoKey, rowEl) AndAlso rowEl.ValueKind = JsonValueKind.Object Then
-                        Return EvaluateNightlyRow(rowEl, nowVal)
+                        Return EvaluateNightlyRow(rowEl, nowVal, repoPath)
                     End If
                 End If
 
@@ -890,7 +890,51 @@ Public NotInheritable Class ProjectWorkspaceState
         Return (NightlyDotState.Unwatched, "unwatched", "Nightly: not watched", Nothing, "", "")
     End Function
 
-    Private Shared Function EvaluateNightlyRow(rowEl As JsonElement, nowUtc As DateTimeOffset) As (State As NightlyDotState, StateKey As String, Tooltip As String, At As DateTimeOffset?, Ticket As String, Warning As String)
+    Private Shared Function IsAwaitingNextNightRun(repoPath As String, ticket As String) As Boolean
+        If String.IsNullOrWhiteSpace(ticket) OrElse Not Directory.Exists(repoPath) Then Return False
+        Try
+            Dim journal = ""
+            Dim specsDir = "PLAN"
+            Dim profile = Path.Combine(repoPath, ".sza-profile.json")
+            If File.Exists(profile) Then
+                Using doc = JsonDocument.Parse(PortfolioState.ReadAllTextShared(profile))
+                    Dim paths As JsonElement
+                    If doc.RootElement.TryGetProperty("paths", paths) Then
+                        journal = JsonStr(paths, "journal")
+                        Dim configured = JsonStr(paths, "specsDir")
+                        If Not String.IsNullOrWhiteSpace(configured) Then specsDir = configured
+                    End If
+                End Using
+            End If
+            If String.IsNullOrWhiteSpace(journal) Then journal = Path.Combine(specsDir, "spec-catalog.jsonl")
+            Dim ledger = Path.Combine(repoPath, journal)
+            If Not File.Exists(ledger) Then Return False
+            Using stream = File.Open(ledger, FileMode.Open, FileAccess.Read, FileShare.ReadWrite Or FileShare.Delete),
+                  reader As New StreamReader(stream)
+                While Not reader.EndOfStream
+                    Dim line = reader.ReadLine()
+                    If line Is Nothing OrElse Not line.Contains(ticket, StringComparison.Ordinal) Then Continue While
+                    Try
+                        Using row = JsonDocument.Parse(line)
+                            If String.Equals(JsonStr(row.RootElement, "id"), ticket, StringComparison.Ordinal) Then
+                                Dim status = JsonStr(row.RootElement, "status")
+                                Return status = "Implemented" OrElse status = "Verified"
+                            End If
+                        End Using
+                    Catch ex As JsonException
+                        ' A concurrent write can leave a partial row.
+                        Continue While
+                    End Try
+                End While
+            End Using
+        Catch
+            ' Optional ticket metadata must never hide the reported red result.
+            Return False
+        End Try
+        Return False
+    End Function
+
+    Private Shared Function EvaluateNightlyRow(rowEl As JsonElement, nowUtc As DateTimeOffset, repoPath As String) As (State As NightlyDotState, StateKey As String, Tooltip As String, At As DateTimeOffset?, Ticket As String, Warning As String)
         Dim at = ParseFlexibleTimestamp(JsonStr(rowEl, "at"))
         Dim stateStr = JsonStr(rowEl, "state").Trim().ToLowerInvariant()
         Dim ticket = JsonStr(rowEl, "ticket")
@@ -911,7 +955,8 @@ Public NotInheritable Class ProjectWorkspaceState
             Dim redSince = ParseFlexibleTimestamp(JsonStr(rowEl, "redSince"))
             Dim sinceText = If(redSince.HasValue, redSince.Value.LocalDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), localAt)
             Dim staleTail = If(isStale, $" - no run since {localAt}", "")
-            Return (NightlyDotState.Red, "red", $"Nightly: red since {sinceText}{ticketNote}{staleTail}", at, ticket, "")
+            Dim fixNote = If(IsAwaitingNextNightRun(repoPath, ticket), " (fix closed, awaiting next night run)", "")
+            Return (NightlyDotState.Red, "red", $"Nightly: red since {sinceText}{ticketNote}{staleTail}{fixNote}", at, ticket, "")
         End If
         If stateStr = "oldtree" Then
             Return (NightlyDotState.Stale, "stale", $"Nightly: tested an old tree ({localAt})", at, ticket, "")

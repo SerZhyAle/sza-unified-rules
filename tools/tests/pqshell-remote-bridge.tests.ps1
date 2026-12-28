@@ -91,11 +91,12 @@ $refs = @(
     [System.Security.Cryptography.ProtectedData].Assembly.Location
 )
 $sources = @([IO.Directory]::GetFiles($srcDir, '*.cs'))
-    $expectedFiles = 'ExternalControlViewModel.cs,LocalAppCommandHandler.cs,QrCodeMatrix.cs,RemoteAuditLogStore.cs,RemoteBridgeModels.cs,RemoteBridgeRuntime.cs,RemoteBridgeServer.cs,RemoteCommandCatalog.cs,RemoteCommandDispatcher.cs,RemoteConsentQueue.cs,RemoteDriveFallbackAdapter.cs,RemotePairingService.cs,RemotePermissionEvaluator.cs,RemoteReplayRingStore.cs,RemoteRequestAuthenticator.cs,RemoteSessionLabHooks.cs,RemoteStreamAdapters.cs,RemoteStreamHub.cs,RemoteTlsCertificateManager.cs,RemoteTriageAndReaderService.cs,SessionSkillRemoteHookAdapter.cs'
-    Assert-Case 'sources: the twenty-one RemoteBridge files exist' (($sources | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ',' -ceq $expectedFiles)
+    $expectedFiles = 'ExternalControlViewModel.cs,LocalAppCommandHandler.cs,RemoteAuditLogStore.cs,RemoteBridgeModels.cs,RemoteBridgeRuntime.cs,RemoteBridgeServer.cs,RemoteCommandCatalog.cs,RemoteCommandDispatcher.cs,RemoteConsentQueue.cs,RemoteDriveFallbackAdapter.cs,RemotePairingService.cs,RemotePermissionEvaluator.cs,RemoteReplayRingStore.cs,RemoteRequestAuthenticator.cs,RemoteSessionLabHooks.cs,RemoteStreamAdapters.cs,RemoteStreamHub.cs,RemoteTlsCertificateManager.cs,RemoteTriageAndReaderService.cs,SessionSkillRemoteHookAdapter.cs'
+    Assert-Case 'sources: the twenty RemoteBridge files exist' (($sources | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ',' -ceq $expectedFiles)
 $modernRoot = Join-Path $root 'tools\harness\portfolio\gui\modern'
 $seamSources = @(
     (Join-Path $modernRoot 'Data\PortfolioModels.cs'),
+    (Join-Path $modernRoot 'Data\PqCheckout.cs'),
     (Join-Path $modernRoot 'Data\IPortfolioDataService.cs'),
     (Join-Path $modernRoot 'Observatory\ObservatoryModels.cs'),
     (Join-Path $modernRoot 'Observatory\TranscriptFileLocator.cs'),
@@ -593,7 +594,9 @@ try {
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratchCompileDir
     . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
     $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
-    Add-Type -Path ($seamSources + $sources + @($feSupport.BridgeSourcePath, $testFakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs) -IgnoreWarnings
+    . (Join-Path $PSScriptRoot '_pqshell-exchangekitcore-ref.ps1')
+    $ekcSupport = Get-PqExchangeKitCoreTestSupport -RepoRoot $root
+    Add-Type -Path ($seamSources + $sources + @($feSupport.BridgeSourcePath, $testFakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs + $ekcSupport.ExtraRefs) -IgnoreWarnings
 } finally {
     if (Test-Path -LiteralPath $scratchCompileDir) { Remove-Item -LiteralPath $scratchCompileDir -Recurse -Force }
 }
@@ -935,7 +938,7 @@ try {
         }
         if ($name -ceq 'RemoteBridgeModels.cs' -and $code -match 'bool Enabled \{ get; set; \} = false;') { $defaultOff = $true }
     }
-    Assert-Case 'guard: 20 non-server files have zero sockets/listeners/streams; server allows TLS 1.2/1.3 TcpListener only behind !config.Enabled; zero WPF/process/ellipses/Enabled=true' ($guardClean -and $serverGuardOk -and $defaultOff)
+    Assert-Case 'guard: 19 non-server files have zero sockets/listeners/streams; server allows TLS 1.2/1.3 TcpListener only behind !config.Enabled; zero WPF/process/ellipses/Enabled=true' ($guardClean -and $serverGuardOk -and $defaultOff)
 
     # ---- 9 TLS certificate manager and DPAPI round-trip ----
     $r9 = New-Root 'case9'
@@ -1020,8 +1023,8 @@ try {
         $cInfo5.Dispose()
     }
 
-    # ---- 10 pure C# QR matrix encoder ----
-    $Qr = [PQShell.Modern.RemoteBridge.QrCodeMatrix]
+    # ---- 10 Sza.ExchangeKit.Core QR matrix encoder ----
+    $Qr = [QrCodeMatrix]
     $qrSmall = $Qr::Encode('pqshell-v1')
     $sampleUri = 'pqshell-pair://v1?host=home.example.net&lan=192.168.1.42&port=47831&fp=' + ('a' * 64) + '&spki=' + ('b' * 64) + '&token=' + ('T' * 43) + '&exp=1798214520'
     $qrUri1 = $Qr::Encode($sampleUri)

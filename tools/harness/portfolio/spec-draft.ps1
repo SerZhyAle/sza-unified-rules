@@ -144,7 +144,9 @@
     pwsh -NoProfile -File spec-draft.ps1 -Slug export-csv -TextFile owner.txt -Complexity "light - one new menu item" -WhatIf
 
 Exit codes: 0 the ticket exists (or -WhatIf finished); 1 the catalog refused or the spec file could not be
-written; 2 bad invocation, an unknown project or a half-set-up task flow; 3 the dedup query hit a closed ticket.
+written; 2 bad invocation, an unknown project or a half-set-up task flow; 3 the dedup query hit a closed ticket;
+4 the robot filing throttle refused the request (TASK-FLOW section 71; only when the effective source is
+robot and no critical defect is claimed).
 #>
 [CmdletBinding(SupportsShouldProcess, PositionalBinding = $false)]
 param(
@@ -175,6 +177,8 @@ param(
     [switch] $ReleasePrep,
     [switch] $AwaitApproval,
     [string] $ApprovalSummary = '',
+    [string] $CriticalDefect = '',
+    [string] $FollowUpKind = '',
     [string] $BatchFile = '',
     [string] $BatchJson = '',
     [switch] $Sync,
@@ -262,6 +266,15 @@ function Stop-Draft([int] $Code, [string] $Message) {
     Complete-DraftTiming $Code
     Write-Host "spec-draft: $Message" -ForegroundColor Red
     exit $Code
+}
+
+function Test-DraftThrottle([string] $Root, [string] $Kind, [int] $Count, [string] $RepoKey = '') {
+    # TASK-FLOW section 71. One gate evaluation per filing: a nested canon capture carries the guard
+    # and skips its own check, and a project-owned capture is covered by this up-front check.
+    if ($WhatIfPreference) { return }
+    if (-not (Test-Path -LiteralPath 'Function:\Test-RobotFilingAllowed') -or $null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $harness 'spec_catalog/_robot-throttle.ps1') }
+    $gate = Test-RobotFilingAllowed -RepoRoot $Root -FollowUpKind $Kind -CriticalDefect $CriticalDefect -BatchCount $Count -RepoKey $RepoKey
+    if (-not [bool]$gate.Allowed) { Stop-Draft 4 $gate.Diagnostic }
 }
 
 # Null-safe property read: the registry and the profile leave most keys out, and StrictMode throws on a missing one.
@@ -479,6 +492,8 @@ function Add-DraftParentBlockers([string] $File, [string[]] $Pairs, [string] $Na
 }
 
 # ---- 1. the invocation, checked before anything is created ----
+if ($CriticalDefect -cnotin @('', 'data-loss', 'build-break')) { Stop-Draft 2 "invalid -CriticalDefect '$CriticalDefect' - expected '', 'data-loss' or 'build-break'" }
+if ($FollowUpKind -cnotin @('', 'finding', 'split')) { Stop-Draft 2 "invalid -FollowUpKind '$FollowUpKind' - expected '', 'finding' or 'split'" }
 $hasNeedsWork = $PSBoundParameters.ContainsKey('NeedsWork')
 if ($TrackingTicket) {
     $unexpected = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('TrackingTicket', 'Check', 'WhatIf') })
@@ -753,6 +768,15 @@ if ($isBatch) {
         $ownCapFlags = @(Test-SzaFileDoPaths -Path $ownCapPaths -PathType Leaf)
         for ($oi = 0; $oi -lt $ownCapPaths.Count; $oi++) { $ownCapMap[$ownCapPaths[$oi]] = [bool]$ownCapFlags[$oi] }
     }
+    $batchKind = if ($FollowUpKind -ceq 'split') { 'split' } else { 'finding' }
+    foreach ($gk in $groups.Keys) {
+        # TASK-FLOW section 71. Every group is charged before anything is created: a refusal exits 4
+        # with that group's diagnostic while no ticket exists yet.
+        $grpKey = if ($groups[$gk].rec) { [string]$groups[$gk].rec.key } else { '' }
+        Test-DraftThrottle $groups[$gk].root $batchKind $groups[$gk].items.Count $grpKey
+    }
+    $savedThrottleGuard = $env:SZA_ROBOT_THROTTLE_GUARD
+    $env:SZA_ROBOT_THROTTLE_GUARD = '1'
     try {
         foreach ($gk in $groups.Keys) {
             $grp = $groups[$gk]
@@ -787,7 +811,11 @@ if ($isBatch) {
                         }
                     }
                 } else {
-                    $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $capScript -BatchJson $batchJsonStr -Sync:$Sync *>&1 }
+                    $capArgs = @{ BatchJson = $batchJsonStr; FollowUpKind = $batchKind }
+                    if ($CriticalDefect -ne '') { $capArgs['CriticalDefect'] = $CriticalDefect }
+                    if ($Sync) { $capArgs['Sync'] = $true }
+                    $out = & { Set-StrictMode -Off; $global:LASTEXITCODE = 0; & $capScript @capArgs *>&1 }
+                    if ($LASTEXITCODE -eq 4) { Stop-Draft 4 "batch capture refused in $($grp.label): $($out | Out-String)" }
                     if ($LASTEXITCODE -ne 0) { Stop-Draft 1 "batch capture failed in $($grp.label): $($out | Out-String)" }
                     $idsOut = [System.Collections.Generic.List[string]]::new()
                     foreach ($l in @($out | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ })) {
@@ -803,6 +831,7 @@ if ($isBatch) {
             }
         }
     } finally {
+        if ($null -eq $savedThrottleGuard) { Remove-Item Env:SZA_ROBOT_THROTTLE_GUARD -ErrorAction SilentlyContinue -WhatIf:$false } else { $env:SZA_ROBOT_THROTTLE_GUARD = $savedThrottleGuard }
         if ($null -eq $savedRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue -WhatIf:$false } else { $env:SZA_PROJECT_ROOT = $savedRoot }
         if ($null -eq $savedNoProj) { Remove-Item Env:SZA_PQ_NO_PROJECTION -ErrorAction SilentlyContinue -WhatIf:$false } else { $env:SZA_PQ_NO_PROJECTION = $savedNoProj }
     }
@@ -916,6 +945,9 @@ else {
     if ($AwaitApproval) { $childArgs += '-AwaitApproval' }
     if ($ReleasePrep) { $childArgs += '-ReleasePrep' }
     if ($ApprovalSummary) { $childArgs += @('-ApprovalSummary', $ApprovalSummary) }
+    $campaignKind = if ($Parent -or $FollowUpKind -ceq 'split') { 'split' } elseif ($FollowUpKind) { $FollowUpKind } else { '' }
+    if ($campaignKind) { $childArgs += @('-FollowUpKind', $campaignKind) }
+    if ($CriticalDefect -ne '') { $childArgs += @('-CriticalDefect', $CriticalDefect) }
     if ($WhatIfPreference) { $childArgs += '-WhatIf' }
     $rows = [Collections.Generic.List[object]]::new()
     $failed = [Collections.Generic.List[string]]::new()
@@ -1243,6 +1275,9 @@ if (-not [IO.File]::Exists((Join-Path $root $journalRel))) { # native-guard: hot
 }
 
 # ---- 3. the capture script ----
+# TASK-FLOW section 71. Charged before anything is created; -Parent implies a split child.
+$singleKind = if ($Parent -or $FollowUpKind -ceq 'split') { 'split' } else { 'finding' }
+Test-DraftThrottle $root $singleKind 1 $(if ($rec) { [string]$rec.key } else { '' })
 $own = Join-Path $root (Join-Path 'scripts' (Join-Path 'utils' 'capture-draft.ps1'))
 $ownScript = [IO.File]::Exists($own) # native-guard: hot-path spec-draft own capture script check
 $captureScript = if ($ownScript) { $own } else { Join-Path $harness 'spec_catalog/capture-draft.ps1' }
@@ -1259,10 +1294,12 @@ $attachAfter = $attachmentPaths.Count -gt 0 -and -not (Get-Command -Name $captur
 if ($Priority -lt 0) { $Priority = if ($Slug -like 'hotfix-*') { 95 } elseif ($Slug -like 'bugfix-*') { 90 } else { 50 } }
 
 $captureHash = @{
-    Slug     = $Slug
-    TextFile = $textFull
-    Priority = $Priority
+    Slug         = $Slug
+    TextFile     = $textFull
+    Priority     = $Priority
+    FollowUpKind = $singleKind
 }
+if ($CriticalDefect -ne '') { $captureHash['CriticalDefect'] = $CriticalDefect }
 if ($Complexity) { $captureHash['Complexity'] = $Complexity }
 if ($DedupQuery) { $captureHash['DedupQuery'] = $DedupQuery }
 if ($AllowClosedDuplicate) { $captureHash['AllowClosedDuplicate'] = $true }
@@ -1279,6 +1316,8 @@ Add-SzaPhaseSince 'gates' $cmdTimer.sw
 $savedProjectRoot = $env:SZA_PROJECT_ROOT
 $env:SZA_PROJECT_ROOT = $root
 Push-Location -LiteralPath $root
+$savedThrottleGuard = $env:SZA_ROBOT_THROTTLE_GUARD
+$env:SZA_ROBOT_THROTTLE_GUARD = '1'
 try {
     if ($ownScript) {
         $capture = @('-NoProfile', '-File', $captureScript, '-Slug', $Slug, '-TextFile', $textFull, '-Priority', "$Priority")
@@ -1302,6 +1341,8 @@ try {
 }
 finally {
     Pop-Location
+    if ($null -eq $savedThrottleGuard) { Remove-Item Env:SZA_ROBOT_THROTTLE_GUARD -ErrorAction SilentlyContinue -WhatIf:$false }
+    else { $env:SZA_ROBOT_THROTTLE_GUARD = $savedThrottleGuard }
     if ($null -eq $savedProjectRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue -WhatIf:$false }
     else { $env:SZA_PROJECT_ROOT = $savedProjectRoot }
 }

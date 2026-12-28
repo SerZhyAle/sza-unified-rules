@@ -104,11 +104,12 @@ try {
     Assert-Check '1.1 sources inventory' ($actual -ceq $expected) "expected=$expected actual=$actual"
 
     $portfolioModelsPath = Join-Path $root 'tools\harness\portfolio\gui\modern\Data\PortfolioModels.cs'
+    $checkoutPath = Join-Path $root 'tools\harness\portfolio\gui\modern\Data\PqCheckout.cs'
     $richSurfacePath = Join-Path $root 'tools\harness\portfolio\gui\modern\Surfaces\IRichSurfaceHost.cs'
     $compileDir = Join-Path $scratch 'cs'
     $null = [IO.Directory]::CreateDirectory($compileDir)
     $stagedSources = [Collections.Generic.List[string]]::new()
-    foreach ($sp in (@($portfolioModelsPath, $richSurfacePath) + $sources)) {
+    foreach ($sp in (@($portfolioModelsPath, $checkoutPath, $richSurfacePath) + $sources)) {
         $dest = Join-Path $compileDir ([IO.Path]::GetFileName($sp))
         Write-Utf8 $dest ("#define PQSHELL_HEALTH_CORE_ONLY`n#nullable enable`n" + [IO.File]::ReadAllText($sp))
         $stagedSources.Add($dest)
@@ -370,6 +371,50 @@ namespace PQShell.Modern.Health.Tests
         $byKey2['iota-badstate'].State -eq $NightlyState::Unreadable -and
         $snap2.Warnings.Count -eq 2
     )
+
+    $fixDir = New-ScratchDir 'nightly-fix'
+    $fixRepo = Join-Path $fixDir 'repo'
+    $plan = Join-Path $fixRepo 'PLAN'
+    $null = [IO.Directory]::CreateDirectory($plan)
+    $journal = Join-Path $plan 'spec-catalog.jsonl'
+    $profile = Join-Path $fixRepo '.sza-profile.json'
+    $fixFeed = Join-Path $fixDir 'nightly.json'
+    Write-Utf8 $fixFeed (@{rows = @{
+        fix = @{state = 'red'; at = $now.AddHours(-36).ToString('o'); ticket = 'APP-10'}
+        other = @{state = 'green'; at = $now.ToString('o'); ticket = 'APP-10'}
+    }} | ConvertTo-Json -Depth 4)
+    $fixPaths = [Collections.Generic.Dictionary[string,string]]::new()
+    $fixPaths['fix'] = $fixPaths['other'] = $fixRepo
+    $suffix = ' (fix closed, awaiting next night run)'
+    foreach ($case in @('missing', 'Draft', 'Implemented', 'Verified', 'corrupt', 'custom-journal', 'bad-profile')) {
+        if ($case -eq 'Verified') {
+            Write-Utf8 $profile '{"paths":{"specsDir":"custom"}}'
+            $null = [IO.Directory]::CreateDirectory((Join-Path $fixRepo 'custom'))
+            $journal = Join-Path $fixRepo 'custom/spec-catalog.jsonl'
+        }
+        if ($case -eq 'corrupt') {
+            Write-Utf8 $profile '{"paths":{"specsDir":"custom","journal":"other.jsonl"}}'
+            $journal = Join-Path $fixRepo 'other.jsonl'
+            Write-Utf8 $journal '{bad'
+        } elseif ($case -eq 'bad-profile') {
+            Write-Utf8 $profile '{bad'
+        } elseif ($case -ne 'missing') {
+            $status = if ($case -eq 'custom-journal') { 'Verified' } else { $case }
+            Write-Utf8 $journal ('{"id":"APP-100","status":"Verified"}' + "`n{APP-10`n" +
+                (@{id='APP-10';status=$status} | ConvertTo-Json -Compress))
+        }
+        $fixSnap = $nightlyReader.ReadFromFiles($fixFeed, $fixPaths, $now)
+        $redFix = $fixSnap.Rows | Where-Object RepoKey -eq 'fix'
+        $otherFix = $fixSnap.Rows | Where-Object RepoKey -eq 'other'
+        $closed = $case -in 'Implemented','Verified','custom-journal'
+        Assert-Check "2.9 red fix lookup $case" (
+            $redFix.State -eq $NightlyState::Red -and $redFix.IsLastResultRed -and $redFix.IsStale -and
+            $redFix.StatusSummary.Contains('no run since') -and $redFix.IsAwaitingNextNightRun -eq $closed -and
+            $redFix.StatusSummary.EndsWith($suffix) -eq $closed -and -not $otherFix.IsAwaitingNextNightRun -and
+            $otherFix.State -eq $NightlyState::Green
+        )
+        if ($closed) { $closedRow = $redFix }
+    }
 
     # ---- 3: NightlyStateReader watch fallback, union, corrupt file, shared read ----
     $c3Dir = New-ScratchDir 'case3-watch'
@@ -1570,6 +1615,12 @@ namespace PQShell.Modern.Health.Tests
     $matrixCtrl = [PQShell.Modern.Health.NightlyMatrixController]::new(
         $matrixBridge,
         [Action[string]]{ param($s) $copiedTexts.Add($s) })
+
+    $matrixCtrl.UpdateRows([PQShell.Modern.Health.NightlyProjectRow[]]@($closedRow))
+    Assert-Check '18.0 closed fix retains red matrix tone and linked ticket' (
+        $matrixCtrl.Rows[0].IsAwaitingNextNightRun -and $matrixCtrl.Rows[0].StatusSummary.EndsWith($suffix) -and
+        $matrixCtrl.Rows[0].LinkedTicketText -ceq 'APP-10' -and $matrixCtrl.Rows[0].Row.State -eq $NightlyState::Red
+    )
 
     $rowGreen = [PQShell.Modern.Health.NightlyProjectRow]@{
         RepoKey = 'aaa-green'; State = $NightlyState::Green; LastRunAt = $now.AddHours(-1)

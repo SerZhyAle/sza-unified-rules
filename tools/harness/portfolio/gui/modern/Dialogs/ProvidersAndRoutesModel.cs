@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PQShell.Modern.Data;
 
 namespace PQShell.Modern.Dialogs
 {
@@ -147,6 +148,40 @@ namespace PQShell.Modern.Dialogs
                     "Warning");
             }
             return new ProviderStatusBadge(item.Enabled ? "Ready" : "Off", item.Enabled ? "[OK]" : "[OFF]", item.Enabled ? "Ok" : "Neutral");
+        }
+
+        /// <summary>
+        /// Compact <c>Providers: A > B > C</c> status summary mirroring the legacy
+        /// <c>PortfolioState.GetProviderLine(compact:=True)</c> hold cues. Enabled providers
+        /// (<c>OrderPosition &gt; 0</c>) are listed in priority order; a limit-held provider
+        /// keeps its position with a compact cue. Never fails: null or empty reads
+        /// <c>Providers: none</c>.
+        /// </summary>
+        public static string FormatStatusSummary(IReadOnlyList<PortfolioProviderItem>? providers, DateTimeOffset nowUtc)
+        {
+            var ordered = (providers ?? Array.Empty<PortfolioProviderItem>())
+                .Where(p => p != null && p.OrderPosition > 0 && !string.IsNullOrWhiteSpace(p.Agent))
+                .OrderBy(p => p.OrderPosition)
+                .ThenBy(p => p.Agent, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (ordered.Count == 0)
+            {
+                return "Providers: none";
+            }
+            var parts = new List<string>(ordered.Count);
+            foreach (PortfolioProviderItem item in ordered)
+            {
+                string mark = string.Empty;
+                if (item.Held && item.HoldUntil.HasValue && item.HoldUntil.Value > nowUtc)
+                {
+                    string hhmm = item.HoldUntil.Value.LocalDateTime.ToString("HH:mm", CultureInfo.InvariantCulture);
+                    mark = string.Equals(item.HoldKind, "probe", StringComparison.OrdinalIgnoreCase)
+                        ? $" (probe {hhmm})"
+                        : $" (until {hhmm})";
+                }
+                parts.Add(item.Agent + mark);
+            }
+            return "Providers: " + string.Join(" > ", parts);
         }
 
         public bool TryToggleEnabled(int index, bool enable, out string? message)

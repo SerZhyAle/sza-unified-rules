@@ -843,7 +843,7 @@ namespace PQShell.Modern.InboxQuiz
                     })
                     : null;
 
-                chips[i] = new KitChip("chip-" + info.TicketRef, info.TicketRef, info.TicketRef)
+                chips[i] = new KitChip("chip-" + info.TicketRef, string.Empty, info.TicketRef)
                 {
                     Tone = Tone.Info,
                     ToolTip = string.IsNullOrWhiteSpace(info.Title)

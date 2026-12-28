@@ -15,6 +15,8 @@
          (runs when forum inputs or -UsePqReleasesForForum are provided).
       3. Release channel probe (`pq releases -Probe`): read-only channel probe updating local release ledgers on change.
       4. External blocks check (`spec_catalog/check-external-blocks.ps1 -AllRepos`): checks BlockExternal store/PR waits.
+      5. Damaged-file DO re-check (`spec_catalog/check-damaged-file-blocks.ps1 -AllRepos -NoCompile`): unblocks
+         BlockQuestions tickets whose named files are already whole on disk (local disk-only, also in -Offline).
 
     Every run writes the report (-ReportPath) and the run record `daily-watch-run.json` that `pq brief` reads: when the
     routine ran, its counts, and which part was not read. The older summary JSON (-StatePath and its portfolio mirror)
@@ -97,6 +99,9 @@
 .PARAMETER SkipExternalBlocks
     Skip `spec_catalog/check-external-blocks.ps1 -AllRepos`.
 
+.PARAMETER SkipDamagedFileBlocks
+    Skip `spec_catalog/check-damaged-file-blocks.ps1 -AllRepos -NoCompile`.
+
 .PARAMETER SkipGmail
     Skip Gmail fallback in the forum watcher.
 
@@ -143,6 +148,7 @@ param(
     [switch] $SkipForumWatch,
     [switch] $SkipReleaseProbe,
     [switch] $SkipExternalBlocks,
+    [switch] $SkipDamagedFileBlocks,
     [switch] $SkipGmail,
     [int] $TimeoutSec = 15,
     [switch] $Offline,
@@ -171,6 +177,7 @@ $forumWatcher = Join-Path $toolsDir 'forum-thread-watcher.ps1'
 $consolePass = Join-Path $toolsDir 'daily-console-pass.ps1'
 $pqScript = Join-Path $toolsDir 'harness/portfolio/pq.ps1'
 $extBlocksScript = Join-Path $toolsDir 'harness/spec_catalog/check-external-blocks.ps1'
+$damagedBlocksScript = Join-Path $toolsDir 'harness/spec_catalog/check-damaged-file-blocks.ps1'
 $pqPathsLib = Join-Path $toolsDir 'harness/portfolio/lib/paths.ps1'
 . (Join-Path $toolsDir 'daily-console-lib.ps1')
 . (Join-Path $toolsDir 'daily-watch-report.ps1')
@@ -379,7 +386,7 @@ $changeLines = [System.Collections.Generic.List[string]]::new()
 if ($sameDay) { foreach ($l in @(Get-DcProp $previousRun 'changes' @() | Where-Object { $_ })) { $changeLines.Add([string]$l) } }
 $probe = if ($sameDay) { Get-DcProp $previousRun 'probe' } else { $null }
 if ($catchUp) {
-    foreach ($k in @('releases', 'externalBlocks')) {
+    foreach ($k in @('releases', 'externalBlocks', 'damagedBlocks')) {
         $was = Get-DcProp (Get-DcProp $previousRun 'parts') $k
         if ($null -ne $was) { $partStatus[$k] = [string]$was.status }
     }
@@ -448,6 +455,35 @@ if (-not $SkipExternalBlocks -and -not $Offline -and -not $catchUp) {
         ok             = $ok
         exitCode       = $code
         actionableHits = $movedCount
+    }
+}
+
+# 5. Damaged-file DO re-check (local disk-only, so it also runs in -Offline; skipped in a catch-up run).
+if (-not $SkipDamagedFileBlocks -and -not $catchUp) {
+    $dbArgs = @('-AllRepos', '-NoCompile')
+    if ($DryRun) { $dbArgs += '-DryRun' }
+    $raw = @(& pwsh -NoProfile -File $damagedBlocksScript @dbArgs 2>&1)
+    $code = $LASTEXITCODE
+    $ok = ($code -eq 0)
+    $partStatus['damagedBlocks'] = if ($ok) { 'ok' } else { 'failed' }
+    if (-not $ok) { $errorCount++; $stepErrors.Add("Damaged-file waits: exit $code") }
+    $lines = @($raw | ForEach-Object { "$_" })
+    $unblocked = @($lines | Where-Object { $_ -match '^\S+\s+\S+\s+(?:moved|would-move|partial-cleared)\s+\(' })
+    $unblockedCount = $unblocked.Count
+    foreach ($l in $unblocked) { $changeLines.Add("damaged-file wait cleared: $(($l -replace '^\s*', '').Trim())") }
+    if ($unblockedCount -gt 0) {
+        $anyChanged = $true
+        $alerts.Add([pscustomobject]@{
+            source   = 'damaged-blocks'
+            severity = 'action'
+            kind     = 'damaged-file-unblocked'
+            message  = "check-damaged-file-blocks unblocked $unblockedCount damaged-file wait(s)"
+        })
+    }
+    $steps['damagedBlocks'] = [ordered]@{
+        ok              = $ok
+        exitCode        = $code
+        unblockedTickets = $unblockedCount
     }
 }
 

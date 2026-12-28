@@ -70,10 +70,11 @@
          shell/registry/settings wiring guards on TerminalDeckModule, TerminalSurfaceHostAdapter, WorkerDeckLaunchPolicy
       30 TerminalSurfaceHostAdapter full ITerminalSurfaceHost compliance (live ConPTY attach/detach, 10k scrollback,
          ANSI strip + tone badges, input/SIGINT/resize forwarding, search, ITerminalSessionMirror seam)
-      31 WorkerDeckLaunchPolicy and ModernUiStateStore settings round-trip (HostWorkersInDeck=true default,
+      31 WorkerDeckLaunchPolicy and ModernUiStateStore settings round-trip (HostWorkersInDeck=false default,
          scrollback, waiting-input alert/chime toggles, backward-compatible load, deck vs external toggle, Pop out)
       32 TerminalDeckRuntime end-to-end CANONR-0931 Section 6 proof (6 concurrent tabs + badges, 2-pane split +
          second-monitor tear-off/redock, AI menu keys + Cyrillic input, background alert/chime/focus, mirror hub)
+      33 WorkerDeckLaunchRequest single-pass (-MaxTickets 1) and drain (-Drain) start modes (CANONR-1396)
 #>
 [CmdletBinding()]
 param(
@@ -2511,7 +2512,7 @@ try {
         # Backward-compatible load of older modern-ui-state.json missing new Terminal fields.
         [IO.File]::WriteAllText((Join-Path $pfRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Dark","Density":"Compact"}')
         $legacyLoaded = [PQShell.Modern.State.ModernUiStateStore]::Load($pfRoot)
-        Assert-That ($legacyLoaded.HostWorkersInDeck -and $legacyLoaded.TerminalScrollbackLines -eq 10000 -and $legacyLoaded.TerminalWaitingInputAlerts -and $legacyLoaded.TerminalWaitingInputChime) `
+        Assert-That (-not $legacyLoaded.HostWorkersInDeck -and $legacyLoaded.TerminalScrollbackLines -eq 10000 -and $legacyLoaded.TerminalWaitingInputAlerts -and $legacyLoaded.TerminalWaitingInputChime) `
             'Older modern-ui-state.json must adopt owner-approved Terminal defaults on load'
 
         $hosts = [Collections.Generic.List[PQShell.Modern.Terminal.Tests.FakeConPtyHost]]::new()
@@ -2528,7 +2529,8 @@ try {
         $mgr = [PQShell.Modern.Terminal.TerminalSessionManager]::new($factory)
         $policy = [PQShell.Modern.Terminal.WorkerDeckLaunchPolicy]::FromStateStore($mgr, $pfRoot, $launcher)
         try {
-            Assert-That ($policy.HostWorkersInDeck -and $policy.DefaultTarget -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck) 'Default worker launch must target SessionDeck'
+            Assert-That (-not $policy.HostWorkersInDeck -and $policy.DefaultTarget -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::ExternalTerminal) 'Default worker launch must open its own window'
+            $policy.SetHostWorkersInDeck($true)
 
             $req1 = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $pfRoot, 'alpha', 'alpha:ALP-0001')
             $resDeck = $policy.LaunchWorker($req1)
@@ -2552,6 +2554,47 @@ try {
             $reqOverride.OverrideTarget = [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck
             $resOv = $policy.LaunchWorker($reqOverride)
             Assert-That ($resOv.Launched -and $resOv.Target -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck -and $mgr.Count -eq 2) 'OverrideTarget must take precedence over default'
+        }
+        finally {
+            $mgr.Dispose()
+        }
+    }
+
+    Run-Case '33. WorkerDeckLaunchRequest single-pass and drain start modes (CANONR-1396)' {
+        $modeRoot = Join-Path $scratch 'worker-start-modes'
+        $null = [IO.Directory]::CreateDirectory($modeRoot)
+        $Mode = [PQShell.Modern.Terminal.WorkerStartMode]
+        $std = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $modeRoot, 'alpha')
+        Assert-That ($std.Command -ceq 'pwsh -NoLogo -NoProfile -File "C:\tools\pq.ps1" start -Repo alpha' -and $std.Title -ceq 'Worker alpha') 'Standard mode must keep the exact legacy command and title'
+        $one = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $modeRoot, 'alpha', $null, $null, $null, $Mode::SinglePass)
+        Assert-That ($one.Command -ceq 'pwsh -NoLogo -NoProfile -File "C:\tools\pq.ps1" start -MaxTickets 1 -Repo alpha' -and $one.Title -ceq 'Worker alpha (1 Pass)') 'Single pass must add -MaxTickets 1 after start and name the mode in the title'
+        $oneTicket = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $modeRoot, $null, 'alpha:ALP-0001', $null, $null, $Mode::SinglePass)
+        Assert-That ($oneTicket.Command -ceq 'pwsh -NoLogo -NoProfile -File "C:\tools\pq.ps1" start -MaxTickets 1 -Ticket alpha:ALP-0001' -and $oneTicket.Title -ceq 'Worker alpha:ALP-0001 (1 Pass)') 'Single pass must combine with a ticket pin'
+        $drain = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $modeRoot, $null, $null, $null, $null, $Mode::Drain)
+        Assert-That ($drain.Command -ceq 'pwsh -NoLogo -NoProfile -File "C:\tools\pq.ps1" start -Drain' -and $drain.Title -ceq 'Portfolio Worker (Drain)') 'Drain must add -Drain after start and name the mode in the title'
+        $named = [PQShell.Modern.Terminal.WorkerDeckLaunchRequest]::ForPqWorker('C:\tools\pq.ps1', $modeRoot, 'alpha', $null, 'Custom', $null, $Mode::Drain)
+        Assert-That ($named.Title -ceq 'Custom' -and $named.Command.Contains('-Drain')) 'An explicit title must win over the mode suffix'
+
+        $hosts = [Collections.Generic.List[PQShell.Modern.Terminal.Tests.FakeConPtyHost]]::new()
+        $factory = [Func[PQShell.Modern.Terminal.IConPtyHost]]{
+            $h = [PQShell.Modern.Terminal.Tests.FakeConPtyHost]::new()
+            $hosts.Add($h)
+            return $h
+        }
+        $resolver = [PQShell.Modern.Terminal.Tests.FakeExecutableResolver]::new()
+        $resolver.Map['wt.exe'] = 'C:\WindowsApps\wt.exe'
+        $resolver.Map['pwsh.exe'] = 'C:\Program Files\PowerShell\7\pwsh.exe'
+        $starter = [PQShell.Modern.Terminal.Tests.FakeExternalProcessStarter]::new()
+        $launcher = [PQShell.Modern.Terminal.ExternalTerminalLauncher]::new($resolver, $starter)
+        $mgr = [PQShell.Modern.Terminal.TerminalSessionManager]::new($factory)
+        $policy = [PQShell.Modern.Terminal.WorkerDeckLaunchPolicy]::new($mgr, $launcher)
+        try {
+            $policy.SetHostWorkersInDeck($true)
+            $deckOne = $policy.LaunchWorker($one)
+            Assert-That ($deckOne.Launched -and $deckOne.Target -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::SessionDeck -and $deckOne.DeckSession.Metadata.Command.Contains('-MaxTickets 1')) 'Deck-hosted single pass must carry its flag into the deck session'
+            $policy.SetHostWorkersInDeck($false)
+            $extDrain = $policy.LaunchWorker($drain)
+            Assert-That ($extDrain.Launched -and $extDrain.Target -eq [PQShell.Modern.Terminal.WorkerLaunchTarget]::ExternalTerminal -and $starter.Started.Count -eq 1) 'Drain must open its own window by default instead of adding a deck tab'
         }
         finally {
             $mgr.Dispose()

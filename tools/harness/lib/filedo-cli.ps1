@@ -152,6 +152,7 @@ function Reset-SzaFileDoCliCache {
         Close-SzaFileDoMcpClient
     }
 }
+function Clear-SzaFileDoTextCache{$global:SzaFileDoTextStore=$null}
 function Resolve-SzaFileDoStatsLogPath {
     $override = $env:FILEDO_CLI_STATS_LOG
     if (-not [string]::IsNullOrWhiteSpace($override)) {
@@ -649,7 +650,8 @@ function Invoke-SzaFileDoVmAction{[CmdletBinding()]param([Parameter(Mandatory)][
 function Resolve-SzaFileDoMcpThreshold{&(Use-SzaFileDoM 'mc' 'Resolve-SzaFileDoMcpThreshold')@args}
 function Close-SzaFileDoMcpClient{&(Use-SzaFileDoM 'mc' 'Close-SzaFileDoMcpClient')@args}
 function Register-SzaFileDoMcpExitHandler{&(Use-SzaFileDoM 'mc' 'Register-SzaFileDoMcpExitHandler')@args}
-function Read-SzaFileDoMcpResponse{param([Parameter(Mandatory)][Diagnostics.Process]$Process,[Parameter(Mandatory)][int]$ExpectedId,[Parameter(Mandatory)][int]$TimeoutMs);&(Use-SzaFileDoM 'mc' 'Read-SzaFileDoMcpResponse')@PSBoundParameters}
+function Read-SzaFileDoStreamLine{&(Use-SzaFileDoM 'mc' 'Read-SzaFileDoStreamLine')@args}
+function Read-SzaFileDoMcpResponse{&(Use-SzaFileDoM 'mc' 'Read-SzaFileDoMcpResponse')@args}
 function Start-SzaFileDoEngineClient{&(Use-SzaFileDoM 'mc' 'Start-SzaFileDoEngineClient')@args}
 function Start-SzaFileDoMcpClient{param([Parameter(Mandatory)][string]$Exe,[int]$InitTimeoutMs=5000);&(Use-SzaFileDoM 'mc' 'Start-SzaFileDoMcpClient')@PSBoundParameters}
 function Get-SzaFileDoMcpClient{&(Use-SzaFileDoM 'mc' 'Get-SzaFileDoMcpClient')@args}

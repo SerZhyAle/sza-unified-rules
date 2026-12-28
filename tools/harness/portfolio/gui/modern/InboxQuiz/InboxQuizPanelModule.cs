@@ -646,7 +646,7 @@ namespace PQShell.Modern.InboxQuiz
                 // Keep empty fallback when directory probing fails.
             }
 
-            return string.Empty;
+            return PQShell.Modern.Data.PqCheckout.HarnessRoot() ?? string.Empty;
         }
     }
 #endif

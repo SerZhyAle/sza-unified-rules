@@ -46,7 +46,7 @@ namespace PQShell.Modern.Observatory
             ObservatoryNavigationHooks? navigationHooks = null,
             bool recentStripInitiallyCollapsed = false,
             Action<bool>? onRecentStripCollapsedChanged = null,
-            FeedVerbosity defaultVerbosity = FeedVerbosity.Concise,
+            FeedVerbosity defaultVerbosity = FeedVerbosity.Detailed,
             Func<WorkerStopRequest, bool>? confirmHalt = null,
             Action<FeedVerbosity>? onDefaultVerbosityChanged = null)
         {
@@ -120,7 +120,7 @@ namespace PQShell.Modern.Observatory
             globalRawToggle.Content = "Raw details";
             globalRawToggle.IsChecked = viewController.DefaultVerbosity == FeedVerbosity.RawDetails;
             globalRawToggle.Checked += (_, _) => ApplyDefaultVerbosity(FeedVerbosity.RawDetails);
-            globalRawToggle.Unchecked += (_, _) => ApplyDefaultVerbosity(FeedVerbosity.Concise);
+            globalRawToggle.Unchecked += (_, _) => ApplyDefaultVerbosity(FeedVerbosity.Detailed);
             AutomationProperties.SetName(globalRawToggle, "Default raw details verbosity for cards");
 
             var headerDock = new DockPanel { LastChildFill = true };

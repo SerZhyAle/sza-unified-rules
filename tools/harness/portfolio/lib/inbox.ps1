@@ -40,6 +40,9 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path 
 if (-not (Test-SzaFunction Get-OpenQuizItemSources)) {
     . (Join-Path $PSScriptRoot '..\..\spec_catalog\_quiz-questions.ps1')
 }
+if (-not (Test-SzaFunction Read-PqNight)) {
+    . (Join-Path $PSScriptRoot 'night.ps1')
+}
 
 
 # The five kinds of what waits for the owner, in the order they print. `clear` is the command that clears the kind.
@@ -391,6 +394,26 @@ function Get-PqInbox {
     $byKey = @{}
     foreach ($r in @($Registry.repos)) { $byKey[[string]$r.key] = $r }
 
+    $redNightPairs = $null
+    if (-not $Compact) {
+        $redNightPairs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        try {
+            $nightDoc = Read-PqNight
+            if ($null -ne $nightDoc -and $null -ne $nightDoc['rows']) {
+                foreach ($nk in $nightDoc['rows'].Keys) {
+                    $nr = $nightDoc['rows'][$nk]
+                    if ($null -eq $nr -or $nr -isnot [Collections.IDictionary]) { continue }
+                    $isRed = ([string]$nr['state'] -ceq 'red' -or -not [string]::IsNullOrWhiteSpace([string]$nr['redSince']))
+                    $ntid = [string]$nr['ticket']
+                    if ($isRed -and -not [string]::IsNullOrWhiteSpace($ntid)) {
+                        $null = $redNightPairs.Add("${nk}:${ntid}")
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
     $kinds = [ordered]@{}
     $chainRows = @($rows | Where-Object { $_.status -ceq 'BlockByOtherTask' })
     foreach ($label in $script:PqInboxKinds.Keys) {
@@ -401,6 +424,13 @@ function Get-PqInbox {
         }
         else { $rows | Where-Object { $_.status -ceq $status } })
         $tickets = @($mine | ForEach-Object { ConvertTo-PqInboxTicket $_ } | Sort-Object -Property @{ Expression = { -($_.ageSeconds ?? [long]::MaxValue) } }, 'repo', 'id')
+        if ($label -ceq 'unbuilt' -and $null -ne $redNightPairs -and $redNightPairs.Count -gt 0) {
+            foreach ($t in $tickets) {
+                if ($redNightPairs.Contains("$($t.repo):$($t.id)")) {
+                    Add-Member -InputObject $t -NotePropertyName 'awaitingNightRun' -NotePropertyValue $true -Force
+                }
+            }
+        }
         $oldest = $null
         foreach ($t in $tickets) { if ($null -ne $t.ageSeconds -and ($null -eq $oldest -or $t.ageSeconds -gt $oldest)) { $oldest = $t.ageSeconds } }
         $kinds[$label] = [ordered]@{

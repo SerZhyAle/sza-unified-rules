@@ -389,8 +389,10 @@ function Get-PqReachCounts([int]$N, [object[]]$Holds) {
 }
 
 function Get-PqDependencyOrder {
-    param([AllowEmptyCollection()][object[]]$Rows = @(), [hashtable]$Edges = @{})
+    param([AllowEmptyCollection()][object[]]$Rows = @(), [hashtable]$Edges = @{}, [AllowEmptyCollection()][string[]]$NightPriority = @())
     $n = @($Rows).Count
+    $nightSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($nk in @($NightPriority)) { if (-not [string]::IsNullOrWhiteSpace([string]$nk)) { $null = $nightSet.Add([string]$nk) } }
     $keyAt = @{}
     for ($i = 0; $i -lt $n; $i++) {
         $r = $Rows[$i]
@@ -456,6 +458,7 @@ function Get-PqDependencyOrder {
     $band = [int[]]::new($n)
     # A slug is only a hint. A real blocker keeps its weight and its place among ties.
     $deferRelease = [bool[]]::new($n)
+    $isNightPriority = [bool[]]::new($n)
     $keyOf = [object[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
         $row = $Rows[$i]
@@ -463,9 +466,10 @@ function Get-PqDependencyOrder {
         $repoOrd = [long](Get-PqOrderRowField $row 'repoOrder' 0)
         $isFin = [bool](Get-PqOrderRowField $row 'finishing' $false)
         $finBucket = [int](Get-PqOrderRowField $row 'finishBucket' 3)
-        $deferRelease[$i] = $isTicket -and $weight[$i] -eq 0 -and [bool](Get-PqOrderRowField $row 'release' $false)
-        $sub = if (-not $isTicket) { 2 } elseif ($deferRelease[$i]) { 1 } else { 0 }
         $waits = ($isTicket -and ($blockersOf[$i].Count -gt 0 -or [bool](Get-PqOrderRowField $row 'blocked' $false)))
+        $isNightPriority[$i] = $isTicket -and (-not $isPinned[$i]) -and (-not $waits) -and $nightSet.Contains([string]$row.key)
+        $deferRelease[$i] = $isTicket -and (-not $isNightPriority[$i]) -and $weight[$i] -eq 0 -and [bool](Get-PqOrderRowField $row 'release' $false)
+        $sub = if (-not $isTicket) { 2 } elseif ($deferRelease[$i]) { 1 } else { 0 }
         if ($isPinned[$i]) {
             $band[$i] = 0
             $keyOf[$i] = [long[]]@(0, 0, 0, 0, $i)
@@ -500,6 +504,32 @@ function Get-PqDependencyOrder {
             }
         }
     }
+    # TASK-FLOW 0.94 section 69 A: an active, non-pinned, non-waiting red night-check fix ticket sits first in its
+    # project - promoted to band 1 directly ahead of its repository's heaviest non-pinned band 1 row when one exists,
+    # else band 2 with sub-key -1, without jumping ahead of band 0 pins or heavier/higher-ranked other projects.
+    if ($nightSet.Count -gt 0) {
+        $maxRepoBand1Weight = @{}
+        for ($i = 0; $i -lt $n; $i++) {
+            if ($isPinned[$i] -or $band[$i] -ne 1) { continue }
+            $rKey = [string]$Rows[$i].repo
+            if (-not $maxRepoBand1Weight.ContainsKey($rKey) -or $weight[$i] -gt $maxRepoBand1Weight[$rKey]) {
+                $maxRepoBand1Weight[$rKey] = $weight[$i]
+            }
+        }
+        for ($i = 0; $i -lt $n; $i++) {
+            if (-not $isNightPriority[$i]) { continue }
+            $rKey = [string]$Rows[$i].repo
+            $repoOrd = [long](Get-PqOrderRowField $Rows[$i] 'repoOrder' 0)
+            if ($maxRepoBand1Weight.ContainsKey($rKey)) {
+                $band[$i] = 1
+                $keyOf[$i] = [long[]]@(1, (-1 * [long]$maxRepoBand1Weight[$rKey]), $repoOrd, -1, $i)
+            }
+            else {
+                $band[$i] = 2
+                $keyOf[$i] = [long[]]@(2, $repoOrd, -1, 0, $i)
+            }
+        }
+    }
     # The order graph: the real waits plus "a release row comes after the ready rows of its repository" (the owner's order
     # of 2026-12-16), for rows that are not pinned. Finishing repositories (TASK-FLOW 0.87) skip this synthetic edge so
     # their release rows stand first. Such a ready row waits on nothing, so no cycle can pass through it.
@@ -522,6 +552,23 @@ function Get-PqDependencyOrder {
         foreach ($x in $byRepo[$repo]) {
             if ($band[$x] -eq 3 -or $deferRelease[$x]) { continue }
             foreach ($rr in $releases) { if (-not $ordBlockers[$rr].Contains($x)) { $ordBlockers[$rr].Add($x); $ordHolds[$x].Add($rr) } }
+        }
+    }
+    # Synthetic edges for non-pinned, non-waiting night-priority rows: place them ahead of every other non-pinned row
+    # of the same repository. Because $isNightPriority rows have zero incoming edges (not waiting, not deferred as
+    # release, and skipped as targets here), no cycle can pass through them and repeated arranges stay fixed points.
+    if ($nightSet.Count -gt 0) {
+        for ($i = 0; $i -lt $n; $i++) {
+            if (-not $isNightPriority[$i]) { continue }
+            $nRepo = [string]$Rows[$i].repo
+            for ($x = 0; $x -lt $n; $x++) {
+                if ($x -eq $i -or $isPinned[$x] -or $isNightPriority[$x]) { continue }
+                if ([string]$Rows[$x].repo -cne $nRepo) { continue }
+                if (-not $ordBlockers[$x].Contains($i)) {
+                    $ordBlockers[$x].Add($i)
+                    $ordHolds[$i].Add($x)
+                }
+            }
         }
     }
 
@@ -588,7 +635,7 @@ function Test-PqOrderKeyLess([long[]]$A, [long[]]$B) {
 
 function Sort-PqQueueByDependency {
     param([Parameter(Mandatory)][string]$Path, [hashtable]$Edges = @{}, [hashtable]$RepoOrder = @{}, [AllowEmptyCollection()][string[]]$Blocked = @(),
-        [hashtable]$Finishing = $null, [switch]$Log, [scriptblock]$BeforeRename)
+        [hashtable]$Finishing = $null, [AllowEmptyCollection()][string[]]$NightPriority = @(), [switch]$Log, [scriptblock]$BeforeRename)
     $script:PqDependencyArrange = @{ moved = 0; movedTickets = 0; movedProjects = 0; projectRows = 0; cycles = @(); violations = 0 }
     $blockedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($b in @($Blocked)) { if ($b) { $null = $blockedSet.Add($b) } }
@@ -626,7 +673,7 @@ function Sort-PqQueueByDependency {
         }
         # The reader's order (rule 44): package, then line.
         $reader = @($rows | Sort-Object -Stable -Property package, pos)
-        $res = Get-PqDependencyOrder -Rows $reader -Edges $Edges
+        $res = Get-PqDependencyOrder -Rows $reader -Edges $Edges -NightPriority $NightPriority
         $body = [Collections.Generic.List[string]]::new()
         $body.Add('1')
         $prev = -1
@@ -668,7 +715,7 @@ function Sort-PqQueueByDependency {
 }
 
 function Invoke-PqDependencyArrange {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Registry, [switch]$Log)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Registry, [AllowEmptyCollection()][string[]]$NightPriority = $null, [switch]$Log)
     if (-not (Test-SzaFileDoPath -Path $Path -PathType Leaf -DotNet)) { return @{ ok = $false; changed = $false; moved = 0; error = 'QueueFileMissing'; message = "no queue file at $Path; run 'pq queue -Init'"; hash = $null } }
     $q = Read-PqQueueFile -Path $Path
     $keys = [string[]]@(@($q.rows) | Where-Object { $_.kind -ceq 'ticket' } | ForEach-Object { "$($_.repo):$($_.id)" })
@@ -679,7 +726,22 @@ function Invoke-PqDependencyArrange {
     $ranked = @(foreach ($rr in @($Registry.repos)) { [pscustomobject]@{ key = [string](Get-PqValue $rr 'key' ''); rank = [long](Get-PqValue $rr 'rank' 100); index = $i }; $i++ })
     $k = 0
     foreach ($x in @($ranked | Sort-Object -Stable -Property rank, index)) { if ($x.key -and -not $repoOrder.ContainsKey($x.key)) { $repoOrder[$x.key] = $k; $k++ } }
-    $r = Sort-PqQueueByDependency -Path $Path -Edges $deps.edges -RepoOrder $repoOrder -Blocked $deps.blocked -Finishing $deps.finishing -Log:$Log
+    $nightKeys = [string[]]@()
+    if ($PSBoundParameters.ContainsKey('NightPriority') -and $null -ne $NightPriority) {
+        $nightKeys = [string[]]$NightPriority
+    }
+    else {
+        try {
+            if (-not (Test-Path -LiteralPath 'Function:\Get-PqNightPriorityTickets')) {
+                $nightLibPath = Join-Path $PSScriptRoot 'night.ps1'
+                if (Test-SzaFileDoPath -Path $nightLibPath -PathType Leaf) { . $nightLibPath }
+            }
+            if (Test-Path -LiteralPath 'Function:\Get-PqNightPriorityTickets') {
+                $nightKeys = [string[]](Get-PqNightPriorityTickets).keys
+            }
+        } catch { $nightKeys = [string[]]@() }
+    }
+    $r = Sort-PqQueueByDependency -Path $Path -Edges $deps.edges -RepoOrder $repoOrder -Blocked $deps.blocked -Finishing $deps.finishing -NightPriority $nightKeys -Log:$Log
     $r.unreadable = @($deps.unreadable).Count
     $r.edges = @($deps.edges.Keys).Count
     return $r

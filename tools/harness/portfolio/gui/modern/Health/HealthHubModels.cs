@@ -63,6 +63,7 @@ namespace PQShell.Modern.Health
         public bool IsFromReporterRow { get; init; }
         public bool IsStale { get; init; }
         public bool IsLastResultRed { get; init; }
+        public bool IsAwaitingNextNightRun { get; init; }
         public DateTimeOffset? LastRunAt { get; init; }
         public DateTimeOffset? RedSince { get; init; }
         public TimeSpan? RedStreak { get; init; }

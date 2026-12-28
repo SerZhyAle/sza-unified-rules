@@ -51,6 +51,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $srcDir = Join-Path $root 'tools\harness\portfolio\gui\modern\Lab'
+$dataSrc = Join-Path $root 'tools\harness\portfolio\gui\modern\Data'
 $surfacesDir = Join-Path $root 'tools\harness\portfolio\gui\modern\Surfaces'
 $script:failed = 0
 $script:cases = 0
@@ -98,6 +99,7 @@ try {
     Assert-Check '1.1 sources inventory' ($actual -ceq $expected) "expected=$expected actual=$actual"
 
     $surfaceSources = @(
+        (Join-Path $dataSrc 'PqCheckout.cs'),
         (Join-Path $surfacesDir 'IRichSurfaceHost.cs'),
         (Join-Path $surfacesDir 'ImagePreviewModel.cs')
     )

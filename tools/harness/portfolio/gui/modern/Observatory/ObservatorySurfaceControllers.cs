@@ -529,7 +529,7 @@ namespace PQShell.Modern.Observatory
             ObservatoryNavigationHooks? navigationHooks = null,
             bool recentStripInitiallyCollapsed = false,
             Action<bool>? onRecentStripCollapsedChanged = null,
-            FeedVerbosity defaultVerbosity = FeedVerbosity.Concise)
+            FeedVerbosity defaultVerbosity = FeedVerbosity.Detailed)
         {
             this.navigationHooks = navigationHooks ?? ObservatoryNavigationHooks.Empty;
             this.defaultVerbosity = defaultVerbosity;

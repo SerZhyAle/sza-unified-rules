@@ -545,7 +545,7 @@ namespace PQShell.Modern.Releases
             {
                 ReleaseMatrixFilter filter = chip.Filter;
                 string id = "releases.filter." + filter.ToString().ToLowerInvariant();
-                return new KitChip(id, chip.Caption, chip.Caption)
+                return new KitChip(id, string.Empty, chip.Caption)
                 {
                     Tone = chip.IsActive ? Sza.UiKit.Model.Tone.Info : Sza.UiKit.Model.Tone.Neutral,
                     ToolTip = "Show " + chip.Label + " projects.",

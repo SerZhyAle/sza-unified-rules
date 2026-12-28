@@ -931,7 +931,8 @@ namespace PQShell.Modern.Health
                 return discovered;
             }
 
-            return Path.Combine("tools", "daily-watch.ps1");
+            return PQShell.Modern.Data.PqCheckout.Find("..", "daily-watch.ps1")
+                ?? Path.Combine("tools", "daily-watch.ps1");
         }
 
         public Task<DailyWatchRefreshResult> RunDailyWatchNowAsync(CancellationToken ct = default) =>

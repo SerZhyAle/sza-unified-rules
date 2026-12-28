@@ -573,6 +573,9 @@ Public NotInheritable Class DaemonStateCache
                 .Agent = w.Agent,
                 .Model = w.Model,
                 .DrainCarry = w.DrainCarry,
+                .PinnedRepo = w.PinnedRepo,
+                .StrictRepo = w.StrictRepo,
+                .WorkMode = w.WorkMode,
                 .Since = w.Since,
                 .Seen = w.Seen,
                 .SeenMinutes = w.SeenMinutes,
@@ -1486,6 +1489,9 @@ Public NotInheritable Class DaemonStateCache
                             .Agent = agent,
                             .Model = Str(root, "model"),
                             .DrainCarry = Str(root, "drainCarry"),
+                            .PinnedRepo = Str(root, "pinnedRepo"),
+                            .StrictRepo = Bool(root, "strictRepo", False),
+                            .WorkMode = Str(root, "workMode"),
                             .Since = Str(root, "since"),
                             .Seen = Str(root, "seen")
                         }
@@ -2497,7 +2503,7 @@ Public NotInheritable Class DaemonStateCache
 
     Private Shared Function BuildWorkersSignature(workers As List(Of WorkerInfo)) As String
         ' Minute-level SeenMinutes prevents second-precision heartbeats from broadcasting redundant workers.delta events.
-        Return String.Join(";", workers.Select(Function(w) $"{w.Slot}:{w.Pid}:{w.Alive}:{w.Repository}:{w.Ticket}:{w.Title}:{w.Agent}:{w.Model}:{w.DrainCarry}:{w.Since}:{w.SeenMinutes}"))
+        Return String.Join(";", workers.Select(Function(w) $"{w.Slot}:{w.Pid}:{w.Alive}:{w.Repository}:{w.Ticket}:{w.Title}:{w.Agent}:{w.Model}:{w.DrainCarry}:{w.PinnedRepo}:{w.StrictRepo}:{w.WorkMode}:{w.Since}:{w.SeenMinutes}"))
     End Function
 
     Private Shared Function BuildLiveWorkersByAgentSignature(workers As List(Of WorkerInfo)) As String

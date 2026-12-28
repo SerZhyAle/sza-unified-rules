@@ -1227,7 +1227,11 @@ Public Class FormDetachedPanel
                 If colon > 0 Then repoText = w.DrainCarry.Substring(0, colon) : ticketText = w.DrainCarry.Substring(colon + 1)
             End If
             Dim idle = w.Alive AndAlso repoText = ""
+            Dim pinLabel = PortfolioState.FormatWorkerPinLabel(w)
             Dim titleText = If(idle, "idle - waiting for work", w.Title), seenText = w.LastSeenText.Replace("last seen ", "")
+            If pinLabel <> "" Then
+                titleText = If(titleText <> "", $"{pinLabel} - {titleText}", pinLabel)
+            End If
             Dim agentModel = MainForm.FormatAgentModel(w.Agent, w.Model)
             Dim effectiveStop = PortfolioState.GetEffectiveWorkerStopLevel(stopInfo, w)
             Dim stopLabel = PortfolioState.FormatWorkerStopLabel(effectiveStop)
@@ -1237,10 +1241,14 @@ Public Class FormDetachedPanel
             entry.Cells("colWorkerAgent") = agentModel : entry.Cells("colWorkerRepo") = repoText
             entry.Cells("colWorkerTicket") = ticketText : entry.Cells("colWorkerTitle") = titleText
             entry.Cells("colElapsed") = w.Elapsed : entry.Cells("colSeen") = seenText : entry.Cells("colWorkerAlive") = aliveText
+            If pinLabel <> "" Then entry.CellTips("colWorkerTitle") = pinLabel
             If w.Alive AndAlso effectiveStop <> "" Then
-                entry.CellTips("colWorkerAlive") = If(effectiveStop = "drain", $"Worker #{w.Slot} will finish its current ticket and exit without taking another one",
+                Dim stopTip = If(effectiveStop = "drain", $"Worker #{w.Slot} will finish its current ticket and exit without taking another one",
                     If(effectiveStop = "pass", $"Worker #{w.Slot} will exit after its current pass",
                     If(effectiveStop = "halt", $"Worker #{w.Slot} is halting immediately", $"Worker #{w.Slot} is being force-killed")))
+                entry.CellTips("colWorkerAlive") = If(pinLabel <> "", stopTip & Environment.NewLine & pinLabel, stopTip)
+            ElseIf pinLabel <> "" Then
+                entry.CellTips("colWorkerAlive") = pinLabel
             End If
             If w.Alive AndAlso effectiveStop <> "" Then
                 entry.RowForeColor = p.StatusWarning : entry.RowBold = True

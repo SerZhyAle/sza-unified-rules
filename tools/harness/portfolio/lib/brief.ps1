@@ -16,7 +16,25 @@ function Write-PqBriefWorkers {
     foreach ($worker in $workers) {
         $target = if ($worker.key) { $worker.key } else { 'idle' }
         $agent = if ($worker.agent) { " ($($worker.agent))" } else { '' }
-        "  $($worker.slot): $target$agent"
+        $pinnedRepo = [string](Get-PqValue $worker 'pinnedRepo' '')
+        $strictRepo = [bool](Get-PqValue $worker 'strictRepo' $false)
+        $workMode = [string](Get-PqValue $worker 'workMode' '')
+        $pinTag = ''
+        if ($pinnedRepo -and $workMode -cin @('pinned', 'fallback', 'idle') -and -not ($strictRepo -and $workMode -ceq 'fallback')) {
+            if ($strictRepo) {
+                $pinTag = if ($workMode -ceq 'idle') { " [pinned=$pinnedRepo, strict, idle]" } else { " [pinned=$pinnedRepo, strict]" }
+            }
+            elseif ($workMode -ceq 'fallback') {
+                $pinTag = " [pinned=$pinnedRepo, fallback]"
+            }
+            elseif ($workMode -ceq 'idle') {
+                $pinTag = " [pinned=$pinnedRepo, idle]"
+            }
+            else {
+                $pinTag = " [pinned=$pinnedRepo]"
+            }
+        }
+        "  $($worker.slot): $target$agent$pinTag"
     }
 }
 

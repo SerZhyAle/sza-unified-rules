@@ -271,6 +271,24 @@ if ($headerDrift.Count -gt 0) {
     Add-Result 'HeaderStatus' 'OK' 'every readable spec header mirrors its row'
 }
 
+<# 13. CriticalDefect (TASK-FLOW section 71): an optional additive field on ledger rows. A row without it is
+       valid. Only 'data-loss' and 'build-break' are valid values; any other value is WARN at most, never FAIL. #>
+$knownCriticalDefects = @('data-loss', 'build-break')
+$badCriticalDefect = New-Object System.Collections.Generic.List[string]
+foreach ($r in $records) {
+    $defectProp = $r.PSObject.Properties['criticalDefect']
+    if ($null -eq $defectProp) { continue }
+    $defectValue = [string]$defectProp.Value
+    if ($defectValue -cnotin $knownCriticalDefects) {
+        $badCriticalDefect.Add(('{0}: {1}' -f $r.id, $defectValue))
+    }
+}
+if ($badCriticalDefect.Count -gt 0) {
+    Add-Result 'CriticalDefect' 'WARN' ('criticalDefect outside the known list ({0}): {1}' -f ($knownCriticalDefects -join ', '), ($badCriticalDefect -join '; '))
+} else {
+    Add-Result 'CriticalDefect' 'OK' 'every criticalDefect is a known value (a row without the field is valid)'
+}
+
 # Render report
 $results | ForEach-Object {
     $color = switch ($_.level) { 'OK' { 'Green' }; 'WARN' { 'Yellow' }; default { 'Red' } }

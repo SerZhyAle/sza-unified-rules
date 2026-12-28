@@ -26,6 +26,9 @@ namespace PQShell.Modern.Ui
         private readonly PqKitHost _host;
         private readonly IPortfolioDataService _dataService;
         private readonly Action? _openRoutes;
+        private readonly Action? _openLimits;
+        private readonly SemaphoreSlim _saveGate = new SemaphoreSlim(1, 1);
+        private DateTime _loadedAtUtc;
         private readonly ProvidersController _controller = new ProvidersController();
         private readonly PqDataTableHost<ProviderOrderItem> _table;
         private bool _loaded;
@@ -35,8 +38,10 @@ namespace PQShell.Modern.Ui
         public ProvidersWindow(
             PqKitHost host,
             IPortfolioDataService dataService,
-            Action? openRoutes = null)
+            Action? openRoutes = null,
+            Action? openLimits = null)
         {
+            _openLimits = openLimits;
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _dataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
             _openRoutes = openRoutes;
@@ -83,13 +88,13 @@ namespace PQShell.Modern.Ui
                 {
                     Tone = _statusTone,
                     Text = string.IsNullOrEmpty(_statusMessage)
-                        ? "First enabled provider works until its limit is spent or a ticket exceeds its grade."
+                        ? "The first enabled provider works until its limit is spent or a ticket exceeds its grade. Changes are saved at once."
                         : _statusMessage
                 }
             };
         }
 
-        private ListPage BuildPageContent()
+        public ListPage BuildPageContent()
         {
             ListSpec<ProviderOrderItem> listSpec = _table.BuildListSpec(
                 LoadProvidersAsync,
@@ -104,7 +109,7 @@ namespace PQShell.Modern.Ui
             return new ListPage
             {
                 List = listSpec,
-                ToolsInHeader = true
+                ToolsInHeader = false
             };
         }
 
@@ -137,19 +142,25 @@ namespace PQShell.Modern.Ui
         {
             return new[]
             {
-                new KitCommand("providers.toggle", "Enable / Disable", ctx =>
+                new KitCommand("providers.toggle", "Enable / Disable", async ctx =>
                 {
                     int idx = FindSelectedIndex(ctx);
-                    if (idx < 0) return Task.CompletedTask;
-                    ProviderOrderItem item = _controller.Items[idx];
-                    if (!_controller.TryToggleEnabled(idx, !item.Enabled, out string? msg))
+                    if (idx < 0) return;
+                    bool enable = !_controller.Items[idx].Enabled;
+                    if (!_controller.TryToggleEnabled(idx, enable, out string? msg))
                     {
                         SetStatus(msg ?? "Cannot change this provider.", Tone.Warning);
                         ctx.Session.Notify(_statusMessage, Tone.Warning);
-                        return Task.CompletedTask;
+                        return;
                     }
-                    SetStatus($"{item.Label}: {(item.Enabled ? "enabled" : "disabled")}. Click Apply to save.", Tone.Info);
-                    return ctx.Session.RefreshAsync();
+                    if (!_controller.TryBuildApplyOrderArgs(out _, out string? error))
+                    {
+                        _controller.TryToggleEnabled(idx, !enable, out _);
+                        SetStatus(error ?? "Keep at least one provider on.", Tone.Warning);
+                        ctx.Session.Notify(_statusMessage, Tone.Warning);
+                        return;
+                    }
+                    await SaveOrderAsync(ctx).ConfigureAwait(true);
                 })
                 {
                     Glyph = "action.edit",
@@ -157,42 +168,9 @@ namespace PQShell.Modern.Ui
                     NeedsSelection = true,
                     SingleSelection = true
                 },
-                new KitCommand("providers.up", "Move up", ctx =>
-                {
-                    int idx = FindSelectedIndex(ctx);
-                    if (idx < 0) return Task.CompletedTask;
-                    int next = _controller.MoveItem(idx, -1);
-                    if (next != idx)
-                    {
-                        SetStatus("Provider order updated. Click Apply to save.", Tone.Info);
-                        return ctx.Session.RefreshAsync();
-                    }
-                    return Task.CompletedTask;
-                })
-                {
-                    Glyph = "action.up",
-                    Place = CommandPlace.Bar,
-                    NeedsSelection = true,
-                    SingleSelection = true
-                },
-                new KitCommand("providers.down", "Move down", ctx =>
-                {
-                    int idx = FindSelectedIndex(ctx);
-                    if (idx < 0) return Task.CompletedTask;
-                    int next = _controller.MoveItem(idx, 1);
-                    if (next != idx)
-                    {
-                        SetStatus("Provider order updated. Click Apply to save.", Tone.Info);
-                        return ctx.Session.RefreshAsync();
-                    }
-                    return Task.CompletedTask;
-                })
-                {
-                    Glyph = "action.down",
-                    Place = CommandPlace.Bar,
-                    NeedsSelection = true,
-                    SingleSelection = true
-                },
+                BuildMoveCommand("providers.top", "Move to top", "action.up", idx => -idx),
+                BuildMoveCommand("providers.up", "Move up", "action.up", _ => -1),
+                BuildMoveCommand("providers.down", "Move down", "action.down", _ => 1),
                 new KitCommand("providers.clear-limit", "Clear limit", async ctx =>
                 {
                     ProviderOrderItem? item = ctx.SelectedRows?.OfType<ProviderOrderItem>().FirstOrDefault();
@@ -259,33 +237,16 @@ namespace PQShell.Modern.Ui
                     Place = CommandPlace.Bar,
                     Description = "Edit 0-100 grade routes, raters, and weekly reserve."
                 },
-                new KitCommand("providers.apply", "Apply", async ctx =>
+                new KitCommand("providers.limits", "Limits..", _ =>
                 {
-                    if (!_controller.TryBuildApplyOrderArgs(out string[] args, out string? error))
-                    {
-                        SetStatus(error ?? "Check at least one provider.", Tone.Danger);
-                        ctx.Session.Notify(_statusMessage, Tone.Danger);
-                        return;
-                    }
-                    PortfolioCliResult res = await _dataService.RunPqCommandAsync(args).ConfigureAwait(true);
-                    if (res.Success)
-                    {
-                        string msg = $"Provider order: {args[2].Replace(",", " > ")}. A running worker uses it from its next ticket.";
-                        SetStatus(msg, Tone.Ok);
-                        ProvidersSaved?.Invoke(this, msg);
-                        ctx.Session.Notify(msg, Tone.Ok);
-                    }
-                    else
-                    {
-                        SetStatus(res.Message, Tone.Danger);
-                        ctx.Session.Notify(res.Message, Tone.Danger);
-                    }
+                    _openLimits?.Invoke();
+                    return Task.CompletedTask;
                 })
                 {
-                    Glyph = "status.ok",
+                    Glyph = "action.limits",
                     Place = CommandPlace.Bar,
-                    Rank = CommandRank.Primary,
-                    Description = "Write the enabled provider order via pq agents -Order."
+                    Description = "Subscriptions and usage limits of every provider.",
+                    CanRun = _ => _openLimits != null
                 },
                 new KitCommand("providers.refresh", "Refresh", async ctx =>
                 {
@@ -300,9 +261,63 @@ namespace PQShell.Modern.Ui
             };
         }
 
+        private KitCommand BuildMoveCommand(string id, string caption, string glyph, Func<int, int> delta)
+        {
+            return new KitCommand(id, caption, async ctx =>
+            {
+                int idx = FindSelectedIndex(ctx);
+                if (idx < 0 || _controller.MoveItem(idx, delta(idx)) == idx) return;
+                await SaveOrderAsync(ctx).ConfigureAwait(true);
+            })
+            {
+                Glyph = glyph,
+                Place = CommandPlace.Bar,
+                NeedsSelection = true,
+                SingleSelection = true
+            };
+        }
+
+        /// <summary>Writes the order shown on screen at once; a running worker uses it from its next ticket.</summary>
+        private async Task SaveOrderAsync(CommandContext ctx)
+        {
+            await ctx.Session.RefreshAsync().ConfigureAwait(true);
+            await _saveGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                if (!_controller.TryBuildApplyOrderArgs(out string[] args, out string? error))
+                {
+                    SetStatus(error ?? "Keep at least one provider on.", Tone.Warning);
+                    ctx.Session.Notify(_statusMessage, Tone.Warning);
+                    return;
+                }
+                PortfolioCliResult res = await _dataService.RunPqCommandAsync(args).ConfigureAwait(true);
+                if (res.Success)
+                {
+                    _loadedAtUtc = DateTime.UtcNow;
+                    string msg = $"Saved. Order: {args[2].Replace(",", " > ")}";
+                    SetStatus(msg, Tone.Ok);
+                    ProvidersSaved?.Invoke(this, msg);
+                    ctx.Session.Notify(msg, Tone.Ok);
+                }
+                else
+                {
+                    // Show what is really stored, not the change that failed.
+                    _loaded = false;
+                    SetStatus(res.Message, Tone.Danger);
+                    ctx.Session.Notify(res.Message, Tone.Danger);
+                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
+                }
+            }
+            finally
+            {
+                _saveGate.Release();
+            }
+        }
+
         private async Task<IReadOnlyList<ProviderOrderItem>> LoadProvidersAsync(CancellationToken ct)
         {
-            if (!_loaded)
+            // Limit holds change on their own, so an old reading is taken again.
+            if (!_loaded || DateTime.UtcNow - _loadedAtUtc > TimeSpan.FromSeconds(30))
             {
                 PortfolioCliResult res = await _dataService.RunPqCommandAsync(new[] { "agents", "-Json" }, ct).ConfigureAwait(false);
                 if (!res.Success)
@@ -331,6 +346,7 @@ namespace PQShell.Modern.Ui
                     throw new InvalidOperationException(string.IsNullOrWhiteSpace(res.Message) ? "Could not read providers." : res.Message);
                 }
                 _controller.LoadFromAgentsJson(res.Output);
+                _loadedAtUtc = DateTime.UtcNow;
                 _loaded = true;
             }
             return _controller.Items.ToArray();

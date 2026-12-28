@@ -63,6 +63,9 @@ namespace PQShell.Modern.Observatory
         public string Title { get; init; } = "";
         public string Provider { get; init; } = "";
         public string Model { get; init; } = "";
+        public string PinnedRepo { get; init; } = "";
+        public bool StrictRepo { get; init; }
+        public string WorkMode { get; init; } = "";
         public string PhasePill { get; init; } = "";
         public WorkerStreamMode StreamMode { get; init; }
         /// <summary>Why the card has no live stream (empty while LiveTranscript).</summary>

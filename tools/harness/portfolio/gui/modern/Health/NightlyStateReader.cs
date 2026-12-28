@@ -224,6 +224,73 @@ namespace PQShell.Modern.Health
             return string.Empty;
         }
 
+        private static bool IsAwaitingNextNightRun(string repoPath, string ticket)
+        {
+            if (string.IsNullOrWhiteSpace(ticket) || !Directory.Exists(repoPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                string journal = string.Empty;
+                string specsDir = "PLAN";
+                string profile = Path.Combine(repoPath, ".sza-profile.json");
+                if (File.Exists(profile))
+                {
+                    using var doc = JsonDocument.Parse(HealthFileIo.ReadAllTextShared(profile));
+                    if (doc.RootElement.TryGetProperty("paths", out JsonElement paths))
+                    {
+                        journal = HealthFileIo.GetString(paths, "journal");
+                        string configured = HealthFileIo.GetString(paths, "specsDir");
+                        if (!string.IsNullOrWhiteSpace(configured))
+                        {
+                            specsDir = configured;
+                        }
+                    }
+                }
+
+                string ledger = Path.Combine(repoPath, string.IsNullOrWhiteSpace(journal)
+                    ? Path.Combine(specsDir, "spec-catalog.jsonl")
+                    : journal);
+                if (!File.Exists(ledger))
+                {
+                    return false;
+                }
+
+                using var stream = File.Open(ledger, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                while (reader.ReadLine() is string line)
+                {
+                    if (!line.Contains(ticket, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        using var row = JsonDocument.Parse(line);
+                        if (HealthFileIo.GetString(row.RootElement, "id") == ticket)
+                        {
+                            return HealthFileIo.GetString(row.RootElement, "status") is "Implemented" or "Verified";
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                        // A writer may have left an incomplete line.
+                        continue;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
+            {
+                // Optional ticket metadata must never hide the reported red result.
+                return false;
+            }
+
+            return false;
+        }
+
         private static NightlyProjectRow EvaluateReporterRow(
             string key,
             string repoPath,
@@ -314,6 +381,7 @@ namespace PQShell.Modern.Health
 
             if (string.Equals(stateText, "red", StringComparison.Ordinal))
             {
+                bool awaiting = IsAwaitingNextNightRun(repoPath, ticket);
                 string rawRedSince = HealthFileIo.GetString(rowElement, "redSince");
                 DateTimeOffset effectiveRedSince = HealthFileIo.TryParseTimestamp(rawRedSince, out DateTimeOffset parsedRedSince)
                     ? parsedRedSince
@@ -329,13 +397,15 @@ namespace PQShell.Modern.Health
                     IsStale = isStale,
                     IsLastResultRed = true,
                     LastRunAt = at,
+                    IsAwaitingNextNightRun = awaiting,
                     RedSince = effectiveRedSince,
                     RedStreak = streak,
                     TicketId = ticket,
                     Failures = failures,
                     RelativeWatchPath = relWatch,
                     ResultFilePath = resultFilePath,
-                    StatusSummary = string.Concat("red since ", HealthFileIo.FormatLocalStamp(effectiveRedSince), ticketPart, oldPart),
+                    StatusSummary = string.Concat("red since ", HealthFileIo.FormatLocalStamp(effectiveRedSince), ticketPart, oldPart,
+                        awaiting ? " (fix closed, awaiting next night run)" : string.Empty),
                 };
             }
 

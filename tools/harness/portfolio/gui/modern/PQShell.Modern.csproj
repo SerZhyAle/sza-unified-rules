@@ -25,12 +25,15 @@
     <FileEngineKitPackageSha256>12a452313adf5d668d35a9757d118fd2dd8c921e521841ee89b75cf4d8472635</FileEngineKitPackageSha256>
     <AtomicFilePackageFile>..\packages\atomicfile\Sza.AtomicFile.26.1227.1405.nupkg</AtomicFilePackageFile>
     <AtomicFilePackageSha256>26e76e1202172192c773c1ef67e202986acdb75803041d99afd90be1e2ed79e7</AtomicFilePackageSha256>
+    <ExchangeKitCorePackageFile>..\packages\exchangekitcore\Sza.ExchangeKit.Core.26.1228.1204.nupkg</ExchangeKitCorePackageFile>
+    <ExchangeKitCorePackageSha256>0bbbf2b4249e94efaeb6e0142c309700677a955cc16430c674231c9f3fd349e3</ExchangeKitCorePackageSha256>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Sza.UiKit" Version="26.1227.1748" />
     <PackageReference Include="Sza.FileEngineKit" Version="0.1.1" />
     <PackageReference Include="Sza.AtomicFile" Version="26.1227.1405" />
+    <PackageReference Include="Sza.ExchangeKit.Core" Version="26.1228.1204" />
   </ItemGroup>
 
   <Target Name="VerifyUiKitPackageHash" BeforeTargets="BeforeBuild">
@@ -58,6 +61,15 @@
     </GetFileHash>
     <Error Condition="!$([System.String]::Equals('$(ActualAtomicFilePackageSha256)', '$(AtomicFilePackageSha256)', System.StringComparison.OrdinalIgnoreCase))"
            Text="SHA-256 mismatch for $(AtomicFilePackageFile): expected $(AtomicFilePackageSha256), actual $(ActualAtomicFilePackageSha256)." />
+  </Target>
+
+  <Target Name="VerifyExchangeKitCorePackageHash" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(ExchangeKitCorePackageFile)')" Text="Vendored Sza.ExchangeKit.Core package is missing: $(ExchangeKitCorePackageFile)" />
+    <GetFileHash Files="$(ExchangeKitCorePackageFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ActualExchangeKitCorePackageSha256" />
+    </GetFileHash>
+    <Error Condition="!$([System.String]::Equals('$(ActualExchangeKitCorePackageSha256)', '$(ExchangeKitCorePackageSha256)', System.StringComparison.OrdinalIgnoreCase))"
+           Text="SHA-256 mismatch for $(ExchangeKitCorePackageFile): expected $(ExchangeKitCorePackageSha256), actual $(ActualExchangeKitCorePackageSha256)." />
   </Target>
 
 </Project>

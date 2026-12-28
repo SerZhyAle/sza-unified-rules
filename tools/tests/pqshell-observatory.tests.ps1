@@ -8,6 +8,8 @@
 # (all 4 reasons), view-state transitions, and static checks for the 4 new WPF control files.
 # CANONR-1017 (child 5/5): ModernUiStateStore Observatory defaults/normalization/round-trip, WorkerObservatoryPanelModule
 # registration & tear-off spec, ModernShellWindow hooks & read-only feed, glyphs, F1 help anchors, and full W2/W3/W8 guard.
+# CANONR-1396: WorkerObservatory single-pass (-MaxTickets 1) and drain (-Drain) start modes - hook routing, shell wiring,
+# compact bar commands, and header bar-entry cap.
 # All Observatory and Data model sources are pure .NET, so this suite compiles them with Add-Type, no WPF and no dotnet build.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -22,6 +24,7 @@ function Assert-Case([string]$Name, [bool]$Ok) {
 $sourcePaths = @(
     (Join-Path $root 'tools/harness/portfolio/gui/modern/State/ModernUiState.cs'),
     (Join-Path $dataSrc 'PortfolioModels.cs'),
+    (Join-Path $dataSrc 'PqCheckout.cs'),
     (Join-Path $dataSrc 'IPortfolioDataService.cs'),
     (Join-Path $src 'ObservatoryModels.cs'),
     (Join-Path $src 'TranscriptFileLocator.cs'),
@@ -117,6 +120,24 @@ namespace PQShell.Modern.Observatory.Tests
         {
             Calls.Add("primary:start:" + (t?.TargetKey ?? "any"));
             return PrimaryHandles ? ObservatoryJumpResult.Success("start ok") : ObservatoryJumpResult.Unavailable("start off");
+        }
+
+        public ObservatoryJumpResult PrimarySinglePass(ObservatoryJumpTarget? t)
+        {
+            Calls.Add("primary:single-pass:" + (t?.TargetKey ?? "any"));
+            return PrimaryHandles ? ObservatoryJumpResult.Success("single-pass ok") : ObservatoryJumpResult.Unavailable("single-pass off");
+        }
+
+        public ObservatoryJumpResult PrimaryDrain(ObservatoryJumpTarget? t)
+        {
+            Calls.Add("primary:drain:" + (t?.TargetKey ?? "any"));
+            return PrimaryHandles ? ObservatoryJumpResult.Success("drain ok") : ObservatoryJumpResult.Unavailable("drain off");
+        }
+
+        public ObservatoryJumpResult FallbackStartAny(ObservatoryJumpTarget? t)
+        {
+            Calls.Add("fallback:start:" + (t?.TargetKey ?? "any"));
+            return FallbackHandles ? ObservatoryJumpResult.Fallback("start fb ok") : ObservatoryJumpResult.Unavailable("start fb off");
         }
     }
 
@@ -283,7 +304,7 @@ try {
     Assert-Case 'claude: concise one line vs raw multi-line' ($got[0].Summary -ceq 'Plan the fix in two steps' -and $got[0].RawDetail.Contains("`n"))
     Assert-Case 'claude: file target and tool name' ($got[1].Target -ceq 'a/b.cs' -and $got[1].ToolName -ceq 'Read' -and $got[2].Summary -ceq 'Edit a/b.cs')
     Assert-Case 'claude: test outcome failed, error entry flagged' ($got[5].IsError -and $got[5].Summary -clike 'Tests failed*' -and $got[6].IsError -and $got[6].Summary -clike 'Bash failed*')
-    Assert-Case 'claude: summary cut to the limit' ([PQShell.Modern.Observatory.StructuredTranscriptParser]::OneLine(('x' * 500)).Length -eq 160)
+    Assert-Case 'claude: summary cut to the limit' ([PQShell.Modern.Observatory.StructuredTranscriptParser]::OneLine(('x' * 900)).Length -eq 480)
     Assert-Case 'claude: cost, repeated message id replaced not added' ($claude.EstimatedCostUsd -eq [decimal]3.0)
     $bare = [PQShell.Modern.Observatory.StructuredTranscriptParser]::new([PQShell.Modern.Observatory.TranscriptKind]::Claude, $null)
     [void]$bare.ParseLine((J $recs[1]))
@@ -484,7 +505,7 @@ try {
     $fake.PortfolioRoot = $pfRoot
     $fake.Repos.Add([PQShell.Modern.Data.PortfolioRepoItem]@{ Key = 'demo'; Path = $coordRepo; Enabled = $true })
     $fake.Workers.Add([PQShell.Modern.Data.PortfolioWorkerItem]@{ Slot = 1; Pid = 111; Repository = 'demo'; Ticket = 'T-10'; Title = 'Live card'; Agent = 'claude'; Since = $t0.AddMinutes(-2).ToString('o'); Seen = $t0.AddSeconds(-10).ToString('o'); Alive = $true })
-    $fake.Workers.Add([PQShell.Modern.Data.PortfolioWorkerItem]@{ Slot = 2; Pid = 222; Repository = 'demo'; Ticket = 'T-20'; Title = 'Beat card'; Agent = 'vibe'; Since = $t0.AddMinutes(-5).ToString('o'); Seen = $t0.AddMinutes(-4).ToString('o'); Alive = $true })
+    $fake.Workers.Add([PQShell.Modern.Data.PortfolioWorkerItem]@{ Slot = 2; Pid = 222; Repository = 'demo'; Ticket = 'T-20'; Title = 'Beat card'; Agent = 'vibe'; PinnedRepo = 'canon'; StrictRepo = $false; WorkMode = 'fallback'; Since = $t0.AddMinutes(-5).ToString('o'); Seen = $t0.AddMinutes(-4).ToString('o'); Alive = $true })
 
     $opts = [PQShell.Modern.Observatory.ObservatoryCoordinatorOptions]@{ HomeDir = $coordHome; ModelPricesPath = $prices }
     $coord = [PQShell.Modern.Observatory.WorkerObservatoryCoordinator]::new($fake, $opts, $clockDelegate)
@@ -497,6 +518,23 @@ try {
         $w1 = $snap1.ActiveWorkers | Where-Object { $_.Slot -eq 1 }
         $w2 = $snap1.ActiveWorkers | Where-Object { $_.Slot -eq 2 }
         Assert-Case 'coordinator: side-by-side Claude live transcript + cost and Vibe HeartbeatOnly' ($snap1.ActiveWorkers.Count -eq 2 -and $null -eq $snap1.EmptyState -and -not $snap1.IsEmpty -and $w1.StreamMode -eq $WM::LiveTranscript -and $w1.PhasePill -ceq 'Editing' -and $w1.EstimatedCostUsd -eq [decimal]1.0 -and $w2.StreamMode -eq $WM::HeartbeatOnly -and $w2.PhasePill -ceq 'Heartbeat only')
+        Assert-Case 'coordinator: pinnedRepo/strictRepo/workMode propagated with safe defaults' (
+            $w1.PinnedRepo -ceq '' -and -not $w1.StrictRepo -and $w1.WorkMode -ceq '' -and
+            $w2.PinnedRepo -ceq 'canon' -and -not $w2.StrictRepo -and $w2.WorkMode -ceq 'fallback'
+        )
+        $WI = [PQShell.Modern.Data.PortfolioWorkerItem]
+        Assert-Case 'models: FormatPinLabel covers pinned/fallback/idle/strict/invalid/legacy' (
+            $WI::FormatPinLabel('', $false, 'pinned') -ceq '' -and
+            $WI::FormatPinLabel('   ', $false, 'fallback') -ceq '' -and
+            $WI::FormatPinLabel('canon', $false, '') -ceq '' -and
+            $WI::FormatPinLabel('canon', $false, 'unknown') -ceq '' -and
+            $WI::FormatPinLabel('canon', $false, 'pinned') -ceq 'pinned=canon [pinned]' -and
+            $WI::FormatPinLabel('canon', $false, 'fallback') -ceq 'pinned=canon [general fallback]' -and
+            $WI::FormatPinLabel('canon', $false, 'idle') -ceq 'pinned=canon [idle]' -and
+            $WI::FormatPinLabel('canon', $true, 'pinned') -ceq 'pinned=canon [strict, pinned]' -and
+            $WI::FormatPinLabel('canon', $true, 'idle') -ceq 'pinned=canon [strict, idle]' -and
+            $WI::FormatPinLabel('canon', $true, 'fallback') -ceq ''
+        )
         Assert-Case 'coordinator: pass.beat from log/events-<date>.w2.jsonl prevents QuietWarning and appends Heartbeat' ($w2.AlertLevel -eq $AL::Normal -and @($coord.GetWorkerEntries(2) | Where-Object { $_.Kind -eq $K::Heartbeat }).Count -eq 1)
 
         # Flat events.jsonl pass.beat fallback keeps slot 2 fresh past 180s.
@@ -615,6 +653,30 @@ try {
     $raw = $FEED::FormatEntry($eRaw, $V::RawDetails)
     Assert-Case 'format: concise is one line with time and badge, raw appends the record text' ($concise -ceq '12:00:05 [TEST] ran tests' -and $raw -ceq "12:00:05 [TEST] ran tests`nline one`nline two")
     Assert-Case 'format: raw equal to the summary adds nothing' ($FEED::FormatEntry((New-Entry $K::AgentNote 'same' $false 'same'), $V::RawDetails) -ceq '12:00:00 [NOTE] same')
+    # CANONR-1397: fuller detail by default without forcing Raw on every card
+    $longCmd = 'pwsh -File tools/tests/x.tests.ps1 -Verbose'
+    $longRaw = "first line of output`nsecond line of output`nthird line of output`nfourth line beyond preview"
+    $eDetail = New-Entry $K::CommandRun $longCmd $false $longRaw 6
+    $conciseDetail = $FEED::FormatEntry($eDetail, $V::Concise)
+    $detailedDetail = $FEED::FormatEntry($eDetail, $V::Detailed)
+    $rawDetail = $FEED::FormatEntry($eDetail, $V::RawDetails)
+    Assert-Case 'detail1397: Concise stays one line, Detailed previews record text, Raw keeps the full text' (
+        $conciseDetail -notlike "*`n*" -and
+        $detailedDetail -like ('*' + "`n" + 'first line of output*') -and
+        $detailedDetail -notlike '*fourth line beyond preview*' -and
+        $rawDetail -like '*fourth line beyond preview*')
+    $bigSummary = [PQShell.Modern.Observatory.StructuredTranscriptParser]::OneLine(('y' * 900))
+    $bigPreview = $FEED::DetailPreview(('z' * 2000))
+    Assert-Case 'detail1397: summary capped at 480 and preview capped near 600, raw cap intact' (
+        $bigSummary.Length -eq 480 -and $bigPreview.Length -le 600 -and
+        [PQShell.Modern.Observatory.StructuredTranscriptParser]::RawMax -eq 8000)
+    $vcDef = [PQShell.Modern.Observatory.ObservatoryViewStateController]::new()
+    $panelSrc = [IO.File]::ReadAllText((Join-Path $src 'WorkerObservatoryPanelModule.cs'))
+    $viewSrc = [IO.File]::ReadAllText((Join-Path $src 'WorkerObservatoryView.cs'))
+    Assert-Case 'detail1397: tile wall, view-state controller and panel default to Detailed' (
+        $vcDef.DefaultVerbosity -eq $V::Detailed -and
+        $panelSrc.Contains('Verbosity: Detailed') -and
+        $viewSrc.Contains('ApplyDefaultVerbosity(FeedVerbosity.Detailed)'))
 
     # category filter
     $mix = @(
@@ -628,7 +690,7 @@ try {
     foreach ($cat in @('All', 'Notes', 'Tools', 'Errors')) { $fm.Category = [Enum]::Parse($FC, $cat); $cnt[$cat] = $fm.VisibleLines().Count }
     Assert-Case 'filter: All=9 Notes=2 Tools=5 Errors=2 and the filter changes only the view' ($cnt['All'] -eq 9 -and $cnt['Notes'] -eq 2 -and $cnt['Tools'] -eq 5 -and $cnt['Errors'] -eq 2)
     $fm.Category = $FC::All
-    Assert-Case 'filter: default verbosity is Concise and default category is All' ($FEED::new().Verbosity -eq $V::Concise -and $FEED::new().Category -eq $FC::All)
+    Assert-Case 'filter: default verbosity is Detailed and default category is All' ($FEED::new().Verbosity -eq $V::Detailed -and $FEED::new().Category -eq $FC::All)
 
     # pause / resume under a parallel burst of 6 verbose workers
     $feeds = 1..6 | ForEach-Object { $FEED::new(200) }
@@ -756,6 +818,33 @@ try {
         $jrec.Calls.Count -eq 4
     )
 
+    # CANONR-1396: single-pass and drain start modes route through their own handlers with the shared fallback rule.
+    $jrec.PrimaryHandles = $true
+    $modeHooks = [PQShell.Modern.Observatory.ObservatoryNavigationHooks]@{
+        StartSinglePassHandler = [Func[PQShell.Modern.Observatory.ObservatoryJumpTarget, PQShell.Modern.Observatory.ObservatoryJumpResult]][Delegate]::CreateDelegate([Func[PQShell.Modern.Observatory.ObservatoryJumpTarget, PQShell.Modern.Observatory.ObservatoryJumpResult]], $jrec, 'PrimarySinglePass')
+        StartDrainHandler = [Func[PQShell.Modern.Observatory.ObservatoryJumpTarget, PQShell.Modern.Observatory.ObservatoryJumpResult]][Delegate]::CreateDelegate([Func[PQShell.Modern.Observatory.ObservatoryJumpTarget, PQShell.Modern.Observatory.ObservatoryJumpResult]], $jrec, 'PrimaryDrain')
+        FallbackStartWorkerHandler = [Func[PQShell.Modern.Observatory.ObservatoryJumpTarget, PQShell.Modern.Observatory.ObservatoryJumpResult]][Delegate]::CreateDelegate([Func[PQShell.Modern.Observatory.ObservatoryJumpTarget, PQShell.Modern.Observatory.ObservatoryJumpResult]], $jrec, 'FallbackStartAny')
+    }
+    $rOne = $modeHooks.StartSinglePass($jt)
+    $rDrain = $modeHooks.StartDrain()
+    $jrec.PrimaryHandles = $false
+    $rOneFb = $modeHooks.StartSinglePass($jt)
+    $rDrainFb = $modeHooks.StartDrain()
+    Assert-Case 'hooks: single-pass and drain route via own handlers, fall back when declining, stay silent when off' (
+        $rOne.Handled -and -not $rOne.UsedFallback -and
+        $rDrain.Handled -and -not $rDrain.UsedFallback -and
+        $rOneFb.Handled -and $rOneFb.UsedFallback -and
+        $rDrainFb.Handled -and $rDrainFb.UsedFallback -and
+        $modeHooks.CanStartSinglePass -and $modeHooks.CanStartDrain -and
+        $modeHooks.CanInvoke($JA::StartSinglePass) -and $modeHooks.CanInvoke($JA::StartDrain) -and
+        -not $emptyHooks.CanStartSinglePass -and -not $emptyHooks.CanStartDrain -and
+        -not $emptyHooks.CanInvoke($JA::StartSinglePass) -and
+        -not $emptyHooks.StartSinglePass($jt).Handled -and
+        -not $emptyHooks.StartDrain().Handled
+    )
+    $jrec.PrimaryHandles = $true
+    $jrec.FallbackHandles = $true
+
     # Expanded inspector controller
     $jrec.PrimaryHandles = $true
     $insp = [PQShell.Modern.Observatory.ExpandedInspectorController]::new(50)
@@ -767,10 +856,10 @@ try {
     )
     $iCard = [PQShell.Modern.Observatory.WorkerCardSnapshot]@{ Slot = 2; Repo = 'demo'; TicketId = 'T-42'; Title = 'Fix parser'; RecentEntries = $iEntries }
     $insp.Open($iCard)
-    Assert-Case 'inspector: open sets slot, 4 filter pills, Concise default, 4 visible lines' (
+    Assert-Case 'inspector: open sets slot, 4 filter pills, Detailed default, 4 visible lines' (
         $insp.IsOpen -and $insp.Slot -eq 2 -and
         [PQShell.Modern.Observatory.ExpandedInspectorController]::FilterPills.Count -eq 4 -and
-        $insp.Verbosity -eq $V::Concise -and $insp.MatchCount -eq 4
+        $insp.Verbosity -eq $V::Detailed -and $insp.MatchCount -eq 4
     )
     $insp.NotifyUserScrolledUp()
     $insp.SearchQuery = 'ALPHA'
@@ -972,6 +1061,49 @@ try {
         $panelText.Contains('public IWorkerObservatoryFeed Feed') -and
         $panelText.Contains('BuildWorkersTable(') -and
         $legacyPanelText.Contains('internal (PqDataTableHost<PortfolioWorkerItem> Host, ListSpec<PortfolioWorkerItem> Spec) BuildWorkersTable')
+    )
+    $dataSvcText = [IO.File]::ReadAllText((Join-Path $dataSrc 'FilePortfolioDataService.cs'))
+    $cardCtlText = [IO.File]::ReadAllText((Join-Path $src 'WorkerCardControl.cs'))
+    $inspCtlText = [IO.File]::ReadAllText((Join-Path $src 'WorkerExpandedInspectorControl.cs'))
+    Assert-Case 'pinned worker: launch wording, tolerant JSON reader, table cell/filter, and card/inspector pills (CANONR-1380)' (
+        $panelText.Contains('observatory.start-project-worker') -and
+        $panelText.Contains('prioritizes one project') -and
+        $panelText.Contains('general queue') -and
+        $panelText.Contains('returning automatically') -and
+        $panelText.Contains('-StrictRepo') -and
+        -not $panelText.Contains('takes tickets of one project only') -and
+        $dataSvcText.Contains('PinnedRepo = GetString(el, "pinnedRepo")') -and
+        $dataSvcText.Contains('StrictRepo = GetBool(el, "strictRepo", false)') -and
+        $dataSvcText.Contains('WorkMode = GetString(el, "workMode")') -and
+        $legacyPanelText.Contains('string pinLabel = w.FormatPinLabel();') -and
+        $legacyPanelText.Contains('w.FormatPinLabel()') -and
+        $cardCtlText.Contains('PortfolioWorkerItem.FormatPinLabel(c.PinnedRepo, c.StrictRepo, c.WorkMode)') -and
+        $inspCtlText.Contains('PortfolioWorkerItem.FormatPinLabel(c.PinnedRepo, c.StrictRepo, c.WorkMode)')
+    )
+    $navHooksText = [IO.File]::ReadAllText((Join-Path $src 'ObservatoryNavigationHooks.cs'))
+    $pageCmdsText = $panelText.Substring($panelText.IndexOf('private KitCommand[] BuildPageCommands()'))
+    $pageCmdsText = $pageCmdsText.Substring(0, $pageCmdsText.IndexOf('private KitCommand[] BuildViewCommands()'))
+    $pageBarCount = ([regex]::Matches($pageCmdsText, 'Place = CommandPlace\.Bar')).Count
+    Assert-Case 'start modes: 1 Pass and Drain bar commands, hook actions, shell wiring, compact header (CANONR-1396)' (
+        $panelText.Contains('observatory.start-one-pass') -and
+        $panelText.Contains('observatory.start-drain') -and
+        $panelText.Contains('"1 Pass"') -and
+        $panelText.Contains('"Drain"') -and
+        $panelText.Contains('-MaxTickets 1') -and
+        $panelText.Contains('-Drain') -and
+        $panelText.Contains('StartSinglePass()') -and
+        $panelText.Contains('StartDrain()') -and
+        $pageBarCount -le 5 -and
+        $navHooksText.Contains('StartSinglePass') -and
+        $navHooksText.Contains('StartDrain') -and
+        $navHooksText.Contains('StartSinglePassHandler') -and
+        $navHooksText.Contains('StartDrainHandler') -and
+        $shellText.Contains('StartSinglePassHandler') -and
+        $shellText.Contains('StartDrainHandler') -and
+        $shellText.Contains('WorkerStartMode.SinglePass') -and
+        $shellText.Contains('WorkerStartMode.Drain') -and
+        $shellText.Contains('1-pass portfolio worker') -and
+        $shellText.Contains('drain portfolio worker')
     )
     Assert-Case 'shell wiring: registry, navigation hooks, WorkerObservatoryFeed, host settings, glyphs' (
         $regText.Contains('PqSurfaceIds.WorkerObservatory => CreateWorkerObservatoryModule') -and

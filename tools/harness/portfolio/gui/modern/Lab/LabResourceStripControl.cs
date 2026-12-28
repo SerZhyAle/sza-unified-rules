@@ -675,7 +675,7 @@ namespace PQShell.Modern.Lab
                     LabResourcePressureLevel.Idle => Tone.Ok,
                     _ => Tone.Neutral,
                 };
-                chips.Add(new KitChip("token-" + vm.Token, vm.DisplayLabel, vm.DisplayLabel)
+                chips.Add(new KitChip("token-" + vm.Token, string.Empty, vm.DisplayLabel)
                 {
                     Tone = chipTone,
                     ToolTip = vm.TooltipText,
@@ -683,7 +683,7 @@ namespace PQShell.Modern.Lab
             }
 
             Tone staleTone = current.StaleLeaseCount > 0 ? Tone.Warning : Tone.Neutral;
-            chips.Add(new KitChip("stale-leases", current.StaleBadgeText, current.StaleBadgeText)
+            chips.Add(new KitChip("stale-leases", string.Empty, current.StaleBadgeText)
             {
                 Tone = staleTone,
                 ToolTip = current.StaleTooltipText,

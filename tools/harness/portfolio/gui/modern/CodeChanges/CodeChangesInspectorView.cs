@@ -613,7 +613,7 @@ namespace PQShell.Modern.CodeChanges
 
             return new[]
             {
-                new KitChip("tab-live", "Live Changes", liveActive ? "[x] Live Changes" : "Live Changes")
+                new KitChip("tab-live", string.Empty, liveActive ? "[x] Live Changes" : "Live Changes")
                 {
                     Tone = liveActive ? Tone.Info : Tone.Neutral,
                     ToolTip = "Inspect modified, added, deleted, renamed, and untracked files per repository.",
@@ -623,7 +623,7 @@ namespace PQShell.Modern.CodeChanges
                         return Task.CompletedTask;
                     })
                 },
-                new KitChip("tab-safetynet", safetyCaption, !liveActive ? $"[x] {safetyCaption}" : safetyCaption)
+                new KitChip("tab-safetynet", string.Empty, !liveActive ? $"[x] {safetyCaption}" : safetyCaption)
                 {
                     Tone = !liveActive
                         ? Tone.Info
@@ -648,7 +648,7 @@ namespace PQShell.Modern.CodeChanges
             string text = _controller.PassPillText;
             return new[]
             {
-                new KitChip("pass-pill", text, $"[PASS] {text} [x]")
+                new KitChip("pass-pill", string.Empty, $"[PASS] {text} [x]")
                 {
                     Tone = Tone.Info,
                     ToolTip = "Click to clear the active pass context.",

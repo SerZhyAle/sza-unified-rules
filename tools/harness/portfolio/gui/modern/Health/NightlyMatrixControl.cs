@@ -50,6 +50,7 @@ namespace PQShell.Modern.Health
         public string RedStreakText { get; init; } = string.Empty;
         public string LinkedTicketText { get; init; } = string.Empty;
         public bool HasLinkedTicket { get; init; }
+        public bool IsAwaitingNextNightRun => Row.IsAwaitingNextNightRun;
         public string StatusSummary { get; init; } = string.Empty;
         public IReadOnlyList<string> Failures { get; init; } = Array.Empty<string>();
         public string Diagnostic { get; init; } = string.Empty;

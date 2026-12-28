@@ -11,8 +11,10 @@ namespace PQShell.Modern.Observatory
 {
     public enum FeedVerbosity
     {
-        /// <summary>One line per entry (default).</summary>
+        /// <summary>One line per entry.</summary>
         Concise,
+        /// <summary>Summary line plus a short wrapped preview of the record text (default).</summary>
+        Detailed,
         /// <summary>Concise line followed by the raw record text.</summary>
         RawDetails,
     }
@@ -50,7 +52,7 @@ namespace PQShell.Modern.Observatory
         private long lastTicks;
         private WorkerActivityKind lastKind;
         private string lastSummary = "";
-        private FeedVerbosity verbosity = FeedVerbosity.Concise;
+        private FeedVerbosity verbosity = FeedVerbosity.Detailed;
         private FeedCategory category = FeedCategory.All;
 
         public StickyActivityFeedController(int capacity = WorkerActivityRingBuffer.DefaultCapacity)
@@ -288,6 +290,34 @@ namespace PQShell.Modern.Observatory
             }
         }
 
+        /// <summary>Short wrapped preview of the record text: first lines, about 600 characters, never the whole record.</summary>
+        public const int DetailPreviewMax = 600;
+
+        public static string DetailPreview(string? text)
+        {
+            string s = (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
+            var kept = new List<string>();
+            int used = 0;
+            foreach (var part in s.Split('\n'))
+            {
+                string t = part.TrimEnd();
+                if (t.Length == 0) continue;
+                if (kept.Count >= 3) break;
+                if (used + t.Length > DetailPreviewMax)
+                {
+                    t = t.Substring(0, Math.Max(0, DetailPreviewMax - used - 2)) + "..";
+                    kept.Add(t);
+                    break;
+                }
+                kept.Add(t);
+                used += t.Length + 1;
+                if (used >= DetailPreviewMax) break;
+            }
+            string joined = string.Join("\n", kept);
+            if (joined.Length > DetailPreviewMax) joined = joined.Substring(0, DetailPreviewMax - 2) + "..";
+            return joined;
+        }
+
         public static string FormatEntry(WorkerActivityEntry entry, FeedVerbosity verbosity, bool localTime = false)
         {
             DateTime stamp = localTime ? entry.TimestampUtc.ToLocalTime() : entry.TimestampUtc;
@@ -297,6 +327,15 @@ namespace PQShell.Modern.Observatory
                 && !string.Equals(entry.RawDetail, entry.Summary, StringComparison.Ordinal))
             {
                 return line + "\n" + entry.RawDetail;
+            }
+            if (verbosity == FeedVerbosity.Detailed && !string.IsNullOrEmpty(entry.RawDetail)
+                && !string.Equals(entry.RawDetail, entry.Summary, StringComparison.Ordinal))
+            {
+                string preview = DetailPreview(entry.RawDetail);
+                if (preview.Length > 0 && !string.Equals(preview, entry.Summary, StringComparison.Ordinal))
+                {
+                    return line + "\n" + preview;
+                }
             }
             return line;
         }

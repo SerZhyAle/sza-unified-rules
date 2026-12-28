@@ -39,6 +39,12 @@ namespace PQShell.Modern
             string? startupShowPage = ModernShellWindow.TryParseStartupShowPage(args);
             IPortfolioDataService dataService = new FilePortfolioDataService();
             using PqTraceLogListener traceListener = PqTraceLogListener.Install(dataService.PortfolioRoot);
+            // Deck-hosted workers die with the shell, so a failing view must not end the process.
+            Dispatcher.CurrentDispatcher.UnhandledException += (_, e) =>
+            {
+                PqTraceLogListener.LogException("ui.unhandled", e.Exception);
+                e.Handled = true;
+            };
             using PqKitHost host = new PqKitHost();
             PqModuleRegistry registry = PqModuleRegistry.CreateDefault(host, dataService);
             using ModernShellWindow shell = new ModernShellWindow(host, dataService, registry);

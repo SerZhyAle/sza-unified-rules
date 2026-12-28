@@ -1314,7 +1314,7 @@ namespace PQShell.Modern.FlowBoard
             var chips = new List<KitChip>(TicketFlowStageMapper.AllStages.Length + 1);
             bool allActive = !_controller.StageFilter.HasValue;
             int allCount = _controller.Counters.TotalUnfiltered;
-            chips.Add(new KitChip("flow.stage.all", "All", allActive ? "[x] All (" + allCount + ")" : "All (" + allCount + ")")
+            chips.Add(new KitChip("flow.stage.all", string.Empty, allActive ? "[x] All (" + allCount + ")" : "All (" + allCount + ")")
             {
                 Tone = allActive ? Tone.Info : Tone.Neutral,
                 ToolTip = "Show tickets from all 6 stages.",
@@ -1332,7 +1332,7 @@ namespace PQShell.Modern.FlowBoard
                 int count = _controller.Counters.StageCounts.TryGetValue(st, out int n) ? n : 0;
                 bool active = _controller.StageFilter == st;
                 string text = string.Format(CultureInfo.InvariantCulture, "{0}{1} ({2})", active ? "[x] " : string.Empty, label, count);
-                chips.Add(new KitChip("flow.stage." + st, label, text)
+                chips.Add(new KitChip("flow.stage." + st, string.Empty, text)
                 {
                     Tone = active ? Tone.Info : Tone.Neutral,
                     ToolTip = "Filter to stage: " + label,

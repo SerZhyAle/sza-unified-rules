@@ -513,12 +513,13 @@ function Get-PqRepoOccupancy {
 # seconds to minutes, and the half-minute mark of the first one has lapsed before the walk for the second one is done.
 # Returns an ordered map repository key -> the Get-PqRepoOccupancy result.
 function Get-PqTranscriptOccupiedRepos {
-    param([Parameter(Mandatory)]$Registry, [string]$HarnessRoot)
+    param([Parameter(Mandatory)]$Registry, [string]$HarnessRoot, [string[]]$SkipRepos = @())
     $found = [ordered]@{}
     foreach ($r in @($Registry.repos)) {
         if ((Get-PqValue $r 'enabled' $false) -ne $true) { continue }
         $key = [string](Get-PqValue $r 'key' '')
         if (-not $key) { continue }
+        if ($SkipRepos.Count -gt 0 -and @($SkipRepos | Where-Object { $_ -ieq $key }).Count -gt 0) { continue }
         try { $occ = Get-PqRepoOccupancy -Repo $r -Registry $Registry -HarnessRoot $HarnessRoot -NoLease -NoLock }
         catch { continue }
         if ($occ.occupied) { $found[$key] = $occ }

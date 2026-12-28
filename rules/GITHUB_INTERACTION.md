@@ -143,6 +143,10 @@ versioned op that may cost money or become public) has one home:
   raw UTF-8 bytes; in Git Bash `grep -c $'\r'` counts every line, and `grep -i` does not fold Cyrillic case.
 - **A read-modify-write over real files never runs as an inline `pwsh -Command`.** Write a wrapper `.ps1`
   with `Set-StrictMode` and `$ErrorActionPreference = 'Stop'`, and run it with `-File`.
+- Before a script edits more than 3 files, copy each target to `temp/<ticket>/` with its relative path.
+  In PowerShell, wrap the output that builds the pair list in `@()` so a single pair stays in a list.
+  Compile or check the diff immediately afterward. Restore any damaged files from your own copies without
+  asking the owner.
 - **Never learn a script's interface by calling it.** A script with a write verb has no dry path; read the
   `param(` block of the copy that actually runs, resolving any forwarder first. A closure facade is never a
   probe: what it writes is permanent.

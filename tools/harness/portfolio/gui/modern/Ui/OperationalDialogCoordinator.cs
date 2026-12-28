@@ -87,11 +87,19 @@ namespace PQShell.Modern.Ui
                 OperationalDialogIds.Providers,
                 () =>
                 {
-                    var win = new ProvidersWindow(_host, _dataService, () => OpenProviderRoutes(ownerHandle));
+                    var win = new ProvidersWindow(_host, _dataService, () => OpenProviderRoutes(ownerHandle), () => OpenProviderLimits(ownerHandle));
                     win.ProvidersSaved += (_, msg) => PortfolioMutated?.Invoke(this, msg);
                     return win.CreateWindowSpec();
                 },
                 ownerHandle);
+        }
+
+        /// <summary>The provider list as a navigation page of the shell.</summary>
+        public ListPage CreateProvidersPage()
+        {
+            var page = new ProvidersWindow(_host, _dataService, () => OpenProviderRoutes(), () => OpenProviderLimits());
+            page.ProvidersSaved += (_, msg) => PortfolioMutated?.Invoke(this, msg);
+            return page.BuildPageContent();
         }
 
         public KitWindow OpenProviderRoutes(IntPtr ownerHandle = default)

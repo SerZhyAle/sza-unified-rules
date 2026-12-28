@@ -127,10 +127,12 @@ function ConvertTo-PqNamedTicket([string]$Text) {
 
 # The checks of `pq start -Ticket / -Repo` that need no worker slot (S0027): @{ ok; name; message; named }. Pure.
 function Test-PqStartTarget {
-    param([Parameter(Mandatory)]$Registry, [string]$Ticket = '', [string]$Repo = '', [int]$MaxTickets = 0)
+    param([Parameter(Mandatory)]$Registry, [string]$Ticket = '', [string]$Repo = '', [int]$MaxTickets = 0, [switch]$StrictRepo)
     $keys = @(@($Registry.repos) | ForEach-Object { [string](Get-PqRankValue $_ 'key') })
     $bad = { param($n, $m) @{ ok = $false; name = $n; message = $m; named = $null } }
     if ($Ticket -and $Repo) { return (& $bad 'ArgumentConflict' '-Ticket and -Repo cannot be used together') }
+    if ($StrictRepo -and $Ticket) { return (& $bad 'ArgumentConflict' '-StrictRepo cannot be used with -Ticket') }
+    if ($StrictRepo -and -not $Repo) { return (& $bad 'ArgumentInvalid' '-StrictRepo requires -Repo <key>') }
     if ($Ticket) {
         $named = ConvertTo-PqNamedTicket $Ticket
         if ($null -eq $named) { return (& $bad 'ArgumentInvalid' "-Ticket '$Ticket' is not <key>:<id>") }

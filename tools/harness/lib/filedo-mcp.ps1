@@ -43,6 +43,16 @@ function Close-SzaFileDoMcpClient {
     $global:SzaFileDoMcpClient = $null
     if ($null -eq $client) { return }
     try {
+        if ($client.ContainsKey('LineState') -and $null -ne $client['LineState']) {
+            $ls = $client['LineState']
+            $ls['Buffer'] = $null
+            $ls['Offset'] = 0
+            $ls['Count'] = 0
+            $ls['TimedOut'] = $false
+            $client['LineState'] = $null
+        }
+    } catch { }
+    try {
         if ($null -ne $client.Stdin) {
             try { $client.Stdin.Close() } catch { }
             try { $client.Stdin.Dispose() } catch { }
@@ -96,19 +106,99 @@ function Register-SzaFileDoMcpExitHandler {
     }
 }
 
+# Chunked UTF-8 line reader over BaseStream (avoids StreamReader ArrayPool<char>.Shared LOH retention).
+function Read-SzaFileDoStreamLine {
+    param(
+        [Parameter(Mandatory)][IO.Stream]$Stream,
+        [Parameter(Mandatory)][hashtable]$State,
+        [Parameter(Mandatory)][int]$TimeoutMs
+    )
+    if ($TimeoutMs -le 0) { return $null }
+    if ($State.ContainsKey('TimedOut') -and [bool]$State['TimedOut']) { return $null }
+    if (-not $State.ContainsKey('Buffer') -or $null -eq $State['Buffer']) {
+        $State['Buffer'] = [byte[]]::new(65536)
+        $State['Offset'] = 0
+        $State['Count'] = 0
+    }
+    $buf = [byte[]]$State['Buffer']
+    $offset = if ($State.ContainsKey('Offset')) { [int]$State['Offset'] } else { 0 }
+    $count = if ($State.ContainsKey('Count')) { [int]$State['Count'] } else { 0 }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $ms = $null
+    try {
+        while ($true) {
+            if ($count -gt 0) {
+                $lfIdx = [Array]::IndexOf($buf, [byte]10, $offset, $count)
+                if ($lfIdx -ge 0) {
+                    $chunkLen = $lfIdx - $offset
+                    $nextOffset = $lfIdx + 1
+                    $nextCount = ($offset + $count) - $nextOffset
+                    if ($nextCount -gt 0) {
+                        $State['Offset'] = $nextOffset
+                        $State['Count'] = $nextCount
+                    } else {
+                        $State['Offset'] = 0
+                        $State['Count'] = 0
+                    }
+                    if ($null -eq $ms) {
+                        $lineLen = $chunkLen
+                        if ($lineLen -gt 0 -and $buf[$offset + $lineLen - 1] -eq 13) { $lineLen-- }
+                        if ($lineLen -le 0) { return '' }
+                        return [Text.Encoding]::UTF8.GetString($buf, $offset, $lineLen)
+                    }
+                    if ($chunkLen -gt 0) { $ms.Write($buf, $offset, $chunkLen) }
+                    $msLen = [int]$ms.Length
+                    if ($msLen -le 0) { return '' }
+                    $raw = $ms.GetBuffer()
+                    if ($raw[$msLen - 1] -eq 13) { $msLen-- }
+                    if ($msLen -le 0) { return '' }
+                    return [Text.Encoding]::UTF8.GetString($raw, 0, $msLen)
+                }
+                if ($null -eq $ms) { $ms = [IO.MemoryStream]::new() }
+                $ms.Write($buf, $offset, $count)
+                $offset = 0
+                $count = 0
+                $State['Offset'] = 0
+                $State['Count'] = 0
+            }
+            $remaining = $TimeoutMs - [int]$sw.ElapsedMilliseconds
+            if ($remaining -le 0) { return $null }
+            $readTask = $Stream.ReadAsync($buf, 0, $buf.Length)
+            if (-not $readTask.Wait($remaining)) {
+                $State['TimedOut'] = $true
+                return $null
+            }
+            $bytesRead = $readTask.Result
+            if ($bytesRead -le 0) {
+                if ($null -eq $ms -or $ms.Length -eq 0) { return $null }
+                $msLen = [int]$ms.Length
+                $raw = $ms.GetBuffer()
+                if ($raw[$msLen - 1] -eq 13) { $msLen-- }
+                if ($msLen -le 0) { return '' }
+                return [Text.Encoding]::UTF8.GetString($raw, 0, $msLen)
+            }
+            $offset = 0
+            $count = $bytesRead
+        }
+    } finally {
+        if ($null -ne $ms) { $ms.Dispose() }
+    }
+}
+
 function Read-SzaFileDoMcpResponse {
     param(
         [Parameter(Mandatory)][Diagnostics.Process]$Process,
         [Parameter(Mandatory)][int]$ExpectedId,
-        [Parameter(Mandatory)][int]$TimeoutMs
+        [Parameter(Mandatory)][int]$TimeoutMs,
+        [hashtable]$LineState = $null
     )
+    if ($null -eq $LineState) { $LineState = @{ Buffer = [byte[]]::new(65536); Offset = 0; Count = 0; TimedOut = $false } }
+    $stream = $Process.StandardOutput.BaseStream
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         $remaining = $TimeoutMs - [int]$deadline.ElapsedMilliseconds
         if ($remaining -le 0) { return $null }
-        $readTask = $Process.StandardOutput.ReadLineAsync()
-        if (-not $readTask.Wait($remaining)) { return $null }
-        $line = $readTask.Result
+        $line = Read-SzaFileDoStreamLine -Stream $stream -State $LineState -TimeoutMs $remaining
         if ($null -eq $line) { return $null }
         $trimmed = $line.Trim()
         if (-not $trimmed) { continue }
@@ -158,12 +248,13 @@ function Start-SzaFileDoEngineClient {
         $errTask = $proc.StandardError.ReadToEndAsync()
         Register-SzaFileDoMcpExitHandler
         return @{
-            Protocol = 'engine'
-            Exe      = $Exe
-            Process  = $proc
-            Stdin    = $stdin
-            ErrTask  = $errTask
-            NextId   = 1
+            Protocol  = 'engine'
+            Exe       = $Exe
+            Process   = $proc
+            Stdin     = $stdin
+            ErrTask   = $errTask
+            LineState = @{ Buffer = [byte[]]::new(65536); Offset = 0; Count = 0; TimedOut = $false }
+            NextId    = 1
         }
     } catch {
         try { if ($null -ne $stdin) { $stdin.Close(); $stdin.Dispose() } } catch { }
@@ -209,21 +300,23 @@ function Start-SzaFileDoMcpClient {
         # Drain stderr on the .NET threadpool so the pipe buffer never fills and deadlocks the child.
         $errTask = $proc.StandardError.ReadToEndAsync()
 
+        $lineState = @{ Buffer = [byte[]]::new(65536); Offset = 0; Count = 0; TimedOut = $false }
         $initLine = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sza-filedo-cli","version":"1"}}}'
         $stdin.WriteLine($initLine)
-        $resp = Read-SzaFileDoMcpResponse -Process $proc -ExpectedId 1 -TimeoutMs $InitTimeoutMs
+        $resp = Read-SzaFileDoMcpResponse -Process $proc -ExpectedId 1 -TimeoutMs $InitTimeoutMs -LineState $lineState
         if ($null -eq $resp -or $resp.Json.PSObject.Properties['error'] -or -not $resp.Json.PSObject.Properties['result'] -or $null -eq $resp.Json.result) {
             throw 'invalid initialize response'
         }
         $stdin.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
         Register-SzaFileDoMcpExitHandler
         return @{
-            Protocol = 'mcp'
-            Exe      = $Exe
-            Process  = $proc
-            Stdin    = $stdin
-            ErrTask  = $errTask
-            NextId   = 2
+            Protocol  = 'mcp'
+            Exe       = $Exe
+            Process   = $proc
+            Stdin     = $stdin
+            ErrTask   = $errTask
+            LineState = $lineState
+            NextId    = 2
         }
     } catch {
         try { if ($null -ne $stdin) { $stdin.Close(); $stdin.Dispose() } } catch { }
@@ -336,14 +429,17 @@ function Invoke-SzaFileDoEngineCall {
 
     $result = $null
     try {
+        if (-not $Client.ContainsKey('LineState') -or $null -eq $Client['LineState']) {
+            $Client['LineState'] = @{ Buffer = [byte[]]::new(65536); Offset = 0; Count = 0; TimedOut = $false }
+        }
+        $lineState = $Client['LineState']
+        $stream = $Client.Process.StandardOutput.BaseStream
         $Client.Stdin.WriteLine($request)
         $deadline = [Diagnostics.Stopwatch]::StartNew()
         while ($true) {
             $remaining = $TimeoutMs - [int]$deadline.ElapsedMilliseconds
             if ($remaining -le 0) { break }
-            $readTask = $Client.Process.StandardOutput.ReadLineAsync()
-            if (-not $readTask.Wait($remaining)) { break }
-            $line = $readTask.Result
+            $line = Read-SzaFileDoStreamLine -Stream $stream -State $lineState -TimeoutMs $remaining
             if ($null -eq $line) { break }
             $trimmed = $line.Trim()
             if (-not $trimmed) { continue }
@@ -389,8 +485,11 @@ function Invoke-SzaFileDoMcpTool {
 
     $resp = $null
     try {
+        if (-not $Client.ContainsKey('LineState') -or $null -eq $Client['LineState']) {
+            $Client['LineState'] = @{ Buffer = [byte[]]::new(65536); Offset = 0; Count = 0; TimedOut = $false }
+        }
         $Client.Stdin.WriteLine($request)
-        $resp = Read-SzaFileDoMcpResponse -Process $Client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs
+        $resp = Read-SzaFileDoMcpResponse -Process $Client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs -LineState $Client['LineState']
     } catch {
         $resp = $null
     }
@@ -445,8 +544,11 @@ function Test-SzaFileDoMcpToolListed {
         $names = $null
         $opts = $null
         try {
+            if (-not $Client.ContainsKey('LineState') -or $null -eq $Client['LineState']) {
+                $Client['LineState'] = @{ Buffer = [byte[]]::new(65536); Offset = 0; Count = 0; TimedOut = $false }
+            }
             $Client.Stdin.WriteLine('{"jsonrpc":"2.0","id":' + $reqId.ToString([Globalization.CultureInfo]::InvariantCulture) + ',"method":"tools/list","params":{}}')
-            $resp = Read-SzaFileDoMcpResponse -Process $Client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs
+            $resp = Read-SzaFileDoMcpResponse -Process $Client.Process -ExpectedId $reqId -TimeoutMs $TimeoutMs -LineState $Client['LineState']
             if ($null -ne $resp -and -not $resp.Json.PSObject.Properties['error']) {
                 $toolList = @($resp.Json.result.tools)
                 $names = @($toolList | ForEach-Object { [string]$_.name })
@@ -811,6 +913,7 @@ $szaFileDoExports = @(
     'Resolve-SzaFileDoMcpThreshold',
     'Close-SzaFileDoMcpClient',
     'Register-SzaFileDoMcpExitHandler',
+    'Read-SzaFileDoStreamLine',
     'Read-SzaFileDoMcpResponse',
     'Start-SzaFileDoEngineClient',
     'Start-SzaFileDoMcpClient',

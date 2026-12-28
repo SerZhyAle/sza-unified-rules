@@ -54,7 +54,7 @@ action when they ask for it.
 | pause, then go on | `pq pause`, `pq resume` |
 | move a project or a ticket up, hold it, release it | `pq queue` / `pq tickets <key>` open the two files; `pq pin <key:id>`, `pq hold <key[:id]>`, `pq release <key[:id]>`, `pq rank`, `pq arrange` |
 | run exactly this ticket now, whatever its rank | `pq start -Ticket <key>:<id>` - hand the command to the owner (see "Run one ticket or one project" below) |
-| keep a worker on one project only | `pq start -Repo <key>` - hand the command to the owner |
+| pin a worker to one project first (with general fallback; `-StrictRepo` for one project only) | `pq start -Repo <key> [-StrictRepo]` - hand the command to the owner |
 | which providers work, in what order, who is out of limit | `pq agents` (and `-Order codex,claude`, `-Release <provider>`) |
 | which version was built last, what each channel carries, what is in review, what was built and never published | `pq releases` (every project's release ledger, read-only; `-Repo <key>` for one, `-Json` for PQShell's Releases tab; a version that a newer pending, submitted or live event superseded is listed on its own `superseded:` line, not as in flight). It shows what the projects recorded; `pq releases -Probe [-Repo <key>] [-DryRun]` first runs each project's own `release-ledger probe` and prints changed, unchanged or unverified per channel, plus the exact `confirm` command for a Play channel, because a Play probe writes nothing |
 | whether `BlockExternal` tickets waiting on winget PRs, Partner Center, or Play reviews now need author action | `spec_catalog/check-external-blocks.ps1 -AllRepos [-DryRun]` (or `spec_catalog/block-links.ps1 -Sweep -AllRepos -CheckExternal`), which records actionable rejections in the spec and moves them to `Partial` |
@@ -68,9 +68,10 @@ Two ways to aim a worker without touching the saved order (`pq rank`, `PORTFOLIO
 | Command | What runs |
 | --- | --- |
 | `pq start -Ticket <key>:<id>` | exactly one pass on that ticket, whatever its rank, through the normal loop (occupancy, repository lock, lease, resources, provider order, run row, events); then it exits. It never waits for the ticket and never takes another one |
-| `pq start -Repo <key>` | a normal worker that ranks only that project: ticket order, stops, waiting, `-Drain`, `-MaxTickets` and `-Until` as usual |
+| `pq start -Repo <key>` | pins that project first (cross-audits included), falls back to the general queue when empty (owner transcripts elsewhere honored), and returns automatically when ready work appears; `pq status` shows pinned vs general fallback; ticket order, stops, waiting, `-Drain`, `-MaxTickets` and `-Until` as usual |
+| `pq start -Repo <key> -StrictRepo` | strict one-project-only worker: no fallback, own-project sync only, no other-project transcript scan |
 
-`-Ticket` and `-Repo` together are refused. A malformed `-Ticket`, an unknown project key or an unknown `-Repo` key exits 2
+`-Ticket` and `-Repo` together, and `-StrictRepo` without `-Repo` or with `-Ticket`, are refused. A malformed `-Ticket`, an unknown project key or an unknown `-Repo` key exits 2
 with `pq: <Name> - <message>` before anything starts. A valid target that does not run (ticket absent or not offered, leased,
 blocked, repository occupied, stopped or disabled, no agent, resource busy) exits 3 and prints the reason; exit 0 only when
 the pass ran.
@@ -91,7 +92,7 @@ in the one-ticket skills: `/spec-all <key>:<id>` and `/sa <key>:<id>` work one n
 - **It does not start a worker.** `pq start` runs until stopped and spends the owner's tokens; the owner starts it from the
   `PQ Start` shortcut or a terminal of their own. Say so and give the command (`pq start`, `pq start -MaxTickets 1` for one
   pass, `pq start -Drain` to end when nothing is ranked, `pq start -Until 23:00`, `pq start -Ticket <key>:<id>` for one
-  named ticket, `pq start -Repo <key>` for one project). Run it only when the owner names that
+  named ticket, `pq start -Repo <key>` to pin one project first, add `-StrictRepo` for one project only). Run it only when the owner names that
   exact start, and then in a background process, never in the foreground of a chat.
 - **It does not edit the two queue files by hand.** The owner's order is theirs; use the verbs above, which keep it.
 - **It does not change a ticket's status.** Status moves through the ticket tool (TASK-FLOW rule 4); a stop never decides a

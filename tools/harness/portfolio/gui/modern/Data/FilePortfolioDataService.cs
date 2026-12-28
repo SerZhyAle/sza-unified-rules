@@ -105,6 +105,9 @@ namespace PQShell.Modern.Data
 
         public string PqScriptPath => ResolvePqScriptPath();
 
+        /// <summary>Set by a shell with a desktop: "Run now" then opens a visible agent window.</summary>
+        public Func<string, PortfolioCliResult>? TicketWindowLauncher { get; set; }
+
         public string SpecDraftScriptPath => ResolveSpecDraftScriptPath();
 
         public string UpdateScriptPath => ResolveUpdateScriptPath();
@@ -392,7 +395,13 @@ namespace PQShell.Modern.Data
                     ErrorOutput = "A ticket target ('repo:id') is required."
                 });
             }
-            return RunPqCommandAsync(new[] { "start", "-Ticket", target.Trim() }, ct);
+            string clean = target.Trim();
+            // The charset check keeps the target safe inside the window's PowerShell command line.
+            if (TicketWindowLauncher != null && Regex.IsMatch(clean, @"^[\w.-]+:[\w.-]+$"))
+            {
+                return Task.FromResult(TicketWindowLauncher(clean));
+            }
+            return RunPqCommandAsync(new[] { "start", "-Ticket", clean }, ct);
         }
 
         public Task<PortfolioCliResult> SyncQueueAsync(CancellationToken ct = default)
@@ -466,6 +475,16 @@ namespace PQShell.Modern.Data
                 }
             }
             return null;
+        }
+
+        public string GetPortfolioQueuePath()
+        {
+            return GetQueueFilePath(ReadRegistryInternal());
+        }
+
+        public Task<PortfolioCliResult> OpenPortfolioQueueAsync(bool init = false, CancellationToken ct = default)
+        {
+            return RunPqCommandAsync(init ? new[] { "queue", "-Init" } : new[] { "queue" }, ct);
         }
 
         public string? GetProjectTicketQueuePath(string repoKey)
@@ -1701,6 +1720,9 @@ namespace PQShell.Modern.Data
                         Agent = agent,
                         Model = GetString(el, "model"),
                         DrainCarry = GetString(el, "drainCarry"),
+                        PinnedRepo = GetString(el, "pinnedRepo"),
+                        StrictRepo = GetBool(el, "strictRepo", false),
+                        WorkMode = GetString(el, "workMode"),
                         Since = GetString(el, "since"),
                         Seen = GetString(el, "seen")
                     };

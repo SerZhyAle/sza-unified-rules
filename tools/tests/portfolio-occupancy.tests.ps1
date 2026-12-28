@@ -200,8 +200,15 @@ try {
     if ($loopContent -notmatch '-SkipTranscript:\$namedRepo') {
         throw "loop.ps1 does not pass -SkipTranscript for the repository a -Repo worker names"
     }
-    if ($loopContent -notmatch 'if \((?:-not \$rerankAfterSkip -and )?\$null -eq \$named -and -not \$OnlyRepo\)\s*\{\s*\$ownerIn') {
-        throw "loop.ps1 still reads every repository's transcripts in a -Repo worker"
+    if ($loopContent -notmatch 'if \((?:-not \$rerankAfterSkip -and )?\$null -eq \$named -and -not \$StrictRepo\)\s*\{\s*\$ownerIn') {
+        throw "loop.ps1 still reads every repository's transcripts in a -StrictRepo worker"
+    }
+    if ($loopContent -notmatch 'Get-PqTranscriptOccupiedRepos[^\r\n]*-SkipRepos\s+@\(\$OnlyRepo\)') {
+        throw "loop.ps1 does not skip the pinned repository's transcripts when scanning other repositories"
+    }
+    $foundSkipped = Get-PqTranscriptOccupiedRepos -Registry $registry5 -SkipRepos @('demo')
+    if (@($foundSkipped.Keys).Count -ne 0) {
+        throw "Expected Get-PqTranscriptOccupiedRepos -SkipRepos @('demo') to skip demo, got: $(@($foundSkipped.Keys) -join ', ')"
     }
     Write-Host " PASS" -ForegroundColor Green
 

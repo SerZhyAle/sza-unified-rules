@@ -24,6 +24,7 @@ namespace PQShell.Modern.Modules
         public const string CodeChanges = "code-changes";
         public const string Telemetry = "telemetry";
         public const string Appearance = "appearance";
+        public const string Providers = "providers";
     }
 
     /// <summary>

@@ -36,7 +36,8 @@ function Get-PqStopFiles {
     $root = Get-PqRoot
     $list = [Collections.Generic.List[object]]::new()
     if (-not [IO.Directory]::Exists($root)) { return @() } # native-guard: polled by wait loops
-    foreach ($file in @(Get-SzaFileDoChildFiles -Path $root -Filter 'STOP*' -IncludeHidden | ForEach-Object FullName)) {
+    $files = @(try { [IO.Directory]::EnumerateFiles($root, 'STOP*') } catch [IO.DirectoryNotFoundException] { return @() }) # native-guard: polled by wait loops
+    foreach ($file in $files) {
         $name = [IO.Path]::GetFileName($file)
         $kind = $null
         $target = $null
@@ -91,6 +92,9 @@ function Get-PqWorkerFiles {
                 carry = [string](Get-PqValue $s 'drainCarry' ''); carryAgent = [string](Get-PqValue $s 'carryAgent' '')
                 since = [string](Get-PqValue $s 'since' '')
                 waitAgent = [string](Get-PqValue $s 'waitAgent' ''); waitSince = [string](Get-PqValue $s 'waitSince' '')
+                pinnedRepo = [string](Get-PqValue $s 'pinnedRepo' '')
+                strictRepo = [bool](Get-PqValue $s 'strictRepo' $false)
+                workMode = [string](Get-PqValue $s 'workMode' '')
             })
     }
     return @($out)

@@ -87,7 +87,7 @@ a command-line argument: quotes, newlines and encodings do not survive it.
 ## Step 3 - One call
 
 ```powershell
-pwsh -NoProfile -File "<root>/tools/harness/portfolio/spec-draft.ps1" -Project <key|path> -Slug <slug> -TextFile <file> [-Complexity "<level> - <reason>"] [-Verify stage] [-DedupQuery "<symptom>"] [-Priority <n>] [-Pin] [-AwaitApproval [-ApprovalSummary "<one-line summary>"]]
+pwsh -NoProfile -File "<root>/tools/harness/portfolio/spec-draft.ps1" -Project <key|path> -Slug <slug> -TextFile <file> [-Complexity "<level> - <reason>"] [-Verify stage] [-DedupQuery "<symptom>"] [-Priority <n>] [-Pin] [-CriticalDefect data-loss|build-break] [-FollowUpKind finding|split] [-AwaitApproval [-ApprovalSummary "<one-line summary>"]]
 ```
 
 Leave `-Project` out to use the current folder's project. Add `-WhatIf` first when you want only the dedup report.
@@ -149,6 +149,7 @@ If capture reports a missing child, file it separately and add its reference to 
 | 1 | the catalog refused, or the spec file could not be written | quote the message; do not retry blindly - a row without its file is named in it |
 | 2 | bad invocation, unknown project, trailing `-`/`_` slug, or profiled repo with no ledger | fix argument; a profile with no ledger needs [task-flow-init](../task-flow-init/SKILL.md) (or write `PLAN/<next id>_<slug>.md` from canon template). Missing `PLAN/TICKET_TEMPLATE.md` falls back to the canon scaffold (S0098) |
 | 3 | the dedup query hit a **closed** ticket | the defect is already dealt with: name that ticket, create nothing; add `-AllowClosedDuplicate` only if the owner says it came back |
+| 4 | robot filing throttle refused the filing (TASK-FLOW section 71) | in a robot pass, an expected queue-growth throttle (not a defect or yield trigger): do not retry blindly; pass `-CriticalDefect data-loss\|build-break` strictly for genuine data-loss or build-break defects, or `-FollowUpKind split` for grade/ceiling split children |
 
 An **open** ticket in the `dedup:` lines that already covers the problem is not an error: reference its id to the
 owner and, unless they say otherwise, stop. A draft the owner asked for is otherwise always written.

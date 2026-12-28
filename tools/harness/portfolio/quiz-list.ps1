@@ -42,13 +42,18 @@
     same words once ticket ids are normalized (Get-QuizShareKey) - the quiz settles it once (`APPROVE:` items
     are never merged into `shared:` across tickets or projects, TASK-FLOW 0.64):
         shared: <Q|DO>  <text>  [<key>:<id>, <key>:<id>]
+    then, for a BlockQuestions ticket with a damaged-file `DO:` whose named files already appear whole
+    on disk (offline read-only probe, never a compile), one advisory line - the re-check
+    (`spec_catalog/check-damaged-file-blocks.ps1`) clears it, nothing here writes:
+        disk-check: whole on disk (<evidence>) - run check-damaged-file-blocks.ps1 -Id <id>
     then the result line:
         quiz-list: <n> in <statuses> across <m> project(s)
     With -Id the result line is instead:
         quiz-list: id <X> here=<key>:<id>=<status|absent> blockquestions=<key:id,..|none>
         (waiting=... instead of blockquestions= when -Status lists more than BlockQuestions)
     -Json prints the same records as one JSON array (full notes, the block's state, open approvals, each record's
-    shared items as {kind, text, tickets}) and no result line.
+    shared items as {kind, text, tickets}, and a diskCheck advisory when a damaged-file DO: names files already
+    whole on disk) and no result line.
 
     Exit codes: 0 listed (an empty list is still 0 - a report, not a gate); 2 bad invocation, an unknown project, or
     no project at or above the current folder without -All.
@@ -74,6 +79,7 @@ $ErrorActionPreference = 'Stop'
 # The ledger reader is shared with pq inbox (lib/inbox.ps1), which also loads registry.ps1 and ledger-watch.ps1.
 . (Join-Path $PSScriptRoot 'lib/inbox.ps1')
 . (Join-Path $PSScriptRoot '../spec_catalog/_quiz-questions.ps1')
+. (Join-Path $PSScriptRoot '../spec_catalog/_damaged-file-blocks.ps1')
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 function Stop-Quiz([int] $Code, [string] $Message) {
@@ -202,6 +208,8 @@ if (-not ($All -or $Id)) {
     $scope.Add(@{ key = $hereKey; root = $hereRoot })
 }
 
+$rootOf = @{}
+foreach ($x in $scope) { $rootOf[[string]$x.key] = [string]$x.root }
 $found = [Collections.Generic.List[object]]::new()
 $hereState = 'absent'
 $hereTicket = $null
@@ -244,6 +252,7 @@ foreach ($c in $candidates) {
         block = (Get-QuizQuestionBlock $specFile $row.Note $row.Updated $specExists)
         approvals = @()
         shared = @()
+        diskCheck = $null
     })
 }
 
@@ -273,6 +282,23 @@ foreach ($t in $sorted) {
         }
     }
     $t.approvals = @($ticketApprovals)
+
+    # CANONR-1403: read-only advisory - a damaged-file DO whose named files already appear
+    # whole on disk. Never writes; the re-check (check-damaged-file-blocks.ps1) clears it.
+    $doDamaged = @($src.noteActions + $src.ownerActions + $src.blockActions | Where-Object {
+        Test-DamagedFileDoAction $_
+    } | Select-Object -Unique)
+    if ($doDamaged.Count -gt 0 -and $rootOf.ContainsKey($t.repo)) {
+        $doPaths = @(Get-DamagedFileDoPaths -RepoRoot $rootOf[$t.repo] -Texts $doDamaged)
+        $doNeedsCompile = $false
+        foreach ($doAction in $doDamaged) {
+            if (!@(Get-DamagedFileDoPaths -RepoRoot $rootOf[$t.repo] -Texts $doAction).Count) { $doNeedsCompile = $true }
+        }
+        $doDisk = Test-DamagedFileDiskState -RepoRoot $rootOf[$t.repo] -Paths $doPaths -CompileCommand '' -NoCompile -RequireCompile:$doNeedsCompile
+        if ($doDisk.state -eq 'whole') {
+            $t.diskCheck = "whole on disk ($($doDisk.evidence)) - run check-damaged-file-blocks.ps1 -Id $($t.id)"
+        }
+    }
 
     $items = @(Get-OpenQuizItems -Note $t.note -Updated $t.updated -Lines $lines)
     if ($t.block.state -ceq 'current') { $items += @($t.block.questions | ForEach-Object { "Q: $_" }) }
@@ -313,6 +339,7 @@ foreach ($t in $sorted) {
         }
         Write-Host ("    block: {0}" -f $line)
     }
+    if ($t.diskCheck) { Write-Host ("    disk-check: {0}" -f $t.diskCheck) }
 }
 foreach ($item in $shared) { Write-Host ("shared: {0}  {1}  [{2}]" -f $item.kind, $item.text, ($item.tickets -join ', ')) }
 if ($Id) {

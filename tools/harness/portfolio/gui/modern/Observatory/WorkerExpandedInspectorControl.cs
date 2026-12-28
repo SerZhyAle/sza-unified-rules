@@ -12,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using PQShell.Modern.Data;
 using PQShell.Modern.Host;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Dialogs;
@@ -141,7 +142,7 @@ namespace PQShell.Modern.Observatory
 
             rawToggle.Content = "Raw details";
             rawToggle.Checked += (_, _) => controller.Verbosity = FeedVerbosity.RawDetails;
-            rawToggle.Unchecked += (_, _) => controller.Verbosity = FeedVerbosity.Concise;
+            rawToggle.Unchecked += (_, _) => controller.Verbosity = FeedVerbosity.Detailed;
             AutomationProperties.SetName(rawToggle, "Toggle raw details or concise lines");
 
             jumpLatestButton.Content = "Jump to latest";
@@ -323,6 +324,8 @@ namespace PQShell.Modern.Observatory
 
                 pillPanel.Children.Clear();
                 AddPill(string.IsNullOrEmpty(c.PhasePill) ? "phase unknown" : c.PhasePill, null);
+                string pinLabel = PortfolioWorkerItem.FormatPinLabel(c.PinnedRepo, c.StrictRepo, c.WorkMode);
+                if (pinLabel.Length > 0) AddPill(pinLabel, null);
                 var streamTone = ObservatoryThemeAdapter.ForStream(c.StreamMode);
                 AddPill(streamTone.Badge, streamTone);
                 var alertTone = ObservatoryThemeAdapter.ForAlert(c.AlertLevel);
@@ -349,7 +352,7 @@ namespace PQShell.Modern.Observatory
             updatingFilter = false;
 
             rawToggle.IsChecked = controller.Verbosity == FeedVerbosity.RawDetails;
-            rawToggle.Content = controller.Verbosity == FeedVerbosity.RawDetails ? "Raw details" : "Concise";
+            rawToggle.Content = controller.Verbosity == FeedVerbosity.RawDetails ? "Raw details" : "Detailed";
 
             var lines = controller.VisibleLines();
             rows.Clear();

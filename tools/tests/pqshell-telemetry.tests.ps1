@@ -135,12 +135,14 @@ namespace PQShell.Modern.Telemetry.Bench
         public List<string[]> RecordedCommands { get; } = new List<string[]>();
         public List<PortfolioRepoItem> Repositories { get; } = new List<PortfolioRepoItem>();
         public PortfolioCliResult NextResult { get; set; } = new PortfolioCliResult { ExitCode = 0, Output = "{\"ok\":true}" };
+        public Func<IReadOnlyList<string>, Task<PortfolioCliResult>>? CommandHandler { get; set; }
 
         public Task<PortfolioCliResult> RunPqCommandAsync(IReadOnlyList<string> arguments, CancellationToken ct = default)
         {
             var copy = new string[arguments.Count];
             for (int i = 0; i < arguments.Count; i++) copy[i] = arguments[i];
             RecordedCommands.Add(copy);
+            if (CommandHandler != null) return CommandHandler(copy);
             return Task.FromResult(NextResult);
         }
 
@@ -403,8 +405,11 @@ namespace PQShell.Modern.Telemetry.Bench
     }
     if ($viewTextByName['TelemetryObservabilityView.cs'] -notmatch 'SetRecentPassesView' -or
         $viewTextByName['TelemetryObservabilityView.cs'] -notmatch 'Export Web Report\.\.' -or
+        $viewTextByName['TelemetryObservabilityView.cs'] -notmatch 'Project Stats\.\.' -or
+        $viewTextByName['TelemetryObservabilityView.cs'] -notmatch 'telemetry\.project-stats' -or
+        $viewTextByName['TelemetryObservabilityView.cs'] -notmatch 'Collecting Stats\.\.' -or
         $viewTextByName['TelemetryObservabilityView.cs'] -notmatch 'Ctrl\+6') {
-        $viewErrors.Add('TelemetryObservabilityView.cs: missing Recent Passes host, export, or keyboard switcher')
+        $viewErrors.Add('TelemetryObservabilityView.cs: missing Recent Passes host, export, project-stats, or keyboard switcher')
     }
     Assert-Check '1.5 WPF views W2/W3/W8 + zero-xaml + zero-hex + zero-network + contract guards (6 files)' ($viewErrors.Count -eq 0) ($viewErrors -join '; ')
 
@@ -1502,6 +1507,81 @@ namespace PQShell.Modern.Telemetry.Bench
             $betaAll -eq 1 -and
             $coord.ChatSnapshot.TrustNotice -like '*descriptive only*'
         ) "def=$alphaDefaultMsgs all=$alphaAllMsgs f=$alphaFindings a1=$alphaA1 beta=$betaAll"
+
+        # 10.7 Project statistics report: command args, busy guard, success, and failure paths (CANONR-1406)
+        $statsSvc = [PQShell.Modern.Telemetry.Bench.FakePortfolioDataService]::new()
+        $statsSvc.PortfolioRoot = $coordFakeSvc.PortfolioRoot
+        $openedPaths = New-Object 'System.Collections.Generic.List[string]'
+        $script:openReturnErr = $null
+        $opener = [Func[string, string]]{ param([string]$p) $openedPaths.Add($p); return $script:openReturnErr }
+        $statsCoord = [PQShell.Modern.Telemetry.TelemetryObservabilityCoordinator]::new($statsSvc, $null, $null, $null, $null, $null, $null, $opener)
+        try {
+            $statsHtml = Join-Path $scratch 'project-stats.html'
+            Write-Utf8 $statsHtml '<html><body>stats</body></html>'
+            $statsJsonOk = (@{ report = $statsHtml; projects = @('alpha', 'beta'); skipped = @('gamma') } | ConvertTo-Json -Compress)
+
+            $tcs = [System.Threading.Tasks.TaskCompletionSource[PQShell.Modern.Data.PortfolioCliResult]]::new()
+            $statsSvc.CommandHandler = [Func[System.Collections.Generic.IReadOnlyList[string], System.Threading.Tasks.Task[PQShell.Modern.Data.PortfolioCliResult]]]{
+                param($args)
+                return $tcs.Task
+            }
+
+            $inFlight = $statsCoord.ExportProjectStatsReportAsync()
+            $busyDuringRun = $statsCoord.IsExportingProjectStats
+            $reentry = $statsCoord.ExportProjectStatsReportAsync().GetAwaiter().GetResult()
+            $tcs.SetResult([PQShell.Modern.Data.PortfolioCliResult]@{ ExitCode = 0; Output = $statsJsonOk })
+            $okRes = $inFlight.GetAwaiter().GetResult()
+            $busyAfterOk = $statsCoord.IsExportingProjectStats
+            $okFb = $statsCoord.LastFeedback
+            $okCmd = $statsSvc.RecordedCommands[0] -join ' '
+
+            $statsSvc.CommandHandler = $null
+            $statsSvc.NextResult = [PQShell.Modern.Data.PortfolioCliResult]@{ ExitCode = 2; ErrorOutput = 'collector failed' }
+            $cliFailRes = $statsCoord.ExportProjectStatsReportAsync().GetAwaiter().GetResult()
+            $cliFailFb = $statsCoord.LastFeedback
+
+            $statsSvc.NextResult = [PQShell.Modern.Data.PortfolioCliResult]@{ ExitCode = 0; Output = 'not-json' }
+            $badJsonRes = $statsCoord.ExportProjectStatsReportAsync().GetAwaiter().GetResult()
+            $badJsonFb = $statsCoord.LastFeedback
+
+            $statsSvc.NextResult = [PQShell.Modern.Data.PortfolioCliResult]@{ ExitCode = 0; Output = '{"projects":[]}' }
+            $noPathRes = $statsCoord.ExportProjectStatsReportAsync().GetAwaiter().GetResult()
+            $noPathFb = $statsCoord.LastFeedback
+
+            $missingHtml = Join-Path $scratch 'does-not-exist-stats.html'
+            $statsSvc.NextResult = [PQShell.Modern.Data.PortfolioCliResult]@{
+                ExitCode = 0
+                Output = (@{ report = $missingHtml; projects = @('alpha'); skipped = @() } | ConvertTo-Json -Compress)
+            }
+            $missingRes = $statsCoord.ExportProjectStatsReportAsync().GetAwaiter().GetResult()
+            $missingFb = $statsCoord.LastFeedback
+
+            $script:openReturnErr = 'no associated browser'
+            $statsSvc.NextResult = [PQShell.Modern.Data.PortfolioCliResult]@{ ExitCode = 0; Output = $statsJsonOk }
+            $openFailRes = $statsCoord.ExportProjectStatsReportAsync().GetAwaiter().GetResult()
+            $openFailFb = $statsCoord.LastFeedback
+
+            Assert-Check '10.7 ExportProjectStatsReportAsync args, busy guard, success & failure paths' (
+                $okCmd -ceq 'project-stats -NoOpen -Json' -and
+                $busyDuringRun -and
+                (-not $reentry.Success) -and
+                $reentry.ErrorOutput -like '*already running*' -and
+                $okRes.Success -and
+                (-not $busyAfterOk) -and
+                $okFb.Success -and
+                $okFb.Message -like '*2 projects, 1 skipped*' -and
+                (-not $cliFailRes.Success) -and (-not $cliFailFb.Success) -and $cliFailFb.Message -like '*collector failed*' -and
+                (-not $badJsonRes.Success) -and (-not $badJsonFb.Success) -and $badJsonFb.Message -like '*could not be parsed*' -and
+                (-not $noPathRes.Success) -and (-not $noPathFb.Success) -and $noPathFb.Message -like '*did not return a report path*' -and
+                (-not $missingRes.Success) -and (-not $missingFb.Success) -and $missingFb.Message -like '*was not created*' -and
+                (-not $openFailRes.Success) -and (-not $openFailFb.Success) -and $openFailFb.Message -like '*no associated browser*' -and
+                $openedPaths.Count -eq 2 -and
+                $openedPaths[0] -ceq $statsHtml
+            ) "cmd=[$okCmd] busy=$busyDuringRun/$busyAfterOk opened=$($openedPaths.Count) ok=$($okFb.Message) miss=$($missingFb.Message)"
+        }
+        finally {
+            $statsCoord.Dispose()
+        }
     }
     finally {
         $coord.Dispose()

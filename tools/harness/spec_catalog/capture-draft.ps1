@@ -95,10 +95,12 @@
     pwsh -NoProfile -File capture-draft.ps1 -Slug fix-typo -Text "Settings says Sav." -Complexity "light - one string"
 
 Exit codes: 0 the ticket exists (the id is the last line printed); 1 the catalog refused the insert or the
-spec file could not be written; 2 bad invocation - slug, text, -Complexity, a ticket template with no
-{{TEXT}} token (the owner's words would be lost, S0099), or both the project template and the canon scaffold
-template missing (S0098: a broken harness install; a missing project template alone falls back); 3 refused -
-the dedup query hit a closed ticket and -AllowClosedDuplicate was not given.
+spec file could not be written; 2 bad invocation - slug, text, -Complexity, -CriticalDefect, -FollowUpKind,
+a ticket template with no {{TEXT}} token (the owner's words would be lost, S0099), or both the project
+template and the canon scaffold template missing (S0098: a broken harness install; a missing project template
+alone falls back); 3 refused - the dedup query hit a closed ticket and -AllowClosedDuplicate was not given;
+4 the robot filing throttle refused the request (TASK-FLOW section 71; only when the effective source is
+robot and no critical defect is claimed).
 #>
 [CmdletBinding(SupportsShouldProcess, PositionalBinding = $false)]
 param(
@@ -115,6 +117,8 @@ param(
     [switch] $AllowClosedDuplicate,
     [switch] $AwaitApproval,
     [string] $ApprovalSummary = '',
+    [string] $CriticalDefect = '',
+    [string] $FollowUpKind = 'finding',
     [string] $BatchFile = '',
     [string] $BatchJson = '',
     [string] $ProjectRoot = '',
@@ -178,6 +182,8 @@ function Normalize-CaptureComplexity([string] $Raw) {
 }
 
 $isBatch = ($BatchFile -ne '' -or $BatchJson -ne '')
+if ($CriticalDefect -cnotin @('', 'data-loss', 'build-break')) { Stop-BadInvocation "invalid -CriticalDefect '$CriticalDefect' - expected '', 'data-loss' or 'build-break'" }
+if ($FollowUpKind -cnotin @('finding', 'split')) { Stop-BadInvocation "invalid -FollowUpKind '$FollowUpKind' - expected 'finding' or 'split'" }
 $hasText = $PSBoundParameters.ContainsKey('Text')
 if ($isBatch) {
     if ($BatchFile -ne '' -and $BatchJson -ne '') { Stop-BadInvocation 'give at most one of -BatchFile and -BatchJson' }
@@ -270,9 +276,19 @@ if ($isBatch) {
 
     . (Join-Path $PSScriptRoot '_lib.ps1')
     . (Join-Path $PSScriptRoot '_ticket-source.ps1')
+    . (Join-Path $PSScriptRoot '_robot-throttle.ps1')
     $script:SzaWriteSync = [bool]$Sync
     Repair-PendingOverviewRefresh
     $ticketSource = Resolve-TicketSource -Explicit ''
+    <# TASK-FLOW section 71. The whole batch is charged at once, before the lock, so a batch
+       cannot bypass the per-pass or daily cap by splitting into rows. #>
+    $batchGate = Test-RobotFilingAllowed -RepoRoot $root -EffectiveSource $ticketSource `
+        -FollowUpKind $FollowUpKind -CriticalDefect $CriticalDefect -BatchCount $prepared.Count
+    if (-not [bool]$batchGate.Allowed) {
+        Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 4
+        Write-Host "capture-draft: $($batchGate.Diagnostic)" -ForegroundColor Red
+        exit 4
+    }
     $specTemplate = [string](Get-SzaProfileValue 'grammar.specFileTemplate')
     $specSpec = Get-SzaTicketIdSpec
     $maxId = [int][Math]::Pow(10, $specSpec.width) - 1
@@ -318,6 +334,18 @@ if ($isBatch) {
                 created  = $today
                 updated  = $now
                 source   = $ticketSource
+            }
+            $born = Resolve-TicketKind -Source $ticketSource -Name $it.name
+            foreach ($field in 'origin', 'kind') {
+                if ($born[$field]) { $record | Add-Member -NotePropertyName $field -NotePropertyValue $born[$field] }
+            }
+            if ($CriticalDefect -ne '') {
+                $record | Add-Member -NotePropertyName 'criticalDefect' -NotePropertyValue $CriticalDefect
+            }
+            if ($FollowUpKind -ceq 'split') {
+                if ($null -eq $record.PSObject.Properties['kind']) {
+                    $record | Add-Member -NotePropertyName 'kind' -NotePropertyValue 'split'
+                } else { $record.kind = 'split' }
             }
             if ($it.tier -ge 0) { $record | Add-Member -NotePropertyName 'tier' -NotePropertyValue $it.tier }
             if ($it.awaitApproval) {
@@ -431,7 +459,8 @@ if (-not $PSCmdlet.ShouldProcess("ticket '$Slug'", 'create')) {
     exit 0
 }
 
-$insertHash = @{ Name = $Name; Slug = $Slug; Priority = $Priority }
+$insertHash = @{ Name = $Name; Slug = $Slug; Priority = $Priority; FollowUpKind = $FollowUpKind }
+if ($CriticalDefect -ne '') { $insertHash['CriticalDefect'] = $CriticalDefect }
 if ($Tier -ge 0) { $insertHash['Tier'] = $Tier }
 if ($Sync) { $insertHash['Sync'] = $true }
 $approvalSummaryText = ''
@@ -445,8 +474,30 @@ if ($AwaitApproval) {
     $insertHash['Status'] = 'BlockQuestions'
     $insertHash['StatusNote'] = $approvalNote
 }
-# insert.ps1 loads the whole catalog library but keeps the profile this script has read (CANONR-1207).
-$out = & { Set-StrictMode -Off; $SzaSpecCatalogReuse = New-SzaReuseToken; $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot 'insert.ps1') @insertHash 2>&1 }
+<# TASK-FLOW section 71. The single ticket is charged before insert.ps1 runs; the guard tells
+   the nested insert that this call already evaluated the gate once. #>
+if (-not (Test-Path -LiteralPath 'Function:\Test-RobotFilingAllowed') -or $null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore) -or $null -eq (Get-Variable -Name PqLogs -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot '_robot-throttle.ps1') }
+$singleGate = Test-RobotFilingAllowed -RepoRoot $root -FollowUpKind $FollowUpKind -CriticalDefect $CriticalDefect -BatchCount 1
+if (-not [bool]$singleGate.Allowed) {
+    Write-Host "capture-draft: $($singleGate.Diagnostic)" -ForegroundColor Red
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 4
+    exit 4
+}
+$savedThrottleGuard = $env:SZA_ROBOT_THROTTLE_GUARD
+$env:SZA_ROBOT_THROTTLE_GUARD = '1'
+try {
+    # insert.ps1 loads the whole catalog library but keeps the profile this script has read (CANONR-1207).
+    $out = & { Set-StrictMode -Off; $SzaSpecCatalogReuse = New-SzaReuseToken; $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot 'insert.ps1') @insertHash 2>&1 }
+} finally {
+    if ($null -eq $savedThrottleGuard) { Remove-Item Env:SZA_ROBOT_THROTTLE_GUARD -ErrorAction SilentlyContinue -WhatIf:$false }
+    else { $env:SZA_ROBOT_THROTTLE_GUARD = $savedThrottleGuard }
+}
+if ($LASTEXITCODE -eq 4) {
+    Write-Host ($out | Out-String).TrimEnd() -ForegroundColor Red
+    Write-Host 'capture-draft: the robot filing throttle refused the request; nothing was created.' -ForegroundColor Red
+    Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode 4
+    exit 4
+}
 if ($LASTEXITCODE -ne 0) {
     Write-Host ($out | Out-String).TrimEnd() -ForegroundColor Red
     Write-Host 'capture-draft: the catalog refused the insert; nothing was created.' -ForegroundColor Red

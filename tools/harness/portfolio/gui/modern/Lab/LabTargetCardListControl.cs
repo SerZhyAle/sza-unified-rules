@@ -1797,7 +1797,7 @@ namespace PQShell.Modern.Lab
                 LabTargetFilter target = vm.Filter;
                 string prefix = vm.IsActive ? "[x] " : string.Empty;
                 string text = string.Format(CultureInfo.InvariantCulture, "{0}{1} ({2})", prefix, vm.Label, vm.Count);
-                chips[i] = new KitChip("lab-filter-" + LabTargetFilterHelper.ToToken(vm.Filter), text, text)
+                chips[i] = new KitChip("lab-filter-" + LabTargetFilterHelper.ToToken(vm.Filter), string.Empty, text)
                 {
                     Tone = vm.IsActive ? Tone.Info : Tone.Neutral,
                     ToolTip = "Show " + vm.Label,

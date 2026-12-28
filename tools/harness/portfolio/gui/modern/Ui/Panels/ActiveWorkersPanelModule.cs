@@ -108,7 +108,11 @@ namespace PQShell.Modern.Ui.Panels
                         Glyph = w => PqDashboardFormatters.FormatWorkerState(w, _latestStopState).GlyphId,
                         Tone = w => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatWorkerState(w, _latestStopState).Tone)
                     },
-                    new PqTableColumn<PortfolioWorkerItem>(wById["target"], w => w.Target),
+                    new PqTableColumn<PortfolioWorkerItem>(wById["target"], w =>
+                    {
+                        string pinLabel = w.FormatPinLabel();
+                        return string.IsNullOrEmpty(pinLabel) ? w.Target : $"{w.Target} ({pinLabel})";
+                    }),
                     new PqTableColumn<PortfolioWorkerItem>(wById["agent"], w => PqDashboardFormatters.FormatAgentModel(w.Agent, w.Model)),
                     new PqTableColumn<PortfolioWorkerItem>(wById["elapsed"], w => w.Alive ? w.Elapsed : "Stopped"),
                     new PqTableColumn<PortfolioWorkerItem>(wById["seen"], w => w.SeenMinutes.HasValue ? $"{w.SeenMinutes.Value}m ago" : string.Empty),
@@ -223,7 +227,7 @@ namespace PQShell.Modern.Ui.Panels
                 commands: workerCommands,
                 emptyText: "No active workers",
                 emptyDetail: "Start the portfolio runner to observe live worker slots here.",
-                filterText: w => $"{w.Slot} {w.Target} {w.Agent} {w.Model} {w.Title}",
+                filterText: w => $"{w.Slot} {w.Target} {w.FormatPinLabel()} {w.Agent} {w.Model} {w.Title}",
                 rowTone: w => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatWorkerState(w, _latestStopState).Tone),
                 defaultCommand: "workers.open-spec");
 

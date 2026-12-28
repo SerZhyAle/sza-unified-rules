@@ -142,11 +142,15 @@ pq order rank                              # back to the project order; the file
   comes after every row. A held, frozen (stopped), disabled or occupied project is passed over with its rows, as before.
   A worker takes the first row it may work whose project has a free worker; the registry's `fill` is not read.
 - **The arrangement - one list, not project blocks.** `pq arrange`, `pq order list`, `pq rank`, **Open Portfolio
-  Queue**, `pq pin`, and a sync that adds a row or parks one as `BlockByOtherTask` sort the file into four bands, a
+  Queue**, `pq pin`, and a sync that adds a row, parks one as `BlockByOtherTask`, or adds/updates an active red
+  night-check fix ticket sort the file into four bands, a
   blank line between them: rows marked `# pin` (what `pq pin` writes) with everything they wait on, each blocker
   directly above the row that waits (TASK-FLOW 0.84); blockers that wait on nothing, the heaviest first ("frees N"), from every project; tickets
   ready to work, by project rank, a project's release rows after its other ready rows; tickets that wait (an unreleased
-  blocker, or `BlockQuestions` / `BlockExternal`), by project rank. Never a ticket above one it waits on; equal rows
+  blocker, or `BlockQuestions` / `BlockExternal`), by project rank. An open, unblocked, non-pinned red night-check fix
+  ticket automatically sorts first in its project - directly ahead of its project's heaviest non-pinned band 1 blocker
+  (when one exists) or first among its project's ready rows, without displacing `# pin` rows, its own blockers, or
+  heavier/higher-ranked other projects (TASK-FLOW 0.94). Never a ticket above one it waits on; equal rows
   keep your order, so arranging an arranged file changes nothing; a dependency cycle is left as found and named, and
   `hold` is not touched. The blockers are the `Blocker:` tokens and `**Depends on:**` lines the picker reads, judged by
   the same release test.
@@ -213,7 +217,7 @@ resolve the canon as its project root.
 | PQ Start | `pq start` | run one worker; it waits when nothing is ranked |
 | PQ Start 1 ticket | `pq start -MaxTickets 1` | do exactly one pass and stop - the attended first run |
 | PQ Start Drain | `pq start -Drain` | work until nothing is ranked, then end |
-| PQ Status | `pq status` | see workers, today's (local-day) passes, what waits for you, whether `STOP` is set, a `Held:` line naming each held project with the same `hold=` as `pq list`, a `Frozen:` line naming each enabled project whose own queue stop file exists, a `Disabled:` line naming each project with `enabled` false, the same `closed without a build:` line as `pq brief` when a project is at 10 or more; `pq status -Next` also runs the rank and prints the next ticket |
+| PQ Status | `pq status` | see workers (including `pinned=<key> [pinned|general fallback|idle]` or `[strict, pinned|strict, idle]` for `-Repo` workers), today's (local-day) passes, what waits for you, whether `STOP` is set, a `Held:` line naming each held project with the same `hold=` as `pq list`, a `Frozen:` line naming each enabled project whose own queue stop file exists, a `Disabled:` line naming each project with `enabled` false, the same `closed without a build:` line as `pq brief` when a project is at 10 or more; `pq status -Next` also runs the rank and prints the next ticket |
 | PQ Log | `pq log -Last 60` | read the last 60 events across all writers |
 | PQ Stop | `pq stop` | let every worker finish the pass it is on, then end |
 | PQ Stop Kill | `pq stop -Kill` | end now: runner children are terminated and the ticket in flight is abandoned |
@@ -233,11 +237,20 @@ repository is worked by one worker at a time unless its registration says `concu
 **A worker restarts itself when its own code changes.** `pq start` with no `-Ticket` and no `-MaxTickets` runs the worker in
 a child process of the window it was launched from. When `pq.ps1` or `lib/*.ps1` is written during a run (a robot pass on a
 pq ticket does exactly that) and the files still parse, the child ends after the pass it is on with `run.codeChanged` and
-**exit 75**, and the window starts a new child with the new code (`pq code changed - the worker starts again..`). It does
+**exit 75**, and the window starts a new child (`pq worker restart requested (code changed or age/memory recycle) - starting a fresh worker`). It does
 that on 75 and on no other code, so `pq stop`, a reached ceiling and an error end the window instead of undoing the stop. It
 holds for every way of launching - `PQ Start`, the panel's Start and Start on this project, a terminal - and needs no panel
 rebuild. A run with a ceiling (`-MaxTickets`, `-Ticket`) is not supervised and never ends for a code change; it keeps the
 code it loaded. A worker started before this arrived still ends on a code change with exit 0, and stays ended.
+
+**Bounded age and memory recycle (`workerRecycle`).** The same open-ended supervised worker also checks the optional
+top-level `workerRecycle` object in `repos.json` between passes (never during a pass, with no pending `STOP`, worker stop,
+or active drain carry): `maxAgeHours` (default `6`) and `maxMemoryMb` (default `1024`). Either limit accepts any
+non-negative number; `0` disables that limit, and setting both to `0` disables automatic recycle. When an enabled limit is
+reached, the worker emits `run.recycle` (`reason`: `age`, `memory`, or `both`) and exits with the same **exit 75**. The
+supervisor starts a fresh child with `SZA_PQ_RESTARTED=1`, so standing `STOP` files are kept, dropped tickets carry over
+via `Get-PqCarriedDrops`, no ticket leases or repository locks are held between passes, and occupancy and queue position
+survive from disk. Bounded runs (`-MaxTickets`, `-Ticket`) and unsupervised runs never recycle.
 
 ## PQ Control Panel
 
@@ -254,7 +267,7 @@ only its own `ui-state.json` and `provider-limits-ui.json` layout state.
 | the project list (**Projects** tab) | in project order, with the **Rel** column beside **Project** showing each project's `current-next-release` number (`-` when absent); **▲ / ▼** move the selected project (`pq rank -Order ..`), **Queue ▾** on the row under the header holds **Sort Queue** (`pq arrange`), **Preview Plan** and **Open Portfolio Queue**; **Queued** shows runnable and `[idle]` stalled counts (a click lists them in the console) |
 | Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
 | Last build / GitHub | per project on the **Projects** tab, from `pq releases -Json` (read on start, by **Refresh (F5)** and every minute when a release ledger changed): the last recorded build and the live/in-flight GitHub publication version with the same state colours as the **Releases** tab (amber build when unpublished; green/amber/red GitHub); blank when no ledger or GitHub channel is declared, `?` before the first read |
-| Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open folder in Explorer**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), **Hold / Release in queue** (`pq hold` / `pq release`), and **Start worker here** (`pq start -Repo <project>`); right-clicking a live **Active Workers** row opens **Open ticket spec**, **Follow live transcript** (`pq tail -Worker <slot>`), and **Stop this worker after pass** (`pq stop -Worker <slot>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
+| Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open folder in Explorer**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), **Hold / Release in queue** (`pq hold` / `pq release`), and **Start worker here** (`pq start -Repo <project>` - pins that project first with automatic general-queue fallback; add `-StrictRepo` on the CLI for strict one-project-only); right-clicking a live **Active Workers** row opens **Open ticket spec**, **Follow live transcript** (`pq tail -Worker <slot>`), and **Stop this worker after pass** (`pq stop -Worker <slot>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
 | **Queue** tab | the whole queue in the order the robots walk it, from `pq dry-run -All -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): **#**, project, ticket, title, status, **State** (next with its slot, ready, waits on a blocker, idle hold, held, frozen, occupied, ..) and **Frees** (how many rows wait on it); the next rows green, the rows passed over muted, held rows last; until the first reading, the file's rows |
 | **Releases** tab | every project's release ledger from `pq releases -Json` (read on start, when the tab opens after a change, by **Refresh (F5)**, and every minute when a release ledger changed): the **Rel** column beside **Project** (`current-next-release`, `-` when absent), the last build, then one column per channel kind - GitHub, winget, MS Store, Play, Chrome, Edge, VS Code, Other - with the live version and what is in flight, green live, amber in review, red blocked or rejected; the build cell turns amber when a release build is not published anywhere; a double-click opens the project's `RELEASES.md`. Read-only: the ledger is written in each project by `releases/release-ledger.ps1` |
 | Ticket / Project box | `pq pin`, `pq start -Ticket` (**Run now**), `pq hold`, `pq release` on `repo:ticket`, `repo` (for hold/release), or a bare ticket id resolved against the selected project; a click on a project or a double-click on a worker, a pass or a Queue row fills it |
@@ -365,7 +378,9 @@ real portfolio, not the one on screen, and the fragment is hidden (a caller-set 
 
 ## Night runs
 
-A night runner reports through `night-report.ps1`: `-Action Start` first (a killed run stays visible), then `-Action Report -Verdict green|red|oldTree`, with `-Check <ticket name>` and `-FailureFile` or `-LogFile` when red. A red check with no open ticket files a Draft (`<check>`, then `-2`, ..) naming the closed one (`Implemented` counts as closed); an open ticket gets the failing list only when it changed. `-Action Watch -ResultFile <path>` lets `pq brief` read the result file of a project whose runner does not report yet. State: `<portfolioRoot>/nightly.json`.
+A night runner reports through `night-report.ps1`: `-Action Start` first (a killed run stays visible), then `-Action Report -Verdict green|red|oldTree`, with `-Check <ticket name>` and `-FailureFile` or `-LogFile` when red. The first red files a Draft named for the check. An open ticket gets a note only when the failing list changes. If a fix is Implemented or Verified and the check stays red, the runner reopens the same ticket as Broken and records the failures even when the list is identical. Start and oldTree preserve the streak. A green report clears redSince, ticket and failures and records lastGreenAt. A later regression gets a new name (for example `<check>-2`). Archived tickets stay closed. `-Action Watch -ResultFile <path>` lets `pq brief` read the result file of a project whose runner does not report yet. State: `<portfolioRoot>/nightly.json`.
+
+An open, unblocked, non-pinned red night-check fix ticket automatically sorts first in its project across `pq order list` (directly ahead of its project's non-pinned blockers or ready rows without displacing `# pin` rows or heavier/higher-ranked other projects), `pq order rank` (first active non-pinned row of its project, keeping project rank order), and the repository's local picker (ahead of finishing buckets, queue order, and priority while still respecting leases, idle holds, and blockers). Sync arranges immediately in both `list` and `rank` modes whenever an active red-night ticket is added or updated.
 
 ## Ticket neighborhood - arm report
 
@@ -444,6 +459,11 @@ For a cross-repository rollout, use the [tracking campaign](../../../skills/spec
 `-Tracking` keeps one checklist in the canon and files child tickets only where work is needed.
 `-TrackingTicket <key>:<id> -Check <script.ps1>` updates the checklist from per-repository PASS and FAIL results.
 
+Robot passes are throttled by `robotFiling` in `repos.json` (see "Robot-filed tickets" below): `spec-draft.ps1` exits
+`4` when a cap refuses the filing, `-CriticalDefect data-loss|build-break` exempts genuine data-loss or build-break
+defects, and `-FollowUpKind split` (also implied by campaign `-Parent`) routes grade/ceiling split children to their
+separate allowance.
+
 Screenshots and logs go with the ticket: `-Attach "<path;path>"`, or the **Attachments** list of the New Spec dialog,
 where **Add File..** picks files and **Paste Image** takes a screenshot (or files copied in Explorer) from the
 clipboard. Each file is copied byte for byte into `<ticket>/attachments/` beside the spec and linked in section 0 after
@@ -502,8 +522,9 @@ empty: wait, see Waiting
   is never interrupted when you arrive. **`pq start -Repo <key>` is the exception for the repository it names**: you chose
   that repository for the robot with the command, so your own open session there is not waited for (the worker prints
   `repository <key> is named at start`); a live ticket lease of yours still holds a ticket, and the registry's and the
-  queue file's hold still keep the repository out. Such a worker ranks only that repository, so it reads no transcript of
-  another one. The pool (`pq start`) and `-Ticket` yield as above. The passes' own sessions are told apart by the session id the pass runs under,
+  queue file's hold still keep the repository out. By default it checks other repositories' owner transcripts so
+  fallback to the general queue still yields to your open sessions elsewhere; with `-StrictRepo`, it ranks only that
+  repository and reads no transcript of another one. The pool (`pq start`) and `-Ticket` yield as above. The passes' own sessions are told apart by the session id the pass runs under,
   kept in `run\pass-sessions.json`. A live code or build lock of the repository whose holder is not a pass occupies it as
   well, in a `-Repo` worker's repository too (a pass's own lock is told apart by its process tree and the pass's time
   span; in a `concurrent` repository only a lock of the ticket itself counts). Not seen: an agent that writes neither a Claude nor an `agy` transcript (such as Codex) and holds no lease or lock.
@@ -531,6 +552,23 @@ empty: wait, see Waiting
   yourself is never counted, and `pq start -Ticket` runs a held one at once. After each pass the worker looks at every
   enabled repository, so a ticket filed into another project is announced too; a ticket two passes both saw is
   announced by the first of them (`run/intake-announced.json`).
+- **Robot filing throttle (`robotFiling` in `repos.json`, TASK-FLOW section 71).** `spec-draft.ps1`, `capture-draft.ps1`
+  (single and batch atomically), and `insert.ps1` enforce a write-time gate for `source: "robot"` only (`owner`,
+  `inbox`, `import`, and `campaign` are never throttled), refusing with **exit code `4`** before allocating any id or
+  file and emitting `intake.robotThrottle` (`action`: `throttled` or `exempt`). Queue flow is computed over the last
+  `windowDays` local calendar days (deduplicated by `id`, live ledger winning over archive): `created` counts rows with
+  `created` in the window (`robotCreated` is the `source: "robot"` subset), `finished` counts rows in `Implemented`,
+  `Verified`, or `Archived` with `updated` in the window, `net = created - finished`, `netPerDay = Round(net / days, 2)`,
+  and `state` is `growing` when `net / days > growthThresholdPerDay`, else `shrinking` (equality stays `shrinking`).
+  Per-pass counts group by `origin` (`SZA_PASS_TICKET`; missing origins group together under `""`); daily counts span
+  all origins for today. Optional top-level `robotFiling` defaults (`RobotFilingInvalid` if malformed):
+  `windowDays: 3` (integer >= 1), `growthThresholdPerDay: 0` (finite number), `growingMaxPerPass: 0`,
+  `shrinkingMaxPerPass: 2`, `growingDailyCap: 0`, `shrinkingDailyCap: 10`, and `maxSplitChildrenPerPass: 6` (integers >= 0).
+  Pass `-CriticalDefect data-loss|build-break` strictly for genuine data-loss or build-break defects: it records the
+  optional `criticalDefect` ledger field, bypasses the throttle, consumes no finding budget, and logs
+  `action: "exempt"`. Pass `-FollowUpKind split` (implied by campaign `-Parent`) for grade/ceiling split children: when
+  `maxSplitChildrenPerPass` is positive, splits use that separate per-pass allowance and do not consume finding caps;
+  at `0`, splits share both finding caps (per-pass and daily).
 
 - For Claude the model is not chosen by `pq`. The runner reads the ticket's `**Complexity:** <light|medium|hard> - <why>`
   line at every launch: `light` is haiku, `medium` sonnet, `hard` opus. A spec without the line keeps the runner's earlier
@@ -581,12 +619,19 @@ empty: wait, see Waiting
   `enabled`, a stop, the owner's occupancy, a live lease, a provider's spent limit and the picker's gates (a `Block*`
   status, the owner gate) still apply. Exit 0 only when the pass ran; 3 with `pq: ticket <key>:<id> not run - <reason>`
   when it did not; 2 (before a worker slot is taken) for a malformed `-Ticket`, an unknown project key, or `-Ticket`
-  together with `-Repo`. `-MaxTickets` with it must be 0 or 1. `pq start -Repo <key>` is a normal worker that ranks only
-  that project - its ticket order, stops, waiting, `-Drain`, `-MaxTickets` and `-Until` as usual, every hold kept. Neither
-  mode changes the project order or reorders the queue file; each runs the per-turn queue sync and file-to-ledger
-  registration for its own project only and no discovery; every `run.start` carries `agents`, the provider order in force when the
-  worker started (a later order change writes no new snapshot), and the named start's `run.start` carries `target` (`ticket:<key>:<id>`, `repo:<key>`) and
-  `rank.result` carries `named` and `heldBypassed` for the named start.
+  together with `-Repo`, or `-StrictRepo` without `-Repo` or with `-Ticket`. `-MaxTickets` with it must be 0 or 1.
+  `pq start -Repo <key>` pins that project first - its ticket order, stops, waiting, `-Drain`, `-MaxTickets` and `-Until`
+  as usual, every hold kept, cross-audits included - and automatically falls back to the general queue when nothing is
+  ready in the pinned project (owner transcripts in other projects are honored), returning to the pinned project
+  automatically when ready work appears. `pq status` shows `pinned=<key> [pinned|general fallback|idle]` for such a
+  worker. Add `-StrictRepo` for strict one-project-only behavior (no fallback, own-project sync only, no other-project
+  transcript scan; `pq status` shows `pinned=<key> [strict, pinned|strict, idle]`). Neither mode changes the project
+  order, reorders the queue file, or runs discovery; `-Ticket` and `-Repo <key> -StrictRepo` run per-turn queue sync and
+  file-to-ledger registration for their own project only, while fallback-enabled `-Repo <key>` syncs the full queue so
+  general-queue rows stay current; every `run.start` carries `agents`, the provider order in force when the worker
+  started (a later order change writes no new snapshot), and the named start's `run.start` carries `target`
+  (`ticket:<key>:<id>`, `repo:<key>`) plus `strictRepo` for `-Repo`, and `rank.result` carries `named` and
+  `heldBypassed` for the named start.
 - A pass child does not inherit the starting agent's session variables, so `pq` may be started from an agent's shell as well
   as from a shortcut.
 
@@ -1135,7 +1180,7 @@ the minute line alone. The view only reads: it holds no lock, writes nothing, an
 | `pq brief` | compact development status for chat: live workers, provider limits, deduplicated owner questions and actions (status-note `DO:` items split on `; DO:` first, older spec `DO:` lines folded into a count), inbox counts, the three largest chain roots, the five oldest stalled tickets, recorded release reviews (one per channel; older versions that a newer pending, submitted or live event superseded are folded into a closing `(+N superseded, see pq releases)`), the forum threads due for an update (a `forum-` channel whose version is not the live GitHub one, a month after its last post; absent when none is due, and `pq releases` shows the day for the others), a `closed without a build:` line naming every project with 10 or more `Implemented` tickets since its last recorded build (count, date and kind of that build), and phone inbox backlog and watcher state; a `Night runs:` block naming every watched project and saying why one is not green (also in `pq status`) |
 | `pq inbox [-Json]` | what waits for the owner across all projects: one line per kind (count, oldest age, the command that clears it), then the tickets with id, age and note; `BlockByOtherTask` as chain roots, then the held blockers |
 | `pq breaker [-Since t] [-Until t] [-NoProbe] [-Json]` | the route breaker replayed over `runs.jsonl`, read-only: each agent and model that would have tripped, when and why, and the passes and minutes held back. A route trips at 35 % no-progress or 50 % self-yield over its last 20 judged passes, is skipped for 6 hours, then gets one probe pass; while it is held a no-progress pass raises no grade, and `pq status` names it. Settings: the optional registry object `routeBreaker` (`enabled`, `window`, `noProgressShare`, `selfYieldShare`, `holdHours`) |
-| `pq report [-Days n]` | the last n days (7): passes, moved and ok shares, outcomes, ending statuses overall and by agent, entries and exits for owner-waiting statuses (from `ticket.transition` events split by actor, falling back to run rows when no transition events exist), closed without a build per repository (counted from the ledgers), per project the unshipped count and oldest date, the share of passes and dollars that went to tickets shipped within the window (or `no shipment records`) and the new tickets by kind, tokens and a list-price estimate by repository, model and outcome, the passes each registered repository's own R0 made outside pq (its `runs-mono.jsonl`, in the same window, counted apart from the pq figures, with any journal that could not be read named), the splits by agent, model, complexity and repository (only where n is at least 5), waiting, occupancy, resources, stops, robot-filed tickets, limits, log health and the open findings; `-Json` for the object |
+| `pq report [-Days n]` | the last n days (7): passes, moved and ok shares, outcomes, ending statuses overall and by agent, entries and exits for owner-waiting statuses (from `ticket.transition` events split by actor, falling back to run rows when no transition events exist), closed without a build per repository (counted from the ledgers), per project the unshipped count and oldest date, the share of passes and dollars that went to tickets shipped within the window (or `no shipment records`) and the new tickets by kind, tokens and a list-price estimate by repository, model and outcome, the passes each registered repository's own R0 made outside pq (its `runs-mono.jsonl`, in the same window, counted apart from the pq figures, with any journal that could not be read named), the splits by agent, model, complexity and repository (only where n is at least 5), waiting, occupancy, resources, stops, robot-filed tickets (including `throttled` and `critical exempt` counts from `intake.robotThrottle`), the `queue flow` section (per-project and `total` rows with `created`, `robot`, `finished`, `net`, `net/day`, and `[growing]`/`[shrinking]`; JSON `queueFlow.projects`, `queueFlow.total`, `queueFlow.skipped`), limits, log health and the open findings; `-Json` for the object |
 | `pq problems [-Days n]` | the open findings only, severity first, each with the events or run rows behind it: `PQ-RACE01` (a lost claim), `PQ-SAFE02` (the robot-filed cap), `PQ-LIMIT01` (a guessed hold longer than six hours), `PQ-THRASH01` (offers that advanced nothing), `PQ-RES03` (a token waited on for 30 minutes), `PQ-XREPO01` (a blocker cycle), `PQ-DATA01` (a log gap or error), `PQ-COST02` (`light` that needed three passes), `PQ-ADOPT01` (a repository far below the median); and a `stale hold:` line for a whole-project hold row whose comment says the project has no ticket queue while it now has one. The registry's `analysis.thresholds`, named by finding id, moves the threshold of `PQ-LIMIT01` (hours, 6), `PQ-THRASH01` (offers, 3; the loop's own bound stays 3 in 24 hours), `PQ-RES03` (minutes, 30), `PQ-COST02` (percent, 30) and `PQ-ADOPT01` (points, 25); a value that is not a number is ignored |
 | `pq trace <key:id>` | every event of one ticket in time order, grouped by pass |
 | `pq export [-What runs|events] [-Format jsonl|csv] [-Days n]` | the run rows (default) or the events, to stdout |
@@ -1252,7 +1297,7 @@ minute). The events a loop writes: `run.start`, `run.end`, `rank.result`, `pass.
 `ticket.blocked`, `ticket.unblocked`, `xrepo.resolve`, `xrepo.cycle`, `agent.fallback`, `agent.hold`,
 `agent.resume`, `agent.probe`, `dispatch.skip`, `repo.discovered`, `repo.notready`, `repo.skipped` (a worktree or a copy of a registered repository), `repo.ready`, `repo.enabled`, `repo.occupied`,
 `repo.free`, `resource.acquire`, `resource.release`, `resource.wait`, `poll.change`, `poll.summary`, `ticket.thrash`,
-`intake.robotDraft`, `run.pause`, `run.resume`, `pass.halt`, `pass.kill`, `ticket.transition` (a status move, with who made it: robot, repo-runner or manual), `ticket.created` and `ingest.ledgerDiff` (the moves of one look at a ledger: at the first turn, after a ledger change seen while waiting, and after each pass), and `crossAudit.queued` / `crossAudit.done` (independent cross-model audit lifecycle). `pass.launch` and `pass.end` carry the model and the level in the envelope (`model`, `cx`),
+`intake.robotDraft`, `intake.robotThrottle`, `run.pause`, `run.resume`, `pass.halt`, `pass.kill`, `ticket.transition` (a status move, with who made it: robot, repo-runner or manual), `ticket.created` and `ingest.ledgerDiff` (the moves of one look at a ledger: at the first turn, after a ledger change seen while waiting, and after each pass), and `crossAudit.queued` / `crossAudit.done` (independent cross-model audit lifecycle). `pass.launch` and `pass.end` carry the model and the level in the envelope (`model`, `cx`),
 with `cxSource` on the launch. No line carries prompt text,
 environment values or keys.
 

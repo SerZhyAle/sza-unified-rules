@@ -57,7 +57,10 @@ any project and carries the mechanics; the procedure below is its authority.
    outcomes: **Approve** (promote to development), **Request changes** (take the owner's edits, rewrite the
    descriptive specification inline during the sitting, and re-ask immediately while staying in `BlockQuestions` with
    zero `Draft` window), or **Reject** (archive with a valid reason). Most-blocking first,
-   in rounds where the runtime caps a round, never more than unblocking needs. **After each round, re-apply the
+   in rounds where the runtime caps a round, never more than unblocking needs. A damaged-file `DO:` (a
+   restore/repair verb over damaged-file words and a file name) is re-checked against disk before it is researched
+   or presented: run `check-damaged-file-blocks.ps1 -Id <id>` in the ticket's project first; a row the re-check
+   clears asks nothing - it is already marked ` - done` in the spec. **After each round, re-apply the
    owner's own standing rules to the chosen option.** Where one of them contradicts the choice, show the
    collision once, with both outcomes, and let the owner pick - the menu was at fault, not the answer.
 5. **Write back before any status move.** Each answer goes into the ticket's own record - the input

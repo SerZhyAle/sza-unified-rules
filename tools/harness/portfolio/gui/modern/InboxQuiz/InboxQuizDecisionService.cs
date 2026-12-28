@@ -193,7 +193,7 @@ namespace PQShell.Modern.InboxQuiz
         public bool AllSucceeded => TicketResults.Count > 0 && TicketResults.All(r => r.Success);
         public string Message => AllSucceeded
             ? $"Updated {TicketResults.Count} linked ticket(s)."
-            : $"{TicketResults.Count(r => r.Success)} of {TicketResults.Count} linked ticket(s) updated.";
+            : $"{TicketResults.Count(r => r.Success)} of {TicketResults.Count} linked ticket(s) updated. {TicketResults.FirstOrDefault(r => !r.Success)?.Message}".TrimEnd();
     }
 
     public sealed class ExternalRecheckTargetOutcome

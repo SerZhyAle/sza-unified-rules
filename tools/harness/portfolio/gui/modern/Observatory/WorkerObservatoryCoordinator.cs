@@ -470,6 +470,9 @@ namespace PQShell.Modern.Observatory
                         Title = w.Title ?? "",
                         Provider = w.Agent ?? "",
                         Model = model,
+                        PinnedRepo = w.PinnedRepo ?? "",
+                        StrictRepo = w.StrictRepo,
+                        WorkMode = w.WorkMode ?? "",
                         PhasePill = phasePill,
                         StreamMode = tracker.StreamMode,
                         StreamReason = tracker.StreamReason,
@@ -987,7 +990,7 @@ namespace PQShell.Modern.Observatory
             {
                 return ModelPrices.TryLoad(explicitPath);
             }
-            string? harnessRoot = Environment.GetEnvironmentVariable("SZA_HARNESS_ROOT");
+            string? harnessRoot = PQShell.Modern.Data.PqCheckout.HarnessRoot();
             if (!string.IsNullOrWhiteSpace(harnessRoot))
             {
                 return ModelPrices.TryLoad(Path.Combine(harnessRoot, "batch", "model-prices.json"));

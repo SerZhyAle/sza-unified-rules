@@ -1008,7 +1008,7 @@ namespace PQShell.Modern.InboxQuiz
                 InboxTabBadgeInfo info = badges[i];
                 InboxTabKind tab = info.Tab;
                 string kind = InboxWorkbenchController.FormatTabKind(tab);
-                chips[i] = new KitChip("inbox.tab." + kind, info.Title, info.IsActive ? "[x] " + info.BadgeText : info.BadgeText)
+                chips[i] = new KitChip("inbox.tab." + kind, string.Empty, info.IsActive ? "[x] " + info.BadgeText : info.BadgeText)
                 {
                     Tone = info.IsActive ? Tone.Info : Tone.Neutral,
                     ToolTip = $"{info.Title} ({info.Shortcut})",
@@ -1027,7 +1027,7 @@ namespace PQShell.Modern.InboxQuiz
                 InboxSortMode mode = modes[i];
                 string label = InboxWorkbenchController.FormatSortMode(mode);
                 bool active = _controller.SortMode == mode;
-                chips[i] = new KitChip("inbox.sort." + label.ToLowerInvariant(), label, active ? "[x] " + label : label)
+                chips[i] = new KitChip("inbox.sort." + label.ToLowerInvariant(), string.Empty, active ? "[x] " + label : label)
                 {
                     Tone = active ? Tone.Info : Tone.Neutral,
                     ToolTip = $"Sort by {label}",

@@ -380,7 +380,9 @@ namespace PQShell.Modern.Terminal
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
 
-            ExternalTerminalLaunchSpec? wtSpec = BuildLaunchSpec(request, preferWindowsTerminal: true);
+            // A worker gets its own console window, not a tab: the owner watches and closes them one by one.
+            bool ownWindow = request.SessionType == TerminalSessionType.Worker;
+            ExternalTerminalLaunchSpec? wtSpec = BuildLaunchSpec(request, preferWindowsTerminal: !ownWindow);
             if (wtSpec == null)
             {
                 return ExternalTerminalLaunchResult.Failure("Neither wt.exe nor pwsh.exe/powershell.exe could be located.");
@@ -390,7 +392,7 @@ namespace PQShell.Modern.Terminal
             try
             {
                 int pid = _starter.Start(wtSpec.ToProcessStartInfo());
-                return ExternalTerminalLaunchResult.Success(wtSpec, pid, usedFallback: !triedWt);
+                return ExternalTerminalLaunchResult.Success(wtSpec, pid, usedFallback: !triedWt && !ownWindow);
             }
             catch (Exception wtEx) when (triedWt)
             {

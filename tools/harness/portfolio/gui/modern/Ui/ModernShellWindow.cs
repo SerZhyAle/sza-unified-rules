@@ -27,6 +27,7 @@ using PQShell.Modern.Terminal;
 using PQShell.Modern.Ui.Panels;
 using PQShell.Modern.Voice;
 using PQShell.Modern.Workbench;
+using Sza.UiKit.Lists;
 using Sza.UiKit.Model;
 using Sza.UiKit.Shell;
 
@@ -42,6 +43,8 @@ namespace PQShell.Modern.Ui
 
         private readonly Dictionary<string, KitWindow> _tearOffWindows =
             new Dictionary<string, KitWindow>(StringComparer.Ordinal);
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PageContent, object> s_wiredTearOffPages =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<PageContent, object>();
         private readonly DashboardActionCoordinator _coordinator;
         private readonly CommandLogConsoleHost _consoleHost;
         private readonly bool _ownsConsoleHost;
@@ -59,6 +62,7 @@ namespace PQShell.Modern.Ui
         private KitWindow? _consoleWindow;
         private bool _disposed;
         private int _cachedRepoCount;
+        private string _cachedProvidersSegment = "Providers: none";
         private IReadOnlyList<PortfolioWorkerItem> _cachedWorkers = Array.Empty<PortfolioWorkerItem>();
         private PortfolioStopState _cachedStopState = new PortfolioStopState();
         private readonly PanelFreshnessResult _panelFreshness;
@@ -138,6 +142,10 @@ namespace PQShell.Modern.Ui
             }
 
             Registry.WorkerObservatoryModule?.SetNavigationHooks(BuildObservatoryNavigationHooks());
+            if (DataService is FilePortfolioDataService windowedService)
+            {
+                windowedService.TicketWindowLauncher = target => LaunchTicketWindow(windowedService, target);
+            }
             Registry.HealthHubModule?.SetNavigationHooks(BuildHealthNavigationHooks());
             if (Registry.InboxQuizModule != null)
             {
@@ -178,6 +186,21 @@ namespace PQShell.Modern.Ui
             }
 
             Dialogs = new OperationalDialogCoordinator(Host, DataService, _voiceProvider);
+            Registry.Register(new DelegatePqPanelModule(
+                new PqModuleDescriptor
+                {
+                    Id = PqSurfaceIds.Providers,
+                    Title = "Providers",
+                    IconId = "action.providers",
+                    HelpTopicKey = OperationalDialogIds.HelpProviders,
+                    SectionId = "operations",
+                    SectionTitle = "Operations",
+                    IdentityInk = "pq.workers",
+                    Purpose = "Choose which providers may spend tokens and the order in which they take tickets.",
+                    SupportedHostModes = PqModuleHostMode.Both,
+                    Order = 55
+                },
+                _ => Dialogs.CreateProvidersPage()), replace: true);
             HelpWindow = new ContextHelpWindow(Host);
             Host.HelpOpener = (topicId, anchor) => HelpWindow.TryShowTopic(topicId, anchor);
 
@@ -1014,37 +1037,9 @@ namespace PQShell.Modern.Ui
                     NavigateToModule(PqSurfaceIds.ProjectWorkspace);
                     return ObservatoryJumpResult.Success($"Opened Project Workspace for {target.Repo}.");
                 },
-                StartWorkerHandler = target =>
-                {
-                    if (Registry.WorkerLaunchPolicy != null
-                        && DataService is FilePortfolioDataService fileSvc
-                        && !string.IsNullOrWhiteSpace(fileSvc.PqScriptPath))
-                    {
-                        string? ticketTarget = target != null && !string.IsNullOrWhiteSpace(target.TicketId)
-                            ? target.TargetKey
-                            : null;
-                        string? projectKey = target != null && !string.IsNullOrWhiteSpace(target.Repo)
-                            ? target.Repo
-                            : null;
-                        var request = WorkerDeckLaunchRequest.ForPqWorker(
-                            fileSvc.PqScriptPath,
-                            DataService.PortfolioRoot,
-                            projectKey,
-                            ticketTarget);
-                        WorkerDeckLaunchResult result = Registry.WorkerLaunchPolicy.LaunchWorker(request);
-                        if (result.Launched)
-                        {
-                            return ObservatoryJumpResult.Success(
-                                string.IsNullOrWhiteSpace(ticketTarget)
-                                    ? "Started portfolio worker."
-                                    : $"Started worker for {ticketTarget}.");
-                        }
-                        _coordinator.Console.Append(
-                            $"Worker launch failed: {result.Error}",
-                            CommandLogTone.Warning);
-                    }
-                    return ObservatoryJumpResult.Unavailable("WorkerDeckLaunchPolicy unavailable.");
-                },
+                StartWorkerHandler = target => LaunchPqWorkerMode(WorkerStartMode.Standard, target),
+                StartSinglePassHandler = target => LaunchPqWorkerMode(WorkerStartMode.SinglePass, target),
+                StartDrainHandler = target => LaunchPqWorkerMode(WorkerStartMode.Drain, target),
                 FallbackStartWorkerHandler = target =>
                 {
                     string ticketTarget = target != null && !string.IsNullOrWhiteSpace(target.TicketId)
@@ -1055,21 +1050,65 @@ namespace PQShell.Modern.Ui
                         _ = _coordinator.RunTicketNowAsync(ticketTarget, null);
                         return ObservatoryJumpResult.Fallback($"Requested start for {ticketTarget}.");
                     }
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            PortfolioCliResult res = await DataService.RunPqCommandAsync(new[] { "start" }).ConfigureAwait(false);
-                            _coordinator.Console.AppendCliResult("pq start", res);
-                        }
-                        catch (Exception ex)
-                        {
-                            _coordinator.Console.Append($"pq start error: {ex.Message}", CommandLogTone.Error);
-                        }
-                    });
-                    return ObservatoryJumpResult.Fallback("Requested portfolio worker start.");
+                    // Never start an untargeted worker hidden: the owner could not watch or close it.
+                    return ObservatoryJumpResult.Unavailable("Could not open a worker window - see the Command Log.");
                 }
             };
+        }
+
+        private ObservatoryJumpResult LaunchPqWorkerMode(WorkerStartMode mode, ObservatoryJumpTarget? target)
+        {
+            if (Registry.WorkerLaunchPolicy != null
+                && DataService is FilePortfolioDataService fileSvc
+                && !string.IsNullOrWhiteSpace(fileSvc.PqScriptPath))
+            {
+                string? ticketTarget = target != null && !string.IsNullOrWhiteSpace(target.TicketId)
+                    ? target.TargetKey
+                    : null;
+                string? projectKey = target != null && !string.IsNullOrWhiteSpace(target.Repo)
+                    ? target.Repo
+                    : null;
+                var request = WorkerDeckLaunchRequest.ForPqWorker(
+                    fileSvc.PqScriptPath,
+                    DataService.PortfolioRoot,
+                    projectKey,
+                    ticketTarget,
+                    mode: mode);
+                WorkerDeckLaunchResult result = Registry.WorkerLaunchPolicy.LaunchWorker(request);
+                if (result.Launched)
+                {
+                    if (string.IsNullOrWhiteSpace(ticketTarget))
+                    {
+                        return ObservatoryJumpResult.Success(mode == WorkerStartMode.SinglePass
+                            ? "Started 1-pass portfolio worker."
+                            : mode == WorkerStartMode.Drain
+                                ? "Started drain portfolio worker."
+                                : "Started portfolio worker.");
+                    }
+                    return ObservatoryJumpResult.Success(mode == WorkerStartMode.SinglePass
+                        ? $"Started 1-pass worker for {ticketTarget}."
+                        : mode == WorkerStartMode.Drain
+                            ? $"Started drain worker for {ticketTarget}."
+                            : $"Started worker for {ticketTarget}.");
+                }
+                _coordinator.Console.Append(
+                    $"Worker launch failed: {result.Error}",
+                    CommandLogTone.Warning);
+            }
+            return ObservatoryJumpResult.Unavailable("WorkerDeckLaunchPolicy unavailable.");
+        }
+
+        private PortfolioCliResult LaunchTicketWindow(FilePortfolioDataService service, string target)
+        {
+            WorkerDeckLaunchResult? result = Registry.WorkerLaunchPolicy?.LaunchWorker(
+                WorkerDeckLaunchRequest.ForPqWorker(
+                    service.PqScriptPath,
+                    service.PortfolioRoot,
+                    target.Split(':')[0],
+                    target));
+            return result is { Launched: true }
+                ? new PortfolioCliResult { ExitCode = 0, Output = $"Started {target} in its own window." }
+                : new PortfolioCliResult { ExitCode = 1, ErrorOutput = result?.Error ?? "Worker launcher is unavailable." };
         }
 
         public WindowSpec CreateMainWindowSpec()
@@ -1316,6 +1355,7 @@ namespace PQShell.Modern.Ui
 
             EnsureKitAppInitialized();
 
+            WireTearOffHeaderCommands(module.GetOrCreateContent(PqModuleHostMode.TearOffWindow));
             WindowSpec tearOffSpec = module.CreateTearOffWindowSpec(Host);
             KitWindow window = KitApp.OpenWindow(tearOffSpec, ownerHandle);
             _tearOffWindows[moduleId] = window;
@@ -1404,7 +1444,7 @@ namespace PQShell.Modern.Ui
             return new StatusLine
             {
                 Tone = combinedTone,
-                Text = $"{banner.Text} | {healthBadge.StatusSegmentText} | {releaseBadge.StatusSegmentText} | {labBadge.StatusSegmentText} | Repos: {_cachedRepoCount} | External control: {_remoteBridge.FormatShellStatusBadge()} | {_panelFreshness.StatusSegmentText} | Theme: {theme} | Density: {Host.DensityMode}",
+                Text = $"{banner.Text} | {healthBadge.StatusSegmentText} | {releaseBadge.StatusSegmentText} | {labBadge.StatusSegmentText} | {_cachedProvidersSegment} | Repos: {_cachedRepoCount} | External control: {_remoteBridge.FormatShellStatusBadge()} | {_panelFreshness.StatusSegmentText} | Theme: {theme} | Density: {Host.DensityMode}",
                 Command = new KitCommand(
                     "shell.health-hub.badge",
                     healthBadge.CommandCaption,
@@ -1514,6 +1554,7 @@ namespace PQShell.Modern.Ui
                 _cachedRepoCount = snapshot.Repositories.Count;
                 _cachedWorkers = snapshot.Workers;
                 _cachedStopState = snapshot.StopState;
+                _cachedProvidersSegment = ProvidersController.FormatStatusSummary(snapshot.Providers, DateTimeOffset.UtcNow);
                 _remoteBridge.PublishPortfolioSnapshot(snapshot);
                 try
                 {
@@ -1857,6 +1898,49 @@ namespace PQShell.Modern.Ui
                 Description = "Open context help for this view (F1)."
             });
 
+            if (!merged.Any(c => string.Equals(c.Id, "shell.phone-server", StringComparison.Ordinal)))
+            {
+                merged.Add(new KitCommand(
+                    "shell.phone-server",
+                    "Phone",
+                    _ =>
+                    {
+                        OpenExternalControlWindow(focusT3: false);
+                        return Task.CompletedTask;
+                    })
+                {
+                    Glyph = "status.locked",
+                    Place = CommandPlace.Bar,
+                    LiveCaption = () => _remoteBridge.IsListening ? "Phone: on" : "Phone: off",
+                    Description = "The server your phone connects to. Click to set it up."
+                });
+                merged.Add(new KitCommand(
+                    "shell.ticket-inbox",
+                    "Inbox",
+                    context =>
+                    {
+                        if (InboxWatcherProbe.IsRunning())
+                        {
+                            context.Session.Notify($"Listening for tickets in {InboxWatcherProbe.ResolveRoot()}", Tone.Ok);
+                        }
+                        else if (DataService is FilePortfolioDataService files && InboxWatcherProbe.TryStart(files.PqScriptPath))
+                        {
+                            context.Session.Notify("Starting the ticket inbox listener.", Tone.Info);
+                        }
+                        else
+                        {
+                            context.Session.Notify("Could not start watch-inbox.ps1.", Tone.Warning);
+                        }
+                        return Task.CompletedTask;
+                    })
+                {
+                    Glyph = "pq.workspace",
+                    Place = CommandPlace.Bar,
+                    LiveCaption = () => InboxWatcherProbe.IsRunning() ? "Inbox: on" : "Inbox: off",
+                    Description = "The listener for tickets sent from the phone. Click to start it if it is off."
+                });
+            }
+
             if (!merged.Any(c => string.Equals(c.Id, "shell.menu", StringComparison.Ordinal)))
             {
                 merged.Add(new KitCommand(
@@ -1871,8 +1955,49 @@ namespace PQShell.Modern.Ui
                 });
             }
 
-            content.Commands = merged.ToArray();
+            content.Commands = merged.Select(OpenSubmenuOnClick).ToArray();
             return content;
+        }
+
+        // Central tear-off wiring: a torn-off window's header runs a command instead of
+        // opening its Submenu, so every submenu-backed header command opens its menu on click.
+        // Idempotent across reopen/resume via the wired-page table; tab hosting is untouched.
+        internal static PageContent WireTearOffHeaderCommands(PageContent content)
+        {
+            if (content == null || content.Commands == null)
+            {
+                return content;
+            }
+            if (s_wiredTearOffPages.TryGetValue(content, out _))
+            {
+                return content;
+            }
+            content.Commands = content.Commands.Select(OpenSubmenuOnClick).ToArray();
+            s_wiredTearOffPages.Add(content, new object());
+            return content;
+        }
+
+        // Sza.UiKit's page header runs a command and never reads its Submenu, so the click opens the menu here.
+        internal static KitCommand OpenSubmenuOnClick(KitCommand command)
+        {
+            if (command.Submenu == null)
+            {
+                return command;
+            }
+
+            var wired = new KitCommand(command.Id, command.Caption, context =>
+            {
+                KitMenus.Create(command.Submenu(), () => context).IsOpen = true;
+                return Task.CompletedTask;
+            });
+            foreach (System.Reflection.PropertyInfo property in typeof(KitCommand).GetProperties())
+            {
+                if (property.CanWrite)
+                {
+                    property.SetValue(wired, property.GetValue(command));
+                }
+            }
+            return wired;
         }
 
         private void CloseAllTearOffWindows()

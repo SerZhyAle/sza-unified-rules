@@ -114,6 +114,7 @@ try {
 
     $sourcePaths = @(
         (Join-Path $modernRoot 'Data\PortfolioModels.cs'),
+        (Join-Path $modernRoot 'Data\PqCheckout.cs'),
         (Join-Path $modernRoot 'Data\IPortfolioDataService.cs'),
         (Join-Path $modernRoot 'Surfaces\IRichSurfaceHost.cs'),
         (Join-Path $modernRoot 'Surfaces\CodeDiffModel.cs')

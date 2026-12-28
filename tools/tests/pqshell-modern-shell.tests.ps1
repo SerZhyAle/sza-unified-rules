@@ -52,8 +52,9 @@
          cues, auto-refresh toggle, and persistent splitter/columns in modern-ui-state.json
          (CANONR-0961)
       18 Providers and Provider Routes windows preserving 0-100 grade scale (gradeScale: 100),
-         install hints, hold release, rater validation, parallel On/ultracode mapping, and Claude
-         weekly reserve/noOpus (CANONR-0961)
+         install hints, hold release, rater validation, parallel On/ultracode mapping, Claude
+         weekly reserve/noOpus (CANONR-0961), and Providers status summary plus page command
+         wiring (CANONR-1399)
       19 New Spec (0-100/Auto complexity mapping, type prefix/pin coupling, blank slug, attachments,
          clipboard paste, exit-code-3 -AllowClosedDuplicate) and Register Project (6 permission
          modes, default-off auto-enable, error guidance) (CANONR-0961)
@@ -106,6 +107,9 @@
       34 Ticket Flow Board shell wiring, tear-off spec, ModernUiState round-trip defaults
          (flow-canvas, true, false, empty), pq.flow glyph, F1 help topic/anchors, and
          W2/W3/W8/zero-hex/zero-network/house-style guards over modern/FlowBoard/ (CANONR-1150)
+      35 Tear-off header submenu wiring across registered modules (CANONR-1398)
+      36 Sza.ExchangeKit.Core vendoring, SHA-256 verification target, additive nuget.config mapping,
+         zero WinForms/ZXing/worker assets, removed local QrCodeMatrix.cs, and live QrCodeMatrix round-trip (CANONR-1320)
 #>
 [CmdletBinding()]
 param(
@@ -456,6 +460,7 @@ try {
         'State\ModernUiState.cs',
         'Tables\PqTableState.cs',
         'Data\PortfolioModels.cs',
+        'Data\PqCheckout.cs',
         'Data\IPortfolioDataService.cs',
         'Data\FilePortfolioDataService.cs',
         'Modules\PqModuleDescriptor.cs',
@@ -1333,8 +1338,30 @@ beta:BET-0001   26-12-25 10:10  Approved
         }
     }
 
-    Run-Case '18. Providers and Provider Routes preserving 0-100 grade scale (gradeScale: 100) (CANONR-0961)' {
+    Run-Case '18. Providers and Provider Routes preserving 0-100 grade scale (gradeScale: 100) (CANONR-0961; CANONR-1399 status summary)' {
         Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+
+        # CANONR-1399: compact Providers status summary over live PortfolioProviderItem rows
+        $sumNow = [DateTimeOffset]::UtcNow
+        $mkProv = { param([string]$Agent, [int]$Pos, [bool]$Held = $false, [string]$Kind = '', $Until = $null)
+            $p = [PQShell.Modern.Data.PortfolioProviderItem]::new()
+            $p.Agent = $Agent; $p.OrderPosition = $Pos; $p.Held = $Held; $p.HoldKind = $Kind
+            if ($null -ne $Until) { $p.HoldUntil = $Until }
+            return $p
+        }
+        $sumRows = [System.Collections.Generic.List[PQShell.Modern.Data.PortfolioProviderItem]]::new()
+        $null = $sumRows.Add((& $mkProv 'codex' 2))
+        $null = $sumRows.Add((& $mkProv 'claude' 1))
+        $null = $sumRows.Add((& $mkProv 'gemini' 0))
+        Assert-That (([PQShell.Modern.Dialogs.ProvidersController]::FormatStatusSummary($sumRows, $sumNow)) -eq 'Providers: claude > codex') 'Summary must list enabled providers in priority order and omit disabled ones'
+        $heldRows = [System.Collections.Generic.List[PQShell.Modern.Data.PortfolioProviderItem]]::new()
+        $null = $heldRows.Add((& $mkProv 'claude' 1 $true 'resets' ($sumNow.AddHours(2))))
+        $null = $heldRows.Add((& $mkProv 'codex' 2 $true 'probe' ($sumNow.AddMinutes(45))))
+        $null = $heldRows.Add((& $mkProv 'gemini' 3 $true 'resets' ($sumNow.AddHours(-1))))
+        $heldSum = [PQShell.Modern.Dialogs.ProvidersController]::FormatStatusSummary($heldRows, $sumNow)
+        Assert-That ($heldSum -match '^Providers: claude \(until \d{2}:\d{2}\) > codex \(probe \d{2}:\d{2}\) > gemini$') "Limit-held providers must keep position with a compact cue, expired holds stay bare: $heldSum"
+        Assert-That (([PQShell.Modern.Dialogs.ProvidersController]::FormatStatusSummary([System.Collections.Generic.List[PQShell.Modern.Data.PortfolioProviderItem]]::new(), $sumNow)) -eq 'Providers: none') 'Empty provider list must render Providers: none'
+        Assert-That (([PQShell.Modern.Dialogs.ProvidersController]::FormatStatusSummary($null, $sumNow)) -eq 'Providers: none') 'Null provider list must render Providers: none'
 
         $pCtrl = [PQShell.Modern.Dialogs.ProvidersController]::new()
         $pJson = '[{"id":"openai","label":"OpenAI (Codex)","cliFound":true,"position":2},{"id":"anthropic","label":"Anthropic (Claude)","cliFound":true,"position":1,"held":false},{"id":"meta","label":"Meta (Muse)","cliFound":false,"cliNote":"not found (winget install meta.muse)","position":0}]'
@@ -1395,6 +1422,15 @@ beta:BET-0001   26-12-25 10:10  Approved
         $prWinText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ProvidersAndRoutesWindows.cs'))
         foreach ($tok in @('class ProvidersWindow', 'class ProviderRoutesWindow', 'gradeScale: 100', 'EditorDialog', '"-Apply"')) {
             Assert-That ($prWinText.Contains($tok)) "ProvidersAndRoutesWindows.cs missing '$tok'"
+        }
+        # CANONR-1399: Providers page command wiring (Clear limit, Grade routes, Limits, Move to top)
+        foreach ($tok in @('providers.clear-limit', 'providers.routes', 'providers.limits', 'providers.top', 'providers.toggle', 'providers.refresh', 'BuildReleaseHoldArgs', '_openRoutes?.Invoke()', '_openLimits')) {
+            Assert-That ($prWinText.Contains($tok)) "ProvidersAndRoutesWindows.cs missing command wiring '$tok'"
+        }
+        # CANONR-1399: Modern shell status line carries the Providers segment from the snapshot list
+        $shellWinText = [IO.File]::ReadAllText((Join-Path $modernUiRoot 'ModernShellWindow.cs'))
+        foreach ($tok in @('_cachedProvidersSegment', 'ProvidersController.FormatStatusSummary(snapshot.Providers', '| {_cachedProvidersSegment} |')) {
+            Assert-That ($shellWinText.Contains($tok)) "ModernShellWindow.cs missing providers status wiring '$tok'"
         }
     }
 
@@ -1756,8 +1792,8 @@ beta:BET-0001   26-12-25 10:10  Approved
         $null = [IO.Directory]::CreateDirectory($tsRoot)
         [IO.File]::WriteAllText((Join-Path $tsRoot 'modern-ui-state.json'), '{"SchemaVersion":1,"Theme":"Light"}')
         $loaded = [PQShell.Modern.State.ModernUiStateStore]::Load($tsRoot)
-        Assert-That ($loaded.HostWorkersInDeck -and $loaded.TerminalScrollbackLines -eq 10000 -and $loaded.TerminalWaitingInputAlerts -and $loaded.TerminalWaitingInputChime) `
-            'Older modern-ui-state.json must default HostWorkersInDeck=true, Scrollback=10000, Alerts=true, Chime=true'
+        Assert-That (-not $loaded.HostWorkersInDeck -and $loaded.TerminalScrollbackLines -eq 10000 -and $loaded.TerminalWaitingInputAlerts -and $loaded.TerminalWaitingInputChime) `
+            'Older modern-ui-state.json must default HostWorkersInDeck=false, Scrollback=10000, Alerts=true, Chime=true'
 
         $loaded.HostWorkersInDeck = $false
         $loaded.TerminalScrollbackLines = 25000
@@ -3094,6 +3130,90 @@ beta:BET-0001   26-12-25 10:10  Approved
             Assert-That (-not $raw.Contains('...')) "Triple-dot ellipsis forbidden in $($ff.Name); use .."
             Assert-That ($raw -notmatch '[\u2013\u2014]') "En/em-dash forbidden in $($ff.Name); use plain hyphen -"
         }
+    }
+
+    Run-Case '35. Tear-off header submenu wiring across registered modules (CANONR-1398)' {
+        $shellPath = Join-Path $modernUiRoot 'ModernShellWindow.cs'
+        $shellText = [IO.File]::ReadAllText($shellPath)
+        $shellCode = Remove-CsCommentsAndStrings $shellText
+
+        Assert-That ('WireTearOffHeaderCommands(module.GetOrCreateContent(PqModuleHostMode.TearOffWindow))' -match 'WireTearOffHeaderCommands\s*\(\s*module\.GetOrCreateContent') 'Guard self-check failed: tear-off wiring pattern'
+        Assert-That (-not ('OpenTearOffWindow(string x)' -match 'WireTearOffHeaderCommands\s*\(\s*module\.GetOrCreateContent')) 'Guard self-check failed: negative wiring pattern'
+
+        Assert-That ($shellCode -match 'WireTearOffHeaderCommands\s*\(') 'ModernShellWindow.cs must expose central WireTearOffHeaderCommands'
+        Assert-That ($shellCode -match 'content\.Commands\s*=\s*content\.Commands\.Select\s*\(\s*OpenSubmenuOnClick\s*\)') 'WireTearOffHeaderCommands must route header commands through OpenSubmenuOnClick'
+        Assert-That ($shellCode -match 'ConditionalWeakTable<PageContent') 'Tear-off wiring must stay idempotent across reopen/resume'
+        Assert-That ($shellCode -match 'OpenTearOffWindow[\s\S]*?WireTearOffHeaderCommands\s*\(\s*module\.GetOrCreateContent\s*\(\s*PqModuleHostMode\.TearOffWindow\s*\)[\s\S]*?CreateTearOffWindowSpec') 'OpenTearOffWindow must wire TearOffWindow content before creating the tear-off spec'
+
+        $obsText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Observatory\WorkerObservatoryPanelModule.cs'))
+        Assert-That ($obsText -match 'OpenSubmenuOnClick') 'WorkerObservatoryPanelModule.cs must keep its existing submenu wiring'
+
+        $moduleFiles = @(Get-ChildItem -LiteralPath $modernRoot -Filter '*Module.cs' -Recurse | Where-Object {
+            $_.FullName -notmatch '\\(bin|obj)\\' -and ([IO.File]::ReadAllText($_.FullName) -match 'CreateTearOffWindowSpec\(')
+        })
+        Assert-That ($moduleFiles.Count -ge 15) "Expected >= 15 modules with CreateTearOffWindowSpec, found $($moduleFiles.Count)"
+        $dupes = @($moduleFiles | Where-Object {
+            $_.Name -notlike 'WorkerObservatory*' -and ([IO.File]::ReadAllText($_.FullName) -match 'OpenSubmenuOnClick')
+        })
+        Assert-That ($dupes.Count -eq 0) "Tear-off submenu wiring must stay central, per-module duplication in: $(($dupes | ForEach-Object { $_.Name }) -join ', ')"
+    }
+
+    Run-Case '36. Sza.ExchangeKit.Core vendoring, hash target, nuget mapping, zero WinForms/worker, and QrCodeMatrix (CANONR-1320)' {
+        $ekcDir = Join-Path $guiRoot 'packages\exchangekitcore'
+        $ekcVersion = '26.1228.1204'
+        $ekcPkg = Join-Path $ekcDir "Sza.ExchangeKit.Core.$ekcVersion.nupkg"
+        $ekcShaFile = $ekcPkg + '.sha256'
+        Assert-That (Test-Path -LiteralPath $ekcPkg -PathType Leaf) "Missing vendored Sza.ExchangeKit.Core.$ekcVersion.nupkg"
+        Assert-That (Test-Path -LiteralPath $ekcShaFile -PathType Leaf) "Missing Sza.ExchangeKit.Core.$ekcVersion.nupkg.sha256 sidecar"
+        $allEkcPkgs = @(Get-ChildItem -LiteralPath $ekcDir -Filter 'Sza.ExchangeKit.Core.*.nupkg' -File)
+        Assert-That ($allEkcPkgs.Count -eq 1 -and $allEkcPkgs[0].Name -ceq "Sza.ExchangeKit.Core.$ekcVersion.nupkg") "Expected exactly one vendored Sza.ExchangeKit.Core package ($ekcVersion), found: $(($allEkcPkgs | ForEach-Object Name) -join ', ')"
+
+        $csprojText = [IO.File]::ReadAllText($csprojPath)
+        Assert-That ($csprojText -match '<UseWindowsForms>false</UseWindowsForms>') 'PQShell.Modern.csproj must keep UseWindowsForms=false'
+        Assert-That ($csprojText -match "<PackageReference\s+Include=`"Sza\.ExchangeKit\.Core`"\s+Version=`"$([regex]::Escape($ekcVersion))`"\s*/>") "PQShell.Modern.csproj must pin Sza.ExchangeKit.Core $ekcVersion"
+        Assert-That ($csprojText -match "<ExchangeKitCorePackageFile>\.\.\\packages\\exchangekitcore\\Sza\.ExchangeKit\.Core\.26\.1228\.1204\.nupkg</ExchangeKitCorePackageFile>") 'PQShell.Modern.csproj missing ExchangeKitCorePackageFile'
+        Assert-That ($csprojText -match 'Target\s+Name="VerifyExchangeKitCorePackageHash"\s+BeforeTargets="BeforeBuild"') 'PQShell.Modern.csproj missing VerifyExchangeKitCorePackageHash target'
+        $mEkcSha = [regex]::Match($csprojText, '<ExchangeKitCorePackageSha256>([0-9a-fA-F]{64})</ExchangeKitCorePackageSha256>')
+        Assert-That $mEkcSha.Success 'PQShell.Modern.csproj missing ExchangeKitCorePackageSha256'
+        $actualEkcSha = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($ekcPkg)))
+        Assert-That ($actualEkcSha -ieq $mEkcSha.Groups[1].Value) "Sza.ExchangeKit.Core SHA-256 mismatch in csproj: expected $($mEkcSha.Groups[1].Value), actual $actualEkcSha"
+        $ekcSidecarSha = ([IO.File]::ReadAllText($ekcShaFile).Trim() -split '\s+')[0]
+        Assert-That ($actualEkcSha -ieq $ekcSidecarSha) "Sza.ExchangeKit.Core SHA-256 mismatch in sidecar: expected $ekcSidecarSha, actual $actualEkcSha"
+
+        $nugetText = [IO.File]::ReadAllText($nugetPath)
+        [xml]$nugetXml = $nugetText
+        $nugetNoComments = [regex]::Replace($nugetText, '(?s)<!--.*?-->', '')
+        Assert-That ($nugetNoComments -notmatch '<\s*clear\s*/?\s*>') 'modern/nuget.config must not contain <clear/>'
+        $ekcFeed = @($nugetXml.configuration.packageSources.add) | Where-Object { $_.key -eq 'sza-exchangekitcore-local' -and $_.value -eq '..\packages\exchangekitcore' }
+        Assert-That ($null -ne $ekcFeed) 'modern/nuget.config missing additive sza-exchangekitcore-local source'
+        $ekcMap = @($nugetXml.configuration.packageSourceMapping.packageSource) | Where-Object { $_.key -eq 'sza-exchangekitcore-local' }
+        Assert-That ($null -ne $ekcMap -and (@($ekcMap.package) | Where-Object { $_.pattern -eq 'Sza.ExchangeKit.Core' }).Count -ge 1) 'modern/nuget.config missing packageSourceMapping for Sza.ExchangeKit.Core'
+        $idxEkc = $nugetText.IndexOf('key="sza-exchangekitcore-local"', $nugetText.IndexOf('<packageSourceMapping>', [StringComparison]::Ordinal), [StringComparison]::Ordinal)
+        $idxWild = $nugetText.IndexOf('pattern="Sza.*"', [StringComparison]::Ordinal)
+        Assert-That ($idxEkc -gt 0 -and $idxWild -gt $idxEkc) 'Sza.ExchangeKit.Core mapping must appear before Sza.* catch-all'
+
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $ekcZip = [IO.Compression.ZipFile]::OpenRead($ekcPkg)
+        try {
+            $entryNames = @($ekcZip.Entries | ForEach-Object { $_.FullName })
+            Assert-That ($entryNames -contains 'lib/net10.0-windows7.0/Sza.ExchangeKit.Core.dll') 'Core nupkg missing net10.0-windows7.0 DLL'
+            Assert-That ($entryNames -contains 'sza-library.json') 'Core nupkg missing sza-library.json'
+            Assert-That ($entryNames -contains 'LICENSE.txt') 'Core nupkg missing LICENSE.txt'
+            $badEntries = @($entryNames | Where-Object { $_ -match '(?i)(winforms|zxing|fms-share-worker|buildTransitive)' })
+            Assert-That ($badEntries.Count -eq 0) "Core nupkg contains forbidden assets: $($badEntries -join ', ')"
+        }
+        finally {
+            $ekcZip.Dispose()
+        }
+
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $modernRoot 'RemoteBridge\QrCodeMatrix.cs'))) 'Local RemoteBridge/QrCodeMatrix.cs must be removed after adopting Sza.ExchangeKit.Core'
+        $workers = @(Get-ChildItem -LiteralPath $guiRoot -Filter 'fms-share-worker.exe' -Recurse -ErrorAction SilentlyContinue)
+        Assert-That ($workers.Count -eq 0) "Unexpected fms-share-worker.exe under gui/: $(($workers | ForEach-Object FullName) -join ', ')"
+
+        . (Join-Path $PSScriptRoot '_pqshell-exchangekitcore-ref.ps1')
+        $null = Get-PqExchangeKitCoreTestSupport -RepoRoot $repoRoot
+        $qrSample = [QrCodeMatrix]::Encode('pqshell-v1', [QrErrorCorrectionLevel]::Medium)
+        Assert-That ($qrSample.Version -eq 1 -and $qrSample.Size -eq 21 -and $qrSample.TotalSize -eq 29) 'Core QrCodeMatrix round-trip mismatch'
     }
 }
 finally {

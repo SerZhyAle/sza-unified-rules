@@ -17,6 +17,7 @@
 #                                            the same live view inside the worker window (see the block above them).
 
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+$script:PqAgyBrainCache = @{}
 
 function Format-PqTranscriptRecord([string]$Line) {
     $out = [Collections.Generic.List[string]]::new()
@@ -210,6 +211,13 @@ function Format-PqAgyRecord([string]$Line) {
     return @($out)
 }
 
+function Get-PqAgyBrainRoot([string]$BrainRoot = '') {
+    if ($BrainRoot) { return $BrainRoot }
+    $profileDir = $env:USERPROFILE
+    if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
+    return (Join-Path $profileDir '.gemini\antigravity-cli\brain')
+}
+
 function Find-PqAgyTranscript {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
@@ -217,34 +225,64 @@ function Find-PqAgyTranscript {
         [Parameter(Mandatory)][datetime]$Since,
         [string]$BrainRoot = ''
     )
-    if (-not $BrainRoot) {
-        $profileDir = $env:USERPROFILE
-        if ([string]::IsNullOrWhiteSpace($profileDir)) { $profileDir = [Environment]::GetFolderPath('UserProfile') }
-        $BrainRoot = Join-Path $profileDir '.gemini\antigravity-cli\brain'
-    }
+    $BrainRoot = Get-PqAgyBrainRoot $BrainRoot
     if (-not [IO.Directory]::Exists($BrainRoot)) { return $null } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+    $normBrain = [IO.Path]::GetFullPath($BrainRoot).TrimEnd('\', '/')
+    $brainMtimeTicks = [IO.Directory]::GetLastWriteTimeUtc($normBrain).Ticks # native-guard: mtime check avoids repeated brain directory scans
+    if ($script:PqAgyBrainCache.Count -gt 16) { $script:PqAgyBrainCache.Clear() }
+    $cache = if ($script:PqAgyBrainCache.ContainsKey($normBrain)) { $script:PqAgyBrainCache[$normBrain] } else { $null }
+    if ($null -eq $cache -or [long]$cache.mtimeTicks -ne $brainMtimeTicks) {
+        $prevFiles = if ($null -ne $cache -and $cache.files.Count -le 512) { $cache.files } else { @{} }
+        $dirs = [string[]]@(Get-SzaFileDoChildDirectories -Path $normBrain -IncludeHidden)
+        $cache = @{ mtimeTicks = $brainMtimeTicks; dirs = $dirs; files = $prevFiles }
+        $script:PqAgyBrainCache[$normBrain] = $cache
+    }
     $from = $Since.ToUniversalTime().AddSeconds(-15)
     $idPattern = '(?<![\w-])' + [regex]::Escape($TicketId) + '(?![\w-])'
     $normRoot = ([IO.Path]::GetFullPath($RepoPath)).Replace('\', '/').TrimEnd('/')
     $rootPattern = [regex]::Escape($normRoot) + '(?![\w-])'
+    $matchKey = "$normRoot|$TicketId"
     $found = [Collections.Generic.List[object]]::new()
-    foreach ($dir in @(Get-SzaFileDoChildDirectories -Path $BrainRoot -IncludeHidden)) {
+    foreach ($dir in @($cache.dirs)) {
         $file = Join-Path $dir '.system_generated\logs\transcript_full.jsonl'
         if (-not [IO.File]::Exists($file)) { continue } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         $fi = [IO.FileInfo]::new($file)
         if ($fi.LastWriteTimeUtc -lt $from) { continue }
         try {
+            $fiLen = [long]$fi.Length
+            $fiMtime = [long]$fi.LastWriteTimeUtc.Ticks
+            $fiCtime = [long]$fi.CreationTimeUtc.Ticks
+            $meta = if ($cache.files.ContainsKey($file)) { $cache.files[$file] } else { $null }
+            $metaValid = $null -ne $meta -and $meta.parsed -and [long]$meta.ctimeTicks -eq $fiCtime -and (([long]$meta.len -eq $fiLen -and [long]$meta.mtimeTicks -eq $fiMtime) -or ($fiLen -gt [long]$meta.len))
+            if ($metaValid) {
+                if (-not $meta.isUserInput -or $meta.createdUtc -lt $from) { continue }
+                if ($meta.matches.ContainsKey($matchKey)) {
+                    if ([bool]$meta.matches[$matchKey]) { $found.Add($fi) }
+                    continue
+                }
+            }
             $firstLine = Get-SzaFileDoTextLines -Path $file -Head 1 | Select-Object -First 1
             if (-not $firstLine) { continue }
             $first = ConvertFrom-Json -InputObject $firstLine -DateKind String
-            if ([string](Get-PqValue $first 'type' '') -cne 'USER_INPUT') { continue }
-            $createdRaw = [string](Get-PqValue $first 'created_at' '')
-            if (-not $createdRaw) { continue }
-            $createdUtc = [DateTimeOffset]::Parse($createdRaw, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
-            if ($createdUtc -lt $from) { continue }
+            $isUserInput = ([string](Get-PqValue $first 'type' '') -ceq 'USER_INPUT')
+            $createdUtc = [DateTime]::MinValue
+            if ($isUserInput) {
+                $createdRaw = [string](Get-PqValue $first 'created_at' '')
+                if ($createdRaw) {
+                    $createdUtc = [DateTimeOffset]::Parse($createdRaw, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+                }
+                else { $isUserInput = $false }
+            }
+            if (-not $metaValid) {
+                if ($cache.files.Count -ge 512) { $cache.files.Clear() }
+                $meta = @{ parsed = $true; len = $fiLen; mtimeTicks = $fiMtime; ctimeTicks = $fiCtime; isUserInput = $isUserInput; createdUtc = $createdUtc; matches = @{} }
+                $cache.files[$file] = $meta
+            }
+            if (-not $isUserInput -or $createdUtc -lt $from) { continue }
             $asked = ([string](Get-PqValue $first 'content' '')).Replace('\', '/')
-            if ($asked -notmatch $idPattern -or $asked -notmatch $rootPattern) { continue }
-            $found.Add($fi)
+            $isMatch = ($asked -match $idPattern -and $asked -match $rootPattern)
+            $meta.matches[$matchKey] = $isMatch
+            if ($isMatch) { $found.Add($fi) }
         }
         catch { continue }
     }
@@ -706,8 +744,11 @@ function New-PqPassFollower {
         path       = ''
         offset     = [long]0
         carry      = ''
-        steps      = 0
-        readCount  = 0
+        steps         = 0
+        agyNextScanMs = [long]0
+        agyBackoffMs  = 2000
+        agyBrainMtime = [long]-1
+        readCount     = 0
         readBatch  = [Collections.Generic.List[string]]::new()
         readSeen   = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         lastIntent = ''
@@ -751,9 +792,33 @@ function Step-PqPassFollower {
             }
         }
         elseif ($State.kind -ceq 'agy') {
-            if (-not $State.path -or $State.steps % 5 -eq 0) {
+            if (-not $State.ContainsKey('agyNextScanMs')) {
+                $State.agyNextScanMs = [long]0
+                $State.agyBackoffMs = 2000
+                $State.agyBrainMtime = [long]-1
+            }
+            $effectiveBrain = Get-PqAgyBrainRoot ([string]$State.brainRoot)
+            $brainMtime = if ([IO.Directory]::Exists($effectiveBrain)) { [IO.Directory]::GetLastWriteTimeUtc($effectiveBrain).Ticks } else { [long]0 } # native-guard: mtime check avoids repeated brain directory scans
+            $nowMs = [Environment]::TickCount64
+            $needScan = if (-not $State.path) {
+                ($brainMtime -ne [long]$State.agyBrainMtime) -or ($nowMs -ge [long]$State.agyNextScanMs)
+            }
+            else {
+                ($brainMtime -ne [long]$State.agyBrainMtime) -and ($nowMs -ge [long]$State.agyNextScanMs)
+            }
+            if ($needScan) {
                 $f = Find-PqAgyTranscript -RepoPath $State.repo -TicketId $State.ticket -Since $State.since -BrainRoot ([string]$State.brainRoot)
-                if ($f -and $f -cne $State.path) { $State.path = $f; $State.offset = [long]0; $State.carry = '' }
+                $State.agyBrainMtime = $brainMtime
+                if ($f) {
+                    $State.agyBackoffMs = 2000
+                    $State.agyNextScanMs = $nowMs + 10000
+                    if ($f -cne $State.path) { $State.path = $f; $State.offset = [long]0; $State.carry = '' }
+                }
+                else {
+                    $delay = [int]$State.agyBackoffMs
+                    $State.agyNextScanMs = $nowMs + $delay
+                    $State.agyBackoffMs = [Math]::Min(15000, $delay * 2)
+                }
             }
             $State.steps++
             if (-not $State.path) { return @() }
@@ -905,7 +970,7 @@ function Step-PqPassMilestoneMonitor {
             }
             $planDir = [IO.Path]::Combine([IO.Path]::GetDirectoryName($State.specPath), [IO.Path]::GetFileNameWithoutExtension($State.specPath))
             if ([IO.Directory]::Exists($planDir)) { # native-guard: polled monitor
-                $phaseFiles = @(Get-SzaFileDoChildFiles -Path $planDir -Filter 'PHASE_*.md' | ForEach-Object { $_.FullName } | Sort-Object)
+                $phaseFiles = @(try { [IO.Directory]::EnumerateFiles($planDir, 'PHASE_*.md') | Sort-Object } catch [IO.DirectoryNotFoundException] { }) # native-guard: polled every 2 s by pass monitor
                 if ($phaseFiles.Count -gt 0) {
                     $pStamp = (@($phaseFiles | ForEach-Object { "$([IO.Path]::GetFileName($_))=$(Get-PqStatStamp $_)" }) -join '|')
                     if ($pStamp -cne $State.planStamp) {

@@ -160,6 +160,48 @@ if ($NewStatus -eq 'BlockQuestions' -and $note -notmatch '(?-i)(?<![A-Za-z])(?:Q
     exit 1
 }
 
+# CANONR-1403: a damaged-file DO against already-whole files is not a wait. Fast offline
+# disk probe (-NoCompile, so Enter-CatalogLock is never held by a compile): refuse entry
+# when explicitly named tracked files are clean vs HEAD and intact on disk, else allow
+# entry with a one-line backup-and-restore reminder.
+if ($NewStatus -eq 'BlockQuestions') {
+    . (Join-Path $PSScriptRoot '_damaged-file-blocks.ps1')
+    $probeLines = @()
+    try {
+        $probeSpec = Resolve-SpecPath -PathRef ([string]$record.file)
+        if (Test-SzaFileDoPath -Path $probeSpec -PathType Leaf) { $probeLines = @(Get-SzaFileDoTextLines -Path $probeSpec) }
+    } catch { $probeLines = @() }
+    $probeSrc = Get-OpenQuizItemSources -Note $note -Updated ([string]$record.updated) -Lines $probeLines -IncludeCurrentBlock
+    $probeActions = @($probeSrc.noteActions + $probeSrc.ownerActions + $probeSrc.blockActions | Where-Object {
+        Test-DamagedFileDoAction $_
+    } | Select-Object -Unique)
+    if ($probeActions.Count -gt 0) {
+        $probeRoot = Get-SzaProjectRoot
+        $probeTempDir = ([string](Get-SzaProfileValue 'paths.tempDir')).TrimEnd('\', '/')
+        if (-not $probeTempDir) { $probeTempDir = [string]$Script:SzaProfileDefaults.paths.tempDir }
+        $probePaths = @(Get-DamagedFileDoPaths -RepoRoot $probeRoot -Texts $probeActions)
+        # A clean named file cannot prove a second, pathless request: that needs the compile gate.
+        $probeNeedsCompile = $false
+        foreach ($probeAction in $probeActions) {
+            if (!@(Get-DamagedFileDoPaths -RepoRoot $probeRoot -Texts $probeAction).Count) { $probeNeedsCompile = $true }
+        }
+        $probeDisk = Test-DamagedFileDiskState -RepoRoot $probeRoot -Paths $probePaths -CompileCommand '' -NoCompile -RequireCompile:$probeNeedsCompile
+        if ($probeDisk.state -eq 'whole') {
+            Write-Output ""
+            Write-Output ("{0} -> BlockQuestions refused: the damaged-file DO: names files already whole on disk ({1})." -f $Id, $probeDisk.evidence)
+            Write-Output ""
+            Write-Output "No owner restore is waited on: clear the marked DO: instead of parking the ticket:"
+            Write-Output ""
+            Write-Output ("  check-damaged-file-blocks.ps1 -Id {0}" -f $Id)
+            Write-Output ""
+            Write-Output ("When files really are damaged, back them up to {0}/{1}/ before restoring (DEVELOPMENT.md" -f $probeTempDir, $Id)
+            Write-Output "section 3); on damage restore from your own copies, never BlockQuestions for recovery."
+            exit 1
+        }
+        Write-Output ("reminder: {0} DO: names files not yet whole on disk - back them up to {1}/{0}/ before restoring (DEVELOPMENT.md section 3)." -f $Id, $probeTempDir)
+    }
+}
+
 if ($NewStatus -eq 'BlockQuestions') {
     $specPath = Resolve-SpecPath -PathRef ([string]$record.file)
     if (Test-SzaFileDoPath -Path $specPath -PathType Leaf) {

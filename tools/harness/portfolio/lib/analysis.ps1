@@ -453,7 +453,13 @@ function Get-PqReport {
     foreach ($g in @($events | Where-Object { $_.ev -ceq 'run.stop' } | Group-Object { "$(Get-PqValue $_.d 'level' '?') ($(Get-PqValue $_.d 'reason' '?'))" })) { $stops[$g.Name] = $g.Count }
     $report.stops = $stops
     $report.dispatchChurn = Get-PqDispatchChurn -Events $events -Root $Root
-    $report.intake = [ordered]@{ robotFiled = (& $count 'intake.robotDraft'); capped = @($events | Where-Object { $_.ev -ceq 'intake.robotDraft' -and (Get-PqValue $_.d 'capped' $false) -eq $true }).Count }
+    $actions = @($events | Where-Object { $_.ev -ceq 'intake.robotThrottle' } | ForEach-Object { Get-PqValue $_.d 'action' })
+    $report.intake = [ordered]@{
+        robotFiled = (& $count 'intake.robotDraft')
+        capped = @($events | Where-Object { $_.ev -ceq 'intake.robotDraft' -and (Get-PqValue $_.d 'capped' $false) -eq $true }).Count
+        throttled = @($actions -ceq 'throttled').Count
+        criticalExempt = @($actions -ceq 'exempt').Count
+    }
     $report.limits = [ordered]@{ passLimits = (& $count 'pass.limit'); holds = (& $count 'agent.hold'); resumes = (& $count 'agent.resume'); fallbacks = (& $count 'agent.fallback') }
     $runErrCount = @($events | Where-Object { $_.ev -ceq 'run.error' -and (Get-PqValue $_.d 'stage' '') -cne 'provider-pause' }).Count
     $report.telemetry = [ordered]@{ events = $events.Count; logErrors = (& $count 'log.error'); runErrors = $runErrCount; seqGaps = @($ev.gaps).Count; unparsable = $ev.bad; unsupported = $ev.unsupported }

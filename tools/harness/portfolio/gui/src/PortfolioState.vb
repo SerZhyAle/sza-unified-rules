@@ -56,6 +56,9 @@ Public Class WorkerInfo
     Public Property Agent As String = ""
     Public Property Model As String = ""
     Public Property DrainCarry As String = ""
+    Public Property PinnedRepo As String = ""
+    Public Property StrictRepo As Boolean = False
+    Public Property WorkMode As String = ""
     Public Property Since As String = ""
     Public Property Seen As String = ""
     Public Property SeenMinutes As Integer? = Nothing
@@ -1393,6 +1396,28 @@ Public Class PortfolioState
         End Select
     End Function
 
+    Public Shared Function FormatWorkerPinModeLabel(worker As WorkerInfo) As String
+        If worker Is Nothing Then Return ""
+        Dim pinned = If(worker.PinnedRepo, "").Trim()
+        If pinned = "" Then Return ""
+        Dim mode = If(worker.WorkMode, "")
+        If Not (String.Equals(mode, "pinned", StringComparison.Ordinal) OrElse
+                String.Equals(mode, "fallback", StringComparison.Ordinal) OrElse
+                String.Equals(mode, "idle", StringComparison.Ordinal)) Then Return ""
+        If worker.StrictRepo AndAlso String.Equals(mode, "fallback", StringComparison.Ordinal) Then Return ""
+        If worker.StrictRepo Then
+            Return If(String.Equals(mode, "idle", StringComparison.Ordinal), "strict, idle", "strict, pinned")
+        End If
+        If String.Equals(mode, "fallback", StringComparison.Ordinal) Then Return "general fallback"
+        Return mode
+    End Function
+
+    Public Shared Function FormatWorkerPinLabel(worker As WorkerInfo) As String
+        Dim modeLabel = FormatWorkerPinModeLabel(worker)
+        If modeLabel = "" Then Return ""
+        Return $"pinned={worker.PinnedRepo.Trim()} [{modeLabel}]"
+    End Function
+
     ' ---- providers ----
 
     ' The order in which providers spend tokens, 'codex > claude', each marked while its usage limit is spent:
@@ -2348,6 +2373,9 @@ Public Class PortfolioState
                         .Agent = agent,
                         .Model = Str(root, "model"),
                         .DrainCarry = Str(root, "drainCarry"),
+                        .PinnedRepo = Str(root, "pinnedRepo"),
+                        .StrictRepo = Bool(root, "strictRepo", False),
+                        .WorkMode = Str(root, "workMode"),
                         .Since = Str(root, "since"),
                         .Seen = Str(root, "seen")
                     }

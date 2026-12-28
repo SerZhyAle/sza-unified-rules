@@ -1471,7 +1471,30 @@ namespace PQShell.Modern.Terminal
             Typeface boldItalic)
         {
             var group = new DrawingGroup();
-            using DrawingContext rowDc = group.Open();
+            // The context writes into the group when disposed, so it must close before Freeze().
+            using (DrawingContext rowDc = group.Open())
+            {
+                DrawRow(rowDc, line, y, originX, cellW, lineH, fontSize, ppd, normal, bold, italic, boldItalic);
+            }
+
+            group.Freeze();
+            return group;
+        }
+
+        private void DrawRow(
+            DrawingContext rowDc,
+            TerminalLineSnapshot line,
+            double y,
+            double originX,
+            double cellW,
+            double lineH,
+            double fontSize,
+            double ppd,
+            Typeface normal,
+            Typeface bold,
+            Typeface italic,
+            Typeface boldItalic)
+        {
             IReadOnlyList<TerminalCell> cells = line.Cells;
             int count = cells.Count;
             int col = 0;
@@ -1547,9 +1570,6 @@ namespace PQShell.Modern.Terminal
                     }
                 }
             }
-
-            group.Freeze();
-            return group;
         }
 
         private void DrawSelectionOverlay(

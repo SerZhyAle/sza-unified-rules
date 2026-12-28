@@ -409,7 +409,7 @@ function New-DwRunRecord {
     )
     $iso = { param([datetime]$D) $D.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture) }
     $parts = [ordered]@{}
-    foreach ($k in @('store', 'forum', 'releases', 'externalBlocks', 'console')) { if ($Steps.ContainsKey($k)) { $parts[$k] = [ordered]@{ status = [string]$Steps[$k]; reason = '' } } }
+    foreach ($k in @('store', 'forum', 'releases', 'externalBlocks', 'damagedBlocks', 'console')) { if ($Steps.ContainsKey($k)) { $parts[$k] = [ordered]@{ status = [string]$Steps[$k]; reason = '' } } }
     foreach ($g in $script:DcGroupNames) {
         $x = Get-DcProp (Get-DcProp $Console 'groups') $g
         if ($null -eq $x) { continue }

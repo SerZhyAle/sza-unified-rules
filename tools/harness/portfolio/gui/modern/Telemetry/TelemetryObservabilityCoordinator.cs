@@ -5,7 +5,10 @@
 // Zero WPF, zero UiKit, zero WinForms, zero network calls, zero color literals, zero file writes.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PQShell.Modern.Data;
@@ -47,6 +50,7 @@ namespace PQShell.Modern.Telemetry
         private readonly CrossAuditAdoptionService _crossAuditService;
         private readonly AgentChatMonitorService _chatService;
         private readonly Func<DateTimeOffset> _clock;
+        private readonly Func<string, string?> _reportOpener;
         private readonly object _sync = new object();
 
         private TelemetrySubSection _activeSubSection = TelemetrySubSection.Trends;
@@ -73,6 +77,7 @@ namespace PQShell.Modern.Telemetry
 
         private bool _isBusy;
         private bool _isExportingWebReport;
+        private bool _isExportingProjectStats;
         private bool _isMutatingCrossAudit;
         private DateTimeOffset? _lastRefreshedAtUtc;
         private TelemetryActionFeedback? _lastFeedback;
@@ -85,10 +90,12 @@ namespace PQShell.Modern.Telemetry
             RouteBreakerEngine? breakerEngine = null,
             CrossAuditAdoptionService? crossAuditService = null,
             AgentChatMonitorService? chatService = null,
-            Func<DateTimeOffset>? clock = null)
+            Func<DateTimeOffset>? clock = null,
+            Func<string, string?>? reportOpener = null)
         {
             _dataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
+            _reportOpener = reportOpener ?? OpenReportWithDefaultApp;
             _runStore = runStore ?? new TelemetryRunStore();
             _analyticsEngine = analyticsEngine ?? new TelemetryAnalyticsEngine(_clock);
             _breakerEngine = breakerEngine ?? new RouteBreakerEngine(_clock);
@@ -123,6 +130,7 @@ namespace PQShell.Modern.Telemetry
         public OwnProgramsAdoptionSnapshot AdoptionSnapshot => _adoptionSnapshot;
         public bool IsBusy => _isBusy;
         public bool IsExportingWebReport => _isExportingWebReport;
+        public bool IsExportingProjectStats => _isExportingProjectStats;
         public bool IsMutatingCrossAudit => _isMutatingCrossAudit;
         public DateTimeOffset? LastRefreshedAtUtc => _lastRefreshedAtUtc;
         public TelemetryActionFeedback? LastFeedback => _lastFeedback;
@@ -230,6 +238,11 @@ namespace PQShell.Modern.Telemetry
             }
 
             return new[] { "charts", "-Days", days.Value.ToString(CultureInfo.InvariantCulture) };
+        }
+
+        public static IReadOnlyList<string> BuildProjectStatsArguments()
+        {
+            return new[] { "project-stats", "-NoOpen", "-Json" };
         }
 
         public async Task RefreshAllAsync(CancellationToken ct = default)
@@ -689,6 +702,170 @@ namespace PQShell.Modern.Telemetry
             {
                 _isExportingWebReport = false;
                 RaiseStateChanged();
+            }
+        }
+
+        public async Task<PortfolioCliResult> ExportProjectStatsReportAsync(CancellationToken ct = default)
+        {
+            if (_isExportingProjectStats)
+            {
+                return new PortfolioCliResult
+                {
+                    ExitCode = 1,
+                    ErrorOutput = "A project statistics report is already running."
+                };
+            }
+
+            IReadOnlyList<string> args = BuildProjectStatsArguments();
+            string preview = "pq " + string.Join(" ", args);
+            _isExportingProjectStats = true;
+            RaiseStateChanged();
+
+            try
+            {
+                PortfolioCliResult result = await _dataService.RunPqCommandAsync(args, ct).ConfigureAwait(false);
+                string commandPreview = string.IsNullOrWhiteSpace(result.CommandPreview) ? preview : result.CommandPreview;
+                if (!result.Success)
+                {
+                    string errMsg = string.IsNullOrWhiteSpace(result.Message)
+                        ? $"Project statistics failed (exit {result.ExitCode})."
+                        : $"Project statistics failed: {result.Message}";
+                    RecordFeedback(false, errMsg, commandPreview);
+                    return result;
+                }
+
+                string rawOutput = (result.Output ?? string.Empty).Trim();
+                if (rawOutput.Length == 0)
+                {
+                    const string emptyMsg = "Project statistics returned empty output.";
+                    RecordFeedback(false, emptyMsg, commandPreview);
+                    return new PortfolioCliResult
+                    {
+                        ExitCode = 1,
+                        Output = result.Output ?? string.Empty,
+                        ErrorOutput = emptyMsg,
+                        CommandPreview = commandPreview
+                    };
+                }
+
+                string htmlPath = string.Empty;
+                int projects = 0;
+                int skipped = 0;
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(rawOutput);
+                    JsonElement root = doc.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                    {
+                        const string notObjMsg = "Project statistics output could not be parsed: expected JSON object.";
+                        RecordFeedback(false, notObjMsg, commandPreview);
+                        return new PortfolioCliResult
+                        {
+                            ExitCode = 1,
+                            Output = result.Output ?? string.Empty,
+                            ErrorOutput = notObjMsg,
+                            CommandPreview = commandPreview
+                        };
+                    }
+
+                    if (root.TryGetProperty("report", out JsonElement reportProp) && reportProp.ValueKind == JsonValueKind.String)
+                    {
+                        htmlPath = (reportProp.GetString() ?? string.Empty).Trim();
+                    }
+                    if (root.TryGetProperty("projects", out JsonElement projectsProp) && projectsProp.ValueKind == JsonValueKind.Array)
+                    {
+                        projects = projectsProp.GetArrayLength();
+                    }
+                    if (root.TryGetProperty("skipped", out JsonElement skippedProp) && skippedProp.ValueKind == JsonValueKind.Array)
+                    {
+                        skipped = skippedProp.GetArrayLength();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string parseMsg = $"Project statistics output could not be parsed: {ex.Message}";
+                    RecordFeedback(false, parseMsg, commandPreview);
+                    return new PortfolioCliResult
+                    {
+                        ExitCode = 1,
+                        Output = result.Output ?? string.Empty,
+                        ErrorOutput = parseMsg,
+                        CommandPreview = commandPreview
+                    };
+                }
+
+                if (string.IsNullOrWhiteSpace(htmlPath))
+                {
+                    const string noPathMsg = "Project statistics did not return a report path.";
+                    RecordFeedback(false, noPathMsg, commandPreview);
+                    return new PortfolioCliResult
+                    {
+                        ExitCode = 1,
+                        Output = result.Output ?? string.Empty,
+                        ErrorOutput = noPathMsg,
+                        CommandPreview = commandPreview
+                    };
+                }
+
+                if (!File.Exists(htmlPath))
+                {
+                    string missingMsg = $"Project statistics report file was not created: {htmlPath}";
+                    RecordFeedback(false, missingMsg, commandPreview);
+                    return new PortfolioCliResult
+                    {
+                        ExitCode = 1,
+                        Output = result.Output ?? string.Empty,
+                        ErrorOutput = missingMsg,
+                        CommandPreview = commandPreview
+                    };
+                }
+
+                string? openErr = _reportOpener(htmlPath);
+                if (!string.IsNullOrEmpty(openErr))
+                {
+                    string openFailMsg = $"Cannot open project statistics ({htmlPath}): {openErr}";
+                    RecordFeedback(false, openFailMsg, commandPreview);
+                    return new PortfolioCliResult
+                    {
+                        ExitCode = 1,
+                        Output = result.Output ?? string.Empty,
+                        ErrorOutput = openFailMsg,
+                        CommandPreview = commandPreview
+                    };
+                }
+
+                string okMsg = $"Opened project statistics: {htmlPath} ({projects} projects, {skipped} skipped)";
+                RecordFeedback(true, okMsg, commandPreview);
+                return result;
+            }
+            catch (Exception ex)
+            {
+                var failed = new PortfolioCliResult
+                {
+                    ExitCode = 1,
+                    ErrorOutput = ex.Message,
+                    CommandPreview = preview
+                };
+                RecordFeedback(false, $"Project statistics failed: {ex.Message}", preview);
+                return failed;
+            }
+            finally
+            {
+                _isExportingProjectStats = false;
+                RaiseStateChanged();
+            }
+        }
+
+        private static string? OpenReportWithDefaultApp(string path)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true })?.Dispose();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
             }
         }
 

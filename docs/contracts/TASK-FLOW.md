@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.92, draft |
+| Version | 0.96, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -172,6 +172,26 @@
   (reader auto-flush). Fast suites: `tools/tests/pq-async-queue-sync-e2e.tests.ps1`, `pq-dirty-spool`,
   `pq-sync-flusher`, `pq-writers-async-mode`, `pq-readers-auto-flush`. Release suites that assert inline projection
   (`block-links`, `lease-queue-visibility`, `catalog-lock-order`, `portfolio-queue`) pin `SZA_SYNC_MODE=sync`.
+- 0.96 (2026-12-28, CANONR-1391, section 71 and EVENTS.md section 32): CANONR-1392 covers the
+  `robotFiling` registry, `intake.robotThrottle` registration and `pq report` queue flow. CANONR-1393
+  covers filing limits and exemptions. CANONR-1394 covers ledger validation and operator guidance.
+- 0.95 (2026-12-28, CANONR-1384, section 70 and EVENTS.md section 31): optional `workerRecycle` object in
+  `repos.json` (`maxAgeHours` default `6`, `maxMemoryMb` default `1024`, `0` disables either limit) and
+  between-passes recycle invariants for open-ended supervised workers (no pass in flight, no `STOP`/worker stop,
+  no active drain carry, exit code `75` with `SZA_PQ_RESTARTED=1` keeping `STOP` files, `Get-PqCarriedDrops`
+  preserving dropped tickets, no leases or repo locks held, occupancy and queue position surviving from disk).
+  Adds `run.recycle` (`reason`, `ageHours`, `privateMb`, `maxAgeHours`, `maxMemoryMb`, `passes`, `action`) in
+  `EVENTS.md` section 31 and notes optional `privateMb` on `run/worker-<k>.json`.
+- 0.94 (2026-12-28, CANONR-1386, section 69): red night-check fix lifecycle (preserves the between-releases
+  5-second rule on long tests): active red night-check ticket sorts first in its project (`list` band 2 sub-key `-1`
+  or promoted into band 1 ahead of its project's blockers, `rank` first in project, local picker first eligible);
+  closed (`Implemented`/`Verified`, never `Archived`) tickets before a green run stay in their existing status and
+  render as awaiting next night run in `pq brief`, `pq status`, `pq inbox`, and PQShell; a subsequent red run reopens
+  the same ticket to `Broken` via `update.ps1` (rule 70 relocation) instead of filing `<check>-N`; `green` clears the
+  streak and records `lastGreenAt`; `Start` and `oldTree` preserve active red streaks. Implemented by `CANONR-1387` through `CANONR-1390`.
+- 0.93 (2026-12-28, CANONR-1378, section 68 and EVENTS.md section 30): `pq start -Repo` checks the pinned project
+  first each turn, then the pool. `-StrictRepo` limits work to that project. Worker status adds optional
+  `pinnedRepo`, `strictRepo` and `workMode`. The optional `run.start` flag `strictRepo` preserves the existing target.
 - 0.92 (2026-12-27, CANONR-1230, section 67, amending section 64 item A per `CANONR-1155` owner decision):
   `concurrent: true` repositories without `concurrencyMode` remain `log-only`; no portfolio-wide switch runs after
   `CANONR-1155`. Repositories opt into enforcement explicitly via `concurrencyMode: domain` once their

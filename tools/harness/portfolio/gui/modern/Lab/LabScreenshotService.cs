@@ -788,7 +788,8 @@ namespace PQShell.Modern.Lab
                 }
             }
 
-            return Path.Combine(Environment.CurrentDirectory, "tools", "harness", "devices", scriptName);
+            return PQShell.Modern.Data.PqCheckout.Find("devices", scriptName)
+                ?? Path.Combine(Environment.CurrentDirectory, "tools", "harness", "devices", scriptName);
         }
 
         private string ResolveTargetTempDir(string key)

@@ -443,9 +443,9 @@ namespace PQShell.Modern.Help
                 new[]
                 {
                     "Check each provider's installed status and read any missing-CLI install hint.",
-                    "Enable or disable installed providers and reorder them with Up and Down.",
-                    "Use Release Hold if you already confirmed a quota reset early.",
-                    "Click Apply Order to run 'pq agents -Order ..' and persist the new priority."
+                    "Turn a provider on or off with Enable / Disable; set the priority with Move to top, Move up and Move down.",
+                    "Every change is saved at once; a running worker uses it from its next ticket.",
+                    "Use Clear limit if you already confirmed a quota reset early."
                 },
                 new[]
                 {

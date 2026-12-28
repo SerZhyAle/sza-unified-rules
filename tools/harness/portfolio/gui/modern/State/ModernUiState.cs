@@ -74,6 +74,8 @@ namespace PQShell.Modern.State
         public int ConsoleHeight { get; set; } = ModernUiStateStore.MinConsoleExpandedHeight;
         public bool ConsoleCollapsed { get; set; }
         public int TerminalScrollbackLines { get; set; } = ModernUiStateStore.DefaultTerminalScrollbackLines;
+        // Stored under a new key: the old "HostWorkersInDeck": true was only the saved former default.
+        [JsonPropertyName("DeckHostedWorkers")]
         public bool HostWorkersInDeck { get; set; } = ModernUiStateStore.DefaultHostWorkersInDeck;
         public bool TerminalWaitingInputAlerts { get; set; } = ModernUiStateStore.DefaultTerminalWaitingInputAlerts;
         public bool TerminalWaitingInputChime { get; set; } = ModernUiStateStore.DefaultTerminalWaitingInputChime;
@@ -129,7 +131,8 @@ namespace PQShell.Modern.State
         public const int DefaultTerminalScrollbackLines = 10000;
         public const int MinTerminalScrollbackLines = 100;
         public const int MaxTerminalScrollbackLines = 200000;
-        public const bool DefaultHostWorkersInDeck = true;
+        // Owner order 2026-12-28: every agent opens in its own console window.
+        public const bool DefaultHostWorkersInDeck = false;
         public const bool DefaultTerminalWaitingInputAlerts = true;
         public const bool DefaultTerminalWaitingInputChime = true;
         public const bool DefaultVoiceHotkeyEnabled = false;

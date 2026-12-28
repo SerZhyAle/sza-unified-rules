@@ -98,3 +98,48 @@ function Get-PortfolioQueueOrder {
     }
     return $out
 }
+
+# Active red night-check fix ticket id for this repository from <portfolioRoot>/nightly.json (TASK-FLOW 0.94 section 69 A).
+# Read-only and fail-soft: returns $null when nightly.json is absent/unreadable, the repository is unregistered, or
+# the project's row has no active red night check with a ticket id.
+function Get-PortfolioNightPriorityId {
+    param([Parameter(Mandatory)][string] $ProjectRoot, [string] $PortfolioRoot = '', [string] $RepoKey = '')
+    try {
+        $root = $PortfolioRoot
+        if ([string]::IsNullOrWhiteSpace($root)) { $root = [string]$env:SZA_PORTFOLIO_ROOT }
+        if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path (Join-Path $env:USERPROFILE '.sza') 'portfolio' }
+        $nightlyFile = Join-Path $root 'nightly.json'
+        if (-not [IO.File]::Exists($nightlyFile)) { return $null } # native-guard: < 1 ms fast path when nightly.json is absent
+        $key = $RepoKey
+        if ([string]::IsNullOrWhiteSpace($key)) {
+            $registryFile = Join-Path $root 'repos.json'
+            if (-not [IO.File]::Exists($registryFile)) { return $null } # native-guard: fast check before reading registry
+            $registry = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $registryFile)
+            $reposProp = $registry.PSObject.Properties['repos']
+            if ($null -eq $reposProp) { return $null }
+            $want = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\', '/')
+            foreach ($r in @($reposProp.Value)) {
+                $k = $r.PSObject.Properties['key']; $p = $r.PSObject.Properties['path']
+                if ($null -eq $k -or $null -eq $p -or -not $k.Value -or -not $p.Value) { continue }
+                if ([IO.Path]::GetFullPath([string]$p.Value).TrimEnd('\', '/') -ieq $want) { $key = [string]$k.Value; break }
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($key)) { return $null }
+        $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $nightlyFile) -AsHashtable -DateKind String
+        if ($null -eq $doc -or $doc -isnot [Collections.IDictionary]) { return $null }
+        $rows = $doc['rows']
+        if ($null -eq $rows -or $rows -isnot [Collections.IDictionary] -or -not $rows.Contains($key)) { return $null }
+        $row = $rows[$key]
+        if ($null -eq $row -or $row -isnot [Collections.IDictionary]) { return $null }
+        $state = if ($null -ne $row['state']) { [string]$row['state'] } else { '' }
+        if ($state -ceq 'green') { return $null }
+        $redSince = if ($null -ne $row['redSince']) { [string]$row['redSince'] } else { '' }
+        if ($state -cne 'red' -and [string]::IsNullOrWhiteSpace($redSince)) { return $null }
+        $rawTicket = $row['ticket']
+        $ticketId = if ($null -ne $rawTicket) { ([string]$rawTicket).Trim() } else { '' }
+        if ([string]::IsNullOrWhiteSpace($ticketId)) { return $null }
+        return $ticketId
+    } catch {
+        return $null
+    }
+}

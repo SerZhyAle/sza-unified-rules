@@ -1095,9 +1095,12 @@ try {
                      $mMenu.Value.Contains('New ToolStripMenuItem("New spec..")') -and
                      $mMenu.Value.Contains('New ToolStripMenuItem("Open Claude terminal here")') -and
                      $mMenu.Value.Contains('New ToolStripMenuItem("Start continuous worker here..")') -and
+                     $mMenu.Value.Contains('prioritizes') -and
+                     $mMenu.Value.Contains('general queue') -and
+                     $mMenu.Value.Contains('-StrictRepo') -and
                      $mMenu.Value.Contains('New ToolStripSeparator(), mHoldToggle, New ToolStripSeparator(), mStart') -and
                      $mMenu.Value -notmatch '\.\.\.') `
-            'ShowRepoActionsMenu must separate Start continuous worker here.., hint external terminals, and use two-dot punctuation'
+            'ShowRepoActionsMenu must separate Start continuous worker here.., describe pinned-with-fallback and -StrictRepo, hint external terminals, and use two-dot punctuation'
 
         # 4. Held project row unmistakable amber highlight (unselected & selected) meeting WCAG AA >= 4.5:1 in Light & Dark
         Assert-That ($mfVb.Contains('ApplyHeldStatusCellStyle(statusCell, isDarkNow)') -and
@@ -1854,6 +1857,19 @@ try {
         $nDoc = Get-Content -LiteralPath $nightlyFile -Raw | ConvertFrom-Json
         Assert-That ($nDoc.rows.appGreen.state -ceq 'green' -and $nDoc.rows.appRed.ticket -ceq 'APP-0010' -and $null -eq $nDoc.rows.PSObject.Properties['appMissing']) `
             'nightly.json fixture must distinguish green, red, and unwatched projects'
+
+        # The legacy suite checks VB source in-process. Guard the red-only lookup and its fail-soft branches.
+        $lookup = [regex]::Match($pwsVb, '(?s)Private Shared Function IsAwaitingNextNightRun\(.*?End Function').Value
+        $redBranch = [regex]::Match($pwsVb, '(?s)If stateStr = "red" Then.*?End If').Value
+        Assert-That ($pwsVb.Contains('EvaluateNightlyRow(rowEl, nowVal, repoPath)') -and
+            $lookup.Contains('Not Directory.Exists(repoPath) Then Return False') -and
+            $lookup.Contains('If Not File.Exists(ledger) Then Return False') -and
+            $lookup.Contains('FileShare.ReadWrite Or FileShare.Delete') -and
+            $lookup.Contains('String.Equals(JsonStr(row.RootElement, "id"), ticket, StringComparison.Ordinal)') -and
+            $lookup.Contains('Return status = "Implemented" OrElse status = "Verified"') -and
+            $redBranch.Contains('If(IsAwaitingNextNightRun(repoPath, ticket), " (fix closed, awaiting next night run)", "")') -and
+            $redBranch.Contains('Return (NightlyDotState.Red, "red", $"Nightly: red since {sinceText}{ticketNote}{staleTail}{fixNote}"')
+        ) 'Only an Implemented or Verified exact ticket adds the nightly tooltip note, open and missing stay red'
 
         $buildsFile = Join-Path $wsScratch 'builds.json'
         $buildIso = [DateTimeOffset]::UtcNow.AddHours(-2).ToString("yyyy-MM-dd'T'HH:mm:sszzz")
@@ -4320,6 +4336,72 @@ try {
             'loop.ps1 elseif ($drainNow) must complete per-worker drain stop and log worker:<slot>'
         Assert-That ($pqPs1.Contains('[switch]$Cancel') -and $pqPs1.Contains('stop cancelled for $label')) `
             'pq.ps1 missing -Cancel support on stop'
+    }
+
+    Run-Case '50. pinned worker fallback wording and pinnedRepo/strictRepo/workMode state display (CANONR-1380)' {
+        $psVb = Get-Content -LiteralPath (Join-Path $guiSrc 'PortfolioState.vb') -Raw
+        $dcVb = Get-Content -LiteralPath (Join-Path $guiSrc 'Daemon\DaemonStateCache.vb') -Raw
+        $mfVb = Get-Content -LiteralPath (Join-Path $guiSrc 'MainForm.vb') -Raw
+        $dpVb = Get-Content -LiteralPath (Join-Path $guiSrc 'FormDetachedPanel.vb') -Raw
+
+        foreach ($tok in @(
+            'Public Property PinnedRepo As String = ""',
+            'Public Property StrictRepo As Boolean = False',
+            'Public Property WorkMode As String = ""',
+            'Public Shared Function FormatWorkerPinModeLabel(worker As WorkerInfo) As String',
+            'Public Shared Function FormatWorkerPinLabel(worker As WorkerInfo) As String',
+            '.PinnedRepo = Str(root, "pinnedRepo")',
+            '.StrictRepo = Bool(root, "strictRepo", False)',
+            '.WorkMode = Str(root, "workMode")',
+            'Return "general fallback"',
+            'strict, idle',
+            'strict, pinned',
+            'If worker.StrictRepo AndAlso String.Equals(mode, "fallback", StringComparison.Ordinal) Then Return ""',
+            'Return $"pinned={worker.PinnedRepo.Trim()} [{modeLabel}]"'
+        )) {
+            Assert-That ($psVb.Contains($tok)) "PortfolioState.vb missing pinned-worker token: $tok"
+        }
+
+        foreach ($tok in @(
+            '.PinnedRepo = w.PinnedRepo',
+            '.StrictRepo = w.StrictRepo',
+            '.WorkMode = w.WorkMode',
+            '.PinnedRepo = Str(root, "pinnedRepo")',
+            '.StrictRepo = Bool(root, "strictRepo", False)',
+            '.WorkMode = Str(root, "workMode")',
+            '{w.PinnedRepo}:{w.StrictRepo}:{w.WorkMode}'
+        )) {
+            Assert-That ($dcVb.Contains($tok)) "DaemonStateCache.vb missing pinned-worker token: $tok"
+        }
+
+        $mStart = [regex]::Match($mfVb, 'Private Sub StartProjectWorker[\s\S]*?End Sub')
+        Assert-That ($mStart.Success -and
+                     $mStart.Value.Contains('prioritizes') -and
+                     $mStart.Value.Contains('general queue') -and
+                     $mStart.Value.Contains('returns automatically') -and
+                     $mStart.Value.Contains('-StrictRepo') -and
+                     -not $mStart.Value.Contains('only?')) `
+            'StartProjectWorker confirmation dialog must describe pinned-with-fallback and -StrictRepo without saying only?'
+
+        $mMenu = [regex]::Match($mfVb, 'Private Sub ShowRepoActionsMenu[\s\S]*?End Sub')
+        Assert-That ($mMenu.Success -and
+                     $mMenu.Value.Contains('prioritizes') -and
+                     $mMenu.Value.Contains('general queue') -and
+                     $mMenu.Value.Contains('returning automatically') -and
+                     $mMenu.Value.Contains('-StrictRepo') -and
+                     -not $mMenu.Value.Contains("for '{r.Key}' only")) `
+            'ShowRepoActionsMenu Start continuous worker tooltip must describe pinned-with-fallback and -StrictRepo'
+
+        foreach ($tok in @(
+            'Dim pinLabel = PortfolioState.FormatWorkerPinLabel(w)',
+            'SetCellToolTipIfChanged(wRow.Cells("colWorkerTitle"), pinLabel)',
+            '.Append(w.PinnedRepo).Append(":"c).Append(If(w.StrictRepo, "1", "0")).Append(":"c).Append(w.WorkMode).Append(":"c)'
+        )) {
+            Assert-That ($mfVb.Contains($tok)) "MainForm.vb missing pinned-worker display token: $tok"
+        }
+        Assert-That ($dpVb.Contains('Dim pinLabel = PortfolioState.FormatWorkerPinLabel(w)') -and
+                     $dpVb.Contains('entry.CellTips("colWorkerTitle") = pinLabel')) `
+            'FormDetachedPanel.vb missing pinned-worker display token'
     }
 }
 finally {

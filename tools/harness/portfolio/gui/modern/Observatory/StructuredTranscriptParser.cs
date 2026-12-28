@@ -157,7 +157,7 @@ namespace PQShell.Modern.Observatory
     /// </summary>
     public sealed class StructuredTranscriptParser
     {
-        public const int SummaryMax = 160;
+        public const int SummaryMax = 480;
         public const int RawMax = 8000;
 
         private static readonly Regex TestCommand = new Regex(

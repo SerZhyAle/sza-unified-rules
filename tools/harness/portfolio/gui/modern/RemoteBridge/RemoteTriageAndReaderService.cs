@@ -100,7 +100,7 @@ namespace PQShell.Modern.RemoteBridge
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            return string.Empty;
+            return PQShell.Modern.Data.PqCheckout.HarnessRoot() ?? string.Empty;
         }
 
         private void NotifyMutationApplied()
@@ -594,6 +594,7 @@ namespace PQShell.Modern.RemoteBridge
                     state = r.State.ToString().ToLowerInvariant(),
                     isStale = r.IsStale,
                     isLastResultRed = r.IsLastResultRed,
+                    awaitingNextNightRun = r.IsAwaitingNextNightRun,
                     lastRunAtUtc = FormatIsoUtc(r.LastRunAt),
                     redSinceUtc = FormatIsoUtc(r.RedSince),
                     redStreakHours = r.RedStreak.HasValue ? Math.Round(r.RedStreak.Value.TotalHours, 1) : (double?)null,

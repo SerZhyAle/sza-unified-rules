@@ -12,6 +12,8 @@ namespace PQShell.Modern.Observatory
         OpenCodeChangesDiff,
         OpenProjectWorkspace,
         StartWorker,
+        StartSinglePass,
+        StartDrain,
     }
 
     public sealed class ObservatoryJumpTarget
@@ -70,6 +72,8 @@ namespace PQShell.Modern.Observatory
         public Func<ObservatoryJumpTarget, ObservatoryJumpResult>? OpenCodeChangesDiffHandler { get; init; }
         public Func<ObservatoryJumpTarget, ObservatoryJumpResult>? OpenProjectWorkspaceHandler { get; init; }
         public Func<ObservatoryJumpTarget?, ObservatoryJumpResult>? StartWorkerHandler { get; init; }
+        public Func<ObservatoryJumpTarget?, ObservatoryJumpResult>? StartSinglePassHandler { get; init; }
+        public Func<ObservatoryJumpTarget?, ObservatoryJumpResult>? StartDrainHandler { get; init; }
 
         public Func<ObservatoryJumpTarget, ObservatoryJumpResult>? FallbackOpenSpecHandler { get; init; }
         public Func<ObservatoryJumpTarget, ObservatoryJumpResult>? FallbackOpenCodeChangesHandler { get; init; }
@@ -80,6 +84,8 @@ namespace PQShell.Modern.Observatory
         public bool CanOpenCodeChangesDiff => OpenCodeChangesDiffHandler != null || FallbackOpenCodeChangesHandler != null;
         public bool CanOpenProjectWorkspace => OpenProjectWorkspaceHandler != null || FallbackOpenProjectWorkspaceHandler != null;
         public bool CanStartWorker => StartWorkerHandler != null || FallbackStartWorkerHandler != null;
+        public bool CanStartSinglePass => StartSinglePassHandler != null || FallbackStartWorkerHandler != null;
+        public bool CanStartDrain => StartDrainHandler != null || FallbackStartWorkerHandler != null;
 
         public bool CanInvoke(ObservatoryJumpActionKind kind)
         {
@@ -89,6 +95,8 @@ namespace PQShell.Modern.Observatory
                 ObservatoryJumpActionKind.OpenCodeChangesDiff => CanOpenCodeChangesDiff,
                 ObservatoryJumpActionKind.OpenProjectWorkspace => CanOpenProjectWorkspace,
                 ObservatoryJumpActionKind.StartWorker => CanStartWorker,
+                ObservatoryJumpActionKind.StartSinglePass => CanStartSinglePass,
+                ObservatoryJumpActionKind.StartDrain => CanStartDrain,
                 _ => false,
             };
         }
@@ -134,9 +142,27 @@ namespace PQShell.Modern.Observatory
 
         public ObservatoryJumpResult StartWorker(ObservatoryJumpTarget? target = null)
         {
-            if (StartWorkerHandler != null)
+            return StartWithMode(target, StartWorkerHandler, "Start Worker");
+        }
+
+        public ObservatoryJumpResult StartSinglePass(ObservatoryJumpTarget? target = null)
+        {
+            return StartWithMode(target, StartSinglePassHandler, "Start 1 Pass");
+        }
+
+        public ObservatoryJumpResult StartDrain(ObservatoryJumpTarget? target = null)
+        {
+            return StartWithMode(target, StartDrainHandler, "Start Drain");
+        }
+
+        private ObservatoryJumpResult StartWithMode(
+            ObservatoryJumpTarget? target,
+            Func<ObservatoryJumpTarget?, ObservatoryJumpResult>? primary,
+            string actionName)
+        {
+            if (primary != null)
             {
-                var result = StartWorkerHandler(target);
+                var result = primary(target);
                 if (result != null && result.Handled) return result;
             }
             if (FallbackStartWorkerHandler != null)
@@ -146,9 +172,9 @@ namespace PQShell.Modern.Observatory
                 {
                     return ObservatoryJumpResult.Fallback(fallback.Message);
                 }
-                return fallback ?? ObservatoryJumpResult.Unavailable("Start Worker fallback did not handle the request.");
+                return fallback ?? ObservatoryJumpResult.Unavailable(actionName + " fallback did not handle the request.");
             }
-            return ObservatoryJumpResult.Unavailable("Start Worker action is not available yet.");
+            return ObservatoryJumpResult.Unavailable(actionName + " action is not available yet.");
         }
 
         private static ObservatoryJumpResult InvokeWithFallback(

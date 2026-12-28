@@ -7,9 +7,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
@@ -294,7 +296,7 @@ namespace PQShell.Modern.Observatory
         {
             FeedVerbosity defaultVerbosity = _host.ObservatoryRawDetailsDefault
                 ? FeedVerbosity.RawDetails
-                : FeedVerbosity.Concise;
+                : FeedVerbosity.Detailed;
 
             var tileView = new WorkerObservatoryView(
                 _host,
@@ -334,11 +336,85 @@ namespace PQShell.Modern.Observatory
 
             var slot = new HostSlotViews(root, tileView, workersList, passesList);
             _slotViews.Add(slot);
+
+            // The tiles follow the coordinator; the two tables have no feed and must be re-read.
+            var tableTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            tableTimer.Tick += (_, _) =>
+            {
+                if (workersList.IsVisible)
+                {
+                    _ = workersList.RefreshAsync();
+                }
+                else if (passesList.IsVisible)
+                {
+                    _ = passesList.RefreshAsync();
+                }
+            };
+            root.Loaded += (_, _) => tableTimer.Start();
+            root.Unloaded += (_, _) => tableTimer.Stop();
             ApplySlotVisibility(slot, refreshTable: true);
             return root;
         }
 
         private KitCommand[] BuildPageCommands()
+        {
+            var commands = new[]
+            {
+                new KitCommand("observatory.start-worker", "Start worker", ctx =>
+                {
+                    ObservatoryJumpResult result = _navigationHooks.StartWorker();
+                    ctx.Session.Notify(result.Message, result.Handled ? Tone.Ok : Tone.Warning);
+                    return Task.CompletedTask;
+                })
+                {
+                    Glyph = "action.play",
+                    Place = CommandPlace.Bar,
+                    Description = "Start one more portfolio worker ('pq start'); it takes the next free slot."
+                },
+                new KitCommand("observatory.start-project-worker", "Start for project", _ => Task.CompletedTask)
+                {
+                    Glyph = "action.play",
+                    Place = CommandPlace.Bar,
+                    Description = "Start a worker that prioritizes one project and takes work from the general queue when nothing there is ready, returning automatically when ready tickets appear ('pq start -Repo <key>'; add -StrictRepo for strict one-project mode).",
+                    Submenu = BuildProjectWorkerCommands
+                },
+                new KitCommand("observatory.start-one-pass", "1 Pass", ctx =>
+                {
+                    ObservatoryJumpResult result = _navigationHooks.StartSinglePass();
+                    ctx.Session.Notify(result.Message, result.Handled ? Tone.Ok : Tone.Warning);
+                    return Task.CompletedTask;
+                })
+                {
+                    Glyph = "action.play",
+                    Place = CommandPlace.Bar,
+                    Description = "Run one ticket pass and stop ('pq start -MaxTickets 1')."
+                },
+                new KitCommand("observatory.start-drain", "Drain", ctx =>
+                {
+                    ObservatoryJumpResult result = _navigationHooks.StartDrain();
+                    ctx.Session.Notify(result.Message, result.Handled ? Tone.Ok : Tone.Warning);
+                    return Task.CompletedTask;
+                })
+                {
+                    Glyph = "action.play",
+                    Place = CommandPlace.Bar,
+                    Description = "Process every dispatchable ticket until the queue is empty ('pq start -Drain')."
+                },
+                // The view switches share one menu: side by side they push Shell and help off a 1200 px window.
+                new KitCommand("observatory.view", "View", _ => Task.CompletedTask)
+                {
+                    Glyph = "action.observatory-tiles",
+                    Place = CommandPlace.Bar,
+                    Description = "Choose the worker view and what it shows.",
+                    Submenu = BuildViewCommands
+                }
+            };
+
+            // A torn-off window's header does not pass through the shell's own wiring.
+            return commands.Select(ModernShellWindow.OpenSubmenuOnClick).ToArray();
+        }
+
+        private KitCommand[] BuildViewCommands()
         {
             return new[]
             {
@@ -384,8 +460,8 @@ namespace PQShell.Modern.Observatory
                     Glyph = "action.observatory-raw",
                     Place = CommandPlace.More,
                     Checked = () => _host.ObservatoryRawDetailsDefault,
-                    LiveCaption = () => _host.ObservatoryRawDetailsDefault ? "Verbosity: Raw details" : "Verbosity: Concise",
-                    Description = "Toggle concise structured activity lines versus raw record details."
+                    LiveCaption = () => _host.ObservatoryRawDetailsDefault ? "Verbosity: Raw details" : "Verbosity: Detailed",
+                    Description = "Toggle detailed activity lines versus raw record details."
                 },
                 new KitCommand("observatory.toggle-recent-strip", "Recently Finished", _ =>
                 {
@@ -400,6 +476,27 @@ namespace PQShell.Modern.Observatory
                     Description = "Collapse or expand the 10-minute Recently Finished strip."
                 }
             };
+        }
+
+        private KitCommand[] BuildProjectWorkerCommands()
+        {
+            // The file data service answers synchronously, so the menu can be built in place.
+            return _actionCoordinator.DataService.GetRepositoriesAsync().GetAwaiter().GetResult()
+                .Where(r => r.Enabled)
+                .OrderByDescending(r => r.RunnableRows > 0 && !r.IsHeld)
+                .ThenBy(r => r.Rank)
+                .ThenBy(r => r.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(r => new KitCommand(
+                    "observatory.start-project-worker." + r.Key,
+                    r.IsHeld ? $"{r.Key} - on hold" : $"{r.Key} - {r.RunnableRows} ready",
+                    ctx =>
+                    {
+                        ObservatoryJumpResult result = _navigationHooks.StartWorker(
+                            new ObservatoryJumpTarget { Repo = r.Key });
+                        ctx.Session.Notify(result.Message, result.Handled ? Tone.Ok : Tone.Warning);
+                        return Task.CompletedTask;
+                    }))
+                .ToArray();
         }
 
         private StatusLine BuildTearOffStatusLine(PqKitHost host)
@@ -467,7 +564,7 @@ namespace PQShell.Modern.Observatory
 
             FeedVerbosity verbosity = _host.ObservatoryRawDetailsDefault
                 ? FeedVerbosity.RawDetails
-                : FeedVerbosity.Concise;
+                : FeedVerbosity.Detailed;
 
             bool stripCollapsed = _host.ObservatoryRecentStripCollapsed;
             string nextMode = ModernUiStateStore.NormalizeObservatoryViewMode(_host.ObservatoryViewMode);

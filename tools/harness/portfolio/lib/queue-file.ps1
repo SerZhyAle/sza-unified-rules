@@ -625,9 +625,18 @@ function Remove-PqQueueHold {
 }
 
 function Sort-PqQueueByRank {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$ProjectOrder, [switch]$Log, [scriptblock]$BeforeRename)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$ProjectOrder, [AllowEmptyCollection()][string[]]$NightPriority = @(), [switch]$Log, [scriptblock]$BeforeRename)
     $order = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
     foreach ($k in $ProjectOrder) { if (-not $order.ContainsKey($k)) { $order[$k] = $order.Count } }
+    $nightSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $nightRepos = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($nk in @($NightPriority)) {
+        $s = [string]$nk
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        $null = $nightSet.Add($s)
+        $colon = $s.IndexOf(':')
+        if ($colon -gt 0) { $null = $nightRepos.Add($s.Substring(0, $colon)) }
+    }
     $script:PqArrangeMoved = 0
     $script:PqArrangeMovedTickets = 0
     $script:PqArrangeMovedProjects = 0
@@ -654,14 +663,21 @@ function Sort-PqQueueByRank {
                 if (-not $order.ContainsKey($p.repo)) { $order[$p.repo] = $order.Count }
                 $rank = $order[$p.repo]
                 if ($p.kind -ceq 'head') { $projectRows++ }
-                $rows.Add([pscustomobject]@{ text = $lines[$i]; repo = $p.repo; kind = $p.kind; rank = $rank; package = $package; pos = $rows.Count })
+                $key = if ($null -eq $p.id) { $p.repo } else { "$($p.repo):$($p.id)" }
+                $nightFirst = if ($nightRepos.Contains($p.repo)) {
+                    if ($p.kind -ceq 'ticket' -and $lines[$i] -match '(?:^|\s)#\s*pin\b') { -1 }
+                    elseif ($p.kind -ceq 'ticket' -and $nightSet.Contains($key)) { 0 }
+                    else { 1 }
+                } else { 1 }
+                $rows.Add([pscustomobject]@{ text = $lines[$i]; repo = $p.repo; kind = $p.kind; rank = $rank; nightFirst = $nightFirst; package = $package; pos = $rows.Count })
                 continue
             }
             # A comment-only or unparsable line follows the rows; a blank line is written anew.
             if ($lines[$i].Trim().Length -gt 0) { $others.Add($lines[$i]) }
         }
-        # The order of work (rule 63): projects by rank, inside one the reader's order (package, then line).
-        $sorted = @($rows | Sort-Object -Stable -Property rank, package, pos)
+        # The order of work (rule 63; TASK-FLOW 0.94 section 69 A): projects by rank, inside one any active red-night
+        # ticket first among non-pinned rows, then the reader's order (package, then line).
+        $sorted = @($rows | Sort-Object -Stable -Property rank, nightFirst, package, pos)
         $body = [Collections.Generic.List[string]]::new()
         $body.Add('1')
         $prev = $null
@@ -1186,6 +1202,32 @@ function Get-PqQueueSources($Registry) {
     return $sources
 }
 
+function Get-PqSyncNightPriority {
+    try {
+        if (-not (Test-SzaFunction Get-PqNightPriorityTickets)) {
+            $nightLib = Join-Path $PSScriptRoot 'night.ps1'
+            if ([IO.File]::Exists($nightLib)) { . $nightLib } # native-guard: lazy-load guard
+        }
+        if (Test-SzaFunction Get-PqNightPriorityTickets) {
+            return (Get-PqNightPriorityTickets)
+        }
+    } catch { }
+    return @{ byRepo = @{}; keys = [string[]]@(); keySet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+}
+
+function Invoke-PqSyncRankArrange([string]$Path, $Registry, [string[]]$NightPriority = $null, [switch]$Log) {
+    try {
+        $i = 0
+        $projectOrder = [string[]]@(@(foreach ($rr in @($Registry.repos)) {
+            [pscustomobject]@{ key = [string](Get-PqValue $rr 'key' ''); rank = [long](Get-PqValue $rr 'rank' 100); index = $i }
+            $i++
+        }) | Sort-Object -Stable -Property rank, index | ForEach-Object { $_.key } | Where-Object { $_ })
+        $np = if ($null -ne $NightPriority) { $NightPriority } else { (Get-PqSyncNightPriority).keys }
+        return (Sort-PqQueueByRank -Path $Path -ProjectOrder $projectOrder -NightPriority $np -Log:$Log)
+    }
+    catch { return @{ ok = $false; changed = $false; moved = 0; error = 'ArrangeFailed'; message = $_.Exception.Message; hash = $null } }
+}
+
 # TASK-FLOW 0.68 section 44 item D: under queueOrder list, a sync that adds a row arranges the file by dependency. A process
 # that has not loaded the arrangement (a capture, a status write) loads it here, in this call's scope only. Never throws:
 # @{ ok; changed; moved; error; message } as Invoke-PqDependencyArrange returns it, or ArrangeFailed.
@@ -1264,8 +1306,24 @@ function Sync-PqRegisteredQueues {
             $result.unreadable = $unreadable
             $result.registered = $registered.ToArray()
             $result.relinked = $relinked.ToArray()
-            if (-not $SkipArrange -and $result.ok -and ([int]$result.added -gt 0 -or [int]$result.parked -gt 0) -and [string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list') {
-                $result.arranged = Invoke-PqSyncArrange -Path $Path -Registry $Registry -Log:$Log
+            $night = Get-PqSyncNightPriority
+            $nightTouched = $false
+            if ($result.ok -and $night.keySet.Count -gt 0) {
+                foreach ($ck in (@($result.addedKeys) + @($result.updatedKeys))) {
+                    if ($ck -and $night.keySet.Contains([string]$ck)) { $nightTouched = $true; break }
+                }
+            }
+            $result.nightPriorityChanged = $nightTouched
+            if (-not $SkipArrange -and $result.ok) {
+                $queueOrder = [string](Get-PqValue $Registry 'queueOrder' 'rank')
+                if ($queueOrder -ceq 'list') {
+                    if ([int]$result.added -gt 0 -or [int]$result.parked -gt 0 -or $nightTouched) {
+                        $result.arranged = Invoke-PqSyncArrange -Path $Path -Registry $Registry -Log:$Log
+                    }
+                }
+                elseif ($nightTouched) {
+                    $result.arranged = Invoke-PqSyncRankArrange -Path $Path -Registry $Registry -NightPriority $night.keys -Log:$Log
+                }
             }
             if ($result.ok -or $result.error -cne 'QueueChangedOnDisk') { return $result }
         }
@@ -1317,6 +1375,8 @@ function Format-PqQueueTicketLine([string]$Repo, $Row, [string]$Comment) {
 function Sync-PqQueueFile {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][Collections.IDictionary]$Sources, [switch]$Log, [scriptblock]$BeforeRename)
     $stats = @{ added = 0; updated = 0; removed = 0; parked = 0 }
+    $addedKeys = [Collections.Generic.List[string]]::new()
+    $updatedKeys = [Collections.Generic.List[string]]::new()
     $queued = [ordered]@{}
     foreach ($k in $Sources.Keys) {
         if ($null -eq $Sources[$k]) { continue }
@@ -1345,7 +1405,7 @@ function Sync-PqQueueFile {
             if ($new -cne $lines[$i]) {
                 # A row that has just started to wait: its blockers may stand below it (TASK-FLOW 0.84 section 59 item C).
                 if (($new -split '#', 2)[0] -cmatch '\sBlockByOtherTask\b' -and ($lines[$i] -split '#', 2)[0] -cnotmatch '\sBlockByOtherTask\b') { $stats.parked++ }
-                $lines[$i] = $new; $stats.updated++; $changed = $true
+                $lines[$i] = $new; $stats.updated++; $updatedKeys.Add("$($p.repo):$($p.id)"); $changed = $true
             }
         }
         # The last active row of every repository in the reader's order (package, then line), and the end of the active part.
@@ -1365,7 +1425,10 @@ function Sync-PqQueueFile {
         $bottom = [Collections.Generic.List[string]]::new()
         foreach ($k in $queued.Keys) {
             $new = @(foreach ($id in $queued[$k].Keys) {
-                    if (-not $named.Contains("${k}:$id")) { Format-PqQueueTicketLine $k $queued[$k][$id] $null }
+                    if (-not $named.Contains("${k}:$id")) {
+                        $addedKeys.Add("${k}:$id")
+                        Format-PqQueueTicketLine $k $queued[$k][$id] $null
+                    }
                 })
             if ($new.Count -eq 0) { continue }
             $stats.added += $new.Count; $changed = $true
@@ -1387,6 +1450,8 @@ function Sync-PqQueueFile {
         return $changed
     }
     $r.added = $stats.added; $r.updated = $stats.updated; $r.removed = $stats.removed; $r.parked = $stats.parked
+    $r.addedKeys = [string[]]$addedKeys.ToArray()
+    $r.updatedKeys = [string[]]$updatedKeys.ToArray()
     return $r
 }
 
@@ -1814,18 +1879,26 @@ function Invoke-PqDirtyFlush {
         $arrangeCount = 0
         $arranged = $false
         $syncOk = $true
+        $nightPriorityTouched = $false
         if ($syncRepos.Count -gt 0) {
             $syncKeys = [string[]]@($syncRepos)
             $syncResult = Sync-PqRegisteredQueues -Path $qp -Registry $Registry -Keys $syncKeys -Fast -SkipArrange -Log:$Log
             $syncCount = 1
             if (-not $syncResult.ok) {
                 $syncOk = $false
-            } elseif ([int]$syncResult.added -gt 0 -or [int]$syncResult.parked -gt 0) {
-                $anyNeedsArrange = $true
+            } else {
+                if ([int]$syncResult.added -gt 0 -or [int]$syncResult.parked -gt 0) {
+                    $anyNeedsArrange = $true
+                }
+                if ([bool](Get-PqValue $syncResult 'nightPriorityChanged' $false)) {
+                    $nightPriorityTouched = $true
+                    $anyNeedsArrange = $true
+                }
             }
         }
 
-        if ($syncOk -and $anyNeedsArrange -and ([string](Get-PqValue $Registry 'queueOrder' 'rank') -ceq 'list')) {
+        $queueOrder = [string](Get-PqValue $Registry 'queueOrder' 'rank')
+        if ($syncOk -and $queueOrder -ceq 'list' -and $anyNeedsArrange) {
             $arrangeResult = Invoke-PqSyncArrange -Path $qp -Registry $Registry -Log:$Log
             $arrangeCount = 1
             if ($arrangeResult.ok) {
@@ -1833,6 +1906,15 @@ function Invoke-PqDirtyFlush {
             } else {
                 $syncOk = $false
                 & $addWarning "pq dirty flush: dependency arrange failed: $($arrangeResult.error): $($arrangeResult.message)" -Emit
+            }
+        } elseif ($syncOk -and $queueOrder -cne 'list' -and $nightPriorityTouched) {
+            $arrangeResult = Invoke-PqSyncRankArrange -Path $qp -Registry $Registry -Log:$Log
+            $arrangeCount = 1
+            if ($arrangeResult.ok) {
+                $arranged = $true
+            } else {
+                $syncOk = $false
+                & $addWarning "pq dirty flush: rank arrange failed: $($arrangeResult.error): $($arrangeResult.message)" -Emit
             }
         }
 

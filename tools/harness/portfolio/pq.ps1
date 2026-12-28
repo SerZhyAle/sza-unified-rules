@@ -79,7 +79,7 @@
                                                    queues or re-queues a closed ticket (Implemented, Verified or
                                                    BlockNeedUserTest) and resets bounces to 0
     pq doctor [-All]                                check the enabled repositories (all with -All); writes nothing
-    pq start [-Drain] [-MaxTickets <n>] [-Until <time>] [-Ticket <key:id> | -Repo <key>]
+    pq start [-Drain] [-MaxTickets <n>] [-Until <time>] [-Ticket <key:id> | -Repo <key> [-StrictRepo]]
                                                    run one worker; wait when empty, or exit with -Drain; -Until
                                                    ends the run at a clock time (HH:mm, today or tomorrow, or a
                                                    full date and time): no new pass after it, a waiting worker ends
@@ -90,13 +90,16 @@
                                                    of PORTFOLIO_QUEUE.md that name its project or itself (they stay
                                                    in the file) and nothing else - the registry's hold and enabled
                                                    flags, stops, occupancy, leases and the picker's gates still
-                                                   apply; -MaxTickets with it must be 0 or 1; -Repo <key> is a normal
-                                                   worker that ranks only that project, every hold kept, and that
-                                                   does not wait for your own open session there (a lease, a lock
-                                                   or a hold still occupies it); neither
-                                                   changes the project order or reorders the queue file (each syncs
-                                                   its own project's rows only, and runs no discovery); -Ticket and
-                                                   -Repo together are refused
+                                                   apply; -MaxTickets with it must be 0 or 1; -Repo <key> pins the
+                                                   worker to that project (every hold kept, own open session there
+                                                   ignored, lease/lock/hold still apply): each turn tries that
+                                                   project first (cross-audits included) and falls back to the
+                                                   general queue when it offers nothing (owner transcripts in
+                                                   other projects are honored); with -StrictRepo it keeps the
+                                                   one-project-only policy (no fallback, own-project sync only, no
+                                                   other-project transcript scan); neither changes the project
+                                                   order, reorders the queue file, or runs discovery; -Ticket with
+                                                   -Repo and -StrictRepo without -Repo or with -Ticket are refused
     pq stop [-Level drain|pass|halt|kill] [-Kill] [-Cancel] [-Worker <n>] [-Repo <key>] [-Agent <name>] [-Ticket <key:id>]
                                                    stop; the level is pass by default (the passes in flight end, then
                                                    the worker stops), drain lets a pass-in-flight ticket go on while it
@@ -187,6 +190,7 @@ param(
     [switch]$Cancel,
     [int]$Last = 40,
     [string]$Repo,
+    [switch]$StrictRepo,
     [string]$Ev,
     [string]$Rank,
     [string[]]$Order,
@@ -256,6 +260,7 @@ $script:PqClaudeModeProbeEnabled = $true
 . (Join-Path $lib 'releases.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\_release-prep.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\_portfolio-order.ps1')
+. (Join-Path $PSScriptRoot '..\spec_catalog\_queue-flow.ps1')
 
 function Write-PqError([string]$Name, [string]$Message) {
     # CANONR-0641: a thrown message carries its own '<Name>: ' prefix - strip it, the line already names the error once.
@@ -515,7 +520,8 @@ function Invoke-PqRank {
             if (Test-SzaFileDoPath -Path $qp -PathType Leaf -DotNet) {
                 $null = Open-PqLog -Writer cli
                 $keys = [string[]]@(Get-PqRepoOrder $read.registry | ForEach-Object { $_.key })
-                $g = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
+                $nightKeys = (Get-PqSyncNightPriority).keys
+                $g = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -NightPriority $nightKeys -Log
                 if (-not $g.ok) { Write-PqError $g.error "arrange skipped: $($g.message)" }
                 else { Format-PqDependencyArrange (Invoke-PqDependencyArrange -Path $qp -Registry $read.registry -Log) 'arranged' }
             }
@@ -955,7 +961,8 @@ function Invoke-PqArrange {
         return 0
     }
     $keys = [string[]]@(Get-PqRepoOrder $read.registry | ForEach-Object { $_.key })
-    $r = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
+    $nightKeys = (Get-PqSyncNightPriority).keys
+    $r = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -NightPriority $nightKeys -Log
     if (-not $r.ok) {
         $message = if ($r.message) { $r.message } else { $r.error }
         Write-PqError $r.error $message
@@ -997,7 +1004,8 @@ function Invoke-PqQueue {
         }
         else {
             $keys = [string[]]@(Get-PqRepoOrder $registry | ForEach-Object { $_.key })
-            $a = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -Log
+            $nightKeys = (Get-PqSyncNightPriority).keys
+            $a = Sort-PqQueueByRank -Path $qp -ProjectOrder $keys -NightPriority $nightKeys -Log
             if (-not $a.ok) { Write-PqError $a.error "arrange skipped: $($a.message)" }
             elseif ($a.changed) { "arranged $qp - $(Format-PqMovedCount $a)" }
         }
@@ -1150,8 +1158,8 @@ function Invoke-PqDryRun {
 function Invoke-PqStart {
     $read = Get-PqRegistryOrFail
     if ($null -eq $read) { return 2 }
-    # S0027: -Ticket <key>:<id> and -Repo <key> are checked before a worker slot is taken; a bad one launches nothing.
-    $target = Test-PqStartTarget -Registry $read.registry -Ticket $Ticket -Repo $Repo -MaxTickets $MaxTickets
+    # S0027: -Ticket <key>:<id>, -Repo <key>, and -StrictRepo are checked before a worker slot is taken; a bad one launches nothing.
+    $target = Test-PqStartTarget -Registry $read.registry -Ticket $Ticket -Repo $Repo -MaxTickets $MaxTickets -StrictRepo:$StrictRepo
     if (-not $target.ok) { Write-PqError $target.name $target.message; return 2 }
     # Unattended work needs an explicit permissionMode, in the repository's own record or inherited from the registry,
     # before anything starts (the loop re-checks at every launch); refuse here, before a worker slot is taken.
@@ -1186,6 +1194,7 @@ function Invoke-PqStart {
     }
     if ($Ticket) { $a.OnlyTicket = $Ticket }
     if ($Repo) { $a.OnlyRepo = $Repo }
+    if ($StrictRepo) { $a.StrictRepo = $true }
     if ($RunnerScript) { $a.RunnerScript = $RunnerScript }
     if ($Until) {
         $at = ConvertTo-PqUntil $Until
@@ -1454,12 +1463,18 @@ function Invoke-PqStatus {
                         $seenMin = [int][Math]::Max(0, [Math]::Floor(([DateTimeOffset]::UtcNow - $seenDt).TotalMinutes))
                     }
                 }
+                $pinnedRepo = if ($wObj.PSObject.Properties['pinnedRepo'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.pinnedRepo)) { [string]$wObj.pinnedRepo } else { $null }
+                $strictRepo = if ($wObj.PSObject.Properties['strictRepo'] -and $null -ne $wObj.strictRepo) { [bool]$wObj.strictRepo } else { $false }
+                $workMode = if ($wObj.PSObject.Properties['workMode'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.workMode)) { [string]$wObj.workMode } else { $null }
                 $workers.Add([ordered]@{
                     slot = $k
                     pid = $p
                     alive = $alive
                     target = $target
                     title = $title
+                    pinnedRepo = $pinnedRepo
+                    strictRepo = $strictRepo
+                    workMode = $workMode
                     since = [string]$wObj.since
                     seen = [string]$wObj.seen
                     seenMinutes = $seenMin
@@ -1692,8 +1707,21 @@ function Invoke-PqStatus {
             "Workers:"
             foreach ($w in $liveWorkers) {
                 $targetStr = if ($w.title) { "$($w.target) ($($w.title))" } else { $w.target }
+                $pinPart = ''
+                if ($w.pinnedRepo -and $w.workMode -cin @('pinned', 'fallback', 'idle') -and -not ($w.strictRepo -and $w.workMode -ceq 'fallback')) {
+                    $modeLabel = if ($w.strictRepo) {
+                        if ($w.workMode -ceq 'idle') { 'strict, idle' } else { 'strict, pinned' }
+                    }
+                    elseif ($w.workMode -ceq 'fallback') {
+                        'general fallback'
+                    }
+                    else {
+                        $w.workMode
+                    }
+                    $pinPart = "  pinned=$($w.pinnedRepo) [$modeLabel]"
+                }
                 $seenPart = if ($null -ne $w.seenMinutes) { "  last seen $($w.seenMinutes) min ago" } else { '' }
-                "  slot {0}  pid={1}  alive={2}  target={3}  since={4}{5}" -f $w.slot, $w.pid, $w.alive.ToString().ToLowerInvariant(), $targetStr, $w.since, $seenPart
+                "  slot {0}  pid={1}  alive={2}  target={3}{4}  since={5}{6}" -f $w.slot, $w.pid, $w.alive.ToString().ToLowerInvariant(), $targetStr, $pinPart, $w.since, $seenPart
             }
         }
         if ($deadWorkers.Count -gt 0) {
@@ -1805,7 +1833,8 @@ function Invoke-PqInbox {
         }
         foreach ($t in @($k.tickets)) {
             $note = if ($t.note) { '  ' + (ConvertTo-PqCut $t.note 100) } else { '' }
-            '  {0}:{1}  p{2}  age {3}{4}' -f $t.repo, $t.id, $t.priority, $t.age, $note
+            $awaiting = if ($null -ne $t.PSObject.Properties['awaitingNightRun'] -and [bool]$t.awaitingNightRun) { ' [awaiting next night run]' } else { '' }
+            '  {0}:{1}  p{2}  age {3}{4}{5}' -f $t.repo, $t.id, $t.priority, $t.age, $note, $awaiting
         }
     }
     $hb = @($inbox['heldBlockers'])
@@ -1898,6 +1927,7 @@ function Invoke-PqReport {
         }
     }
     $r = Get-PqReport -Root (Get-PqRoot) -Days $d -Standalone @($sources) -Thresholds (Get-PqValue (Get-PqValue $reg 'analysis') 'thresholds')
+    $r.queueFlow = Get-PqPortfolioQueueFlow -Registry $reg -Days $d
     # S0135 (TASK-FLOW 0.36): closed without a build is counted from the ticket ledgers and the release ledgers.
     $r.closedUnbuilt = [ordered]@{}
     $closedUnbuiltWhy = ''
@@ -1980,7 +2010,17 @@ function Invoke-PqReport {
     if ($r.occupied.Count -gt 0) { 'occupied by the owner: ' + (@($r.occupied.Keys | ForEach-Object { "$_ x$($r.occupied[$_])" }) -join ', ') }
     "resources: acquired $($r.resources.acquired), waited $($r.resources.waited), device-level tickets skipped $($r.resources.deviceSkipped)"
     if ($r.stops.Count -gt 0) { 'stops: ' + (@($r.stops.Keys | ForEach-Object { "$_ x$($r.stops[$_])" }) -join ', ') }
-    "robot-filed tickets: $($r.intake.robotFiled) (capped $($r.intake.capped))"
+    "robot-filed tickets: $($r.intake.robotFiled) (capped $($r.intake.capped)) throttled $($r.intake.throttled), critical exempt $($r.intake.criticalExempt)"
+    "queue flow (created vs finished, last $d day(s)):"
+    $formatFlow = {
+        param($name, $row)
+        $rate = $row.netPerDay.ToString('+0.00;-0.00;0.00', [Globalization.CultureInfo]::InvariantCulture)
+        '  {0,-16} created {1,5}  robot {2,5}  finished {3,5}  net {4,5:+0;-0;0}  net/day {5,7}  [{6}]' -f
+            $name, $row.created, $row.robotCreated, $row.finished, $row.net, $rate, $row.state
+    }
+    foreach ($row in $r.queueFlow.projects) { & $formatFlow $row.repo $row }
+    & $formatFlow 'total' $r.queueFlow.total
+    foreach ($skip in $r.queueFlow.skipped) { "  $($skip.repo) skipped: $($skip.why)" }
     "limits: pass limits $($r.limits.passLimits), holds $($r.limits.holds), resumes $($r.limits.resumes), fallbacks $($r.limits.fallbacks)"
     "log: $($r.telemetry.events) events, $($r.telemetry.logErrors) log.error, $($r.telemetry.runErrors) run.error, $($r.telemetry.seqGaps) seq gap(s), $($r.telemetry.unparsable) unparsable"
     $ct = Get-PqValue $r 'commandTimings' $null

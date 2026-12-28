@@ -28,6 +28,9 @@ universal. Reconciled against the portfolio; per-project divergences live in `co
   `helpers/*Manager` sibling rather than growing one file. Measure honestly - count real lines, don't
   eyeball.
 - Back up any large file (Android reference: >500 LOC) to a scratch copy before a risky edit.
+- Before a script edits more than 3 files, copy every target to `temp/<ticket>/`, preserving relative paths.
+  Check the diff or syntax immediately afterward. If the script damaged files, restore them from your own
+  copies without asking the owner. Never use `git restore`, `git checkout` or `BlockQuestions` for recovery.
 
 ## 4. Comments & logging
 

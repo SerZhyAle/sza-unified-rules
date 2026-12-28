@@ -490,6 +490,206 @@ Test-Case 'CANONR-1302: finishing context reads each repository''s local blocker
     }
 }
 
+Test-Case 'CANONR-1389: Get-PqNightPriorityTickets reads active red rows fail-softly' {
+    . (Join-Path $lib 'night.ps1')
+    $npDir = Join-Path $scratch 'night-helper'
+    $null = [IO.Directory]::CreateDirectory($npDir)
+    $empty = Get-PqNightPriorityTickets -PortfolioRoot $npDir
+    Assert-That ($empty.byRepo.Count -eq 0 -and $empty.keys.Count -eq 0) 'absent nightly.json should return empty'
+    $nFile = Join-Path $npDir 'nightly.json'
+    [IO.File]::WriteAllText($nFile, '{ broken json')
+    $bad = Get-PqNightPriorityTickets -PortfolioRoot $npDir
+    Assert-That ($bad.byRepo.Count -eq 0 -and $bad.keys.Count -eq 0) 'invalid nightly.json should fail soft'
+    $doc = @{
+        version = 1
+        rows    = @{
+            alpha = @{ state = 'red'; at = '2026-12-28T01:00:00Z'; redSince = '2026-12-28T01:00:00Z'; ticket = 'A-1' }
+            beta  = @{ state = 'started'; at = '2026-12-28T02:00:00Z'; redSince = '2026-12-27T01:00:00Z'; ticket = 'B-2' }
+            gamma = @{ state = 'oldTree'; at = '2026-12-28T02:00:00Z'; redSince = '2026-12-27T01:00:00Z'; ticket = 'G-3' }
+            delta = @{ state = 'green'; at = '2026-12-28T02:00:00Z'; ticket = 'D-4' }
+            eps   = @{ state = 'red'; at = '2026-12-28T02:00:00Z'; ticket = '' }
+        }
+    }
+    [IO.File]::WriteAllText($nFile, (ConvertTo-Json -InputObject $doc -Depth 6))
+    $got = Get-PqNightPriorityTickets -PortfolioRoot $npDir
+    Assert-That (($got.keys -join ',') -ceq 'alpha:A-1,beta:B-2,gamma:G-3') "unexpected night priority keys: $($got.keys -join ',')"
+    Assert-That ($got.byRepo['alpha'] -ceq 'A-1' -and $got.byRepo['beta'] -ceq 'B-2' -and $got.byRepo['gamma'] -ceq 'G-3') 'byRepo mismatch'
+}
+
+Test-Case 'CANONR-1389: list mode night priority covers both bands, inherited pin, waiting fix, heavier foreign blocker, release-like fix, and idempotency' {
+    # Band 2: first in its project without jumping higher-ranked project b.
+    $rows = @(
+        [pscustomobject]@{ key = 'a:1'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1 }
+        [pscustomobject]@{ key = 'a:R'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $true; repoOrder = 1 }
+        [pscustomobject]@{ key = 'b:1'; repo = 'b'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 0 }
+        [pscustomobject]@{ key = 'a:N'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1 }
+    )
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{} -NightPriority @('a:N')
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'b:1 a:N a:1 a:R') "band 2 order: $(Get-OrderKeys $rows $r)"
+    Assert-That ((@($r.bands) -join '') -ceq '2222' -and $r.violations -eq 0) "band 2 bands/violations: $(@($r.bands) -join '')/$($r.violations)"
+    $again = @($r.order | ForEach-Object { $rows[$_] })
+    Assert-That ((Get-OrderKeys $again (Get-PqDependencyOrder -Rows $again -Edges @{} -NightPriority @('a:N'))) -ceq 'b:1 a:N a:1 a:R') 'band 2 rerun moved'
+
+    # Band 1 promotion: ahead of same-repo Band 1 blocker a:B1, behind heavier foreign c:B2 and equal-weight higher-ranked b:B1.
+    $rows = @(
+        [pscustomobject]@{ key = 'a:R1'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1 }
+        [pscustomobject]@{ key = 'a:B1'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1 }
+        [pscustomobject]@{ key = 'a:W1'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1 }
+        [pscustomobject]@{ key = 'a:N'; repo = 'a'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 1 }
+        [pscustomobject]@{ key = 'b:B1'; repo = 'b'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 0 }
+        [pscustomobject]@{ key = 'b:W1'; repo = 'b'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 0 }
+        [pscustomobject]@{ key = 'c:B2'; repo = 'c'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 2 }
+        [pscustomobject]@{ key = 'c:W1'; repo = 'c'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 2 }
+        [pscustomobject]@{ key = 'c:W2'; repo = 'c'; kind = 'ticket'; pinned = $false; release = $false; repoOrder = 2 }
+    )
+    $edges = @{ 'a:W1' = @('a:B1'); 'b:W1' = @('b:B1'); 'c:W1' = @('c:B2'); 'c:W2' = @('c:B2') }
+    $r = Get-PqDependencyOrder -Rows $rows -Edges $edges -NightPriority @('a:N')
+    $got = Get-OrderKeys $rows $r
+    Assert-That ($got -ceq 'c:B2 b:B1 a:N a:B1 a:R1 b:W1 a:W1 c:W1 c:W2') "band 1 promotion order: $got"
+    Assert-That ((@($r.bands) -join '') -ceq '111123333' -and $r.violations -eq 0) "band 1 bands/violations: $(@($r.bands) -join '')/$($r.violations)"
+    $again = @($r.order | ForEach-Object { $rows[$_] })
+    Assert-That ((Get-OrderKeys $again (Get-PqDependencyOrder -Rows $again -Edges $edges -NightPriority @('a:N'))) -ceq $got) 'band 1 promotion rerun moved'
+
+    # Inherited pin: Band 0 (# pin and its blocker) stays ahead of red-night fix and does not trigger Band 1 promotion.
+    $rows = New-Rows @('a:1', 'a:N', 'a:B', 'a:P!')
+    $edges = @{ 'a:P' = @('a:B') }
+    $r = Get-PqDependencyOrder -Rows $rows -Edges $edges -NightPriority @('a:N')
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:B a:P a:N a:1') "inherited pin order: $(Get-OrderKeys $rows $r)"
+    Assert-That ((@($r.bands) -join '') -ceq '0022' -and $r.violations -eq 0) "inherited pin bands: $(@($r.bands) -join '')"
+
+    # Waiting red-night fix stays in Band 3 behind its own blocker.
+    $rows = New-Rows @('a:N', 'a:1', 'a:B')
+    $edges = @{ 'a:N' = @('a:B') }
+    $r = Get-PqDependencyOrder -Rows $rows -Edges $edges -NightPriority @('a:N')
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:B a:1 a:N' -and $r.violations -eq 0) "waiting fix order: $(Get-OrderKeys $rows $r)"
+    Assert-That ((@($r.bands) -join '') -ceq '123') "waiting fix bands: $(@($r.bands) -join '')"
+
+    # Release-like red-night fix does not reverse synthetic release edges or cycle.
+    $rows = New-Rows @('a:1', 'a:2', 'a:N^')
+    $r = Get-PqDependencyOrder -Rows $rows -Edges @{} -NightPriority @('a:N')
+    Assert-That ((Get-OrderKeys $rows $r) -ceq 'a:N a:1 a:2' -and $r.violations -eq 0 -and @($r.cycles).Count -eq 0) "release-like fix order: $(Get-OrderKeys $rows $r)"
+    $again = @($r.order | ForEach-Object { $rows[$_] })
+    Assert-That ((Get-OrderKeys $again (Get-PqDependencyOrder -Rows $again -Edges @{} -NightPriority @('a:N'))) -ceq 'a:N a:1 a:2') 'release-like fix rerun moved'
+}
+
+Test-Case 'CANONR-1389: Sort-PqQueueByRank puts red-night fix first in project, below # pin and preserving project rank' {
+    $q = Join-Path $scratch 'RANK_NIGHT_QUEUE.md'
+    [IO.File]::WriteAllText($q, "1`nb:S0_pin  # pin`nb:S1_pkg1`na:S1_a`n2`nb:S9_night`n")
+    $r = Sort-PqQueueByRank -Path $q -ProjectOrder @('a', 'b') -NightPriority @('b:S9')
+    Assert-That ($r.ok -and $r.changed) "rank sort ok=$($r.ok) changed=$($r.changed) err=$($r.error)"
+    $got = [IO.File]::ReadAllLines($q) -join '|'
+    Assert-That ($got -ceq '1|a:S1_a||b:S0_pin  # pin|b:S9_night|b:S1_pkg1') "rank sort with pin: $got"
+    $r2 = Sort-PqQueueByRank -Path $q -ProjectOrder @('a', 'b') -NightPriority @('b:S9')
+    Assert-That ($r2.ok -and -not $r2.changed -and $r2.moved -eq 0) 'rank sort rerun changed'
+
+    # Without # pin, red-night fix moves ahead of package 1 rows inside its project while project rank still wins.
+    [IO.File]::WriteAllText($q, "1`nb:S1_pkg1`na:S1_a`n2`nb:S9_night`n")
+    $r3 = Sort-PqQueueByRank -Path $q -ProjectOrder @('a', 'b') -NightPriority @('b:S9')
+    Assert-That ($r3.ok -and $r3.changed) "rank sort no-pin ok=$($r3.ok)"
+    Assert-That (([IO.File]::ReadAllLines($q) -join '|') -ceq '1|a:S1_a||b:S9_night|b:S1_pkg1') "rank sort no-pin: $([IO.File]::ReadAllLines($q) -join '|')"
+}
+
+Test-Case 'CANONR-1389: direct sync and dirty flush arrange on red-night additions and updates in list and rank modes' {
+    . (Join-Path $SourceRoot 'tools/harness/spec_catalog/_sync-dirty.ps1')
+    $pqRoot = Join-Path $scratch 'night-sync-pq'
+    $repoA = Join-Path $scratch 'night-sync-a'
+    $repoB = Join-Path $scratch 'night-sync-b'
+    foreach ($d in $pqRoot, (Join-Path $repoA 'PLAN'), (Join-Path $repoB 'PLAN')) { $null = [IO.Directory]::CreateDirectory($d) }
+    [IO.File]::WriteAllText((Join-Path $repoA '.sza-profile.json'), '{"grammar":{"ticketIdPattern":"^T\\d{4}$"}}')
+    [IO.File]::WriteAllText((Join-Path $repoB '.sza-profile.json'), '{"grammar":{"ticketIdPattern":"^T\\d{4}$"}}')
+    [IO.File]::WriteAllText((Join-Path $repoA 'PLAN/T0001_a.md'), "# T0001`n`n**Status:** Draft`n")
+    [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/T0001_b1.md'), "# T0001`n`n**Status:** Draft`n")
+    [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/T0002_b2.md'), "# T0002`n`n**Status:** Draft`n")
+    [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/T0009_night.md'), "# T0009`n`n**Status:** Broken`n")
+    [IO.File]::WriteAllText((Join-Path $repoA 'PLAN/spec-catalog.jsonl'), '{"id":"T0001","name":"a","status":"Draft","priority":50,"file":"PLAN/T0001_a.md","created":"2026-12-28","updated":"2026-12-28 09:00"}' + "`n")
+    [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/spec-catalog.jsonl'),
+        '{"id":"T0001","name":"b1","status":"Draft","priority":50,"file":"PLAN/T0001_b1.md","created":"2026-12-28","updated":"2026-12-28 09:00"}' + "`n" +
+        '{"id":"T0002","name":"b2","status":"Draft","priority":50,"file":"PLAN/T0002_b2.md","created":"2026-12-28","updated":"2026-12-28 09:00"}' + "`n" +
+        '{"id":"T0009","name":"night","status":"Broken","priority":90,"file":"PLAN/T0009_night.md","created":"2026-12-28","updated":"2026-12-28 09:00"}' + "`n")
+    [IO.File]::WriteAllText((Join-Path $repoA 'PLAN/RELEASE_QUEUE.md'), "current-next-release: 1`n`n1`nT0001_a  26-12-28 09:00  Draft`n")
+    [IO.File]::WriteAllText((Join-Path $pqRoot 'nightly.json'), (ConvertTo-Json -Depth 5 -InputObject @{
+        version = 1; rows = @{ beta = @{ state = 'red'; at = '2026-12-28T01:00:00Z'; redSince = '2026-12-28T01:00:00Z'; ticket = 'T0009' } }
+    }))
+
+    $qp = Join-Path $pqRoot 'PORTFOLIO_QUEUE.md'
+    $dirtyFile = Join-Path $pqRoot 'run/dirty/beta.json'
+    $prevPqRoot = [Environment]::GetEnvironmentVariable('SZA_PORTFOLIO_ROOT')
+    $prevReuse = [Environment]::GetEnvironmentVariable('SZA_PQ_RANK_REUSE')
+    $env:SZA_PORTFOLIO_ROOT = $pqRoot
+    $env:SZA_PQ_RANK_REUSE = '0'
+    try {
+        foreach ($mode in 'rank', 'list') {
+            $regObj = [pscustomobject]@{
+                schemaVersion = '1.0'
+                queueOrder    = $mode
+                repos         = @(
+                    [pscustomobject]@{ key = 'alpha'; path = $repoA; enabled = $true; rank = 10 },
+                    [pscustomobject]@{ key = 'beta'; path = $repoB; enabled = $true; rank = 20 }
+                )
+            }
+            [IO.File]::WriteAllText((Join-Path $pqRoot 'repos.json'), (ConvertTo-Json -InputObject $regObj -Depth 6))
+
+            # 1. Direct sync on addition of active red-night ticket.
+            [IO.File]::WriteAllText($qp, "1`nalpha:T0001_a  26-12-28 09:00  Draft`n`nbeta:T0001_b1  26-12-28 09:00  Draft`nbeta:T0002_b2  26-12-28 09:00  Draft`n")
+            [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/RELEASE_QUEUE.md'),
+                "current-next-release: 1`n`n1`nT0001_b1  26-12-28 09:00  Draft`nT0002_b2  26-12-28 09:00  Draft`n2`nT0009_night  26-12-28 09:00  Broken`n")
+            $sAdd = Sync-PqRegisteredQueues -Path $qp -Registry $regObj -Key 'beta' -Fast
+            Assert-That ($sAdd.ok -and $sAdd.nightPriorityChanged -and $sAdd.arranged.ok) "$mode direct add failed"
+            $betaOrder = (@((Read-PqQueueFile -Path $qp).rows | Where-Object { $_.repo -ceq 'beta' } | ForEach-Object { $_.id }) -join ',')
+            Assert-That ($betaOrder -ceq 'T0009,T0001,T0002') "$mode direct add beta order: $betaOrder"
+
+            # 2. Direct sync on update of existing active red-night ticket.
+            [IO.File]::WriteAllText($qp, "1`nalpha:T0001_a  26-12-28 09:00  Draft`n`nbeta:T0001_b1  26-12-28 09:00  Draft`nbeta:T0002_b2  26-12-28 09:00  Draft`nbeta:T0009_night  26-12-28 09:00  Draft`n")
+            [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/RELEASE_QUEUE.md'),
+                "current-next-release: 1`n`n1`nT0001_b1  26-12-28 09:00  Draft`nT0002_b2  26-12-28 09:00  Draft`n2`nT0009_night  26-12-28 09:05  Broken`n")
+            $sUpd = Sync-PqRegisteredQueues -Path $qp -Registry $regObj -Key 'beta' -Fast
+            Assert-That ($sUpd.ok -and $sUpd.nightPriorityChanged -and $sUpd.arranged.ok) "$mode direct update failed"
+            $betaOrder = (@((Read-PqQueueFile -Path $qp).rows | Where-Object { $_.repo -ceq 'beta' } | ForEach-Object { $_.id }) -join ',')
+            Assert-That ($betaOrder -ceq 'T0009,T0001,T0002') "$mode direct update beta order: $betaOrder"
+
+            # 3. Dirty flush on unrelated update in rank mode must NOT reorder rank queue.
+            if ($mode -ceq 'rank') {
+                $fmtA1 = Format-PqQueueTicketLine 'alpha' @{ id = 'T0001'; token = 'T0001_a'; tail = '26-12-28 09:00  Draft' } $null
+                $fmtB1 = Format-PqQueueTicketLine 'beta' @{ id = 'T0001'; token = 'T0001_b1'; tail = '26-12-28 09:00  Draft' } $null
+                $fmtB2 = Format-PqQueueTicketLine 'beta' @{ id = 'T0002'; token = 'T0002_b2'; tail = '26-12-28 09:00  Draft' } $null
+                $fmtB9 = Format-PqQueueTicketLine 'beta' @{ id = 'T0009'; token = 'T0009_night'; tail = '26-12-28 09:05  Broken' } $null
+                [IO.File]::WriteAllText($qp, "1`n$fmtA1`n`n$fmtB2`n$fmtB1`n$fmtB9`n")
+                [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/RELEASE_QUEUE.md'),
+                    "current-next-release: 1`n`n1`nT0001_b1  26-12-28 09:00  Draft`nT0002_b2  26-12-28 09:10  Approved`n2`nT0009_night  26-12-28 09:05  Broken`n")
+                $null = Write-SzaDirtySpoolEntry -Path $dirtyFile -Repo 'beta' -RepoRoot $repoB -NeedsPortfolio $true -NeedsArrange $true
+                $fUnrel = Invoke-PqDirtyFlush -PortfolioRoot $pqRoot -Path $qp -Registry $regObj -HarnessRoot (Join-Path $SourceRoot 'tools/harness') -Immediate
+                Assert-That ($fUnrel.ok -and $fUnrel.arrangeCount -eq 0 -and -not $fUnrel.arranged) "rank unrelated flush wrongly arranged: count=$($fUnrel.arrangeCount)"
+                $betaOrder = (@((Read-PqQueueFile -Path $qp).rows | Where-Object { $_.repo -ceq 'beta' } | ForEach-Object { $_.id }) -join ',')
+                Assert-That ($betaOrder -ceq 'T0002,T0001,T0009') "rank unrelated flush reordered beta: $betaOrder"
+            }
+
+            # 4. Dirty flush on red-night ticket addition triggers arrange in both modes.
+            [IO.File]::WriteAllText($qp, "1`nalpha:T0001_a  26-12-28 09:00  Draft`n`nbeta:T0001_b1  26-12-28 09:00  Draft`nbeta:T0002_b2  26-12-28 09:10  Approved`n")
+            [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/RELEASE_QUEUE.md'),
+                "current-next-release: 1`n`n1`nT0001_b1  26-12-28 09:00  Draft`nT0002_b2  26-12-28 09:10  Approved`n2`nT0009_night  26-12-28 09:15  Broken`n")
+            $null = Write-SzaDirtySpoolEntry -Path $dirtyFile -Repo 'beta' -RepoRoot $repoB -NeedsPortfolio $true -NeedsArrange $false
+            $fAdd = Invoke-PqDirtyFlush -PortfolioRoot $pqRoot -Path $qp -Registry $regObj -HarnessRoot (Join-Path $SourceRoot 'tools/harness') -Immediate
+            Assert-That ($fAdd.ok -and $fAdd.arrangeCount -eq 1 -and $fAdd.arranged) "$mode dirty flush add failed: count=$($fAdd.arrangeCount)"
+            $betaOrder = (@((Read-PqQueueFile -Path $qp).rows | Where-Object { $_.repo -ceq 'beta' } | ForEach-Object { $_.id }) -join ',')
+            Assert-That ($betaOrder -ceq 'T0009,T0001,T0002') "$mode dirty flush add beta order: $betaOrder"
+
+            # 5. Dirty flush on red-night ticket update (NeedsArrange = false) triggers arrange in both modes.
+            [IO.File]::WriteAllText($qp, "1`nalpha:T0001_a  26-12-28 09:00  Draft`n`nbeta:T0001_b1  26-12-28 09:00  Draft`nbeta:T0002_b2  26-12-28 09:10  Approved`nbeta:T0009_night  26-12-28 09:15  Draft`n")
+            [IO.File]::WriteAllText((Join-Path $repoB 'PLAN/RELEASE_QUEUE.md'),
+                "current-next-release: 1`n`n1`nT0001_b1  26-12-28 09:00  Draft`nT0002_b2  26-12-28 09:10  Approved`n2`nT0009_night  26-12-28 09:20  Broken`n")
+            $null = Write-SzaDirtySpoolEntry -Path $dirtyFile -Repo 'beta' -RepoRoot $repoB -NeedsPortfolio $true -NeedsArrange $false
+            $fUpd = Invoke-PqDirtyFlush -PortfolioRoot $pqRoot -Path $qp -Registry $regObj -HarnessRoot (Join-Path $SourceRoot 'tools/harness') -Immediate
+            Assert-That ($fUpd.ok -and $fUpd.arrangeCount -eq 1 -and $fUpd.arranged) "$mode dirty flush update failed: count=$($fUpd.arrangeCount)"
+            $betaOrder = (@((Read-PqQueueFile -Path $qp).rows | Where-Object { $_.repo -ceq 'beta' } | ForEach-Object { $_.id }) -join ',')
+            Assert-That ($betaOrder -ceq 'T0009,T0001,T0002') "$mode dirty flush update beta order: $betaOrder"
+        }
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $prevPqRoot)
+        [Environment]::SetEnvironmentVariable('SZA_PQ_RANK_REUSE', $prevReuse)
+    }
+}
+
 if (-not $KeepScratch) { try { [IO.Directory]::Delete($scratch, $true) } catch { } } else { Write-Host "scratch kept: $scratch" }
 Write-Host ''
 Write-Host "queue-order: $passed of $run passed, $failed failed"

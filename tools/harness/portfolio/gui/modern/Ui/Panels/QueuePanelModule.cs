@@ -231,6 +231,35 @@ namespace PQShell.Modern.Ui.Panels
                     Place = CommandPlace.Bar,
                     Description = "Run 'pq dry-run -All -Json' and overlay planned walk state on the queue."
                 },
+                new KitCommand("queue.open-file", "Open Queue", async ctx =>
+                {
+                    OpenPortfolioQueueResult result = await _coordinator.OpenPortfolioQueueAsync(
+                        confirmInitAsync: async queuePath =>
+                        {
+                            QuestionDialog dialog = BuildInitQueueConfirmDialog(queuePath);
+                            DialogOutcome outcome = await ctx.Session.ShowAsync(dialog).ConfigureAwait(true);
+                            return outcome.IsAffirmative;
+                        }).ConfigureAwait(true);
+
+                    if (result.Outcome == OpenPortfolioQueueOutcome.Failed)
+                    {
+                        ctx.Session.Notify(result.Message, Tone.Danger);
+                    }
+                    else if (result.Succeeded)
+                    {
+                        ctx.Session.Notify(result.Message, Tone.Ok);
+                    }
+
+                    if (result.Outcome != OpenPortfolioQueueOutcome.Cancelled)
+                    {
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
+                    }
+                })
+                {
+                    Glyph = "action.open",
+                    Place = CommandPlace.Bar,
+                    Description = "Sync and open PORTFOLIO_QUEUE.md ('pq queue'), or offer to create it ('pq queue -Init') when missing."
+                },
                 new KitCommand("queue.arrange", "Sort Queue", async ctx =>
                 {
                     await _coordinator.ArrangeQueueAsync().ConfigureAwait(true);
@@ -456,6 +485,24 @@ namespace PQShell.Modern.Ui.Panels
                 return row.Target;
             }
             return _coordinator.Steering.SelectedTarget;
+        }
+
+        private static QuestionDialog BuildInitQueueConfirmDialog(string queuePath)
+        {
+            string displayPath = string.IsNullOrWhiteSpace(queuePath) ? "PORTFOLIO_QUEUE.md" : queuePath;
+            return new QuestionDialog(
+                "queue.open-file.init-confirm",
+                "Create portfolio queue?",
+                $"No portfolio queue file exists yet at:\n{displayPath}\n\nCreate it now with 'pq queue -Init' and open it?")
+            {
+                Severity = Tone.Info,
+                Width = DialogWidth.Medium,
+                Answers = new[]
+                {
+                    new DialogAnswer("init", "Create & Open", AnswerRole.Affirmative) { IsDefault = true },
+                    new DialogAnswer("cancel", "Cancel", AnswerRole.Cancel)
+                }
+            };
         }
 
         private static QueueDisplayRow? SelectedRow(CommandContext ctx)

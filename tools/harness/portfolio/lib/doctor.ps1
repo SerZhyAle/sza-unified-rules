@@ -268,6 +268,48 @@ function Test-PqDoctorRepo($Repo, $Out, $CanonInfo, $Trust, $ValidateResult = $n
                 }
             }
 
+            # CANONR-1403: warn when a BlockQuestions ticket waits on a damaged-file DO whose
+            # named files already appear whole on disk. Read-only: the re-check
+            # (spec_catalog/check-damaged-file-blocks.ps1) clears it, nothing here writes.
+            if (-not (Test-SzaFunction Test-DamagedFileDoAction)) {
+                $damagedHelper = Join-Path $harness 'spec_catalog\_damaged-file-blocks.ps1'
+                if ([IO.File]::Exists($damagedHelper)) { . $damagedHelper } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+            }
+            if (-not (Test-SzaFunction Get-OpenQuizItemSources)) {
+                $quizHelper = Join-Path $harness 'spec_catalog\_quiz-questions.ps1'
+                if ([IO.File]::Exists($quizHelper)) { . $quizHelper } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+            }
+            if ((Test-SzaFunction Test-DamagedFileDoAction) -and (Test-SzaFunction Get-OpenQuizItemSources)) {
+                $wholeDamaged = [Collections.Generic.List[string]]::new()
+                foreach ($id in @($snap.tickets.Keys)) {
+                    $dRec = $snap.tickets[$id]
+                    if ([string]$dRec.status -cne 'BlockQuestions') { continue }
+                    $dNote = if ($snap.statusNotes.ContainsKey($id)) { [string]$snap.statusNotes[$id] } else { '' }
+                    $dLines = @()
+                    $dFileRef = [string](Get-PqValue $dRec 'file' '')
+                    if ($dFileRef) {
+                        $dSpec = try { Resolve-PqRepoPathValue $snap.root $dFileRef } catch { '' }
+                        if ($dSpec -and [IO.File]::Exists($dSpec)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+                            try { $dLines = @(Get-SzaFileDoTextLines -Path $dSpec) } catch { $dLines = @() }
+                        }
+                    }
+                    $dSrc = Get-OpenQuizItemSources -Note $dNote -Updated ([string](Get-PqValue $dRec 'updated' '')) -Lines $dLines -IncludeCurrentBlock
+                    $dActions = @($dSrc.noteActions + $dSrc.ownerActions + $dSrc.blockActions | Where-Object { Test-DamagedFileDoAction $_ } | Select-Object -Unique)
+                    if ($dActions.Count -eq 0) { continue }
+                    $dPaths = @(Get-DamagedFileDoPaths -RepoRoot $p -Texts $dActions)
+                    $dNeedsCompile = $false
+                    foreach ($dAction in $dActions) {
+                        if (!@(Get-DamagedFileDoPaths -RepoRoot $p -Texts $dAction).Count) { $dNeedsCompile = $true }
+                    }
+                    $dDisk = Test-DamagedFileDiskState -RepoRoot $p -Paths $dPaths -CompileCommand '' -NoCompile -RequireCompile:$dNeedsCompile
+                    if ($dDisk.state -eq 'whole') { $wholeDamaged.Add("$id ($($dDisk.evidence))") }
+                }
+                if ($wholeDamaged.Count -gt 0) {
+                    $wholeShown = @($wholeDamaged | Sort-Object) -join ', '
+                    & $add 'WARN' 'damaged-file-do' "damaged-file DO: whole on disk: $wholeShown - clear with spec_catalog/check-damaged-file-blocks.ps1"
+                }
+            }
+
             # CANONR-0451 / CANONR-0583: read-only report of closed files/folders still in specsDir and rows with missing files.
             # Name reconcile-spec-homes.ps1 -Apply only for findings it can heal; non-relinkable Archived rows are NOTE.
             try {

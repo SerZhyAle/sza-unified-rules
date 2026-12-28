@@ -68,6 +68,7 @@ $rbSources = @([IO.Directory]::GetFiles($srcDir, '*.cs') | Where-Object {
 })
 $seamSources = @(
     (Join-Path $modernRoot 'Data\PortfolioModels.cs'),
+    (Join-Path $modernRoot 'Data\PqCheckout.cs'),
     (Join-Path $modernRoot 'Data\IPortfolioDataService.cs'),
     (Join-Path $modernRoot 'Observatory\ObservatoryModels.cs'),
     (Join-Path $modernRoot 'Observatory\TranscriptFileLocator.cs'),
@@ -213,7 +214,9 @@ try {
     $feSupport = Get-PqFileEngineTestSupport -RepoRoot $root -ScratchDir $scratch
     . (Join-Path $PSScriptRoot '_pqshell-atomicfile-ref.ps1')
     $atomicSupport = Get-PqAtomicFileTestSupport -RepoRoot $root
-    Add-Type -Path ($seamSources + $rbSources + @($feSupport.BridgeSourcePath, $fakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs) -IgnoreWarnings
+    . (Join-Path $PSScriptRoot '_pqshell-exchangekitcore-ref.ps1')
+    $ekcSupport = Get-PqExchangeKitCoreTestSupport -RepoRoot $root
+    Add-Type -Path ($seamSources + $rbSources + @($feSupport.BridgeSourcePath, $fakePath)) -ReferencedAssemblies ($refs + $feSupport.ExtraRefs + $atomicSupport.ExtraRefs + $ekcSupport.ExtraRefs) -IgnoreWarnings
 
     $Catalog = [PQShell.Modern.RemoteBridge.RemoteCommandCatalog]
     $Config = [PQShell.Modern.RemoteBridge.RemoteBridgeConfig]
@@ -585,13 +588,25 @@ Blocker: ALPHA-101
 
         # ---- Case 4: report show (daily-watch, nightly, releases) ----
         $repDw = $disp.DispatchSignedRemoteAsync((New-SignedReq 'report show' 'phone-1' @{ name = 'daily-watch' } $devKey $fixedNow)).GetAwaiter().GetResult()
-        $repNi = $disp.DispatchSignedRemoteAsync((New-SignedReq 'report show' 'phone-1' @{ name = 'nightly' } $devKey $fixedNow)).GetAwaiter().GetResult()
+        $alphaCatalog = Join-Path $alphaRepo 'PLAN\spec-catalog.jsonl'
+        try {
+            Write-Utf8 $alphaCatalog ($alphaLedger.Replace('"BlockNeedUserTest"', '"Verified"') + "`n")
+            $repNi = $disp.DispatchSignedRemoteAsync((New-SignedReq 'report show' 'phone-1' @{ name = 'nightly' } $devKey $fixedNow)).GetAwaiter().GetResult()
+        } finally {
+            Write-Utf8 $alphaCatalog ($alphaLedger + "`n")
+        }
+        $nightReport = $repNi.Result.Data | ConvertFrom-Json
+        $alphaNight = $nightReport.rows | Where-Object repo -eq 'alpha'
+        $betaNight = $nightReport.rows | Where-Object repo -eq 'beta'
         $repRe = $disp.DispatchSignedRemoteAsync((New-SignedReq 'report show' 'phone-1' @{ name = 'releases' } $devKey $fixedNow)).GetAwaiter().GetResult()
         $repBad = $disp.DispatchSignedRemoteAsync((New-SignedReq 'report show' 'phone-1' @{ name = 'unknown' } $devKey $fixedNow)).GetAwaiter().GetResult()
         $noHexHtml = ($repDw.Result.Data + $repNi.Result.Data + $repRe.Result.Data) -notmatch '<html|<div|#[0-9a-fA-F]{6}'
         $c4Ok = (
             $repDw.Result.Outcome.ToString() -ceq 'Done' -and $repDw.Result.Data.Contains('"freshness"') -and $repDw.Result.Data.Contains('Review by Jane') -and
             $repNi.Result.Outcome.ToString() -ceq 'Done' -and $repNi.Result.Data.Contains('LayoutCheck failed') -and
+            $alphaNight.awaitingNextNightRun -and $alphaNight.state -ceq 'red' -and $nightReport.counts.red -eq 1 -and
+            $alphaNight.statusSummary.EndsWith(' (fix closed, awaiting next night run)') -and
+            $betaNight.awaitingNextNightRun -eq $false -and
             $repRe.Result.Outcome.ToString() -ceq 'Done' -and $repRe.Result.Data.Contains('[LIVE]') -and
             $repBad.Result.Outcome.ToString() -ceq 'BadArgument' -and
             $noHexHtml

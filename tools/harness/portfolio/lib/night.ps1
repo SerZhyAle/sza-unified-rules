@@ -10,6 +10,7 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path 
 
 $script:PqNightStaleHours = 30    # a nightly job: one day plus the length of a long run
 $script:PqNightRunningHours = 6   # a run started longer ago than this did not finish
+$script:PqNightDefaultPaths = $null
 
 function Read-PqNight {
     $path = Get-PqPath -Kind nightly
@@ -21,6 +22,57 @@ function Read-PqNight {
     foreach ($name in 'watch', 'rows') { if ($null -eq $doc[$name]) { $doc[$name] = @{} } }
     $doc['version'] = 1
     return $doc
+}
+
+# Fast read-only, fail-soft lookup of active red night-check tickets from nightly.json (TASK-FLOW 0.94 section 69 A).
+# Returns @{ byRepo = @{ repoKey -> ticketId }; keys = string[] ("repoKey:ticketId"); keySet = HashSet[string] }.
+function Get-PqNightPriorityTickets {
+    param([string]$PortfolioRoot = '')
+    $byRepo = @{}
+    $keys = [Collections.Generic.List[string]]::new()
+    $keySet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    try {
+        $path = if (-not [string]::IsNullOrWhiteSpace($PortfolioRoot)) {
+            Join-Path $PortfolioRoot 'nightly.json'
+        } elseif (Test-Path -LiteralPath 'Function:\Get-PqPath') {
+            Get-PqPath -Kind nightly
+        } else {
+            $root = [string]$env:SZA_PORTFOLIO_ROOT
+            if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path (Join-Path $env:USERPROFILE '.sza') 'portfolio' }
+            Join-Path $root 'nightly.json'
+        }
+        if (-not [IO.File]::Exists($path)) { # native-guard: fast read-only check on hot arrange/sync path
+            return @{ byRepo = $byRepo; keys = [string[]]@(); keySet = $keySet }
+        }
+        $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $path) -AsHashtable -DateKind String
+        if ($null -eq $doc -or $doc -isnot [Collections.IDictionary]) {
+            return @{ byRepo = $byRepo; keys = [string[]]@(); keySet = $keySet }
+        }
+        $rows = $doc['rows']
+        if ($null -eq $rows -or $rows -isnot [Collections.IDictionary]) {
+            return @{ byRepo = $byRepo; keys = [string[]]@(); keySet = $keySet }
+        }
+        foreach ($repoKey in @($rows.Keys | Sort-Object)) {
+            $rk = [string]$repoKey
+            if ([string]::IsNullOrWhiteSpace($rk)) { continue }
+            $row = $rows[$repoKey]
+            if ($null -eq $row -or $row -isnot [Collections.IDictionary]) { continue }
+            $state = if ($null -ne $row['state']) { [string]$row['state'] } else { '' }
+            if ($state -ceq 'green') { continue }
+            $redSince = if ($null -ne $row['redSince']) { [string]$row['redSince'] } else { '' }
+            if ($state -cne 'red' -and [string]::IsNullOrWhiteSpace($redSince)) { continue }
+            $rawTicket = $row['ticket']
+            $ticketId = if ($null -ne $rawTicket) { ([string]$rawTicket).Trim() } else { '' }
+            if ([string]::IsNullOrWhiteSpace($ticketId)) { continue }
+            $byRepo[$rk] = $ticketId
+            $pair = "${rk}:$ticketId"
+            if ($keySet.Add($pair)) { $keys.Add($pair) }
+        }
+    }
+    catch {
+        return @{ byRepo = @{}; keys = [string[]]@(); keySet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+    }
+    return @{ byRepo = $byRepo; keys = [string[]]$keys.ToArray(); keySet = $keySet }
 }
 
 # Read, change and rewrite under one named lock: night runners overlap.
@@ -53,8 +105,81 @@ function ConvertTo-PqNightTime($Value) {
 
 function Format-PqNightTime([DateTimeOffset]$At) { $At.LocalDateTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) }
 
+function Get-PqNightDefaultPaths {
+    if ($null -eq $script:PqNightDefaultPaths) {
+        $script:PqNightDefaultPaths = New-Module -ArgumentList (Join-Path $PSScriptRoot '..\..\_profile.ps1') -ReturnResult -ScriptBlock {
+            param($ProfileScript)
+            . $ProfileScript
+            @{
+                specsDir = [string]$script:SzaProfileDefaults.paths.specsDir
+                journal  = [string]$script:SzaProfileDefaults.paths.journal
+            }
+        }
+    }
+    return $script:PqNightDefaultPaths
+}
+
+# Read-only, fail-soft lookup of a ticket's ledger status, respecting .sza-profile.json paths.journal / paths.specsDir.
+function Get-PqNightTicketStatus {
+    param([string]$RepoPath, [string]$TicketId)
+    if ([string]::IsNullOrWhiteSpace($RepoPath) -or [string]::IsNullOrWhiteSpace($TicketId)) { return $null }
+    try {
+        if (-not [IO.Directory]::Exists($RepoPath)) { return $null } # native-guard: optional read-only lookup, FileDO costs about 21 ms per call
+        $journalRel = $null
+        $specsDir = $null
+        $profilePath = Join-Path $RepoPath '.sza-profile.json'
+        if ([IO.File]::Exists($profilePath)) { # native-guard: optional read-only lookup, FileDO costs about 21 ms per call
+            $prof = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $profilePath) -DateKind String
+            if ($null -ne $prof -and $null -ne $prof.PSObject.Properties['paths'] -and $null -ne $prof.paths) {
+                $p = $prof.paths
+                if ($null -ne $p.PSObject.Properties['journal'] -and -not [string]::IsNullOrWhiteSpace([string]$p.journal)) {
+                    $journalRel = [string]$p.journal
+                }
+                if ($null -ne $p.PSObject.Properties['specsDir'] -and -not [string]::IsNullOrWhiteSpace([string]$p.specsDir)) {
+                    $specsDir = [string]$p.specsDir
+                }
+            }
+        }
+        if (-not $journalRel) {
+            if ($specsDir) {
+                $journalRel = Join-Path $specsDir 'spec-catalog.jsonl'
+            }
+            else {
+                $journalRel = (Get-PqNightDefaultPaths).journal
+            }
+        }
+        $ledgerPath = if ([IO.Path]::IsPathRooted($journalRel)) { $journalRel } else { Join-Path $RepoPath $journalRel }
+        if (-not [IO.File]::Exists($ledgerPath)) { return $null } # native-guard: optional read-only lookup, FileDO costs about 21 ms per call
+        foreach ($line in (Get-SzaFileDoTextLines -Path $ledgerPath)) {
+            if (-not $line.Contains($TicketId)) { continue }
+            $trimmed = $line.Trim().TrimStart([char]0xFEFF)
+            if (-not $trimmed) { continue }
+            $row = $null
+            try { $row = ConvertFrom-Json -InputObject $trimmed -DateKind String -NoEnumerate } catch { continue }
+            if ($null -eq $row -or $row -isnot [Management.Automation.PSCustomObject]) { continue }
+            if ($null -ne $row.PSObject.Properties['id'] -and [string]$row.id -ceq $TicketId) {
+                if ($null -ne $row.PSObject.Properties['status']) { return [string]$row.status }
+                return $null
+            }
+        }
+    }
+    catch { return $null }
+    return $null
+}
+
+# True when a red night-check row names a ticket whose ledger status is Implemented or Verified (never Archived).
+function Test-PqNightAwaitingNextRun {
+    param([hashtable]$Row, [string]$RepoPath = '', [string]$TicketStatus = '')
+    if ($null -eq $Row) { return $false }
+    if ([string]$Row['state'] -cne 'red') { return $false }
+    $ticketId = [string]$Row['ticket']
+    if ([string]::IsNullOrWhiteSpace($ticketId)) { return $false }
+    $status = if ($TicketStatus) { $TicketStatus } else { Get-PqNightTicketStatus -RepoPath $RepoPath -TicketId $ticketId }
+    return ($status -ceq 'Implemented' -or $status -ceq 'Verified')
+}
+
 # A row written by the reporter: '' when green and fresh, else what is wrong.
-function Get-PqNightRowState($Row, [DateTimeOffset]$Now) {
+function Get-PqNightRowState($Row, [DateTimeOffset]$Now, [string]$TicketStatus = '') {
     $at = ConvertTo-PqNightTime $Row['at']
     if ($null -eq $at) { return 'row has no readable time' }
     $hours = ($Now - $at).TotalHours
@@ -66,7 +191,8 @@ function Get-PqNightRowState($Row, [DateTimeOffset]$Now) {
     $old = if ($hours -ge $script:PqNightStaleHours) { " - no run since $(Format-PqNightTime $at)" } else { '' }
     if ($Row['state'] -ceq 'red') {
         $since = ConvertTo-PqNightTime $Row['redSince']
-        return "red since $(Format-PqNightTime ($since ?? $at))$ticket$old"
+        $awaiting = if ($Row['ticket'] -and ($TicketStatus -ceq 'Implemented' -or $TicketStatus -ceq 'Verified')) { ' (fix closed, awaiting next night run)' } else { '' }
+        return "red since $(Format-PqNightTime ($since ?? $at))$ticket$awaiting$old"
     }
     if ($Row['state'] -ceq 'oldTree') { return "tested an old tree ($(Format-PqNightTime $at))$old" }
     if ($old) { return "did not run since $(Format-PqNightTime $at)" }
@@ -104,9 +230,16 @@ function Get-PqNightLines($Registry, [DateTimeOffset]$Now = [DateTimeOffset]::No
     $green = [Collections.Generic.List[string]]::new()
     $lines = [Collections.Generic.List[string]]::new()
     foreach ($key in $keys) {
-        if ($doc.rows.ContainsKey($key)) { $state = Get-PqNightRowState $doc.rows[$key] $Now }
+        $repo = if ($null -ne $Registry) { @($Registry.repos | Where-Object { [string]$_.key -ceq $key }) | Select-Object -First 1 } else { $null }
+        if ($doc.rows.ContainsKey($key)) {
+            $row = $doc.rows[$key]
+            $ticketStatus = ''
+            if ($null -ne $repo -and $row['state'] -ceq 'red' -and $row['ticket']) {
+                $ticketStatus = [string](Get-PqNightTicketStatus -RepoPath ([string]$repo.path) -TicketId ([string]$row['ticket']))
+            }
+            $state = Get-PqNightRowState $row $Now -TicketStatus $ticketStatus
+        }
         else {
-            $repo = @($Registry.repos | Where-Object { [string]$_.key -ceq $key }) | Select-Object -First 1
             $state = if ($repo) { Get-PqNightFileState (Join-Path ([string]$repo.path) ([string]$doc.watch[$key])) $Now } else { 'not a registered project' }
         }
         if ($state) { $lines.Add("  ${key}: $state") } else { $green.Add($key) }

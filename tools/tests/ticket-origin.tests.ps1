@@ -17,6 +17,9 @@ try {
     Set-Content -LiteralPath (Join-Path $scratch '.sza-profile.json') -Value '{"schemaVersion":"1.0"}'
     $env:SZA_PROJECT_ROOT = $scratch
     $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'portfolio'
+    $null = New-Item -ItemType Directory -Force -Path $env:SZA_PORTFOLIO_ROOT
+    # This test exercises origin/kind on robot rows after inserting an owner parent (growing queue).
+    Set-Content -LiteralPath (Join-Path $env:SZA_PORTFOLIO_ROOT 'repos.json') -Value '{"schemaVersion":"1.0","robotFiling":{"growingMaxPerPass":10,"growingDailyCap":10,"shrinkingMaxPerPass":10,"shrinkingDailyCap":10},"repos":[]}'
     $env:SZA_PQ_NO_PROJECTION = '1'
     $env:SZA_SKIP_RELEASE_QUEUE = '1'
     function Add-Ticket($Slug, $Source, $Pass) {

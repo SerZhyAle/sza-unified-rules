@@ -882,7 +882,7 @@ namespace PQShell.Modern.CodeChanges
                 : (target == FreshnessSeverity.Red && count > 0
                     ? Tone.Danger
                     : (target == FreshnessSeverity.Amber && count > 0 ? Tone.Warning : Tone.Neutral));
-            return new KitChip("sn-filter-" + id, text, text)
+            return new KitChip("sn-filter-" + id, string.Empty, text)
             {
                 Tone = tone,
                 ToolTip = $"Filter Safety-Net rows by {label}.",

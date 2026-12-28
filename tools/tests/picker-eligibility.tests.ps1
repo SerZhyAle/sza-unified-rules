@@ -51,7 +51,7 @@ function New-Project([string]$Name, [object[]]$Tickets) {
     return $root
 }
 # Start a child without waiting; the picker variable is set or removed on the child only.
-function Start-Tool([string]$Project, [string]$Script, [string[]]$ToolArgs, [string]$Picker = '') {
+function Start-Tool([string]$Project, [string]$Script, [string[]]$ToolArgs, [string]$Picker = '', [string]$PortfolioRoot = '') {
     $psi = [Diagnostics.ProcessStartInfo]::new($pwshExe)
     foreach ($a in (@('-NoProfile', '-File', $Script) + $ToolArgs)) { $psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
@@ -60,6 +60,7 @@ function Start-Tool([string]$Project, [string]$Script, [string[]]$ToolArgs, [str
     $psi.WorkingDirectory = $Project
     $psi.Environment['SZA_PROJECT_ROOT'] = $Project
     if ($Picker) { $psi.Environment['SZA_PQ_PICKER'] = $Picker } else { [void]$psi.Environment.Remove('SZA_PQ_PICKER') }
+    if ($PortfolioRoot) { $psi.Environment['SZA_PORTFOLIO_ROOT'] = $PortfolioRoot } else { [void]$psi.Environment.Remove('SZA_PORTFOLIO_ROOT') }
     $proc = [Diagnostics.Process]::Start($psi)
     [pscustomobject]@{ process = $proc; out = $proc.StandardOutput.ReadToEndAsync(); err = $proc.StandardError.ReadToEndAsync() }
 }
@@ -120,14 +121,36 @@ try {
     $days = @{ S0001 = '2099-01-01'; S0002 = '2020-01-01'; S0003 = (Get-Date -Format 'yyyy-MM-dd') }
     foreach ($id in $days.Keys) { Add-Content (Join-Path $dated "PLAN/${id}_draft.md") "**Not before:** $($days[$id])" }
 
+    # CANONR-1389: registered project with an active red night-check fix ticket (lower priority and later in queues).
+    $nightRepo = Join-Path $scratch 'night-repo'
+    Write-Utf8 (Join-Path $nightRepo '.sza-profile.json') '{}'
+    $nightRows = @(
+        ([ordered]@{ id = 'S0001'; name = 'high-prio'; status = 'Draft'; priority = 95; file = 'PLAN/S0001_high-prio.md'; created = '2026-12-28'; updated = '2026-12-28 10:00' } | ConvertTo-Json -Compress)
+        ([ordered]@{ id = 'S0002'; name = 'mid-prio'; status = 'Draft'; priority = 80; file = 'PLAN/S0002_mid-prio.md'; created = '2026-12-28'; updated = '2026-12-28 09:00' } | ConvertTo-Json -Compress)
+        ([ordered]@{ id = 'S0003'; name = 'night-fix'; status = 'Broken'; priority = 40; file = 'PLAN/S0003_night-fix.md'; created = '2026-12-28'; updated = '2026-12-28 08:00' } | ConvertTo-Json -Compress)
+    )
+    Write-Utf8 (Join-Path $nightRepo 'PLAN/S0001_high-prio.md') "# S0001_high-prio`n`n**Status:** Draft`n"
+    Write-Utf8 (Join-Path $nightRepo 'PLAN/S0002_mid-prio.md') "# S0002_mid-prio`n`n**Status:** Draft`n"
+    Write-Utf8 (Join-Path $nightRepo 'PLAN/S0003_night-fix.md') "# S0003_night-fix`n`n**Status:** Broken`n"
+    Write-Utf8 (Join-Path $nightRepo 'PLAN/spec-catalog.jsonl') (($nightRows -join "`n") + "`n")
+    Write-Utf8 (Join-Path $nightRepo 'PLAN/RELEASE_QUEUE.md') "current-next-release: 1`n`n1`nS0001_high-prio  26-12-28 10:00  Draft`nS0002_mid-prio  26-12-28 09:00  Draft`n2`nS0003_night-fix  26-12-28 08:00  Broken`n"
+    $nightPqRoot = Join-Path $scratch 'night-pq'
+    Write-Utf8 (Join-Path $nightPqRoot 'repos.json') (ConvertTo-Json -Depth 5 -InputObject @{ repos = @(@{ key = 'night-app'; path = $nightRepo }) })
+    Write-Utf8 (Join-Path $nightPqRoot 'PORTFOLIO_QUEUE.md') "1`nnight-app:S0001_high-prio`nnight-app:S0002_mid-prio`nnight-app:S0003_night-fix`n"
+    Write-Utf8 (Join-Path $nightPqRoot 'nightly.json') (ConvertTo-Json -Depth 5 -InputObject @{
+        version = 1; rows = @{ 'night-app' = @{ state = 'red'; at = '2026-12-28T01:00:00Z'; redSince = '2026-12-28T01:00:00Z'; ticket = 'S0003' } }
+    })
+
     # One wave keeps the suite inside the five-second line.
     $wave = [ordered]@{
-        attended = Start-Tool $mixed $preflight @('-NoDrift', '-Format', 'json')
-        picker   = Start-Tool $mixed $preflight @('-NoDrift', '-Format', 'json') '1'
-        finished = Start-Tool $finished $preflight @('-NoDrift', '-Format', 'json')
-        named    = Start-Tool $named $preamble @('-Id', 'S0001', '-Reason', 'picker-eligibility')
-        dated    = Start-Tool $dated $preflight @('-NoDrift', '-Format', 'json') '1'
+        attended     = Start-Tool $mixed $preflight @('-NoDrift', '-Format', 'json')
+        picker       = Start-Tool $mixed $preflight @('-NoDrift', '-Format', 'json') '1'
+        finished     = Start-Tool $finished $preflight @('-NoDrift', '-Format', 'json')
+        named        = Start-Tool $named $preamble @('-Id', 'S0001', '-Reason', 'picker-eligibility')
+        dated        = Start-Tool $dated $preflight @('-NoDrift', '-Format', 'json') '1'
         dependencies = Start-Tool $dependencies $preflight @('-NoDrift', '-Format', 'json') '1'
+        nightAttend  = Start-Tool $nightRepo $preflight @('-NoDrift', '-Format', 'json') '' $nightPqRoot
+        nightPicker  = Start-Tool $nightRepo $preflight @('-NoDrift', '-Format', 'json') '1' $nightPqRoot
     }
     $got = [ordered]@{}
     foreach ($k in $wave.Keys) { $got[$k] = Wait-Tool $wave[$k] }
@@ -242,6 +265,70 @@ try {
             Assert-That (($fast.Values -join ',') -ceq ($full.Values -join ',')) 'filtered and unfiltered waiting counts differ'
         }
         finally { Write-Utf8 $ledgerPath $original }
+    }
+    Test-Case 'CANONR-1389: local picker selects red-night fix first, respects holds, and fails soft when nightly.json is missing/invalid or project unregistered' {
+        $pa = Read-Payload $got.nightAttend
+        $pp = Read-Payload $got.nightPicker
+        Assert-That ($pa.selected.id -ceq 'S0003') "attended night pick selected '$($pa.selected.id)', expected S0003"
+        Assert-That ($pp.selected.id -ceq 'S0003') "picker-mode night pick selected '$($pp.selected.id)', expected S0003"
+        Assert-That ((@($pa.ranked | ForEach-Object { $_.id }) -join ',') -ceq 'S0003,S0001,S0002') "attended ranked: $(@($pa.ranked | ForEach-Object { $_.id }) -join ',')"
+        Assert-That ((@($pp.ranked | ForEach-Object { $_.id }) -join ',') -ceq 'S0003,S0001,S0002') "picker ranked: $(@($pp.ranked | ForEach-Object { $_.id }) -join ',')"
+
+        . (Join-Path $harness 'portfolio/lib/picker.ps1')
+        $origPq = [Environment]::GetEnvironmentVariable('SZA_PORTFOLIO_ROOT')
+        $nightlyPath = Join-Path $nightPqRoot 'nightly.json'
+        $origNightly = [IO.File]::ReadAllText($nightlyPath)
+        $fixSpecPath = Join-Path $nightRepo 'PLAN/S0003_night-fix.md'
+        $origFixSpec = [IO.File]::ReadAllText($fixSpecPath)
+        $leaseFile = Join-Path $nightRepo 'temp/SPEC-TICKET.LEASES/S0003.json'
+        try {
+            [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $nightPqRoot)
+            # In-process rank projection selects red-night fix first (also during started run with active redSince).
+            $rRed = Invoke-PqPicker -RepoPath $nightRepo -RankProjection
+            Assert-That ($rRed.ok -and $rRed.payload.selected.id -ceq 'S0003') "in-process red pick: $($rRed.payload.selected.id)"
+            Write-Utf8 $nightlyPath (ConvertTo-Json -Depth 5 -InputObject @{
+                version = 1; rows = @{ 'night-app' = @{ state = 'started'; at = '2026-12-28T02:00:00Z'; redSince = '2026-12-28T01:00:00Z'; ticket = 'S0003' } }
+            })
+            $rStarted = Invoke-PqPicker -RepoPath $nightRepo -RankProjection
+            Assert-That ($rStarted.ok -and $rStarted.payload.selected.id -ceq 'S0003') "in-process started+redSince pick: $($rStarted.payload.selected.id)"
+
+            # Held by foreign lease -> skips S0003 and selects S0001.
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-Utf8 $leaseFile (ConvertTo-Json -Compress -InputObject @{
+                id = 'S0003'; sessionId = [guid]::NewGuid().ToString(); host = $env:COMPUTERNAME
+                pid = $PID; reason = 'night-lease-test'; claimedAt = $nowMs; lastSeenAt = $nowMs; transcriptPath = ''
+            })
+            $rLeased = Invoke-PqPicker -RepoPath $nightRepo -RankProjection
+            Assert-That ($rLeased.ok -and $rLeased.payload.selected.id -ceq 'S0001' -and @($rLeased.payload.leased_ids | Where-Object { $_.id -ceq 'S0003' }).Count -eq 1) "leased fix pick: $($rLeased.payload.selected.id)"
+            [IO.File]::Delete($leaseFile)
+
+            # Held by unverified blocker -> skips S0003 and selects S0001.
+            Write-Utf8 $fixSpecPath ($origFixSpec + "`n**Depends on:** S0002`n")
+            $rBlocked = Invoke-PqPicker -RepoPath $nightRepo -RankProjection
+            Assert-That ($rBlocked.ok -and $rBlocked.payload.selected.id -ceq 'S0001' -and @($rBlocked.payload.auto_skipped | Where-Object { $_.id -ceq 'S0003' -and $_.reason -ceq 'blocker-not-verified' }).Count -eq 1) "blocked fix pick: $($rBlocked.payload.selected.id)"
+            Write-Utf8 $fixSpecPath $origFixSpec
+
+            # Invalid nightly.json -> fail-soft, normal order S0001 first.
+            Write-Utf8 $nightlyPath '{ invalid json'
+            $rInvalid = Invoke-PqPicker -RepoPath $nightRepo -RankProjection
+            Assert-That ($rInvalid.ok -and $rInvalid.payload.selected.id -ceq 'S0001') "invalid nightly.json pick: $($rInvalid.payload.selected.id)"
+
+            # Absent nightly.json -> fail-soft, normal order S0001 first.
+            [IO.File]::Delete($nightlyPath)
+            $rMissing = Invoke-PqPicker -RepoPath $nightRepo -RankProjection
+            Assert-That ($rMissing.ok -and $rMissing.payload.selected.id -ceq 'S0001') "absent nightly.json pick: $($rMissing.payload.selected.id)"
+
+            # Unregistered project -> fail-soft even when nightly.json has an active red ticket.
+            Write-Utf8 $nightlyPath $origNightly
+            $rUnreg = Invoke-PqPicker -RepoPath $mixed -RankProjection
+            Assert-That ($rUnreg.ok -and $rUnreg.payload.selected.id -ceq 'S0001') "unregistered project pick: $($rUnreg.payload.selected.id)"
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $origPq)
+            Write-Utf8 $nightlyPath $origNightly
+            Write-Utf8 $fixSpecPath $origFixSpec
+            if ([IO.File]::Exists($leaseFile)) { [IO.File]::Delete($leaseFile) }
+        }
     }
     Test-Case 'the qualified resolver releases on Implemented with no line in the waiting spec' {
         $lib = Join-Path $harness 'portfolio/lib'

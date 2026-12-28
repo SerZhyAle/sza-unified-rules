@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using PQShell.Modern.Data;
 using PQShell.Modern.Host;
 using PQShell.Modern.Ui;
 using Sza.UiKit.Dialogs;
@@ -50,7 +51,7 @@ namespace PQShell.Modern.Observatory
 
         private WorkerCardSnapshot? current;
         private ScrollViewer? scroller;
-        private FeedVerbosity appliedVerbosity = FeedVerbosity.Concise;
+        private FeedVerbosity appliedVerbosity = FeedVerbosity.Detailed;
         private FeedCategory appliedCategory = FeedCategory.All;
         private bool forceRebuild;
 
@@ -115,7 +116,7 @@ namespace PQShell.Modern.Observatory
 
             rawToggle.Content = "Raw details";
             rawToggle.Checked += (_, _) => feed.Verbosity = FeedVerbosity.RawDetails;
-            rawToggle.Unchecked += (_, _) => feed.Verbosity = FeedVerbosity.Concise;
+            rawToggle.Unchecked += (_, _) => feed.Verbosity = FeedVerbosity.Detailed;
             AutomationProperties.SetName(rawToggle, "Show raw details in the activity feed");
 
             foreach (FeedCategory c in Enum.GetValues(typeof(FeedCategory))) categoryBox.Items.Add(c);
@@ -299,10 +300,13 @@ namespace PQShell.Modern.Observatory
             titleText.Text = WorkerCardText.FormatSlot(c.Slot) + "  " + c.Repo + "  " + c.TicketId + "  " + c.Title;
             metaText.Text = c.Provider + " " + c.Model + "  " + WorkerCardText.FormatElapsed(c.Elapsed) + "  "
                 + WorkerCardText.FormatAge("last activity", c.LastActivityAge) + "  " + WorkerCardText.FormatCost(c.EstimatedCostUsd);
-            AutomationProperties.SetName(this, titleText.Text + " " + ObservatoryThemeAdapter.ForAlert(c.AlertLevel).Badge);
+            string pinLabel = PortfolioWorkerItem.FormatPinLabel(c.PinnedRepo, c.StrictRepo, c.WorkMode);
+            AutomationProperties.SetName(this,
+                titleText.Text + (pinLabel.Length > 0 ? " " + pinLabel : "") + " " + ObservatoryThemeAdapter.ForAlert(c.AlertLevel).Badge);
 
             pillPanel.Children.Clear();
             AddPill(string.IsNullOrEmpty(c.PhasePill) ? "phase unknown" : c.PhasePill, null);
+            if (pinLabel.Length > 0) AddPill(pinLabel, null);
             var stream = ObservatoryThemeAdapter.ForStream(c.StreamMode);
             AddPill(stream.Badge, stream);
             var alert = ObservatoryThemeAdapter.ForAlert(c.AlertLevel);

@@ -5,9 +5,8 @@
 
 .DESCRIPTION
   A runner calls `-Action Start` before its first step, so a killed run is visible, and `-Action Report` with its
-  verdict at the end. A red verdict with no open ticket of that name files a Draft (`<check>`, then `<check>-2`,
-  ..) that names the closed one; Implemented, Verified and Archived are closed. An open ticket gets the failing
-  list appended only when it changed. A closed ticket is never touched or reopened.
+  verdict at the end. A red verdict reopens the closed ticket until a green run ends the streak.
+  An open ticket gets a note only when its failing list changes. Archived tickets stay closed.
 
   -Action Watch names the result file of a project whose runner does not report yet.
 
@@ -33,6 +32,8 @@
 
 .PARAMETER DraftScript
   Replacement for spec-draft.ps1 (tests).
+.PARAMETER UpdateScript
+  Replacement for spec_catalog/update.ps1 (tests).
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -46,7 +47,8 @@ param(
     [string] $ProjectRoot = '',
     [string] $Complexity = '45 - red night check, cause not analysed yet',
     [ValidateRange(0, 100)][int] $Priority = 90,
-    [string] $DraftScript = ''
+    [string] $DraftScript = '',
+    [string] $UpdateScript = (Join-Path $PSScriptRoot '../spec_catalog/update.ps1')
 )
 
 Set-StrictMode -Off
@@ -152,7 +154,10 @@ Update-PqNight {
     $row['state'] = $Verdict
     $row['at'] = $stamp
     if ($Verdict -ceq 'red') { if (-not $row['redSince']) { $row['redSince'] = $stamp } }
-    elseif ($Verdict -ceq 'green') { foreach ($k in 'redSince', 'ticket', 'failures') { $row.Remove($k) } }
+    elseif ($Verdict -ceq 'green') {
+        foreach ($k in 'redSince', 'ticket', 'failures') { $row.Remove($k) }
+        $row['lastGreenAt'] = $stamp
+    }
     $doc.rows[$Project] = $row
 }
 if ($Verdict -cne 'red') { Stop-Report 0 "$Project $Verdict" }
@@ -160,18 +165,46 @@ if ($Verdict -cne 'red') { Stop-Report 0 "$Project $Verdict" }
 $tickets = @(Get-CheckTicket $ProjectRoot $Check)
 $closed = @('Implemented', 'Verified', 'Archived')
 $open = @($tickets | Where-Object { $_.status -cnotin $closed }) | Select-Object -Last 1
+$last = $tickets | Select-Object -Last 1
 $at = $now.ToString('yyyy-MM-dd HH:mm')
 $fence = '```'
+
+$reopened = $false
+if (-not $open -and $last) {
+    $candidate = $tickets | Where-Object { $_.id -ceq $previous['ticket'] -and $_.status -cne 'Archived' } | Select-Object -Last 1
+    if (-not $candidate -and $last.status -ceq 'Implemented') {
+        # Older runners did not record green runs. Only a later green proves recovery.
+        $green = ConvertTo-PqNightTime $previous['lastGreenAt']
+        $updated = ConvertTo-PqNightTime $last.updated
+        if (-not $green -or -not $updated -or $green -le $updated) { $candidate = $last }
+    }
+    if ($candidate) {
+        . (Join-Path $PSScriptRoot 'lib/picker.ps1')
+        $id = [string]$candidate.id
+        $note = "Night check '$Check' still red ($at): $($failures.Count) failing"
+        $result = Invoke-PqRepoChild -RepoPath $ProjectRoot -Script $UpdateScript -Arguments @(
+            '-Id', $id, '-Status', 'Broken', '-StatusNote', $note
+        ) -ExtraEnv @{ SZA_PASS_LEASE = $null }
+        if ($result.timedOut -or $result.code -ne 0) {
+            Stop-Report 1 "could not reopen $id (exit $($result.code)): $($result.stderr) $($result.stdout)"
+        }
+        # The catalog moves the spec on reopen. Only the refreshed row knows its path.
+        $open = Get-CheckTicket $ProjectRoot $Check | Where-Object { $_.id -ceq $id -and $_.status -ceq 'Broken' } | Select-Object -Last 1
+        if (-not $open) { Stop-Report 1 "$id missing or not Broken after update" }
+        $reopened = $true
+    }
+}
 
 if ($open) {
     $ticket = [string]$open.id
     $before = @(if ([string]$previous['ticket'] -ceq $ticket) { $previous['failures'] })
     $new = @($failures | Where-Object { $_ -cnotin $before })
     $gone = @($before | Where-Object { $_ -cnotin $failures })
-    if ($new.Count -or $gone.Count) {
+    if ($reopened -or $new.Count -or $gone.Count) {
+        $reason = if ($reopened) { 'still red - reopened' } else { 'the failing list changed' }
         $spec = Join-Path $ProjectRoot ([string]$open.file)
         if (-not (Test-SzaFileDoPath -Path $spec -PathType Leaf -DotNet)) { Stop-Report 1 "$ticket is open but its spec file is missing: $spec" }
-        Add-TicketNote $spec (@("### Night run ${at}: the failing list changed", '', "New: $($new.Count), gone: $($gone.Count). Failing now ($($failures.Count)):", '', $fence) + $failures + @($fence))
+        Add-TicketNote $spec (@("### Night run ${at}: $reason", '', "New: $($new.Count), gone: $($gone.Count). Failing now ($($failures.Count)):", '', $fence) + $failures + @($fence))
         $said = "$ticket updated"
     }
     else { $said = "$ticket is open, same failing list" }
@@ -180,7 +213,6 @@ else {
     $names = @($tickets | ForEach-Object { [string]$_.name })
     $slug = $Check
     for ($n = 2; $names -ccontains $slug; $n++) { $slug = "$Check-$n" }
-    $last = @($tickets) | Select-Object -Last 1
     $body = @("The nightly check '$Check' is red ($at).")
     if ($last) { $body += "Regression of $($last.id), which is $($last.status): the check is still red." }
     $body += @('', "Failing ($($failures.Count)):", '', $fence) + $failures + @($fence)

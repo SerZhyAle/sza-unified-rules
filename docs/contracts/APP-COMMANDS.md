@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `APP-COMMANDS` |
-| Version | 0.16, draft |
+| Version | 0.17, draft |
 | Home | the shared contracts catalog, domain `app-commands/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **reader of the discovery interface**: `tools/harness/portfolio/app-commands-list.ps1` lists what each registered product offers from its manifests. The owner is `shared` |
 
@@ -51,6 +51,7 @@ canon's business.
 - 0.14 (2026-12-24, section 18 item AN): adds the optional base verb `can` (one line yes / no, exit 0 / 1 / 10, reason `unsupported`); `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (consolidation 2026-12-24).
 - 0.15 (2026-12-26, section 19 item AO): adds the optional exchange account CLI verb family (`exchange sign-in`, `sign-out`, `devices`, `pairing-code`, lifecycle verbs, `--secret-stdin`, pre-send TLS check, local-only boundary, frozen legacy aliases) and rule-12 reason `untrusted-cert`; `schemaVersion` stays `1` and the manifest format is unchanged, so this discovery reader owes no code change (consolidation-2026-12-26b).
 - 0.16 (2026-12-27, section 20 item AP): adds the value kind `number` to `args[].kind` and `returns[].kind`; `schemaVersion` stays `1` and this lister reads neither member, so it owes no code change (`CANONR-1346`).
+- 0.17 (2026-12-28, section 21 item AQ): cross-references `REMOTE-CONTROL` rule 7 so a command entry carrying a `remote` object may declare an `args[]` entry with `"kind": "array"` and `"items": {"kind": "string"}` (while non-remote verbs keep the seven scalar kinds); `schemaVersion` stays `1` and this lister reads neither `args[]` nor `items`, so it owes no code change (`CANONR-1353`).
 
 ## Evidence
 

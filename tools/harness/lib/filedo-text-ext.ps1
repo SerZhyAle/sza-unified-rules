@@ -143,6 +143,13 @@ function Invoke-SzaFileDoReplaceText {
     }
 }
 
+function Clear-SzaFileDoTextCache {
+    # Clears the in-process FileDO text store so long-running workers release retained file texts.
+    [CmdletBinding()]
+    param()
+    $global:SzaFileDoTextStore = $null
+}
+
 function Get-SzaFileDoStoredText {
     param([Parameter(Mandatory)][string]$FullPath)
     $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
@@ -151,7 +158,9 @@ function Get-SzaFileDoStoredText {
     if (-not $store.Map.TryGetValue($FullPath, [ref]$entry)) { return $null }
     $fi = [IO.FileInfo]::new($FullPath)
     if ($fi.Exists -and $fi.Length -eq $entry.Length -and $fi.LastWriteTimeUtc.Ticks -eq $entry.Ticks) { return $entry }
+    $prevLen = if ($null -ne $entry -and $entry.PSObject.Properties['Text'] -and $entry.Text -is [string]) { [long]$entry.Text.Length } else { [long]0 }
     [void]$store.Map.Remove($FullPath)
+    $store.Chars = [Math]::Max([long]0, [long]$store.Chars - $prevLen)
     return $null
 }
 
@@ -164,14 +173,22 @@ function Set-SzaFileDoStoredText {
     )
     try {
         if (-not (Test-SzaFileDoCliOperation 'read-text')) { return }
+        $maxChars = [long]16MB
         $full = ConvertTo-SzaFileDoFullPath $Path
         $fi = [IO.FileInfo]::new($full)
-        if (-not $fi.Exists -or $fi.Length -gt 16MB) { return }
+        if (-not $fi.Exists -or $fi.Length -gt 16MB -or [long]$Text.Length -gt $maxChars) { return }
         $comparer = if ($env:OS -eq 'Windows_NT') { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
         $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
-        if ($null -eq $store -or $store.Chars -gt 64MB) {
+        if ($null -eq $store -or [long]$store.Chars -gt $maxChars) {
             $store = @{ Map = [Collections.Generic.Dictionary[string, object]]::new($comparer); Chars = [long]0 }
             $global:SzaFileDoTextStore = $store
+        }
+        $prev = $null
+        $prevLen = if ($store.Map.TryGetValue($full, [ref]$prev) -and $null -ne $prev -and $prev.PSObject.Properties['Text'] -and $prev.Text -is [string]) { [long]$prev.Text.Length } else { [long]0 }
+        if (([long]$store.Chars - $prevLen + [long]$Text.Length) -gt $maxChars) {
+            $store = @{ Map = [Collections.Generic.Dictionary[string, object]]::new($comparer); Chars = [long]0 }
+            $global:SzaFileDoTextStore = $store
+            $prevLen = [long]0
         }
         $store.Map[$full] = [pscustomobject]@{
             Text   = $Text
@@ -179,7 +196,7 @@ function Set-SzaFileDoStoredText {
             Length = $fi.Length
             Ticks  = $fi.LastWriteTimeUtc.Ticks
         }
-        $store.Chars += $Text.Length
+        $store.Chars = [Math]::Max([long]0, [long]$store.Chars - $prevLen) + [long]$Text.Length
     } catch { }
 }
 
@@ -208,9 +225,10 @@ function Add-SzaFileDoTextCache {
         if ($null -eq $Path -or $Path.Count -lt 2) { return }
         if (-not (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--keep-eol') -or
             -not (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--only')) { return }
+        $maxChars = [long]16MB
         $comparer = if ($env:OS -eq 'Windows_NT') { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
         $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
-        if ($null -eq $store -or $store.Chars -gt 64MB) {
+        if ($null -eq $store -or [long]$store.Chars -gt $maxChars) {
             # A long-lived worker: start over rather than grow without a bound.
             $store = @{ Map = [Collections.Generic.Dictionary[string, object]]::new($comparer); Chars = [long]0 }
             $global:SzaFileDoTextStore = $store
@@ -275,13 +293,17 @@ function Add-SzaFileDoTextCache {
                 if (-not $props['encoding'] -or [string]$part.encoding.name -notin @('utf-8', 'ascii')) { continue }
                 $full = [string]$part.path
                 if (-not $wanted.ContainsKey($full)) { continue }
+                $partText = [string]$part.text
+                $prev = $null
+                $prevLen = if ($store.Map.TryGetValue($full, [ref]$prev) -and $null -ne $prev -and $prev.PSObject.Properties['Text'] -and $prev.Text -is [string]) { [long]$prev.Text.Length } else { [long]0 }
+                if (([long]$store.Chars - $prevLen + [long]$partText.Length) -gt $maxChars) { continue }
                 $store.Map[$full] = [pscustomobject]@{
-                    Text   = [string]$part.text
+                    Text   = $partText
                     HasBom = [bool]$part.encoding.bom
                     Length = $wanted[$full].Length
                     Ticks  = $wanted[$full].Ticks
                 }
-                $store.Chars += $part.text.Length
+                $store.Chars = [Math]::Max([long]0, [long]$store.Chars - $prevLen) + [long]$partText.Length
             }
         }
     } catch {
@@ -1217,6 +1239,7 @@ function Read-SzaFileDoBytes {
 $szaFileDoExports = @(
     'Get-SzaFileDoTextInfo',
     'Invoke-SzaFileDoReplaceText',
+    'Clear-SzaFileDoTextCache',
     'Get-SzaFileDoStoredText',
     'Set-SzaFileDoStoredText',
     'ConvertTo-SzaFileDoLines',

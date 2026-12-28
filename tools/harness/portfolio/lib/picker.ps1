@@ -308,6 +308,7 @@ function Get-PqDirectDotSourcePaths {
         }
     }
     $refArr = [string[]]@($refs)
+    if ($script:PqDotSourceCache.Count -ge 512) { $script:PqDotSourceCache.Clear() }
     $script:PqDotSourceCache[$cacheKey] = @{ ticks = $ticks; refs = $refArr }
     return $refArr
 }
@@ -380,6 +381,30 @@ function Get-PqPreflightModule([string]$HarnessRoot, [string]$InitRepoPath = '')
             [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $prevRoot)
             [Environment]::SetEnvironmentVariable('SZA_PROFILE_PATH', $prevProfile)
         }
+    }
+}
+
+function Reset-PqPreflightCache {
+    # Resets mutable caches inside the persistent preflight module and picker scope without recreating the dynamic
+    # module (re-creating New-Module per pass leaks PowerShell module metadata and adds parse overhead).
+    $script:PqDotSourceCache.Clear()
+    $jc = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaSpecCatalogJsonlCache')
+    if ($null -ne $jc) {
+        try { $jc.Clear() } catch { }
+    }
+    $global:SzaProfileAppCache = $null
+    if ($null -ne $script:PqPreflightModule) {
+        try {
+            & $script:PqPreflightModule {
+                if (Test-Path -LiteralPath 'Function:\Reset-SzaProfileCache') { Reset-SzaProfileCache }
+                if (Test-Path -LiteralPath 'Function:\Clear-OwnerGateCache') { Clear-OwnerGateCache }
+                if (Test-Path -LiteralPath 'Function:\Clear-IdleRunCache') { Clear-IdleRunCache }
+                if (Test-Path -LiteralPath 'Function:\Clear-SzaJsonlCache') { Clear-SzaJsonlCache }
+                $script:ReleaseQueueIdleMap = $null
+                $script:ReleaseQueueLeaseMap = $null
+            }
+        }
+        catch { }
     }
 }
 

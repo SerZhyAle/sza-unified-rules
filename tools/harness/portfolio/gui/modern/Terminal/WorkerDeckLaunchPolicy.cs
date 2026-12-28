@@ -15,6 +15,16 @@ namespace PQShell.Modern.Terminal
     }
 
     /// <summary>
+    /// Bounded run selected for a robot worker launch.
+    /// </summary>
+    public enum WorkerStartMode
+    {
+        Standard = 0,
+        SinglePass = 1,
+        Drain = 2
+    }
+
+    /// <summary>
     /// Parameters describing a robot worker launch routed through <see cref="WorkerDeckLaunchPolicy"/>.
     /// </summary>
     public sealed class WorkerDeckLaunchRequest
@@ -35,7 +45,8 @@ namespace PQShell.Modern.Terminal
             string? projectKey = null,
             string? ticketTarget = null,
             string? title = null,
-            IReadOnlyDictionary<string, string>? extraEnv = null)
+            IReadOnlyDictionary<string, string>? extraEnv = null,
+            WorkerStartMode mode = WorkerStartMode.Standard)
         {
             if (string.IsNullOrWhiteSpace(pqScriptPath))
             {
@@ -43,15 +54,33 @@ namespace PQShell.Modern.Terminal
             }
 
             string trimmedScript = pqScriptPath.Trim().Replace("\"", string.Empty);
-            string command = string.IsNullOrWhiteSpace(ticketTarget)
-                ? $"pwsh -NoLogo -NoProfile -File \"{trimmedScript}\" start"
-                : $"pwsh -NoLogo -NoProfile -File \"{trimmedScript}\" start -Ticket {ticketTarget.Trim()}";
+            // "portfolio" is the label of an untargeted worker, not a registry key.
+            string repo = (projectKey ?? string.Empty).Trim();
+            if (repo == "portfolio" || !System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[\w.-]+$"))
+            {
+                repo = string.Empty;
+            }
 
+            string start = $"pwsh -NoLogo -NoProfile -File \"{trimmedScript}\" start";
+            if (mode == WorkerStartMode.SinglePass)
+            {
+                start += " -MaxTickets 1";
+            }
+            else if (mode == WorkerStartMode.Drain)
+            {
+                start += " -Drain";
+            }
+            string command = !string.IsNullOrWhiteSpace(ticketTarget)
+                ? $"{start} -Ticket {ticketTarget.Trim()}"
+                : repo.Length > 0 ? $"{start} -Repo {repo}" : start;
+
+            string modeSuffix = mode == WorkerStartMode.SinglePass ? " (1 Pass)"
+                : mode == WorkerStartMode.Drain ? " (Drain)" : string.Empty;
             string resolvedTitle = !string.IsNullOrWhiteSpace(title)
                 ? title.Trim()
                 : !string.IsNullOrWhiteSpace(ticketTarget)
-                    ? $"Worker {ticketTarget.Trim()}"
-                    : "Portfolio Worker";
+                    ? $"Worker {ticketTarget.Trim()}{modeSuffix}"
+                    : repo.Length > 0 ? $"Worker {repo}{modeSuffix}" : $"Portfolio Worker{modeSuffix}";
 
             return new WorkerDeckLaunchRequest
             {

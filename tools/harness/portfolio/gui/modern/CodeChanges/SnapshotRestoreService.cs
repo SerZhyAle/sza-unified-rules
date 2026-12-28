@@ -775,7 +775,8 @@ namespace PQShell.Modern.CodeChanges
                 }
             }
 
-            return Path.Combine(AppContext.BaseDirectory, "snapshot-repos.ps1");
+            return PQShell.Modern.Data.PqCheckout.Find("portfolio", "snapshot-repos.ps1")
+                ?? Path.Combine(AppContext.BaseDirectory, "snapshot-repos.ps1");
         }
 
         private async Task<(int ExitCode, string StdOut, string StdErr)> RunSnapshotScriptDefaultAsync(
