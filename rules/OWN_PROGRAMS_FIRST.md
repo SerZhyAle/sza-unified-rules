@@ -53,6 +53,8 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Administrator questions (unelevated) | `filedo query events --log <name> [--source <name>] [--level <levels>] [--id <numbers>] [--last <time>] [--from <time>] [--to <time>] [--limit <n>] --json`; `filedo holders <file\|folder> [--max-files <N>] --json`; `filedo query processes [--name <exe>] [--pid <N>] [--details] --json` | Ordinary shell via FileDO service, replacing elevation (`APP-COMMANDS` 0.13 item AM; §3 exclusions stay refused) |
 | Delete, move and undo | `filedo delete <target>.. --yes --json`; `filedo move <src>.. <dst> [--replace] [--exact] --yes --json`; `filedo undo [list \| <runId>] --json` | Moves to Windows Recycle Bin and returns `runId` for `filedo undo <runId>` |
 | Read or append in a zip | `filedo archive list <zip> --json`; `filedo archive extract <zip> --entry <path> (--out <file>\|--text\|--base64) [--no-undo] --json`; `filedo archive add <zip> <file>.. [--create] --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
+| Search text (instead of Grep, `rg`, `grep`, `Select-String`) | MCP `find_text(paths, pattern[], regex?, before?, after?, context?, multiline?, name?, exclude?, exclude-line?, files-only?, max-matches?, max-line-chars?, compact?)`; `filedo find-text <path>.. --pattern <text> [--regex] .. [--compact] --json` | Start with `compact: true` and `max-line-chars: 200`: each file once, hits as `line:column: text`. .NET regex. Searches git-ignored folders too: name build folders in `exclude` |
+| Read part of a text (instead of `cat`, `sed -n`, `cut`, `grep -v`, `Get-Content`) | MCP `read_text(files=[{path, lines?}], head?, tail?, include-line?, exclude-line?, regex?, max-line-chars?, compact?)`; `filedo read-text` takes the same options | Many files or ranges in one call; the built-in `Read` stays for pictures, PDF and before `Edit` |
 | Read, write or replace text | `filedo read-text <file>.. [--keep-eol] [--base64] [--only text\|lines] --json`; `filedo write-text <file> (--text <s>\|--stdin) [--replace\|--append] [--encoding <n>] [--bom] --json`; `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json> \| --insert-after\|--insert-before\|--append \| --delete-lines <from>-<to> \| --plan <file\|->) [--expect <N\|all>] [--dry-run] --json` | Keeps encoding, BOM, EOLs; atomic writes, count/shrink/binary guards |
 | Encoding and line endings | `filedo text-info <path>.. [--only-mixed] [--only-issues] --json` | Read-only report of encoding, BOM, line endings, mixed EOLs and broken characters |
 | Wait instead of sleep | `filedo wait [<path>] (--exists\|--absent\|--stable\|--unlocked\|--contains <text> \| --pid <N> \| --name <program> \| --device <text> \| --port <host:port> \| --url <http(s)://..>) --timeout <dur> --json`; `filedo wait --for <dur> --json` | Mandatory `--timeout` (or `--for`); exit 0 met, 2 timed out with last state |
@@ -102,14 +104,18 @@ Operational traps discovered during script migration and live CLI use:
 
 ## 3. What stays with other tools
 
-Version control (`git`, `gh`), compilers and build tools, package managers, the built-in Grep/Glob tools,
+Version control (`git`, `gh`), compilers and build tools, package managers, the built-in `Read`/`Edit`/`Write` tools,
 web browsers, and low-level `adb` calls for tests stay as they are.
 
 Two proven-unequal FileDO exceptions keep the native tool (never stopped by a guard; speed alone is not an exception, §1 item 5):
 
 1. **The `Security` event log and raw registry hives:** refused by the FileDO service by design (`filedo query registry` reads ordinary registry keys and values, while raw hive files such as `SAM`, `SYSTEM`, `SOFTWARE`, `SECURITY`, `DEFAULT`, `NTUSER.DAT`, `UsrClass.dat` and `HKLM:`/`Registry::` provider walks stay native).
-2. **Text search** by built-in Grep/Glob stays. **Shell** reads and searches (`cat`, `head`, `tail`, `sed -n`, `grep`,
-   `rg`, `findstr`, `Get-Content`, `Select-String`) are refused in guard mode; pipeline filters (`git log | grep`) pass.
+2. **Pipeline filters** over another program's output (`git log | Select-String`) stay native.
+
+**Text search and listing are FileDO's** (owner, 2026-12-29). `~/.claude/settings.json` denies `Bash`, `Grep` and `Glob`
+on the owner's PC, so a missing tool is intended, not a defect: use `find_text`, `read_text` and `list`. `Monitor` left
+with `Bash`: wait with `filedo wait` or a background PowerShell command. Shell reads and searches (`cat`, `head`,
+`tail`, `sed -n`, `grep`, `rg`, `findstr`, `Get-Content`, `Select-String`) are refused in guard mode.
 
 ## 4. Recording gaps, errors, and friction
 

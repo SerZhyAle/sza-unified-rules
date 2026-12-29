@@ -885,13 +885,13 @@
           "heads": ["cat", "head", "tail", "sed", "get-content", "gc"],
           "evaluator": "shellRead",
           "guardHint": "filedo read-text <file>.. [--lines <from>-<to>|--head <N>|--tail <N>] --json",
-          "mcpHint": "filedo MCP read_text(files=[{path,lines?}], head?, tail?) or the built-in Read tool"
+          "mcpHint": "filedo MCP read_text(files=[{path,lines?}], head?, tail?, include-line?, exclude-line?, max-line-chars?, compact:true) or the built-in Read tool"
         },
         {
           "heads": ["grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls"],
           "evaluator": "shellRead",
-          "guardHint": "filedo find-text <path>.. --pattern <text> [--regex] [--context <N>] --json",
-          "mcpHint": "filedo MCP find_text(paths=[<path>..], pattern=[<text>..], regex?, context?) or the built-in Grep tool"
+          "guardHint": "filedo find-text <path>.. --pattern <text> [--regex] [--context <N>] [--max-line-chars <N>] --compact --json",
+          "mcpHint": "filedo MCP find_text(paths=[<path>..], pattern=[<text>..], regex?, before?, after?, exclude-line?, max-line-chars?, compact:true)"
         },
         {
           "heads": ["set-content", "writealltext"],

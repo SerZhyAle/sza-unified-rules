@@ -342,7 +342,7 @@ try {
     Ensure-SmokeDir $type
     Write-SmokeUtf8 (Join-Path $type 'type.json') '{"title":"Probe","match":{"overlay":["B"]}}'
     Write-SmokeUtf8 (Join-Path $type 'MEMORY.md') '- TYPE-MARKER'
-    Invoke-SessionStartCase 'invariants part - no type memory' $adopter -Part Invariants -MemoryRoot $memory -MustContain $page -MustNotContain 'TYPE-MARKER'
+    Invoke-SessionStartCase 'invariants part - no type memory' $adopter -Part Invariants -MemoryRoot $memory -MustContain $page.TrimEnd() -MustNotContain 'TYPE-MARKER'
     Invoke-SessionStartCase 'type memory part - no invariants' $adopter -Part TypeMemory -MemoryRoot $memory -MustContain 'TYPE-MARKER' -MustNotContain 'Hard invariants'
     Write-SmokeUtf8 (Join-Path $type 'MEMORY.md') ('- TYPE-MARKER ' + ('z' * 9000))
     Invoke-SessionStartCase 'type memory over the line - names it' $adopter -Part TypeMemory -MemoryRoot $memory -MustContain (Join-Path $type 'MEMORY.md') -MustNotContain 'TYPE-MARKER'

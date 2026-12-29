@@ -325,7 +325,7 @@ $posixRoots = @(
 # zero - a quoted grep pattern starting with a slash is not touched.
 $nativeHeads = @('pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe')
 
-$findAdvice = 'Use the Glob or Grep tool, or the project''s own catalog/index query script where it has one.'
+$findAdvice = 'Use the filedo MCP list or find_text function, or the project''s own catalog/index query script where it has one.'
 
 foreach ($seg in (Split-UnquotedSegments $scanned)) {
     if ([string]::IsNullOrWhiteSpace($seg)) { continue }

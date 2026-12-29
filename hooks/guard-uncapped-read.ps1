@@ -165,7 +165,7 @@ $updated['limit'] = $WindowLines
 
 $notice = "sza guard-uncapped-read: $name is over $WindowLines lines and this Read carried no 'limit', " +
           "so it was windowed to the first $WindowLines lines - THE REST OF THE FILE IS NOT SHOWN. If " +
-          "you were locating something, narrow with one Grep or Glob and re-issue this Read with an " +
+          "you were locating something, narrow with one filedo find_text and re-issue this Read with an " +
           "'offset' and 'limit' covering the region. If you genuinely need the whole file - auditing an " +
           "implementation end to end, reviewing a file at the project's size ceiling - re-issue it once " +
           "with an explicit 'limit' large enough (e.g. 2000) and this hook steps aside; an explicit " +

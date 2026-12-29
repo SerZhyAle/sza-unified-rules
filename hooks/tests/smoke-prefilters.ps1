@@ -69,6 +69,17 @@ if (-not $bash) { Cannot-Verify 'Git Bash (Git\bin\bash.exe) not found' }
 try { $registered = (Read-PrefilterUtf8 $hooksJson) | ConvertFrom-Json }
 catch { Cannot-Verify "hooks.json is not valid JSON: $_" }
 
+# An inline command that is too long cannot be passed on Windows: Claude Code then refuses the whole tool call. A
+# long filter belongs in a script file (prefilter-docs.sh, prefilter-own-programs.sh).
+$inlineLimit = 2000
+$overLimit = @($registered.hooks.PSObject.Properties.Value.hooks.command | Where-Object { $_.Length -gt $inlineLimit })
+$cases++
+if ($overLimit.Count -eq 0) { Write-Host "PASS  every registered command is at most $inlineLimit characters" }
+else {
+    $failures++
+    foreach ($c in $overLimit) { Write-Host ("FAIL  registered command of {0} characters: {1}.." -f $c.Length, $c.Substring(0, 80)) }
+}
+
 # Recover the command string of the PreToolUse registration that invokes a given script.
 function Get-RegisteredCommand([string]$scriptName) {
     foreach ($group in $registered.hooks.PreToolUse) {
@@ -278,9 +289,9 @@ Assert-Case 'source file write'               $budgetPat (EditJson 'P:/repo/src/
 
 # ------------------------------------------------------- the own-programs nudge: match => the hook runs
 
-$ownCmd = Get-RegisteredCommand 'nudge-own-programs.ps1'
-if (-not $ownCmd) { Cannot-Verify 'no PreToolUse registration invokes nudge-own-programs.ps1' }
-$ownPat = Get-CasePattern $ownCmd
+$ownCmd = Get-RegisteredCommand 'prefilter-own-programs.sh'
+if (-not $ownCmd) { Cannot-Verify 'no PreToolUse registration invokes prefilter-own-programs.sh' }
+$ownPat = Get-CasePattern (Read-PrefilterUtf8 (Join-Path $hooksDir 'prefilter-own-programs.sh'))
 if (-not $ownPat) { Cannot-Verify 'could not recover the case pattern from the nudge-own-programs registration' }
 
 Write-Host '--- nudge-own-programs pre-filter (must REACH: copy, list/size, checksum, delete/move, archive, replace-text, wait, sys-query) ---'
@@ -338,15 +349,12 @@ Assert-Case 'Invoke-Command remote session'   $ownPat (Json 'pwsh -Command "Invo
 
 # PowerShell matcher registration for nudge-own-programs.ps1 (CANONR-0761).
 $psOwnGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'PowerShell' })
-$psOwn = @($psOwnGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*nudge-own-programs.ps1*' })
+$psOwn = @($psOwnGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*prefilter-own-programs.sh*' })
 $psOwnPat = $null
-if ($psOwn.Count -eq 0) { $failures++; Write-Host 'FAIL: no PowerShell-matcher registration invokes nudge-own-programs.ps1' }
+if ($psOwn.Count -eq 0) { $failures++; Write-Host 'FAIL: no PowerShell-matcher registration invokes prefilter-own-programs.sh' }
 else {
     Write-Host 'PASS: nudge-own-programs is registered under the PowerShell matcher'
-    $psOwnPat = Get-CasePattern ([string]$psOwn[0].command)
-    if (-not $psOwnPat) { Cannot-Verify 'could not recover the case pattern from the PowerShell nudge-own-programs registration' }
-    if ($ownPat -cne $psOwnPat) { $failures++; Write-Host 'FAIL: Bash and PowerShell nudge-own-programs pre-filters differ' }
-    else { Write-Host 'PASS: Bash and PowerShell nudge-own-programs pre-filters match' }
+    $psOwnPat = $ownPat   # both matchers run the same script, so there is one pattern
     Assert-Case 'PS Get-ChildItem -Recurse'       $psOwnPat (Json 'Get-ChildItem src -Recurse') 'match'
     Assert-Case 'PS Get-WinEvent'                 $psOwnPat (Json 'Get-WinEvent -LogName Application') 'match'
     Assert-Case 'PS Get-EventLog'                 $psOwnPat (Json 'Get-EventLog -LogName System') 'match'

@@ -1,3 +1,5 @@
 # The inbox conformance vector is replayed byte for byte (S0045, INBOX-PACKET.md section 7): an EOL
 # conversion on checkout would change its bytes and break the frozen SHA-256s.
 tools/tests/data/inbox-ticket-vector/** -text
+# Git Bash runs the hook scripts from the plugin clone: keep them LF whatever core.autocrlf says.
+*.sh text eol=lf
