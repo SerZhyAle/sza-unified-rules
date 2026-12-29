@@ -17,7 +17,8 @@
     13 push and pull route through FileDO copy (--to-host/--from-host) with alias lookup, trailing slash, no ssh/scp call,
     and lease release; 14 push and pull fall back to scp with one-line stderr reasons (disabled, missing flag, unconfigured
     host, exit 10 unknown host, exit 15 unreachable, fail-closed readOnly probe); 15 FileDO read-only refusal stops exit 2
-    and status unknown stops exit 1 without falling back to scp.
+    and status unknown stops exit 1 without falling back to scp; 16 sync-settings sets devices.leasesDir to the harness
+    lease store when absent or blank, keeps another folder and refuses a devices field that is not an object.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -272,6 +273,32 @@ try {
             Assert-That ($r.Code -eq 2 -and -not (Test-Called)) "bad='$bad': $($r.Code) $($r.Text)"
             Assert-That ((Get-Content -LiteralPath $settingsFile -Raw) -eq $bad) "file modified on refusal for bad='$bad'"
         }
+    }
+    Run-Case '16. sync-settings sets devices.leasesDir only when absent' {
+        $fdState = Join-Path $scratch 'fd-state-16'
+        New-Item -ItemType Directory -Path $fdState -Force | Out-Null
+        $env:FILEDO_STATE_DIR = $fdState
+        $settingsFile = Join-Path $fdState 'cli-settings.json'
+        $cfg = Join-Path $scratch 'stage-sync-16.json'
+        [IO.File]::WriteAllText($cfg, '{"stages":[],"hosts":[{"name":"live","ssh":"live","leaseKey":"node:live"}]}', $utf8)
+        $store = Join-Path $portfolio 'devices'
+        foreach ($seed in '{}', '{"devices":null}', '{"devices":{"holderEnv":"H"}}', '{"devices":{"leasesDir":"  "}}') {
+            [IO.File]::WriteAllText($settingsFile, $seed, $utf8)
+            $r = Invoke-Tool 'sync-settings' @{ Config = $cfg; Json = $true }
+            Assert-That ($r.Code -eq 0) "seed='$seed': $($r.Code) $($r.Text)"
+            $doc = (Get-Content -LiteralPath $settingsFile -Raw) | ConvertFrom-Json
+            Assert-That (($r.Text.Trim() | ConvertFrom-Json).leasesDirState -eq 'added' -and $doc.devices.leasesDir -eq $store) "seed='$seed': $($r.Text)"
+            if ($seed -like '*holderEnv*') { Assert-That ($doc.devices.holderEnv -eq 'H') 'devices.holderEnv lost' }
+        }
+        $other = '{"hosts":[{"name":"live","ssh":"live","kind":"windows"}],"devices":{"leasesDir":"X:/Other"}}'
+        [IO.File]::WriteAllText($settingsFile, $other, $utf8)
+        $r = Invoke-Tool 'sync-settings' @{ Config = $cfg }
+        Assert-That ($r.Code -eq 0 -and $r.Text -match 'devices\.leasesDir X:/Other \(another folder') "other folder: $($r.Code) $($r.Text)"
+        Assert-That ((Get-Content -LiteralPath $settingsFile -Raw) -eq $other) 'another folder must not be rewritten'
+        $bad = '{"devices":[1]}'
+        [IO.File]::WriteAllText($settingsFile, $bad, $utf8)
+        $r = Invoke-Tool 'sync-settings' @{ Config = $cfg }
+        Assert-That ($r.Code -eq 2 -and (Get-Content -LiteralPath $settingsFile -Raw) -eq $bad) "non-object devices: $($r.Code) $($r.Text)"
     }
     $fdStub = @'
 $mode = [string]$env:HOST_STUB_FD_MODE

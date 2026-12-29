@@ -21,6 +21,8 @@
     list          - the catalog; contacts nobody.
     sync-settings - merge `stages` and `hosts` from stage.json into FileDO's cli-settings.json (FILEDO_STATE_DIR or
                     %LOCALAPPDATA%\FileDO\state), preserving unrelated settings and other host entries; contacts nobody.
+                    Also sets devices.leasesDir to the harness lease store when it is absent, so a FileDO with the
+                    lease commands shares that store; another value stays and is reported.
                     Bare drive-letter readOnly entries ("D:") are normalized to drive roots ("D:/"). Note: under
                     unresolved filedo:FILEDO-1822, an empty optical drive root in readOnly (not-ready DriveType 5) is
                     kept intact so read-only protection is not weakened, and may fail closed on remote FileDO writes
@@ -238,6 +240,29 @@ function Test-FileDoHostEqual($Existing, $Desired) {
     return $true
 }
 
+# devices.leasesDir points FileDO at this harness's lease store (DEVICE-LEASE). Written only when absent: @{ dir; state },
+# state 'added', 'unchanged', or 'preserved' for another folder, which keeps the lease steps off FileDO.
+function Set-FileDoLeaseStore([Collections.IDictionary]$Root, [string]$SettingsPath) {
+    $key = $Root.Keys | Where-Object { $_ -ieq 'devices' } | Select-Object -First 1
+    if (-not $key) { $key = 'devices' }
+    $devices = $Root[$key]
+    if ($null -eq $devices) { $devices = [pscustomobject]@{} }
+    elseif ($devices -isnot [Management.Automation.PSCustomObject]) {
+        Stop-Host 2 "${SettingsPath}: '$key' must be a JSON object; refusing to overwrite"
+    }
+    $match = Get-DeviceFileDoStoreMatch ([pscustomobject]@{ devices = $devices })
+    if ($match -ne 'none') {
+        $state = if ($match -eq 'match') { 'unchanged' } else { 'preserved' }
+        return @{ dir = [string](Get-DeviceLeaseNodeProperty $devices 'leasesDir'); state = $state }
+    }
+    $dir = [IO.Path]::GetFullPath((Get-DeviceLeaseDir))
+    $blank = $devices.PSObject.Properties | Where-Object { $_.Name -ieq 'leasesDir' } | Select-Object -First 1
+    if ($blank) { $blank.Value = $dir }
+    else { $devices | Add-Member -NotePropertyName leasesDir -NotePropertyValue $dir }
+    $Root[$key] = $devices
+    return @{ dir = $dir; state = 'added' }
+}
+
 function Sync-FileDoHostSettings([object[]]$Catalog) {
     $catalogPath = if ($Config) { $Config } elseif ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
     $target = Resolve-FileDoSettingsPath
@@ -326,7 +351,8 @@ function Sync-FileDoHostSettings([object[]]$Catalog) {
         }
     }
 
-    $changed = (-not $exists) -or ($added -gt 0) -or ($updated -gt 0)
+    $lease = Set-FileDoLeaseStore $root $settingsPath
+    $changed = (-not $exists) -or ($added -gt 0) -or ($updated -gt 0) -or ($lease.state -eq 'added')
     if ($changed) {
         $root[$hostsKey] = $merged.ToArray()
         # Write via .NET atomic replace: FileDO write-text refuses targets inside its own data folder (exit 12).
@@ -352,6 +378,8 @@ function Sync-FileDoHostSettings([object[]]$Catalog) {
         preserved       = $preserved
         normalizedRoots = $normalizedRoots
         total           = $merged.Count
+        leasesDir       = $lease.dir
+        leasesDirState  = $lease.state
     }
 }
 
@@ -627,6 +655,8 @@ if ($Verb -eq 'sync-settings') {
     if ($Json) { ConvertTo-Json -InputObject $summary -Compress -Depth 4; exit 0 }
     $note = if ($summary.normalizedRoots -gt 0) { ", normalized $($summary.normalizedRoots) drive root(s)" } else { '' }
     Write-Output ("windows-host: sync-settings {0}: added {1}, updated {2}, unchanged {3}, preserved {4}{5}" -f $summary.settingsPath, $summary.added, $summary.updated, $summary.unchanged, $summary.preserved, $note)
+    $leaseNote = @{ added = 'added'; unchanged = 'already set'; preserved = 'another folder, left as is; lease steps stay local' }[$summary.leasesDirState]
+    Write-Output "windows-host: devices.leasesDir $($summary.leasesDir) ($leaseNote)"
     exit 0
 }
 

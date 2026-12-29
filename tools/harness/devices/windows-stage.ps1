@@ -132,9 +132,8 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
-. (Join-Path $PSScriptRoot '_device-rest.ps1')
 # Local copies and temp removal go through FileDO; the guest scripts below run on the stage and stay native.
-. (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Resolve-SzaFileDoCli')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
 
 $sshExe = if ($env:SZA_STAGE_SSH) { $env:SZA_STAGE_SSH } else { 'ssh' }
 $scpExe = if ($env:SZA_STAGE_SCP) { $env:SZA_STAGE_SCP } else { 'scp' }
@@ -647,6 +646,7 @@ function Restart-StageGuest($Stage, [string]$OldBoot) {
 
 # Starts or hard-restarts the stage's Hyper-V machine on this PC.
 function Set-StageVm($Stage, [string]$Action) {
+    if (-not (Test-Path -LiteralPath 'Function:\Invoke-StageVm')) { . (Join-Path $PSScriptRoot '_device-rest.ps1') }
     $answer = Invoke-StageVm -Vm $Stage.Vm -Action $Action
     if ($answer -ne 'ok') { Stop-Stage 2 "Hyper-V could not $Action VM $($Stage.Vm): $answer" }
 }
@@ -848,7 +848,10 @@ foreach ($item in $Pull) {
 $script:viewerSeen = $false
 function Suspend-Stage([object[]]$Entry) {
     if ($KeepRunning -or $script:viewerSeen) { return }
-    foreach ($item in @($Entry | Where-Object { $_ -and $_.Vm })) {
+    $withVm = @($Entry | Where-Object { $_ -and $_.Vm })
+    if ($withVm.Count -eq 0) { return }
+    if (-not (Test-Path -LiteralPath 'Function:\Invoke-StageVm')) { . (Join-Path $PSScriptRoot '_device-rest.ps1') }
+    foreach ($item in $withVm) {
         $answer = Invoke-StageVm -Vm $item.Vm -Action save
         if ($answer -eq 'ok') { Write-Output "windows-stage: [$($item.Name)] asleep" }
         elseif ($answer -eq 'viewer') { Write-Output "windows-stage: [$($item.Name)] left running: a Hyper-V window shows it" }

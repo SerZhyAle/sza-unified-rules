@@ -2355,9 +2355,20 @@ function Invoke-ProbeRemovalBatch {
     # Recorded before the acquire, because the release below must give back only what this call
     # took. A domain this session already held is not ours to release.
     $acquired = @()
+    $lockReason = $null
     if ($domains.Count -gt 0) {
-        $topUp = Resolve-AgentLockTopUp -Domains $domains
-        $acquired = @($topUp.Missing)
+        # CANONR-1471: a hold of this session whose reason names one of these tickets is the same work -
+        # the caller closing what it is editing - so its reason is reused. Any other hold of the session
+        # belongs to another agent and this call queues behind it like a foreign one.
+        $mySession = Get-AgentSessionId
+        foreach ($domain in $domains) {
+            $status = Get-AgentLockStatus -Name $domain
+            if (-not $status.Exists -or $status.Stale -or [string]$status.SessionId -ne $mySession) { continue }
+            if (@($withProbes | Where-Object { [string]$status.Reason -match ('(?<![A-Za-z0-9-])' + [regex]::Escape($_) + '(?![A-Za-z0-9])') }).Count -gt 0) {
+                $lockReason = [string]$status.Reason
+                break
+            }
+        }
     }
 
     # What the lock's reason names: the ticket alone when there is one (the text the per-ticket path
@@ -2369,10 +2380,13 @@ function Invoke-ProbeRemovalBatch {
         '{0} tickets ({1}{2})' -f $withProbes.Count, $shown, $more
     }
 
+    if (-not $lockReason) { $lockReason = "{0} probe removal on BlockNeedUserTest exit" -f $reasonLabel }
     $enterOut = @()
     $enterExit = 0
     if ($domains.Count -gt 0) {
-        $enterOut = & (Get-SzaHarnessScript 'locks/enter-code-lock.ps1') -Reason ("{0} probe removal on BlockNeedUserTest exit" -f $reasonLabel) -Files $files 2>&1
+        $topUp = Resolve-AgentLockTopUp -Domains $domains -Reason $lockReason
+        $acquired = @($topUp.Missing)
+        $enterOut = & (Get-SzaHarnessScript 'locks/enter-code-lock.ps1') -Reason $lockReason -Files $files 2>&1
         $enterExit = $LASTEXITCODE
     }
     $enterText = (@($enterOut) | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
@@ -2380,16 +2394,16 @@ function Invoke-ProbeRemovalBatch {
     if ($enterExit -eq 4) {
         # Withdraw the queue place this call just took (S2098). Leaving it would park this session
         # at the head of the Code queue with nothing to do under it.
-        & (Get-SzaHarnessScript 'locks/withdraw-lock-ticket.ps1') -Name 'Code' | Out-Null
+        & (Get-SzaHarnessScript 'locks/withdraw-lock-ticket.ps1') -Name 'Code' -Reason $lockReason | Out-Null
         foreach ($oneId in $withProbes) {
-            $results[$oneId] = ("Cannot clear the probes of '{0}' now: a code lock for {1} is held by another session, and this request was queued and then withdrawn. Queue state:{2}{3}{2}When the lock is free, re-run this transition after running: {4}" -f $oneId, ($domains -join ', '), [Environment]::NewLine, $enterText, $removeCommand.Replace('{Id}', $oneId))
+            $results[$oneId] = ("Cannot clear the probes of '{0}' now: a code lock for {1} is held by another holder, and this request was queued and then withdrawn. Queue state:{2}{3}{2}When the lock is free, re-run this transition after running: {4}" -f $oneId, ($domains -join ', '), [Environment]::NewLine, $enterText, $removeCommand.Replace('{Id}', $oneId))
         }
         return $results
     }
     if ($enterExit -ne 0) {
         # A top-up can take some domains before it fails; give those back before refusing.
         foreach ($domain in $acquired) {
-            & (Get-SzaHarnessScript 'locks/exit-code-lock.ps1') -Name $domain | Out-Null
+            & (Get-SzaHarnessScript 'locks/exit-code-lock.ps1') -Name $domain -Reason $lockReason | Out-Null
         }
         foreach ($oneId in $withProbes) {
             $results[$oneId] = ("Cannot clear the probes of '{0}': enter-code-lock.ps1 exited {1}.{2}{3}" -f $oneId, $enterExit, [Environment]::NewLine, $enterText)
@@ -2428,7 +2442,7 @@ function Invoke-ProbeRemovalBatch {
     }
     finally {
         foreach ($domain in $acquired) {
-            & (Get-SzaHarnessScript 'locks/exit-code-lock.ps1') -Name $domain | Out-Null
+            & (Get-SzaHarnessScript 'locks/exit-code-lock.ps1') -Name $domain -Reason $lockReason | Out-Null
         }
     }
 

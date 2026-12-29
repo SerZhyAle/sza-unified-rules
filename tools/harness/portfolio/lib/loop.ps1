@@ -41,7 +41,7 @@ $script:PqLaunchFailBackoffSeconds = @(30, 120)
 $script:PqResourceWaitRecheckSeconds = 60
 # Test seam: when > 0, overrides the wait-loop poll slice duration in milliseconds (0 = use $poll * 1000).
 $script:PqWaitPollMsOverride = 0
-# Default idle, slot-wait, noAgent, and pause wait slice duration in milliseconds (5 s reduces FileDO wait spawns 5x).
+# Default idle, slot-wait, noAgent, memory-floor, and pause wait slice duration in milliseconds (5 s reduces FileDO wait spawns 5x).
 $script:PqIdleWaitSliceMs = 5000
 # Cooldown before retrying a failed code-change reload when watched file write times have not changed (CANONR-0696).
 $script:PqCodeRetryCooldownSeconds = 30
@@ -5002,8 +5002,10 @@ function Start-PqLoop {
                 if ($null -ne $outcomeRes.costUsd) { $runRow.costUsd = $outcomeRes.costUsd }
                 if ($rowSpecHash) { $runRow.specHash = $rowSpecHash }
                 if ($outcomeRes.progressed) { $runRow.progressed = $true }
-                if ($outcomeRes.launchBackend) { $runRow.launchBackend = $outcomeRes.launchBackend }
-                if ($outcomeRes.fallbackReason) { $runRow.fallbackReason = $outcomeRes.fallbackReason }
+                $passBackend = [string](Get-PqValue $outcomeRes 'launchBackend' '')
+                if ($passBackend) { $runRow.launchBackend = $passBackend }
+                $passFallback = [string](Get-PqValue $outcomeRes 'fallbackReason' '')
+                if ($passFallback) { $runRow.fallbackReason = $passFallback }
                 $passDomainDrift = Get-PqValue $outcomeRes 'domainDrift' $null
                 if ($null -ne $passDomainDrift) { $runRow.domainDrift = $passDomainDrift }
                 if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
@@ -5077,8 +5079,8 @@ function Start-PqLoop {
                 $null = Invoke-PqLedgerWatch -Registry $Registry -Log $log -Run $runId -Worker $slot -Repos @($repoKey) -LivePasses @($endedPass) -PathsCache $pathsCache
                 # TASK-FLOW 0.74 section 50 items B and E: record cross-audit pass outcomes or queue qualifying closures.
                 $footerNotes = [Collections.Generic.List[string]]::new()
-                if ($compactConsole -and $outcomeRes.fallbackReason) {
-                    $footerNotes.Add("backend: direct (fallback: $($outcomeRes.fallbackReason))")
+                if ($compactConsole -and $passFallback) {
+                    $footerNotes.Add("backend: direct (fallback: $passFallback)")
                 }
                 $footerFiled = [Collections.Generic.List[string]]::new()
                 $caPost = $null
@@ -5329,6 +5331,8 @@ function Start-PqLoop {
                         'no-progress'        { 'NO-PROGRESS' }
                         'provider-error'     { 'PROVIDER ERR' }
                         'readOnlyViolation'  { 'RO VIOLATION' }
+                        # Another session took the ticket between the rank and the runner's claim: nothing was launched.
+                        'claim-lost-before-launch' { 'BUSY' }
                         default              { 'FAILED' }
                     }
                     $badgeColor = switch ($badge) {
@@ -5343,6 +5347,7 @@ function Start-PqLoop {
                         'AUDIT BOUNCE' { 'Cyan' }
                         'HANDOFF'      { 'Cyan' }
                         'BLOCKED'      { 'Yellow' }
+                        'BUSY'         { 'Yellow' }
                         'NO-PROGRESS'  { 'DarkYellow' }
                         'LIMIT'        { 'Magenta' }
                         default        { 'Red' }
@@ -5381,7 +5386,8 @@ function Start-PqLoop {
                         Write-PqCardField -Label $lbl -Text $doneText -LabelColor 'DarkGray' -TextColor 'White' -Width $ruleW -MaxLines 4
                     }
                     elseif ($badge -notin $okBadges) {
-                        Write-PqCardField -Label 'Result:' -Text "ended with $($outcomeRes.outcome) (no summary)" -LabelColor 'DarkGray' -TextColor 'Gray' -Width $ruleW -MaxLines 2
+                        $endText = if ($badge -ceq 'BUSY') { 'another session holds the ticket - no agent was launched' } else { "ended with $($outcomeRes.outcome) (no summary)" }
+                        Write-PqCardField -Label 'Result:' -Text $endText -LabelColor 'DarkGray' -TextColor 'Gray' -Width $ruleW -MaxLines 2
                     }
                     if ($checksText) {
                         Write-PqCardField -Label 'Checks:' -Text $checksText -LabelColor 'DarkGray' -TextColor 'Gray' -Width $ruleW -MaxLines 2

@@ -150,8 +150,14 @@ try {
 
     Run-Case 'never blocks: own build, nested child of the build, dead build' {
         Remove-LockFiles
+        $selfProc = Get-Process -Id $PID
+        Write-LockFile -Domain 'Build.Phone' -HolderPid $PID -ProcStart $selfProc.StartTime.Ticks -Session 'lock-build-order-self'
+        Assert-That ($null -eq (Get-AgentLockCompilingBuild -CodeDomains @('Code.Phone'))) 'the process was blocked by its own build'
+
+        # CANONR-1472: another live process of the same session MUST still block edits.
+        Remove-LockFiles
         Write-LockFile -Domain 'Build.Phone' -HolderPid $parent.Id -ProcStart $parent.StartTime.Ticks -Session 'lock-build-order-self'
-        Assert-That ($null -eq (Get-AgentLockCompilingBuild -CodeDomains @('Code.Phone'))) 'the session was blocked by its own build'
+        Assert-That ($null -ne (Get-AgentLockCompilingBuild -CodeDomains @('Code.Phone'))) 'a sibling process of the same session did not block edits'
 
         Remove-LockFiles; Write-ForeignBuild
         Assert-That ($null -ne (Get-AgentLockCompilingBuild -CodeDomains @('Code.Phone'))) 'control: the foreign build is not seen'

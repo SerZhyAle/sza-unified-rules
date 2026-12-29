@@ -24,6 +24,7 @@ using PQShell.Modern.State;
 using PQShell.Modern.Surfaces;
 using PQShell.Modern.Telemetry;
 using PQShell.Modern.Terminal;
+using PQShell.Modern.Ui.Dashboard;
 using PQShell.Modern.Ui.Panels;
 using PQShell.Modern.Voice;
 using PQShell.Modern.Workbench;
@@ -205,6 +206,7 @@ namespace PQShell.Modern.Ui
                 _ => Dialogs.CreateProvidersPage()), replace: true);
             HelpWindow = new ContextHelpWindow(Host);
             Host.HelpOpener = (topicId, anchor) => HelpWindow.TryShowTopic(topicId, anchor);
+            Registry.DashboardModule?.SetShellHooks(BuildDashboardHooks());
 
             if (Registry.RemoteBridgeRuntime != null)
             {
@@ -946,6 +948,56 @@ namespace PQShell.Modern.Ui
                     return HealthHookResult.Fallback($"Selected {request.RepoKey} in Project Workspace for nightly check.");
                 },
                 UseDefaultShellUrlOpener = true
+            };
+        }
+
+        private DashboardShellHooks BuildDashboardHooks()
+        {
+            void ShowInMainWindow(string moduleId)
+            {
+                NavigateToModule(moduleId);
+                MainWindow?.Activate();
+            }
+
+            void OpenObservatoryWindow(string viewMode)
+            {
+                Registry.WorkerObservatoryModule?.SetActiveViewMode(viewMode);
+                OpenTearOffWindow(PqSurfaceIds.WorkerObservatory);
+            }
+
+            return new DashboardShellHooks
+            {
+                Workers = BuildObservatoryNavigationHooks(),
+                OpenModule = ShowInMainWindow,
+                OpenModuleWindow = moduleId => OpenTearOffWindow(moduleId),
+                OpenQuestions = () =>
+                {
+                    Registry.InboxQuizModule?.SetActiveViewMode(ModernUiStateStore.InboxQuizViewWorkbench);
+                    ShowInMainWindow(PqSurfaceIds.InboxQuiz);
+                },
+                OpenQueueWindow = () =>
+                {
+                    Registry.InboxQuizModule?.SetActiveViewMode(ModernUiStateStore.InboxQuizViewPortfolioQueue);
+                    OpenTearOffWindow(PqSurfaceIds.InboxQuiz);
+                },
+                OpenWorkersWindow = () => OpenObservatoryWindow(ModernUiStateStore.ObservatoryViewWorkers),
+                OpenPassesWindow = () => OpenObservatoryWindow(ModernUiStateStore.ObservatoryViewRecentPasses),
+                OpenConsoleWindow = () => OpenConsoleWindow(),
+                OpenNewSpec = () => Dialogs.OpenNewSpec(),
+                DictateAsync = TriggerDictationHotkeyAsync,
+                OpenReport = kind => Dialogs.OpenReport(kind),
+                ExportChartsAsync = Registry.TelemetryModule == null ? null : () => Registry.TelemetryModule.Coordinator.ExportWebReportAsync(),
+                ExportStatsAsync = Registry.TelemetryModule == null ? null : () => Registry.TelemetryModule.Coordinator.ExportProjectStatsReportAsync(),
+                OpenProviders = () => Dialogs.OpenProviders(),
+                OpenProviderLimits = () => Dialogs.OpenProviderLimits(),
+                OpenGradeRoutes = () => Dialogs.OpenProviderRoutes(),
+                OpenRegisterProject = () => Dialogs.OpenRegisterProject(),
+                OpenDoctor = () => Dialogs.OpenDoctor(),
+                OpenGuide = () => Host.OpenHelp("module." + PqSurfaceIds.Dashboard, string.Empty),
+                OpenAbout = () => Dialogs.OpenAbout(),
+                CycleTheme = () => CycleTheme(),
+                StatusLine = BuildStatusLine,
+                RefreshStatus = () => _ = RefreshStatusSnapshotAsync()
             };
         }
 
@@ -1700,6 +1752,10 @@ namespace PQShell.Modern.Ui
                     // Flow board refresh must never block status snapshot updates.
                 }
                 MainWindow?.RefreshStatus();
+                if (_tearOffWindows.TryGetValue(PqSurfaceIds.Dashboard, out KitWindow? dashboardWindow))
+                {
+                    dashboardWindow.RefreshStatus();
+                }
             }
             catch
             {
@@ -2311,6 +2367,7 @@ namespace PQShell.Modern.Ui
             Registry.CodeChangesModule?.Dispose();
             Registry.TelemetryModule?.Dispose();
             Registry.WorkerObservatoryModule?.Dispose();
+            Registry.DashboardModule?.Dispose();
             Registry.TerminalDeckModule?.Dispose();
             if (_ownsRemarksVoiceService)
             {

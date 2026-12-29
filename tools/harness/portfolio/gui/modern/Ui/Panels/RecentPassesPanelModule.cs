@@ -85,10 +85,15 @@ namespace PQShell.Modern.Ui.Panels
         internal static PqDataTableHost<PortfolioPassItem> BuildPassesTableHost(
             PqKitHost host,
             DashboardActionCoordinator coordinator,
-            string contextKey)
+            string contextKey,
+            bool forDashboard = false)
         {
             _ = coordinator;
             PqTableColumnMeta[] meta = PqDashboardColumns.GetRecentPassesColumns();
+            if (forDashboard)
+            {
+                PqDashboardColumns.ShowByDefault(meta, "finished", "cost", "exitCode");
+            }
             var byId = meta.ToDictionary(m => m.Id, StringComparer.Ordinal);
 
             return PqDataTableHost.Create(

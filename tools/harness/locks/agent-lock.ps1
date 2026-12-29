@@ -216,31 +216,6 @@ function Get-AgentLockQueueDir {
     return $queueDir
 }
 
-function Get-AgentSessionTranscriptPath {
-    <#
-    .SYNOPSIS
-        Full path of an agent session's transcript file, or $null when it cannot be located.
-    .DESCRIPTION
-        Resolved ONCE, at enqueue time, and stored in the ticket. A queue poll runs every few
-        seconds and must read small files only (S1432 strategic 3.2) - rescanning the whole
-        ~/.claude/projects tree on each poll would break that.
-    #>
-    param([string]$SessionId)
-
-    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
-    $projectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
-    if (-not (Test-SzaFileDoPath -Path $projectsRoot -PathType Container -DotNet)) { return $null }
-    $fileName = "$SessionId.jsonl"
-    try {
-        foreach ($dir in (Get-SzaFileDoChildDirectories -Path $projectsRoot -IncludeHidden)) {
-            $candidate = [System.IO.Path]::Combine($dir, $fileName)
-            # native-guard: per-project transcript scan loop (~20 ms/call vs <0.01 ms native)
-            if ([System.IO.File]::Exists($candidate)) { return $candidate }
-        }
-    } catch { }
-    return $null
-}
-
 function New-AgentLockTicket {
     <#
     .SYNOPSIS
@@ -265,12 +240,14 @@ function New-AgentLockTicket {
     $sessionId = Get-AgentSessionId
     $transcriptPath = Get-AgentSessionTranscriptPath -SessionId $env:CLAUDE_CODE_SESSION_ID
 
-    # One session, one place. A skill that asks twice (checked, went off to do lock-free work,
+    # One holder, one place. A skill that asks twice (checked, went off to do lock-free work,
     # came back and asked again) must keep the place it already earned, not take a second one -
     # observed live: a sibling session held two consecutive tickets in the Code queue, which
-    # both inflates the queue and lets one agent occupy two turns.
+    # both inflates the queue and lets one agent occupy two turns. CANONR-1471: the holder is
+    # (session, reason), so two agents of one session each keep their own place.
     if (-not $ForceNew) {
-        $existing = @(Get-AgentLockQueue -Name $Name | Where-Object { [string]$_.sessionId -eq $sessionId })
+        $existing = @(Get-AgentLockQueue -Name $Name | Where-Object {
+                [string]$_.sessionId -eq $sessionId -and -not (Test-AgentTicketOtherHolder -Name $Name -Reason $Reason -Ticket $_ -MatchProcess) })
         if ($existing.Count -gt 0) {
             # S2577: the place is kept, the PROCESS carrying it is stamped afresh. A session whose
             # first build was killed inherits the killed process's pid here, and reason 1b below
@@ -397,57 +374,6 @@ function Test-AgentTicketProcessAlive {
         if ($started -gt $writtenAt.AddMinutes(1)) { return $false }
     }
     return $true
-}
-
-function Get-AgentOwnerQuietMinutes {
-    <#
-    .SYNOPSIS
-        Minutes since the freshest sign of life from a session, or $null when no mark is readable.
-    .DESCRIPTION
-        S2413. The marks are exactly the ones Get-AgentTicketLiveness already judges by - the
-        transcript write counting the subagent subtree, the record's own heartbeat, the newest chat
-        line - so a signal built on this number and the eviction built on that verdict can never
-        disagree about the same owner (S1621). No fourth source is added here.
-
-        It reports a number and judges nothing: no threshold is read, because a threshold belongs to
-        the resource and every caller already takes its own from $Script:AgentLockTimings.
-
-        The transcript path is resolved only when the caller has none - resolving it walks the whole
-        projects tree, while every record that matters stored the path at enqueue time.
-    #>
-    param(
-        [Parameter(Mandatory)][AllowEmptyString()][string]$SessionId,
-        [string]$TranscriptPath,
-        # Epoch milliseconds, as a ticket or a lease stores its heartbeat.
-        [object]$LastSeenAt
-    )
-
-    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
-
-    if ([string]::IsNullOrWhiteSpace($TranscriptPath)) {
-        try { $TranscriptPath = Get-AgentSessionTranscriptPath -SessionId $SessionId } catch { $TranscriptPath = $null }
-    }
-
-    $marks = @()
-    if (-not [string]::IsNullOrWhiteSpace($TranscriptPath)) {
-        try {
-            $write = Get-AgentSessionTranscriptLastWrite -TranscriptPath $TranscriptPath
-            if ($null -ne $write) { $marks += $write }
-        }
-        catch { }
-    }
-    if ($null -ne $LastSeenAt -and "$LastSeenAt" -ne '') {
-        try { $marks += [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$LastSeenAt).LocalDateTime } catch { }
-    }
-    try {
-        $chatSeen = Get-AgentChatLastSeen -AgentId $SessionId
-        if ($null -ne $chatSeen) { $marks += $chatSeen.ToLocalTime() }
-    }
-    catch { }
-
-    if ($marks.Count -eq 0) { return $null }
-    $freshest = @($marks | Sort-Object -Descending)[0]
-    return [math]::Round(((Get-Date) - $freshest).TotalMinutes, 1)
 }
 
 # S2582. Rates, not per-window constants: the same numbers are run by the external reaper over a
@@ -845,7 +771,7 @@ function Remove-StaleAgentLockTickets {
         #     ticket deliberately outlives the waiter process that earned it.
         # No new constant: the two windows read ReservationMinutes from $Script:AgentLockTimings,
         # which is the single home of every minute in this file.
-        if ($Name -like 'Build*' -and $liveness -eq 'foreign-live' -and
+        if ($Name -like 'Build*' -and ($liveness -eq 'foreign-live' -or ($liveness -eq 'self' -and -not (Test-AgentBuildTicketSameProcess -Ticket $ticket))) -and
             -not (Test-AgentTicketProcessAlive -Ticket $ticket)) {
             $graceMs = [double]$timings.ReservationMinutes * 60000.0
             $sweepNowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -895,8 +821,10 @@ function Remove-StaleAgentLockTickets {
         $headTicket = $head.Ticket
         if (-not ($headTicket.PSObject.Properties['turnGrantedAt'] -and $headTicket.turnGrantedAt)) { continue }
         # Never the caller's own head: this sweep runs on the acquire path, so without this the
-        # session would drop the very turn it came to take.
-        if ([string]$headTicket.sessionId -eq $selfSessionId) { continue }
+        # session would drop the very turn it came to take. CANONR-1472: in a Build queue, only
+        # this process's own ticket is spared, not a sibling process sharing the session id.
+        if ([string]$headTicket.sessionId -eq $selfSessionId -and
+            (-not ($Name -like 'Build*') -or (Test-AgentBuildTicketSameProcess -Ticket $headTicket))) { continue }
         # The head may have taken the lock and simply not cleared its ticket yet.
         if ($lockStatus.Exists -and [string]$lockStatus.SessionId -eq [string]$headTicket.sessionId) { continue }
         # S2421: a THIRD session holds the lock, so the head could not enter however hard it tried.
@@ -971,7 +899,12 @@ function Remove-AgentSessionTickets {
     #>
     param(
         [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][string]$SessionId
+        [Parameter(Mandatory)][string]$SessionId,
+        # CANONR-1471: only the tickets of this holder; empty takes every ticket of the session.
+        [string]$Reason = '',
+        # The acquire sweep: another holder's place survives only while a waiter is polling it, so an
+        # abandoned place never heads the queue (S1448) and a waiting sibling is not evicted.
+        [switch]$Acquiring
     )
 
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return 0 }
@@ -985,6 +918,8 @@ function Remove-AgentSessionTickets {
         try { $ticket = Get-SzaFileDoText -Path $file.FullName | ConvertFrom-Json -ErrorAction Stop }
         catch { continue }
         if ([string]$ticket.sessionId -ne $SessionId) { continue }
+        $otherHolder = Test-AgentTicketOtherHolder -Name $Name -Reason $Reason -Ticket $ticket -MatchProcess:$Acquiring
+        if ($otherHolder -and (-not $Acquiring -or ($Name -like 'Build*' -and (Test-AgentTicketProcessAlive -Ticket $ticket)) -or (Test-AgentTicketPolled -Name $Name -Ticket $ticket))) { continue }
         Remove-SzaFileDoItem -Path $file.FullName -Permanent -NoUndo -IgnoreErrors
         $removed++
     }
@@ -1189,7 +1124,8 @@ function Test-AgentLockTurn {
         # a forfeited turn. Reset it here, so the head's reservation is counted from the moment the
         # lock actually became free. Skipped when the head IS the holder: its stamp is the record of
         # the turn it took, and the sweep exempts it on identity anyway.
-        if ([string]$lockStatus.SessionId -ne [string]$head.sessionId) {
+        if ([string]$lockStatus.SessionId -ne [string]$head.sessionId -or
+            (Test-AgentTicketOtherHolder -Name $Name -Reason $lockStatus.Reason -Ticket $head)) {
             [void](Clear-AgentTicketTurnGranted -Ticket $head)
         }
         return [pscustomobject]@{ IsMyTurn = $false; Position = $position; HeadSessionId = $head.sessionId; Reason = 'lock held' }
@@ -1607,13 +1543,127 @@ function Get-AgentLockStatus {
     return [pscustomobject]$result
 }
 
+function ConvertTo-AgentLockHolderReason {
+    param([AllowNull()][AllowEmptyString()][string]$Reason)
+    return (([string]$Reason) -replace '\s+', ' ').Trim().ToLowerInvariant()
+}
+
+function Test-AgentLockSameReason {
+    <#
+    .SYNOPSIS
+        Whether two records of ONE session belong to the same holder (CANONR-1471).
+    .DESCRIPTION
+        Every subagent of one runtime session carries the session's id, so the id alone made two of them
+        one holder: the second was told it already held the first one's lock, and either released it.
+        A code lock and a queue place are therefore held by (session, reason). A side that names no
+        reason is judged by the session alone - a caller written before this rule, or an old record.
+    #>
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Reason,
+        [AllowNull()][AllowEmptyString()][string]$OtherReason
+    )
+    $a = ConvertTo-AgentLockHolderReason -Reason $Reason
+    $b = ConvertTo-AgentLockHolderReason -Reason $OtherReason
+    return (-not $a) -or (-not $b) -or ($a -ceq $b)
+}
+
+function Get-AgentSelfProcStartTicks {
+    if ($null -eq (Get-Variable -Name AgentLockSelfProcStartTicks -Scope Script -ErrorAction Ignore)) {
+        try { $script:AgentLockSelfProcStartTicks = [long](Get-SzaFileDoProcessStart -ProcessId $PID).LocalTicks }
+        catch { $script:AgentLockSelfProcStartTicks = 0L }
+    }
+    return [long]$script:AgentLockSelfProcStartTicks
+}
+
+function Test-AgentBuildTicketSameProcess {
+    <#
+    .SYNOPSIS
+        True when a build queue ticket belongs to this exact OS process (pid and procStart ticks).
+    #>
+    param([Parameter(Mandatory)]$Ticket)
+    if (-not $Ticket -or $Ticket.PSObject.Properties.Name -notcontains 'pid') { return $false }
+    $ticketPid = 0
+    try { $ticketPid = [int]$Ticket.pid } catch { return $false }
+    if ($ticketPid -ne $PID) { return $false }
+    $expectedTicks = 0L
+    if ($Ticket.PSObject.Properties.Name -contains 'procStart' -and $Ticket.procStart) {
+        try { $expectedTicks = [int64]$Ticket.procStart } catch { $expectedTicks = 0L }
+    }
+    $selfStart = Get-AgentSelfProcStartTicks
+    if ($expectedTicks -eq 0L -or $selfStart -eq 0L) { return $true }
+    return ($expectedTicks -eq $selfStart)
+}
+
+function Test-AgentTicketOtherHolder {
+    <#
+    .SYNOPSIS
+        A ticket of this session that belongs to another holder.
+    .DESCRIPTION
+        CANONR-1471: Code queues key on (session, reason).
+        CANONR-1472: Build queues separate sibling processes under one session; with -MatchProcess,
+        a live sibling process is another holder, while a dead process falls back to reason matching
+        so dead-waiter handoff still works.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()][AllowEmptyString()][string]$Reason,
+        [Parameter(Mandatory)]$Ticket,
+        [switch]$MatchProcess
+    )
+    $theirs = if ($Ticket.PSObject.Properties['reason']) { [string]$Ticket.reason } else { '' }
+    if ($Name -like 'Code*') {
+        return (-not (Test-AgentLockSameReason -Reason $Reason -OtherReason $theirs))
+    }
+    if ($Name -like 'Build*' -and $MatchProcess) {
+        if (Test-AgentBuildTicketSameProcess -Ticket $Ticket) { return $false }
+        if (Test-AgentTicketProcessAlive -Ticket $Ticket) { return $true }
+    }
+    return (-not (Test-AgentLockSameReason -Reason $Reason -OtherReason $theirs))
+}
+
+function Test-AgentTicketPolled {
+    <#
+    .SYNOPSIS
+        Whether something polled this ticket within the reservation window - a waiter that is still there.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)]$Ticket
+    )
+    if (-not $Ticket.PSObject.Properties['lastSeenAt'] -or -not $Ticket.lastSeenAt) { return $false }
+    $ageMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [int64]$Ticket.lastSeenAt
+    return $ageMs -le ([double](Get-AgentLockTimings -Name $Name).ReservationMinutes * 60000.0)
+}
+
+function Get-AgentLockSessionReasons {
+    <#
+    .SYNOPSIS
+        The distinct reasons this session holds live CODE locks under, among the named domains.
+    #>
+    param([Parameter(Mandatory)][string[]]$Domains)
+
+    $sessionId = Get-AgentSessionId
+    $reasons = [ordered]@{}
+    foreach ($domain in $Domains) {
+        $status = Get-AgentLockStatus -Name $domain
+        if (-not $status.Exists -or $status.Stale -or [string]$status.SessionId -ne $sessionId) { continue }
+        $key = ConvertTo-AgentLockHolderReason -Reason $status.Reason
+        if ($key -and -not $reasons.Contains($key)) { $reasons[$key] = [string]$status.Reason }
+    }
+    return @($reasons.Values)
+}
+
 function Resolve-AgentLockTopUp {
     <#
     .SYNOPSIS
-        Split a requested domain set into what this session already holds and what is still
+        Split a requested domain set into what this holder already has and what is still
         missing, and judge whether a top-up (acquire the missing domains, keep the held ones) is
-        safe. Returns @{ Domains; Held; Missing; AscendingSafe }.
+        safe. Returns @{ Domains; Held; Missing; AscendingSafe; OtherHolds }.
     .DESCRIPTION
+        CANONR-1471: with -Reason, a domain this session holds under ANOTHER reason is missing, not
+        held - it belongs to another agent of the session - and is listed in OtherHolds. Without it
+        the session alone decides.
+
         S2200. `Enter-AgentLockDomain` has no self-ownership check - a domain this session already
         holds is judged "busy" exactly like a foreign holder's, so a superset request queues the
         caller behind its own lock. That queue entry can never be granted from the outside (the
@@ -1631,7 +1681,8 @@ function Resolve-AgentLockTopUp {
         here and must fall back to release-then-retake, never a direct grant.
     #>
     param(
-        [Parameter(Mandatory)][string[]]$Domains
+        [Parameter(Mandatory)][string[]]$Domains,
+        [string]$Reason = ''
     )
 
     $ordered = Sort-AgentLockDomains -Domain $Domains
@@ -1639,11 +1690,17 @@ function Resolve-AgentLockTopUp {
 
     $held = @()
     $missing = @()
+    $otherHolds = @()
     foreach ($domain in $ordered) {
         $status = Get-AgentLockStatus -Name $domain
-        $isMine = $status.Exists -and -not $status.Stale -and
+        $isSession = $status.Exists -and -not $status.Stale -and
             [string]$status.SessionId -eq $sessionId
-        if ($isMine) { $held += $domain } else { $missing += $domain }
+        if ($isSession -and (Test-AgentLockSameReason -Reason $Reason -OtherReason $status.Reason)) {
+            $held += $domain
+            continue
+        }
+        $missing += $domain
+        if ($isSession) { $otherHolds += [pscustomobject]@{ Domain = $domain; Reason = [string]$status.Reason } }
     }
 
     $rankOf = @{}
@@ -1663,6 +1720,7 @@ function Resolve-AgentLockTopUp {
         Held          = $held
         Missing       = $missing
         AscendingSafe = $ascendingSafe
+        OtherHolds    = $otherHolds
     }
 }
 
@@ -1748,7 +1806,7 @@ function Enter-AgentLockDomain {
     # Get-AgentSessionId returned when New-AgentLockTicket ran - a second chain here would sweep
     # nothing and leave this session parked at its own head.
     $acquiringSessionId = Get-AgentSessionId
-    [void](Remove-AgentSessionTickets -Name $Name -SessionId $acquiringSessionId)
+    [void](Remove-AgentSessionTickets -Name $Name -SessionId $acquiringSessionId -Reason $Reason -Acquiring)
     if ($Ticket -and $Ticket.path -and (Test-SzaFileDoPath -Path $Ticket.path)) {
         Remove-SzaFileDoItem -Path $Ticket.path -Permanent -NoUndo -IgnoreErrors
     }
@@ -1864,7 +1922,7 @@ function Enter-AgentLock {
         # Rollback. Releasing what this call took is the whole of "all or nothing": a caller left
         # holding the domains it managed to get would block every session whose set overlaps
         # them, for as long as it waits for the one it could not.
-        foreach ($domain in $taken) { Exit-AgentLockDomain -Name $domain }
+        foreach ($domain in $taken) { Exit-AgentLockDomain -Name $domain -Reason $Reason }
 
         # CANONR-0516: on BlockedBy 'build', Status is the build lock's, BuildDomain the build and
         # Covered the code domains of this set it compiles; both empty for an ordinary refusal.
@@ -1921,11 +1979,16 @@ function Exit-AgentLock {
         changed under the build (Write-AgentBuildEditReport). The exit is -ExitCode when given, else
         the last native exit code of the process - read first, before anything here runs a command -
         so a leaf build script that releases in its `finally` gets the report without an edit.
+
+        CANONR-1471: -Reason releases only that holder's code locks. Without it the release acts on the
+        session's locks only while they name one reason: with two or more the caller cannot be told
+        apart, so every code domain stays and one release command per holder is printed.
     #>
     param(
         [Parameter(Mandatory)][string]$Name,
         [string[]]$Domains,
-        [Nullable[int]]$ExitCode = $null
+        [Nullable[int]]$ExitCode = $null,
+        [string]$Reason = ''
     )
 
     # CANONR-0730: unset until the process runs a native command, and a strict-mode read of it throws.
@@ -1954,9 +2017,21 @@ function Exit-AgentLock {
             $global:LASTEXITCODE = $lastExit
         }
     }
-    $heldBefore = @($resolved | Where-Object { (Get-AgentLockStatus -Name $_).Exists })
-    foreach ($domain in $resolved) {
-        Exit-AgentLockDomain -Name $domain
+    $releasable = $resolved
+    if ([string]::IsNullOrWhiteSpace($Reason)) {
+        $codeDomains = @($resolved | Where-Object { (Get-AgentLockLegacyName -Name $_) -eq 'Code' -or $_ -eq 'Code' })
+        $holders = @(if ($codeDomains.Count -gt 0) { Get-AgentLockSessionReasons -Domains $codeDomains })
+        if ($holders.Count -gt 1) {
+            Write-Host "Code locks of this session are held under $($holders.Count) reasons - this release names none, so all of them stay (CANONR-1471). Release yours by its reason:" -ForegroundColor Yellow
+            foreach ($held in $holders) {
+                Write-Host "    $(Get-SzaInvocation 'locks/exit-code-lock.ps1') -Reason '$($held -replace "'", "''")'" -ForegroundColor Gray
+            }
+            $releasable = @($resolved | Where-Object { $codeDomains -notcontains $_ })
+        }
+    }
+    $heldBefore = @($releasable | Where-Object { (Get-AgentLockStatus -Name $_).Exists })
+    foreach ($domain in $releasable) {
+        Exit-AgentLockDomain -Name $domain -Reason $Reason
     }
     # S2372: say what actually went away - an owner-checked release may leave a file in place.
     $gone = @($heldBefore | Where-Object { -not (Get-AgentLockStatus -Name $_).Exists })
@@ -1973,7 +2048,7 @@ function Exit-AgentLock {
     # that file covers every domain of its type, including the ones this caller did not take.
     if (-not $Domains -and $null -eq (Get-AgentLockLegacyName -Name $Name)) {
         $legacyPath = Join-Path (Get-SzaPath 'locksDir') "$($Name.ToUpper()).LOCK"
-        if (Test-SzaFileDoPath -Path $legacyPath) { Exit-AgentLockDomain -Name $Name }
+        if (Test-SzaFileDoPath -Path $legacyPath) { Exit-AgentLockDomain -Name $Name -Reason $Reason }
     }
 }
 
@@ -1998,7 +2073,11 @@ function Exit-AgentLockDomain {
             already Tier-2/advisory (see agent-lock.ps1 header), so the small risk of racing an
             unrelated concurrent release is an acceptable soft failure mode.
     #>
-    param([Parameter(Mandatory)][string]$Name)
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        # CANONR-1471: the code holder releasing; a lock of the same session under another reason stays.
+        [string]$Reason = ''
+    )
 
     $path = Get-AgentLockPath -Name $Name
     if (-not (Test-SzaFileDoPath -Path $path)) { return }
@@ -2030,12 +2109,14 @@ function Exit-AgentLockDomain {
         $mySessionId = $callerIdentity.Id
         $ownerSessionId = [string]$status.SessionId
         $callerIsUnnamed = $callerIdentity.HostWalk -ne 'not-reached'
+        $sameReason = Test-AgentLockSameReason -Reason $Reason -OtherReason $status.Reason
         $isMine = [string]::IsNullOrWhiteSpace($ownerSessionId) -or
-                  ($ownerSessionId -eq $mySessionId) -or
+                  ($ownerSessionId -eq $mySessionId -and $sameReason) -or
                   ($ownerSessionId -match '^pid-\d+$' -and $callerIsUnnamed) -or
                   $status.Stale
         if (-not $isMine) {
-            Write-Host "$($Name.ToUpper()).LOCK belongs to session $ownerSessionId (reason: '$($status.Reason)') - leaving it in place." -ForegroundColor Yellow
+            $whose = if ($ownerSessionId -eq $mySessionId) { 'another holder of this session' } else { "session $ownerSessionId" }
+            Write-Host "$($Name.ToUpper()).LOCK belongs to $whose (reason: '$($status.Reason)') - leaving it in place." -ForegroundColor Yellow
             return
         }
         Remove-SzaFileDoItem -Path $path -Permanent -NoUndo -IgnoreErrors

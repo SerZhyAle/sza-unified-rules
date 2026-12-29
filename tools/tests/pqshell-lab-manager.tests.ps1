@@ -710,7 +710,7 @@ emulator-5558          device product:wear_emu model:Wear_OS_Watch avd:Wear_AVD
 
     Assert-Check '9.1 Owner Hold atomic write, foreign-live refusal/override, and safe clear' (
         $holdOn.Ok -and $holdOn.IsOwnerHoldActive -and
-        $holdJson.sessionId -ceq 'owner-hold' -and
+        $holdJson.sessionId -ceq 'owner-hold' -and $holdJson.schema -eq 1 -and
         $holdJson.reason -ceq 'Owner Hold' -and
         $holdJson.project -ceq 'pqshell' -and
         (-not $refuseForeign.Ok) -and $refuseForeign.RequiresForeignOverrideConfirmation -and $foreignStillThere -and

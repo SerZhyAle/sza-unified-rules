@@ -75,7 +75,7 @@ namespace PQShell.Modern.Ui.Panels
             _tearOffContent = null;
         }
 
-        internal (PqDataTableHost<PortfolioReleaseRepoItem> Host, ListSpec<PortfolioReleaseRepoItem> Spec) BuildReleasesTable(string contextKey)
+        internal (PqDataTableHost<PortfolioReleaseRepoItem> Host, ListSpec<PortfolioReleaseRepoItem> Spec) BuildReleasesTable(string contextKey, bool forDashboard = false)
         {
             PqTableColumnMeta[] meta = PqDashboardColumns.GetReleasesColumns();
             var byId = meta.ToDictionary(m => m.Id, StringComparer.Ordinal);
@@ -139,7 +139,7 @@ namespace PQShell.Modern.Ui.Panels
                 emptyText: "No release targets found",
                 emptyDetail: "Run 'pq releases -Json' or register repositories to inspect release ledgers.",
                 filterText: r => $"{r.Key} {r.LastBuild} {r.ErrorText}",
-                details: BuildReleaseDetails,
+                details: forDashboard ? null : BuildReleaseDetails,
                 defaultCommand: "releases.open-notes");
             return (table, spec);
         }

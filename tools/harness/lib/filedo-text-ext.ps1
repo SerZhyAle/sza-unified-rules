@@ -347,9 +347,11 @@ function Get-SzaFileDoTextLines {
                     if ($fileLen -gt 1048576) { $limit = [long]($fileLen + 4096) }
                 } catch { }
             }
+            # A default answer carries the text twice (`lines` and `text`); one copy is asked for (CANONR-1466).
+            $only = if (Test-SzaFileDoCliOption -Operation 'read-text' -Option '--only') { 'text' } else { '' }
             $res = $null
             if (Test-SzaFileDoMcpReady) {
-                $res = Invoke-SzaFileDoMcpReadText -FullPath $full -Head $Head -Tail $Tail -MaxBytes $limit -AllowExitCodes @(0, 10)
+                $res = Invoke-SzaFileDoMcpReadText -FullPath $full -Head $Head -Tail $Tail -MaxBytes $limit -Only $only -AllowExitCodes @(0, 10)
             }
             $usedMcp = ($null -ne $res)
             $resVia = if ($usedMcp) { [string]$res.Via } else { '' }
@@ -367,6 +369,10 @@ function Get-SzaFileDoTextLines {
                     [void]$argsList.Add('--max-bytes')
                     [void]$argsList.Add([string]$limit)
                 }
+                if ($only) {
+                    [void]$argsList.Add('--only')
+                    [void]$argsList.Add($only)
+                }
                 $res = Invoke-SzaFileDoJson -Operation 'read-text' -Arguments $argsList.ToArray() -AllowExitCodes @(0, 10) -NoStat
             }
             $exitCode = $res.ExitCode
@@ -375,7 +381,7 @@ function Get-SzaFileDoTextLines {
                 $way = 'fallback'
                 $reason = 'binary-file'
                 $exitCode = 0
-            } elseif (-not $res.Ok -or $res.ExitCode -ne 0 -or -not $res.Json -or -not $res.Json.data -or (-not $res.Json.data.PSObject.Properties['lines'] -and -not ($usedMcp -and $res.Json.data.PSObject.Properties['text']))) {
+            } elseif (-not $res.Ok -or $res.ExitCode -ne 0 -or -not $res.Json -or -not $res.Json.data -or (-not $res.Json.data.PSObject.Properties['lines'] -and -not $res.Json.data.PSObject.Properties['text'])) {
                 if ($usedMcp) { $reason = $resVia }
                 $msg = if ($res.Friction) { $res.Friction } elseif ($res.Json -and $res.Json.PSObject.Properties['message']) { [string]$res.Json.message } else { '' }
                 throw "filedo read-text failed for '$Path' (exit $($res.ExitCode)): $msg"

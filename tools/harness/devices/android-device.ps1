@@ -200,6 +200,9 @@
 .PARAMETER KeepLease
     Keep the auto-acquired device lease after the command exits.
 
+.PARAMETER Holder
+    Optional label inside the session (see device-lease.ps1), default SZA_DEVICE_HOLDER.
+
 .PARAMETER Help
     Display comment-based help and exit 0.
 
@@ -288,6 +291,7 @@ param(
     [switch]$KeepRotation,
     [switch]$NoRestore,
     [switch]$KeepLease,
+    [string]$Holder = '',
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -360,10 +364,15 @@ function Release-RunOwnedLeases {
     if ($script:keepAutoLeaseOnExit) { return }
     if ($script:autoLeaseKeys.Count -eq 0) { return }
     try {
-        [void](Invoke-DeviceLease -Verb Release -Id $script:autoLeaseKeys)
+        [void](Invoke-DeviceLease -Verb Release -Id $script:autoLeaseKeys -Holder $script:DeviceHolder)
     }
     catch { }
     $script:autoLeaseKeys = @()
+}
+
+$script:DeviceHolder = Resolve-DeviceLeaseHolder $Holder
+if (-not (Test-DeviceLeaseHolder $script:DeviceHolder)) {
+    Fail 1 "device-lease: holder '$($script:DeviceHolder)' is not a plain label (letters, digits and . _ : -, at most 64)."
 }
 
 $script:adb = $null
@@ -670,7 +679,7 @@ function Claim-DeviceLeaseForTarget {
     $adbBin = Require-Adb
     $keys = @(Get-AndroidDeviceLeaseKeys -AdbPath $adbBin -Serial $Serial -OnlineSerials $OnlineSerials)
     if ($keys.Count -eq 0) { $keys = @($Serial) }
-    $claim = Invoke-DeviceLease -Verb Claim -Id $keys -Reason $Reason
+    $claim = Invoke-DeviceLease -Verb Claim -Id $keys -Reason $Reason -Holder $script:DeviceHolder
     if ($claim.Exit -eq 3) { Fail 3 $claim.Text }
     if ($claim.Exit -ne 0) { Fail 1 $claim.Text }
     if ($claim.Outcome -eq 'claimed') {
@@ -707,7 +716,7 @@ function Select-TargetDevice {
     $ordered = @(Get-AndroidDevicePreferenceOrder -Serials $online)
     $candidates = $ordered
     if ($RequireLease) {
-        $allLeases = @(Get-DeviceLeases | Where-Object { $_.liveness -ne 'foreign-stale' })
+        $allLeases = @(Get-DeviceLeases -Holder $script:DeviceHolder | Where-Object { $_.liveness -ne 'foreign-stale' })
         $foreignKeys = @($allLeases | Where-Object { -not $_.mine } | ForEach-Object { $_.id })
         $free = [System.Collections.Generic.List[string]]::new()
         $heldHolders = [System.Collections.Generic.List[string]]::new()
@@ -1149,7 +1158,7 @@ switch ($Verb.ToLowerInvariant()) {
             -RepoKey $repoKey `
             -PassId $passId `
             -WaitMarkerPath $waitMarkerPath `
-            -Claim { Invoke-DeviceLease -Verb Claim -Id $avdKey -Reason 'android-device boot' }
+            -Claim { Invoke-DeviceLease -Verb Claim -Id $avdKey -Reason 'android-device boot' -Holder $script:DeviceHolder }
         $leaseAnswer = $slotWait.Lease
         if ($leaseAnswer.Exit -ne 0) {
             if ($leaseAnswer.Exit -ne 3) { Fail 1 $leaseAnswer.Text }
@@ -1197,7 +1206,7 @@ switch ($Verb.ToLowerInvariant()) {
         $devs = @(Get-AndroidOnlineDevices -AdbPath $adbBin)
         if ($devs.Count -eq 0) { Fail 2 'no online device' }
         $ordered = @(Get-AndroidDevicePreferenceOrder -Serials $devs)
-        $leases = @(Get-DeviceLeases | Where-Object { $_.liveness -ne 'foreign-stale' })
+        $leases = @(Get-DeviceLeases -Holder $script:DeviceHolder | Where-Object { $_.liveness -ne 'foreign-stale' })
         $rows = foreach ($id in $ordered) {
             $res = Invoke-AndroidAdbBounded -AdbPath $adbBin -Id $id -TimeoutMs 10000 -AdbArgs @('shell',
                 'getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.build.characteristics')
@@ -1258,7 +1267,7 @@ switch ($Verb.ToLowerInvariant()) {
             $selected = $DeviceId
         }
         elseif ($ClaimFree) {
-            $leases = @(Get-DeviceLeases | Where-Object { $_.liveness -ne 'foreign-stale' })
+            $leases = @(Get-DeviceLeases -Holder $script:DeviceHolder | Where-Object { $_.liveness -ne 'foreign-stale' })
             $foreign = @($leases | Where-Object { -not $_.mine } | ForEach-Object { $_.id })
             foreach ($cand in $ordered) {
                 if ($script:ModuleWasNamed) {
@@ -1296,7 +1305,7 @@ switch ($Verb.ToLowerInvariant()) {
 
         if ($Claim -or $ClaimFree) {
             $keys = @(Get-AndroidDeviceLeaseKeys -AdbPath $adbBin -Serial $selected -OnlineSerials $ordered)
-            $cl = Invoke-DeviceLease -Verb Claim -Id $keys -Reason 'android-device ready'
+            $cl = Invoke-DeviceLease -Verb Claim -Id $keys -Reason 'android-device ready' -Holder $script:DeviceHolder
             if ($cl.Exit -eq 3) { & $stopReady 7 'device-leased' $cl.Text $readyData }
             if ($cl.Exit -ne 0) { & $stopReady 7 'lease-error' $cl.Text $readyData }
             $readyData.leaseKeys = $keys
@@ -1993,7 +2002,7 @@ switch ($Verb.ToLowerInvariant()) {
         $preservedRotation = [ordered]@{}
         # A lease that `boot` took belongs to this run too, so state-check shuts that emulator down.
         $stateKey = Get-StateKeyForDevice $id
-        $bootKeys = @(Get-DeviceLeases | Where-Object { $_.mine -and $_.reason -eq 'android-device boot' -and ($_.id -replace '^avd:', 'avd-') -ieq $stateKey } | ForEach-Object id)
+        $bootKeys = @(Get-DeviceLeases -Holder $script:DeviceHolder | Where-Object { $_.mine -and $_.reason -eq 'android-device boot' -and ($_.id -replace '^avd:', 'avd-') -ieq $stateKey } | ForEach-Object id)
         $preservedLeaseKeys = @(@($script:autoLeaseKeys) + $bootKeys | Select-Object -Unique)
         $existing = Read-AndroidStateJournal -Path $path
         if ($null -ne $existing) {

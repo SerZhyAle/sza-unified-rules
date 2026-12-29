@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -34,6 +35,7 @@ namespace PQShell.Modern.Stage
     {
         private static readonly string[] CoreParityModules =
         {
+            PqSurfaceIds.Dashboard,
             PqSurfaceIds.ProjectWorkspace,
             PqSurfaceIds.InboxQuiz,
             PqSurfaceIds.Releases,
@@ -51,6 +53,7 @@ namespace PQShell.Modern.Stage
 
         private static readonly string[] ShotModules =
         {
+            PqSurfaceIds.Dashboard,
             PqSurfaceIds.ProjectWorkspace,
             PqSurfaceIds.InboxQuiz,
             PqSurfaceIds.Releases,
@@ -607,11 +610,20 @@ namespace PQShell.Modern.Stage
                 && tb.ActualHeight > 0)
             {
                 Size desired = tb.DesiredSize;
-                double overflowW = desired.Width - tb.ActualWidth;
-                double overflowH = desired.Height - tb.ActualHeight;
-                if (overflowW > 2.5 || overflowH > 2.5)
+                Thickness margin = tb.Margin;
+                // WPF DesiredSize includes FrameworkElement.Margin whereas ActualWidth/ActualHeight exclude it.
+                var metrics = ComputeTextBlockContentOverflow(
+                    desired.Width,
+                    desired.Height,
+                    margin.Left,
+                    margin.Top,
+                    margin.Right,
+                    margin.Bottom,
+                    tb.ActualWidth,
+                    tb.ActualHeight);
+                if (metrics.OverflowWidth > 2.5 || metrics.OverflowHeight > 2.5)
                 {
-                    result.Issues.Add($"{context}: clipped TextBlock '{Truncate(tb.Text, 40)}' desired={desired.Width:0.#}x{desired.Height:0.#} actual={tb.ActualWidth:0.#}x{tb.ActualHeight:0.#}");
+                    result.Issues.Add($"{context}: clipped TextBlock '{Truncate(tb.Text, 40)}' desired={metrics.DesiredContentWidth:0.#}x{metrics.DesiredContentHeight:0.#} actual={tb.ActualWidth:0.#}x{tb.ActualHeight:0.#}");
                 }
                 else
                 {
@@ -623,6 +635,21 @@ namespace PQShell.Modern.Stage
                             result.Issues.Add($"{context}: overflowing TextBlock '{Truncate(tb.Text, 40)}' right={bounds.Value.Right:0.#}/{windowRect.Right:0.#} bottom={bounds.Value.Bottom:0.#}/{windowRect.Bottom:0.#}");
                         }
                     }
+                }
+            }
+
+            if (node is TextBlock titleTb
+                && titleTb.Visibility == Visibility.Visible
+                && !string.IsNullOrWhiteSpace(titleTb.Text)
+                && titleTb.ActualWidth > 0
+                && titleTb.ActualHeight > 0
+                && (string.Equals(titleTb.Name, "PART_Title", StringComparison.Ordinal)
+                    || string.Equals(AutomationProperties.GetAutomationId(titleTb), "page-title", StringComparison.Ordinal)))
+            {
+                var titleWrap = EvaluatePageTitleWrapping(titleTb.FontSize, titleTb.LineHeight, titleTb.ActualHeight);
+                if (titleWrap.Wrapped)
+                {
+                    result.Issues.Add($"{context}: wrapped page title '{Truncate(titleTb.Text, 40)}' actual={titleTb.ActualWidth:0.#}x{titleTb.ActualHeight:0.#} maxSingleLine={titleWrap.MaxAllowedHeight:0.#}");
                 }
             }
 
@@ -673,6 +700,37 @@ namespace PQShell.Modern.Stage
                 DependencyObject child = VisualTreeHelper.GetChild(node, i);
                 Traverse(child, rootVisual, windowRect, context, result);
             }
+        }
+
+        internal static (double DesiredContentWidth, double DesiredContentHeight, double OverflowWidth, double OverflowHeight) ComputeTextBlockContentOverflow(
+            double desiredWidth,
+            double desiredHeight,
+            double marginLeft,
+            double marginTop,
+            double marginRight,
+            double marginBottom,
+            double actualWidth,
+            double actualHeight)
+        {
+            double marginW = (double.IsFinite(marginLeft) ? marginLeft : 0.0) + (double.IsFinite(marginRight) ? marginRight : 0.0);
+            double marginH = (double.IsFinite(marginTop) ? marginTop : 0.0) + (double.IsFinite(marginBottom) ? marginBottom : 0.0);
+            double desiredContentW = Math.Max(0.0, desiredWidth - marginW);
+            double desiredContentH = Math.Max(0.0, desiredHeight - marginH);
+            return (desiredContentW, desiredContentH, desiredContentW - actualWidth, desiredContentH - actualHeight);
+        }
+
+        internal static (bool Wrapped, double SingleLineHeight, double MaxAllowedHeight) EvaluatePageTitleWrapping(
+            double fontSize,
+            double lineHeight,
+            double actualHeight)
+        {
+            double safeFont = double.IsFinite(fontSize) && fontSize > 0.0 ? fontSize : 15.0;
+            double singleLine = double.IsFinite(lineHeight) && lineHeight > 0.0
+                ? lineHeight
+                : safeFont * 1.4;
+            double maxAllowed = singleLine * 1.5;
+            bool wrapped = double.IsFinite(actualHeight) && actualHeight > maxAllowed;
+            return (wrapped, singleLine, maxAllowed);
         }
 
         private static bool IsInsideScrollViewer(DependencyObject node)

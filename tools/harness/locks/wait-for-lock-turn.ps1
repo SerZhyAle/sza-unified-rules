@@ -226,7 +226,7 @@ while ($true) {
             # reporting a turn the caller cannot use.
             $taken = Enter-AgentLock -Name $Name -Reason $Reason -Domains $domains -Tickets $tickets
             if ($taken.Acquired) {
-                Write-Host "$Name acquired in the waiter ($seqText, waited ${waited}s). Edit now; release with exit-code-lock.ps1 (or let post-change.ps1 do it)." -ForegroundColor Green
+                Write-Host "$Name acquired in the waiter ($seqText, waited ${waited}s). Edit now; release with exit-code-lock.ps1 -Reason '$($Reason -replace "'", "''")' (or let post-change.ps1 do it)." -ForegroundColor Green
                 Write-TurnMarker -Outcome 'acquired' -Tickets $tickets -Detail 'taken by the waiter'
                 exit 0
             }

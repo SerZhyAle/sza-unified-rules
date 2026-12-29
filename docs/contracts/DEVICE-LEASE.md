@@ -5,7 +5,7 @@
 | Contract | `DEVICE-LEASE` |
 | Version | 0.1, draft |
 | Home | the shared contracts catalog, domain `device-lease/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
-| Role | **producer and consumer (partial 0.1)**: `sza-unified-rules` implements legacy schema-1 lease files, key/holder grammar, `owner-hold`, atomic claims, owner-checked release, legacy sweep, and caller-side policy (node maps, emulator slot caps + memory floor, rest/power-down) in `tools/harness/devices/_device-lease.ps1` and `tools/harness/devices/device-lease.ps1`; `.lease.lock`, `ownerPid`/`ownerPidStartTicks`, and FileDO delegation are planned under `filedo:FILEDO-1912`. The contract owner is `shared` |
+| Role | **producer and consumer (0.1)**: `sza-unified-rules` implements rules 2-7 and the caller-side policy of rule 9 (node maps, emulator slot caps + memory floor, rest/power-down) in `tools/harness/devices/_device-lease.ps1` and `tools/harness/devices/device-lease.ps1`, and hands claim, release, renew and sweep to FileDO when it may serve this store (`tools/harness/devices/_device-lease-filedo.ps1`). Rule 8 is FileDO's. The contract owner is `shared` |
 
 ## What binds here
 
@@ -48,13 +48,15 @@ tools:
 
 ## Current status
 
-- `tools/harness/devices/_device-lease.ps1` and `tools/harness/devices/device-lease.ps1` implement schema-1
-  lease files, key/holder grammar, `owner-hold`, atomic claims, owner-checked release, legacy stale sweep,
-  and caller-side target policies.
-- `.lease.lock`, `ownerPid`/`ownerPidStartTicks` liveness probing, RFC3339/Unix-seconds timestamp parsing,
-  and FileDO delegation remain open for follow-up under `filedo:FILEDO-1912` (so `REGISTRY.md` records
-  `canon (the harness)` as `partial 0.1`).
-
+- **Two paths, one store.** With an installed `filedo` that has `devices claim|release|renew|sweep` and a
+  `devices.leasesDir` equal to the harness store, those steps go through FileDO; otherwise the local path does them on
+  the same files, under the same `.lease.lock`. `List` and `Status` always read the files.
+- **What the local path writes:** no `ownerPid`; its leases are judged by the legacy branch of rule 7.
+- **Beyond rule 7:** the local path also counts subagent transcripts and chat lines as activity.
+- **Owner holds without `schema`** (written by PQShell before CANONR-1462) are respected here. FileDO reads them as
+  corrupt, so while one lies in the store the harness does not hand a step to FileDO.
+- **Proof:** `tools/tests/device-lease-filedo.tests.ps1` (both paths over one store, needs such a FileDO build) and
+  `tools/tests/device-lease.tests.ps1` (the local path).
 ## Pointers and references
 
 Cite this contract everywhere by id and rule (`DEVICE-LEASE` rules 1-9), never by catalog filesystem path.

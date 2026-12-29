@@ -52,10 +52,42 @@ try {
     Assert-True ($line -notmatch 'unprovable' -and $line -match 'RELEASE, not a yield') 'lane line: no unprovable trigger'
 
     # --- the pass after a yield ---
-    $rows = '{"repo":"demo","ticket":"T1","agent":"codex","outcome":"self-yield"}', '{"repo":"demo","ticket":"T2","agent":"codex","outcome":"self-yield"}', '{"repo":"demo","ticket":"T2","agent":"claude","outcome":"ok"}'
-    [IO.File]::WriteAllLines((Join-Path $env:SZA_PORTFOLIO_ROOT 'runs.jsonl'), [string[]]$rows, $utf8)
-    Assert-True ((Get-PqYieldedAgent $env:SZA_PORTFOLIO_ROOT 'demo' 'T1') -ceq 'codex') 'last row self-yield names the agent'
-    Assert-True ((Get-PqYieldedAgent $env:SZA_PORTFOLIO_ROOT 'demo' 'T2') -ceq '') 'a later row clears it'
+    # Rows in the shape loop.ps1 writes them: `repo` and `id` (CANONR-1466).
+    function New-RunRow([string]$Id, [string]$Agent, [string]$Outcome, [string]$IdField = 'id') {
+        $row = [ordered]@{ run = 'R-1'; pass = "P-$Id-$Agent"; repo = 'demo'; $IdField = $Id; agent = $Agent; model = 'm'; outcome = $Outcome; finishedAt = '2026-12-29T10:00:00' }
+        return ($row | ConvertTo-Json -Compress)
+    }
+    $runsFile = Join-Path $env:SZA_PORTFOLIO_ROOT 'runs.jsonl'
+    function Get-Yielded([string]$Id) { return Get-PqYieldedAgent $env:SZA_PORTFOLIO_ROOT 'demo' $Id }
+    $rows = @((New-RunRow 'T1' 'codex' 'self-yield'), (New-RunRow 'T2' 'codex' 'self-yield'), (New-RunRow 'T2' 'claude' 'ok'), (New-RunRow 'T3' 'codex' 'self-yield' 'ticket'))
+    [IO.File]::WriteAllText($runsFile, ($rows -join "`n") + "`n", $utf8)
+    Assert-True ((Get-Yielded 'T1') -ceq 'codex') 'last row self-yield names the agent'
+    Assert-True ((Get-Yielded 'T2') -ceq '') 'a later row clears it'
+    Assert-True ((Get-Yielded 'T3') -ceq 'codex') 'an old row with `ticket` is read'
+
+    $readTo = $script:PqRunsCache.offset
+    [IO.File]::AppendAllText($runsFile, (New-RunRow 'T1' 'claude' 'ok') + "`n", $utf8)
+    Assert-True ((Get-Yielded 'T1') -ceq '') 'an appended row is seen'
+    Assert-True ($script:PqRunsCache.offset -gt $readTo -and $script:PqRunsCache.lines.Count -eq 5) 'the appended row is added to what was read'
+    [IO.File]::AppendAllText($runsFile, (New-RunRow 'T1' 'gemini' 'self-yield'), $utf8)
+    Assert-True ((Get-Yielded 'T1') -ceq 'gemini') 'a row without its line break counts'
+    [IO.File]::AppendAllText($runsFile, "`n" + '{"run":"R-1","repo":"demo","id":"T1","agent":"cla', $utf8)
+    Assert-True ((Get-Yielded 'T1') -ceq 'gemini') 'a half-written row is not read'
+    [IO.File]::AppendAllText($runsFile, 'ude","outcome":"ok"}' + "`n", $utf8)
+    Assert-True ((Get-Yielded 'T1') -ceq '') 'the row is read once its line ends'
+
+    $rewritten = @(1..12 | ForEach-Object { New-RunRow 'T4' 'codex' 'self-yield' })
+    [IO.File]::WriteAllText($runsFile, ($rewritten -join "`n") + "`n", $utf8)
+    Assert-True ((Get-Yielded 'T4') -ceq 'codex' -and (Get-Yielded 'T2') -ceq '' -and $script:PqRunsCache.lines.Count -eq 12) 'a longer rewrite is read from the start'
+    [IO.File]::WriteAllText($runsFile, (New-RunRow 'T5' 'claude' 'self-yield') + "`n", $utf8)
+    Assert-True ((Get-Yielded 'T5') -ceq 'claude' -and (Get-Yielded 'T4') -ceq '') 'a shortened file is read from the start'
+
+    # The breaker reads the same rows: an old one and one that is no JSON are left out.
+    $old = (New-RunRow 'T6' 'codex' 'ok').Replace('2026-12-29', '2026-12-01')
+    [IO.File]::WriteAllText($runsFile, ((@($old, (New-RunRow 'T7' 'codex' 'ok'), (New-RunRow 'T8' 'claude' 'ok'))) -join "`n") + "`n", $utf8)
+    Assert-True (@(Read-PqBreakerRows $env:SZA_PORTFOLIO_ROOT ([datetime]'2026-12-20') | ForEach-Object { $_.id }) -join ',' -ceq 'T7,T8') 'breaker rows: old ones dropped, file order kept'
+    [IO.File]::AppendAllText($runsFile, "not json`n" + (New-RunRow 'T9' 'codex' 'ok') + "`n", $utf8)
+    Assert-True (@(Read-PqBreakerRows $env:SZA_PORTFOLIO_ROOT | ForEach-Object { $_.id }) -join ',' -ceq 'T6,T7,T8,T9') 'breaker rows: a bad line is skipped'
     $two = [pscustomobject]@{ agentOrder = @('codex', 'claude'); agents = @([pscustomobject]@{ name = 'codex' }, [pscustomobject]@{ name = 'claude' }) }
     $one = [pscustomobject]@{ agentOrder = @('codex'); agents = @([pscustomobject]@{ name = 'codex' }) }
     Assert-True (Test-PqOtherAgentCanTake $two 'codex' 'medium' 50) 'another agent can take it'

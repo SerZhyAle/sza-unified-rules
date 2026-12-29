@@ -1683,7 +1683,7 @@ function Invoke-PassCompileCheckWithLock {
         if ($null -ne $LockRelease) {
             & $LockRelease $lockName $exitCode
         } else {
-            Exit-AgentLock -Name $lockName -ExitCode $exitCode
+            Exit-AgentLock -Name $lockName -ExitCode $exitCode -Reason $Reason
         }
     }
     return [pscustomobject]@{ Ran = $true; ExitCode = $exitCode; Locked = $true; LockName = $lockName; Reason = 'locked' }

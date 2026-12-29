@@ -4,7 +4,7 @@
     Cases:
       1. Get-PqStopFiles parity: STOP, STOP-worker__, STOP-repo__, STOP-agent__, STOP-ticket__, junk skipped, bad level -> pass, absent root -> empty.
       2. Get-PqStopFiles with no STOP* files after Close-SzaFileDoMcpClient makes zero FileDO calls and never reopens filedo engine serve.
-      3. loop.ps1 static invariants: main idle wait, slot-wait, noAgent wait, and pause wait check stops once per tick, use $script:PqIdleWaitSliceMs (5000 ms), pause wait closes MCP client, and case 6d routing stays intact.
+      3. loop.ps1 static invariants: main idle wait, slot-wait, noAgent wait, memory-floor wait, and pause wait check stops once per tick, use $script:PqIdleWaitSliceMs (5000 ms), pause wait closes MCP client, and case 6d routing stays intact.
       4. Idle wait slice executes one stop check per tick, keeps MCP client closed, and wakes promptly when STOP appears mid-wait.
       5. Find-PqAgyTranscript caches directory scans by brain folder mtime and line-1 metadata across appends; new folder invalidates cache.
       6. Step-PqPassFollower -Kind agy backs off on misses, wakes immediately on brain folder mtime change, and performs zero steady-state rescans once matched.
@@ -132,7 +132,7 @@ try {
                 Check ($wl.Extent.Text -match 'sliceWaitMs -ge 1000\) \{ Wait-SzaFileDoDuration') 'wait loop must keep case 6d routing'
             }
         }
-        Check ($checkedCount -eq 3) "expected 3 slice wait loops (idle, slot-wait, noAgent), found $checkedCount"
+        Check ($checkedCount -eq 4) "expected 4 slice wait loops (idle, slot-wait, noAgent, memory-floor), found $checkedCount"
 
         $pauseIf = @($startFn.FindAll({ param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text.Trim() -ceq 'Test-PqPaused' }, $true))
         Check ($pauseIf.Count -eq 1) "expected 1 Test-PqPaused block, found $($pauseIf.Count)"

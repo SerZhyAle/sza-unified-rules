@@ -803,6 +803,50 @@ finally {
     if ([System.IO.Directory]::Exists($amRoot)) { [System.IO.Directory]::Delete($amRoot, $true) }
 }
 
+# ------------------------------------------------------------------ guard-lock-release: nested case
+$lockReleaseCmd = Get-RegisteredCommand 'guard-lock-release.ps1'
+if (-not $lockReleaseCmd) { Cannot-Verify 'no PreToolUse registration invokes guard-lock-release.ps1' }
+$lockReleaseInner = [regex]::Match($lockReleaseCmd, 'case\s+"\$input"\s+in\s+\*''"agent_id"''\*\)\s*case\s+"\$input"\s+in\s+(?<pat>[^)]+)\)')
+if (-not $lockReleaseInner.Success) { Cannot-Verify 'could not recover guard-lock-release inner case pattern from hooks.json' }
+$lockReleasePat = $lockReleaseInner.Groups['pat'].Value.Trim()
+$lockReleaseScript = $lockReleaseCmd -replace 'pwsh\s+-NoProfile\s+-File\s+"[^"]*guard-lock-release\.ps1"', 'echo MATCH'
+$lrRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-lr-pf-' + [guid]::NewGuid().ToString('N'))
+try {
+    Ensure-PrefilterDir $lrRoot
+    $lrPayloads = @(
+        @{ id = 'code_sub';    label = 'lock-release: subagent exit-code-lock matches';    expect = 'match';   json = (@{ agent_id = 'a1'; tool_name = 'PowerShell'; tool_input = @{ command = 'pwsh -File tools/harness/locks/exit-code-lock.ps1' } } | ConvertTo-Json -Compress) }
+        @{ id = 'ticket_sub';  label = 'lock-release: subagent ticket-lease matches';      expect = 'match';   json = (@{ agent_id = 'a1'; tool_name = 'PowerShell'; tool_input = @{ command = 'pwsh -File tools/harness/locks/ticket-lease.ps1 -Verb Claim -Id CANONR-0001' } } | ConvertTo-Json -Compress) }
+        @{ id = 'preamb_sub';  label = 'lock-release: subagent spec-preamble matches';     expect = 'match';   json = (@{ agent_id = 'a1'; tool_name = 'PowerShell'; tool_input = @{ command = 'pwsh -File tools/harness/spec_catalog/spec-preamble.ps1 -Id CANONR-0001' } } | ConvertTo-Json -Compress) }
+        @{ id = 'device_sub';  label = 'lock-release: subagent device-lease matches';      expect = 'match';   json = (@{ agent_id = 'a1'; tool_name = 'PowerShell'; tool_input = @{ command = 'pwsh -File tools/harness/devices/device-lease.ps1 -Verb Claim -Id avd:Pixel_9' } } | ConvertTo-Json -Compress) }
+        @{ id = 'android_sub'; label = 'lock-release: subagent android-device matches';    expect = 'match';   json = (@{ agent_id = 'a1'; tool_name = 'PowerShell'; tool_input = @{ command = 'pwsh -File tools/harness/devices/android-device.ps1 shell -Cmd id' } } | ConvertTo-Json -Compress) }
+        @{ id = 'main_ticket'; label = 'lock-release: main session ticket-lease skips';    expect = 'nomatch'; json = (@{ tool_name = 'PowerShell'; tool_input = @{ command = 'pwsh -File tools/harness/locks/ticket-lease.ps1 -Verb Claim -Id CANONR-0001' } } | ConvertTo-Json -Compress) }
+        @{ id = 'unrel_sub';   label = 'lock-release: subagent unrelated command skips';   expect = 'nomatch'; json = (@{ agent_id = 'a1'; tool_name = 'PowerShell'; tool_input = @{ command = 'pwsh -File tools/check-rules.ps1' } } | ConvertTo-Json -Compress) }
+    )
+    $lrLines = [System.Collections.Generic.List[string]]::new()
+    $lrLines.Add('set -f')
+    foreach ($p in $lrPayloads) {
+        $sq = $p.json.Replace("'", "'\''")
+        $lrLines.Add("out=`$(printf '%s' '$sq' | { $lockReleaseScript ; }); if [ `"`$out`" = MATCH ]; then echo '$($p.id):match'; else echo '$($p.id):nomatch'; fi")
+    }
+    Write-Host '--- guard-lock-release.ps1 (PreToolUse Bash|PowerShell) ---'
+    $lrTmp = Join-Path $lrRoot 'run.sh'
+    Write-PrefilterUtf8 $lrTmp (($lrLines -join "`n") + "`n")
+    $lrOut = @(& $bash $lrTmp 2>&1)
+    $lrMap = @{}
+    foreach ($ln in $lrOut) {
+        if ([string]$ln -match '^([a-z_]+):(match|nomatch)$') { $lrMap[$Matches[1]] = $Matches[2] }
+    }
+    foreach ($p in $lrPayloads) {
+        $script:cases++
+        $actual = if ($lrMap.ContainsKey($p.id)) { $lrMap[$p.id] } else { 'missing' }
+        if ($actual -eq $p.expect) { Write-Host ("PASS  {0,-52} {1}" -f $p.label, $actual) }
+        else { Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $p.label, $p.expect, $actual); $script:failures++ }
+    }
+}
+finally {
+    Remove-PrefilterPath $lrRoot
+}
+
 Invoke-PendingCases
 Write-Host ''
 if ($failures -gt 0) {

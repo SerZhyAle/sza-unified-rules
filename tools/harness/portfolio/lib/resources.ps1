@@ -231,11 +231,14 @@ function Test-PqFileDoLeaseDirMatches {
             if ([IO.File]::Exists($cand)) { $cfgPath = $cand } # native-guard: fast config check
         }
         if (-not $cfgPath -and $env:LOCALAPPDATA) {
-            $cand = Join-Path $env:LOCALAPPDATA 'FileDO\cli-settings.json'
+            $cand = Join-Path $env:LOCALAPPDATA 'FileDO\state\cli-settings.json'
             if ([IO.File]::Exists($cand)) { $cfgPath = $cand } # native-guard: fast config check
         }
         if (-not $cfgPath) { return $true }
-        $cfg = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $cfgPath) -DateKind String
+        # native-guard: fast config check
+        $rawCfg = [IO.File]::ReadAllText($cfgPath)
+        if ($rawCfg.Length -gt 0 -and $rawCfg[0] -eq [char]0xFEFF) { $rawCfg = $rawCfg.Substring(1) }
+        $cfg = ConvertFrom-Json -InputObject $rawCfg -DateKind String
         $devices = Get-PqValue $cfg 'devices' $null
         if ($null -eq $devices) { return $true }
         $configuredDir = ([string](Get-PqValue $devices 'leasesDir' '')).Trim()
@@ -435,7 +438,7 @@ function Get-PqDeviceLeases {
     # Step B: fallback to local device-lease.ps1 Status -Json.
     try {
         $dir = Get-PqDeviceLeaseDir
-        if (-not [IO.Directory]::Exists($dir) -or @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' -IncludeHidden).Count -eq 0) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        if (-not [IO.Directory]::Exists($dir) -or [IO.Directory]::GetFiles($dir, '*.json').Length -eq 0) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
             return @{ ok = $true; why = $null; leases = @(); source = 'device-lease' }
         }
         $tool = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\devices\device-lease.ps1'))
@@ -523,7 +526,7 @@ function Get-PqLiveResourceSnapshot {
 
     $leaseRead = @{ ok = $true; why = $null; leases = @(); source = 'device-lease' }
     $leaseDir = Get-PqDeviceLeaseDir
-    $hasLeaseFiles = [IO.Directory]::Exists($leaseDir) -and @(Get-SzaFileDoChildFiles -Path $leaseDir -Filter '*.json' -IncludeHidden).Count -gt 0 # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+    $hasLeaseFiles = [IO.Directory]::Exists($leaseDir) -and [IO.Directory]::GetFiles($leaseDir, '*.json').Length -gt 0 # native-guard: loop or polled path, the wrapper costs about 21 ms per call
     if ($null -ne $resSnap -or $hasLeaseFiles) {
         try {
             $leaseRead = Get-PqDeviceLeases -TimeoutSeconds $TimeoutSeconds -ResourcesSnapshot $resSnap -FileDoPath $FileDoPath

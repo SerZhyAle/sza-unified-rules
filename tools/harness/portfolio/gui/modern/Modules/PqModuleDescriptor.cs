@@ -11,6 +11,7 @@ namespace PQShell.Modern.Modules
 
     public static class PqSurfaceIds
     {
+        public const string Dashboard = "dashboard";
         public const string ProjectWorkspace = "project-workspace";
         public const string TicketFlowBoard = "ticket-flow-board";
         public const string TicketWorkbench = "ticket-workbench";
@@ -58,6 +59,23 @@ namespace PQShell.Modern.Modules
         {
             return new[]
             {
+                new PqModuleDescriptor
+                {
+                    Id = PqSurfaceIds.Dashboard,
+                    Title = "Dashboard",
+                    IconId = "pq.dashboard",
+                    HelpTopicKey = "module." + PqSurfaceIds.Dashboard,
+                    SectionId = "workspace",
+                    SectionTitle = "Workspace",
+                    IdentityInk = "pq.workspace",
+                    Purpose = "Projects, queue, releases, workers, passes, and the command log on one screen.",
+                    SupportedHostModes = PqModuleHostMode.Both,
+                    Order = 5,
+                    DefaultTearOffWidth = 1440,
+                    DefaultTearOffHeight = 860,
+                    MinTearOffWidth = 760,
+                    MinTearOffHeight = 520
+                },
                 new PqModuleDescriptor
                 {
                     Id = PqSurfaceIds.ProjectWorkspace,

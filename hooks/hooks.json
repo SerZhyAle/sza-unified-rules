@@ -126,6 +126,17 @@
         ]
       },
       {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "input=$(cat); case \"$input\" in *'\"agent_id\"'*) case \"$input\" in *exit-code-lock*|*withdraw-lock-ticket*|*ticket-lease*|*spec-preamble*|*spec-next-preflight*|*device-lease*|*windows-stage*|*windows-host*|*android-device*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-lock-release.ps1\" ;; esac ;; esac",
+            "shell": "bash",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "mcp__filedo__(copy|copy_batch|move|move_batch|delete|write_text|replace_text|undo|android_packages|power)",
         "hooks": [
           {

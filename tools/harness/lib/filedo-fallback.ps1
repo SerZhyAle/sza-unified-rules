@@ -579,7 +579,7 @@ function Read-SzaFileDoTextFull {
             }
             $res = $null
             if ($null -eq $prior -and (Test-SzaFileDoMcpReady)) {
-                $mcpOnly = if ($useKeepEol -or ($useEncoding -and $hasOnly)) { 'text' } else { '' }
+                $mcpOnly = if ($hasOnly) { 'text' } else { '' }
                 $mcpEnc = if ($useEncoding) { 'utf-8' } else { '' }
                 $res = Invoke-SzaFileDoMcpReadText -FullPath $full -MaxBytes $limit -KeepEol:$useKeepEol -Only $mcpOnly -Encoding $mcpEnc -AllowExitCodes @(0, 2, 10, 11)
             }

@@ -21,6 +21,107 @@ function Get-AgentSessionId {
     return Get-AgentIdentityId
 }
 
+function Get-AgentLivenessChatLastSeen {
+    param([Parameter(Mandatory)][string]$AgentId)
+    if (Test-Path -LiteralPath 'Function:\Get-AgentChatLastSeen') {
+        return (Get-AgentChatLastSeen -AgentId $AgentId)
+    }
+    $chatDir = ''
+    try {
+        $override = Get-SzaEnv 'AGENT_CHAT_ROOT'
+        $chatDir = if (-not [string]::IsNullOrWhiteSpace($override)) { $override } else { Get-SzaPath 'agentChatDir' }
+    }
+    catch { return $null }
+    # native-guard: skip loading chat store when chat folder does not exist
+    if ([string]::IsNullOrWhiteSpace($chatDir) -or -not [IO.Directory]::Exists($chatDir)) { return $null }
+    $storeLib = Get-SzaHarnessScript 'chat/agent-chat-store.ps1'
+    # native-guard: lazy load chat store
+    if (-not [IO.File]::Exists($storeLib)) { return $null }
+    . $storeLib
+    if (Test-Path -LiteralPath 'Function:\Get-AgentChatLastSeen') {
+        return (Get-AgentChatLastSeen -AgentId $AgentId)
+    }
+    return $null
+}
+
+function Get-AgentSessionTranscriptPath {
+    <#
+    .SYNOPSIS
+        Full path of an agent session's transcript file, or $null when it cannot be located.
+    .DESCRIPTION
+        Resolved ONCE, at enqueue time, and stored in the ticket. A queue poll runs every few
+        seconds and must read small files only (S1432 strategic 3.2) - rescanning the whole
+        ~/.claude/projects tree on each poll would break that.
+    #>
+    param([string]$SessionId)
+
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
+    $projectsRoot = Join-Path $env:USERPROFILE '.claude\projects'
+    # native-guard: per-session transcript lookup
+    if (-not [IO.Directory]::Exists($projectsRoot)) { return $null }
+    $fileName = "$SessionId.jsonl"
+    try {
+        # native-guard: per-session transcript lookup
+        foreach ($dir in [IO.Directory]::EnumerateDirectories($projectsRoot)) {
+            $candidate = [System.IO.Path]::Combine($dir, $fileName)
+            # native-guard: per-project transcript scan loop (~20 ms/call vs <0.01 ms native)
+            if ([System.IO.File]::Exists($candidate)) { return $candidate }
+        }
+    } catch { }
+    return $null
+}
+
+function Get-AgentOwnerQuietMinutes {
+    <#
+    .SYNOPSIS
+        Minutes since the freshest sign of life from a session, or $null when no mark is readable.
+    .DESCRIPTION
+        S2413. The marks are exactly the ones Get-AgentTicketLiveness already judges by - the
+        transcript write counting the subagent subtree, the record's own heartbeat, the newest chat
+        line - so a signal built on this number and the eviction built on that verdict can never
+        disagree about the same owner (S1621). No fourth source is added here.
+
+        It reports a number and judges nothing: no threshold is read, because a threshold belongs to
+        the resource and every caller already takes its own from $Script:AgentLockTimings.
+
+        The transcript path is resolved only when the caller has none - resolving it walks the whole
+        projects tree, while every record that matters stored the path at enqueue time.
+    #>
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$SessionId,
+        [string]$TranscriptPath,
+        # Epoch milliseconds, as a ticket or a lease stores its heartbeat.
+        [object]$LastSeenAt
+    )
+
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $null }
+
+    if ([string]::IsNullOrWhiteSpace($TranscriptPath)) {
+        try { $TranscriptPath = Get-AgentSessionTranscriptPath -SessionId $SessionId } catch { $TranscriptPath = $null }
+    }
+
+    $marks = @()
+    if (-not [string]::IsNullOrWhiteSpace($TranscriptPath)) {
+        try {
+            $write = Get-AgentSessionTranscriptLastWrite -TranscriptPath $TranscriptPath
+            if ($null -ne $write) { $marks += $write }
+        }
+        catch { }
+    }
+    if ($null -ne $LastSeenAt -and "$LastSeenAt" -ne '') {
+        try { $marks += [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$LastSeenAt).LocalDateTime } catch { }
+    }
+    try {
+        $chatSeen = Get-AgentLivenessChatLastSeen -AgentId $SessionId
+        if ($null -ne $chatSeen) { $marks += $chatSeen.ToLocalTime() }
+    }
+    catch { }
+
+    if ($marks.Count -eq 0) { return $null }
+    $freshest = @($marks | Sort-Object -Descending)[0]
+    return [math]::Round(((Get-Date) - $freshest).TotalMinutes, 1)
+}
+
 function Get-AgentSessionTranscriptLastWrite {
     <#
     .SYNOPSIS
@@ -149,7 +250,7 @@ function Get-AgentTicketLiveness {
     # it said rather than by the clock alone. It can only extend a life, never shorten one.
     if ($null -eq $lastSeen) {
         $chatSeen = $null
-        try { $chatSeen = Get-AgentChatLastSeen -AgentId $owner } catch { $chatSeen = $null }
+        try { $chatSeen = Get-AgentLivenessChatLastSeen -AgentId $owner } catch { $chatSeen = $null }
         if ($null -ne $chatSeen) { $lastSeen = $chatSeen.ToLocalTime() }
     }
     if ($null -eq $lastSeen -and $Ticket.enqueuedAt) {

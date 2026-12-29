@@ -12,6 +12,13 @@
     turn to the wrong session. A lock with no session id (written before S1432) or one whose
     owner has gone quiet is still released, so nothing can get permanently stuck.
 
+    CANONR-1471: the owner is (session, reason). Subagents of one session share its id, so name the
+    reason the lock was taken with. A release that names none acts only while this session holds its
+    code locks under one reason; with two or more everything stays and each release command is printed.
+
+.PARAMETER Reason
+    Release only the locks held under this reason - the one passed to enter-code-lock.
+
 .PARAMETER Name
     S2697: release only this resource - a concrete code domain from the profile, or the bare
     Code (the default, every code domain). A Build name is refused: build locks are released by
@@ -21,10 +28,14 @@
     pwsh -NoProfile -File scripts/utils/exit-code-lock.ps1
 
 .EXAMPLE
+    pwsh -NoProfile -File scripts/utils/exit-code-lock.ps1 -Reason "S0900: refactor BrowseViewModel"
+
+.EXAMPLE
     pwsh -NoProfile -File scripts/utils/exit-code-lock.ps1 -Name Code.Scripts
 #>
 param(
-    [string]$Name = 'Code'
+    [string]$Name = 'Code',
+    [string]$Reason = ''
 )
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 $ErrorActionPreference = "Stop"
@@ -41,7 +52,7 @@ catch {
     exit 2
 }
 
-Exit-AgentLock -Name $Name
+Exit-AgentLock -Name $Name -Reason $Reason
 # Report what actually happened: an owner-checked release can legitimately leave the file in
 # place, and saying "released" then would be a false completion claim.
 #
@@ -59,7 +70,15 @@ foreach ($domain in $releaseDomains) {
     $owner = [string]$after.SessionId
     # S2371: same accessor the lock was written with, so a pid-fallback holder is told the
     # surviving lock is its own instead of being reported as another live session.
-    if ($owner -and $owner -eq (Get-AgentSessionId)) {
+    if ($owner -and $owner -eq (Get-AgentSessionId) -and $Reason -and
+        -not (Test-AgentLockSameReason -Reason $Reason -OtherReason $after.Reason)) {
+        Write-Host "$($domain.ToUpper()).LOCK left in place - another holder of this session has it (reason: '$($after.Reason)')." -ForegroundColor Yellow
+    }
+    elseif ($owner -and $owner -eq (Get-AgentSessionId) -and -not $Reason -and
+        @(Get-AgentLockSessionReasons -Domains $releaseDomains).Count -gt 1) {
+        Write-Host "$($domain.ToUpper()).LOCK left in place - name its reason to release it: -Reason '$(([string]$after.Reason) -replace "'", "''")'." -ForegroundColor Yellow
+    }
+    elseif ($owner -and $owner -eq (Get-AgentSessionId)) {
         Write-Host "$($domain.ToUpper()).LOCK still held by THIS session after the release attempt ($($after.Path)) - investigate, nothing is waiting on a sibling." -ForegroundColor Red
     }
     else {

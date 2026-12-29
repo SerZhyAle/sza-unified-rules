@@ -42,6 +42,7 @@ param(
     # the preamble is the only call /spec-dev claims through, so printing the path without
     # accepting one left the ticket's own symptom alive on the path most drivers use.
     [Parameter(Position = 4)][string] $Handoff,
+    [string] $Holder = '',
     [switch] $Drift,
     [switch] $NoDrift,
     [switch] $Json,
@@ -116,6 +117,7 @@ if (-not $NoLease) {
     # received the literal string '-Verb' as its -Verb value and failed its own ValidateSet.
     $leaseArgs = @{ Verb = 'Claim'; Id = $Id; Reason = $Reason }
     if (-not [string]::IsNullOrWhiteSpace($Handoff)) { $leaseArgs['Handoff'] = $Handoff }
+    if (-not [string]::IsNullOrWhiteSpace($Holder)) { $leaseArgs['Holder'] = $Holder }
     $leaseLines = @(Invoke-WithSpecCatalogReuse { & { Set-StrictMode -Off; & $leasePs1 @leaseArgs *>&1 } } | ForEach-Object { "$_" })
     $leaseExit = $LASTEXITCODE
 }
@@ -222,6 +224,6 @@ if ($Json) {
     }
 }
 
-$finalCode = if ($leaseExit -eq 3) { 3 } else { 0 }
+$finalCode = if ($leaseExit -eq 3) { 3 } elseif ($leaseExit -and $leaseExit -ne 0) { 2 } else { 0 }
 Complete-SzaCommandTiming -Timer $cmdTimer -ExitCode $finalCode
 exit $finalCode

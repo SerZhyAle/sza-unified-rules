@@ -41,7 +41,7 @@
     {"file":"skills/release/SKILL.md","bytes":49634,"date":"2026-12-26","reason":"CANONR-1092: Phase 2 invokes release-ledger preflight to record preflight.json (RELEASE-LEDGER 0.6 rule 13)"},
     {"file":"skills/scen/SKILL.md","bytes":9352,"date":"2026-12-23","reason":"CANONR-0712: documentation, pictures and full runs at release preparation"},
     {"file":"skills/site-audit/SKILL.md","bytes":9991,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
-    {"file":"skills/spec-all/SKILL.md","bytes":12806,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
+    {"file":"skills/spec-all/SKILL.md","bytes":12987,"date":"2026-12-29","reason":"CANONR-1472: document subagent -Holder and SZA_TICKET_HOLDER on spec-preamble and ticket-lease"},
     {"file":"skills/spec-draft/SKILL.md","bytes":15564,"date":"2026-12-28","reason":"CANONR-1394: document robot filing throttle exit 4, -CriticalDefect, and -FollowUpKind split"},
     {"file":"skills/spec-next/SKILL.md","bytes":3866,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/spec-quiz/SKILL.md","bytes":23295,"date":"2026-12-28","reason":"CANONR-1403: re-check damaged-file DO lines against disk before presenting them"},

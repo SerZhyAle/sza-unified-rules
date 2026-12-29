@@ -18,6 +18,10 @@
     lost claim means a different target or a deferred stage, never a wait. The lease is advisory; it coordinates
     consenting callers and does not stop a raw `adb` or remote command.
 
+    FileDO keeps the same store (DEVICE-LEASE): when the installed filedo has the lease commands and its setting
+    devices.leasesDir is this store, claims, releases and sweeps go through it; otherwise this tool does them itself on
+    the same files. The answers are the same. The owner's hold (session owner-hold) is never swept, taken or released.
+
 .PARAMETER Verb
     Claim   - take the target. Atomic; idempotent for a lease this session already owns. Several keys are taken all or
               none; with -Any the first free key is taken.
@@ -49,6 +53,7 @@
 .PARAMETER OwnerSessionId
     Release only, with -All. Give back every lease of the finished session with no liveness check.
     The queue runner uses this in its finally block after the child process exited; never pass a live session.
+    owner-hold is refused (exit 4).
 
 .PARAMETER Holder
     Optional label inside the session, for subagents that share its id and must not share a target: a plain name of at
@@ -106,11 +111,17 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
-. (Join-Path $PSScriptRoot '_device-rest.ps1')
+
+function Import-DeviceRestLib {
+    if (-not (Test-Path -LiteralPath 'Function:\Invoke-DeviceRest')) {
+        . (Join-Path $PSScriptRoot '_device-rest.ps1')
+    }
+}
 
 # Resolves a running emulator adb serial (emulator-<port>) to its canonical avd:<name> lease key, or $null.
 function Resolve-EmulatorAvdKey([string]$Key) {
     if ($Key -notmatch '^emulator-\d+$') { return $null }
+    . Import-DeviceRestLib
     # Avoid starting the adb server when no emulator process runs and no test stub is configured.
     if (-not $env:SZA_ANDROID_ADB -and (@(Get-SzaFileDoProcesses -Name 'qemu-system-*').Count -eq 0)) { return $null }
     $adb = Find-AndroidAdb
@@ -160,6 +171,7 @@ function Resolve-EmulatorLeaseIds {
 
 # The leases this Release is about to give back; what it would refuse is not listed, so it is never put to rest.
 function Get-ReleasingKeys([string[]]$AskedKeys = @()) {
+    if ($OwnerSessionId -ceq 'owner-hold') { return @() }
     $leases = @(Get-DeviceLeases -Holder $Holder)
     if ($OwnerSessionId) { return @($leases | Where-Object { $All -and $_.sessionId -ceq $OwnerSessionId } | ForEach-Object id) }
     $mine = @($leases | Where-Object { $_.mine } | ForEach-Object id)
@@ -170,6 +182,7 @@ function Get-ReleasingKeys([string[]]$AskedKeys = @()) {
 $rested = @()
 try {
     if ($Verb -eq 'Rest') {
+        . Import-DeviceRestLib
         $nodes = Resolve-DeviceLeaseNodeKeys -NodeMap $NodeMap -Node $Node
         if (-not $nodes.ok) { throw $nodes.message }
         $keys = @(Split-DeviceLeaseIds (@($Id) + @($nodes.ids)))
@@ -200,7 +213,10 @@ try {
             $askedKeys = $resolvedIds
         }
     }
-    if ($Verb -eq 'Release' -and -not $KeepRunning) { $rested = @(Invoke-DeviceRest (Get-ReleasingKeys $askedKeys)) }
+    if ($Verb -eq 'Release' -and -not $KeepRunning) {
+        . Import-DeviceRestLib
+        $rested = @(Invoke-DeviceRest (Get-ReleasingKeys $askedKeys))
+    }
     $result = Invoke-DeviceLease -Verb $Verb -Id $resolvedIds -NodeMap $callNodeMap -Node $callNode -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId -Holder $Holder
 }
 catch {

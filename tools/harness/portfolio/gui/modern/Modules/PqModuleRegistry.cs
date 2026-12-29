@@ -19,6 +19,7 @@ using PQShell.Modern.Tables;
 using PQShell.Modern.Telemetry;
 using PQShell.Modern.Terminal;
 using PQShell.Modern.Ui;
+using PQShell.Modern.Ui.Dashboard;
 using PQShell.Modern.Ui.Panels;
 using PQShell.Modern.Voice;
 using PQShell.Modern.Workbench;
@@ -44,6 +45,7 @@ namespace PQShell.Modern.Modules
         public TerminalSessionManager? TerminalSessionManager { get; private set; }
         public TerminalDeckModule? TerminalDeckModule { get; private set; }
         public WorkerDeckLaunchPolicy? WorkerLaunchPolicy { get; private set; }
+        public DashboardPanelModule? DashboardModule { get; private set; }
         public WorkerObservatoryPanelModule? WorkerObservatoryModule { get; private set; }
         public IWorkerObservatoryFeed? WorkerObservatoryFeed => WorkerObservatoryModule?.Feed;
         public HealthHubPanelModule? HealthHubModule { get; private set; }
@@ -90,6 +92,10 @@ namespace PQShell.Modern.Modules
                 throw new InvalidOperationException($"Module '{module.Id}' is already registered.");
             }
             _modules[module.Id] = module;
+            if (module is DashboardPanelModule dashboardModule)
+            {
+                DashboardModule = dashboardModule;
+            }
             if (module is WorkerObservatoryPanelModule obsModule)
             {
                 WorkerObservatoryModule = obsModule;
@@ -224,6 +230,7 @@ namespace PQShell.Modern.Modules
                 PqModuleDescriptor captured = desc;
                 IPqPanelModule module = captured.Id switch
                 {
+                    PqSurfaceIds.Dashboard => new DashboardPanelModule(captured, host, coordinator, consoleHost, workbenchModule, codeChangesModule),
                     PqSurfaceIds.ProjectWorkspace => new ProjectsPanelModule(captured, host, coordinator, consoleHost, workbenchModule, codeChangesModule),
                     PqSurfaceIds.TicketFlowBoard => CreateTicketFlowBoardModule(registry, captured, host, dataService, coordinator, workbenchModule, consoleController),
                     PqSurfaceIds.TicketWorkbench => workbenchModule,

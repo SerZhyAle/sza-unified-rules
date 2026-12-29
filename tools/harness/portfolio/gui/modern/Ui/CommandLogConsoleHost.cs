@@ -26,8 +26,8 @@ namespace PQShell.Modern.Ui
         private readonly RichSurfacePaletteResolver _resolver;
         private readonly CommandLogConsoleController _controller;
         private readonly Action? _onPopOutRequested;
-        private CommandLogCanvasElement? _canvas;
-        private KitTextBox? _searchBox;
+        private readonly List<CommandLogCanvasElement> _canvases = new List<CommandLogCanvasElement>(2);
+        private Action? _toggleWindowSearch;
         private bool _disposed;
 
         public CommandLogConsoleHost(
@@ -115,7 +115,12 @@ namespace PQShell.Modern.Ui
         {
             return new CustomPage
             {
-                Create = _ => CreateConsoleElement(),
+                Create = _ =>
+                {
+                    FrameworkElement element = CreateConsoleElement(out Action toggleSearch);
+                    _toggleWindowSearch = toggleSearch;
+                    return element;
+                },
                 Commands = new[]
                 {
                     new KitCommand("console.page.toggle", "Toggle", _ =>
@@ -131,7 +136,7 @@ namespace PQShell.Modern.Ui
                     },
                     new KitCommand("console.page.find", "Find", _ =>
                     {
-                        ToggleSearchBox();
+                        _toggleWindowSearch?.Invoke();
                         return Task.CompletedTask;
                     })
                     {
@@ -211,30 +216,60 @@ namespace PQShell.Modern.Ui
             };
         }
 
-        private FrameworkElement CreateConsoleElement()
+        /// <summary>
+        /// Creates one command log canvas with its own filter box. Several can be shown at once; each
+        /// redraws on new log lines for as long as it is loaded.
+        /// </summary>
+        internal FrameworkElement CreateConsoleElement(out Action openSearch)
         {
-            _searchBox = new KitTextBox
+            var searchBox = new KitTextBox
             {
                 Placeholder = "Filter command log.. (Ctrl+F)",
                 Visibility = Visibility.Collapsed
             };
-            AutomationProperties.SetName(_searchBox, "Filter command log");
-            AutomationProperties.SetAutomationId(_searchBox, "pq.console.search");
+            AutomationProperties.SetName(searchBox, "Filter command log");
+            AutomationProperties.SetAutomationId(searchBox, "pq.console.search");
 
-            var adapter = new CommandLogSurfaceAdapter(_controller, _resolver);
-            _canvas = new CommandLogCanvasElement(_host, _resolver, adapter, _controller, ToggleSearchBox);
-
-            _searchBox.TextChanged += (_, _) =>
+            void ShowSearchBox()
             {
-                _controller.Search(_searchBox.Text);
-                _canvas.InvalidateVisual();
+                searchBox.Visibility = Visibility.Visible;
+                searchBox.Focus();
+                searchBox.SelectAll();
+            }
+
+            openSearch = ShowSearchBox;
+            var adapter = new CommandLogSurfaceAdapter(_controller, _resolver);
+            var canvas = new CommandLogCanvasElement(_host, _resolver, adapter, _controller, ShowSearchBox);
+            canvas.Loaded += (_, _) =>
+            {
+                lock (_canvases)
+                {
+                    if (!_canvases.Contains(canvas))
+                    {
+                        _canvases.Add(canvas);
+                    }
+                }
+                canvas.InvalidateVisual();
             };
-            _searchBox.KeyDown += (_, e) =>
+            canvas.Unloaded += (_, _) =>
+            {
+                lock (_canvases)
+                {
+                    _canvases.Remove(canvas);
+                }
+            };
+
+            searchBox.TextChanged += (_, _) =>
+            {
+                _controller.Search(searchBox.Text);
+                canvas.InvalidateVisual();
+            };
+            searchBox.KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape)
                 {
-                    _searchBox.Visibility = Visibility.Collapsed;
-                    _canvas.Focus();
+                    searchBox.Visibility = Visibility.Collapsed;
+                    canvas.Focus();
                     e.Handled = true;
                 }
             };
@@ -244,10 +279,10 @@ namespace PQShell.Modern.Ui
             AutomationProperties.SetAutomationId(root, "pq.console.shell");
 
             var metrics = _host.Metrics();
-            _searchBox.Margin = new Thickness(metrics.Gap, metrics.Gap / 2.0, metrics.Gap, metrics.Gap / 2.0);
-            DockPanel.SetDock(_searchBox, Dock.Top);
-            root.Children.Add(_searchBox);
-            root.Children.Add(_canvas);
+            searchBox.Margin = new Thickness(metrics.Gap, metrics.Gap / 2.0, metrics.Gap, metrics.Gap / 2.0);
+            DockPanel.SetDock(searchBox, Dock.Top);
+            root.Children.Add(searchBox);
+            root.Children.Add(canvas);
             return root;
         }
 
@@ -294,20 +329,17 @@ namespace PQShell.Modern.Ui
             };
         }
 
-        private void ToggleSearchBox()
-        {
-            if (_searchBox == null)
-            {
-                return;
-            }
-            _searchBox.Visibility = Visibility.Visible;
-            _searchBox.Focus();
-            _searchBox.SelectAll();
-        }
-
         private void OnLogChanged(object? sender, EventArgs e)
         {
-            _canvas?.Dispatcher.BeginInvoke(new Action(() => _canvas?.InvalidateVisual()));
+            CommandLogCanvasElement[] live;
+            lock (_canvases)
+            {
+                live = _canvases.ToArray();
+            }
+            foreach (CommandLogCanvasElement canvas in live)
+            {
+                canvas.Dispatcher.BeginInvoke(new Action(canvas.InvalidateVisual));
+            }
         }
 
         public void Dispose()

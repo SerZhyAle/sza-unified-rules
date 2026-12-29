@@ -139,6 +139,7 @@ One block comes back - `status`, `file`, the tactical phase files, whether a `##
 A runtime with no session id prints a `lease handoff:` path with the claim: keep it and pass `-Handoff <path>` on
 every later re-claim and on the release. Re-claim at a long phase boundary
 (`locks/ticket-lease.ps1 -Verb Claim -Id <id> -Reason "spec-all"`) so the heartbeat stays fresh.
+Subagents sharing a session id pass `-Holder <label>` (or set `SZA_TICKET_HOLDER`) to `spec-preamble.ps1` and `ticket-lease.ps1` so they do not share or release each other's lease.
 
 `drift: DRIFT` on a Draft, Approved, Tactical or Broken ticket means code for it may already exist: read the spec,
 and if no `## Last Audit` exists write one from what the code already holds, then go to the audit stage instead of

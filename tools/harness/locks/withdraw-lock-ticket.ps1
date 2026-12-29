@@ -15,6 +15,9 @@
       - Only tickets owned by the CALLING session are removed. Another session's place is never
         touched - clearing someone else's queue position is what clear-agent-lock.ps1 -Force does,
         and that also drops a lock which may belong to a third, actively working session.
+        CANONR-1471: subagents of one session share its id, so a place is owned by (session, reason):
+        -Reason withdraws that one, and a call without it is refused while the session's tickets name
+        two or more reasons.
       - The lock FILE is never read or written. Withdrawing is safe while another session works
         under the lock; releasing a lock is a different event with a different script
         (exit-code-lock.ps1).
@@ -38,12 +41,15 @@
     Exit codes:
       0 - withdrawal judged: this session's tickets, if any, are gone. Zero removed is a normal
           outcome and still exits 0.
+      2 - the name is not an accepted queue.
+      3 - no -Reason while the session's tickets name several reasons; nothing was withdrawn.
 
     There is no ownership-failure code any more (S2408): identity comes from Get-AgentSessionId,
     which ends in the ancestor host process and then in pid-<PID>, so it cannot come back empty.
 #>
 param(
-    [Parameter(Mandatory)][string]$Name
+    [Parameter(Mandatory)][string]$Name,
+    [string]$Reason = ''
 )
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
@@ -69,9 +75,22 @@ catch {
 # identity shape; such a ticket is left to the queue's own staleness sweep.
 $sessionId = Get-AgentSessionId
 
+if (-not $Reason) {
+    $reasons = @($domains | ForEach-Object { Get-AgentLockQueue -Name $_ } |
+        Where-Object { [string]$_.sessionId -eq $sessionId } |
+        ForEach-Object { [string]$_.reason } | Sort-Object -Unique)
+    if ($reasons.Count -gt 1) {
+        Write-Host "withdraw-lock-ticket: this session is queued under $($reasons.Count) reasons - nothing withdrawn (CANONR-1471). Withdraw yours by its reason:" -ForegroundColor Yellow
+        foreach ($one in $reasons) {
+            Write-Host "    $(Get-SzaInvocation 'locks/withdraw-lock-ticket.ps1') -Name $Name -Reason '$($one -replace "'", "''")'" -ForegroundColor Gray
+        }
+        exit 3
+    }
+}
+
 $totalRemoved = 0
 foreach ($domain in $domains) {
-    $removed = Remove-AgentSessionTickets -Name $domain -SessionId $sessionId
+    $removed = Remove-AgentSessionTickets -Name $domain -SessionId $sessionId -Reason $Reason
     $totalRemoved += $removed
     $remaining = @(Get-AgentLockQueue -Name $domain)
 

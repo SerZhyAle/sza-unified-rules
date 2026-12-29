@@ -43,6 +43,10 @@ that keeps its own thin entry points can point them here without passing a root.
     pwsh -NoProfile -File <harness>/locks/enter-code-lock.ps1 -Files "src/a.kt" -Reason "ticket"
     pwsh -NoProfile -File <harness>/assert-portable.ps1        # the layer's own gate
 
+A code lock is held by (session, `-Reason`): subagents of one session share the session id, so each names
+its own reason and passes it back to `exit-code-lock.ps1 -Reason`. A release without it acts only while the
+session holds its locks under one reason.
+
 `SZA_PROFILE_PATH` points at an alternate profile file without touching the project's - for a test
 harness or a migration.
 
@@ -84,7 +88,10 @@ so subagents with distinct labels neither share a claim nor release each other's
 `locks/agent-lock.ps1` (the `Device` timings), so a lease is judged by its session, never by the clock alone.
 `Release` first gives this PC's memory back (`devices/_device-rest.ps1`): it shuts the emulator down and saves the stage VM
 named by `vm` in `stage.json`, unless `-KeepRunning`; `Rest` does it for a target nobody holds.
-`pwsh -NoProfile -File tools/tests/device-lease.tests.ps1` checks it over a throwaway portfolio root. The portfolio queue
+`pwsh -NoProfile -File tools/tests/device-lease.tests.ps1` checks it over a throwaway portfolio root.
+FileDO keeps the same store (`DEVICE-LEASE`): when the installed `filedo` has the lease commands and its `devices.leasesDir`
+is this store, the tool hands it claims, releases and sweeps, with the same answers
+(`tools/tests/device-lease-filedo.tests.ps1`). `windows-host.ps1 sync-settings` writes that setting when it is absent. The portfolio queue
 reads the leases (TASK-FLOW 0.41): an `emulator` ticket is not started while a live emulator lease (`avd:`/`emulator-`) is held,
 and `pq status` lists all live leases; `tools/tests/portfolio-device-leases.tests.ps1` checks that side.
 

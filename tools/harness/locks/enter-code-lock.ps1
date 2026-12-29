@@ -20,6 +20,10 @@
     this message is read at the exact moment a queued session is looking for something to do, so a
     wrong item here is acted on rather than merely read.
 
+    CANONR-1471: the holder is the pair (session, -Reason). Subagents of one session share the session
+    id, so two of them exclude each other by their reasons: give each its own (the ticket id and what
+    is edited), keep it unchanged for the re-run, and pass it to the release.
+
     S2419: release is YOURS to make, with scripts/utils/exit-code-lock.ps1, the moment your edits
     are applied - not when the checks that follow them finish. post-change.ps1 also releases, now
     before its gate batch rather than in its trailing finally, but treat that as a backstop for a
@@ -49,7 +53,7 @@
             exclusive per ticket lease and per catalog mutex). Nothing was enqueued, nothing was
             acquired, and there is nothing to release afterwards. The banner says "none".
         (c) The re-entrant cases below.
-        Also returned when this session ALREADY holds
+        Also returned when this session ALREADY holds, under this reason,
         every domain of the requested set (re-entrant call): nothing is enqueued and the existing
         locks stay yours (S1448). Holding only PART of the set tops up the missing domains
         directly when that is safe (S2200: every missing domain outranks every held one in
@@ -141,10 +145,14 @@ Write-Host "Code domains: $($domains -join ', ')  ($derivedFrom)" -ForegroundCol
 # the part it already holds: it would exit 4, never be granted from the outside, and leave that
 # ticket parked on the queue head forever (research/01, item 1) - the very state this ticket
 # exists to remove, reached through a second door.
-$topUp = Resolve-AgentLockTopUp -Domains $domains
+#
+# CANONR-1471: "held" means by this session AND under this reason. Every subagent of one session carries
+# the session's id, so a hold under another reason is another agent's and this request queues behind it.
+$topUp = Resolve-AgentLockTopUp -Domains $domains -Reason $Reason
+$quotedReason = $Reason -replace "'", "''"
 
 if ($topUp.Missing.Count -eq 0) {
-    Write-Host "Code domains $($domains -join ', ') already held by this session - reusing them, nothing queued." -ForegroundColor Green
+    Write-Host "Code domains $($domains -join ', ') already held by this session under this reason - reusing them, nothing queued." -ForegroundColor Green
     exit 0
 }
 
@@ -156,8 +164,8 @@ if ($topUp.Held.Count -gt 0 -and -not $topUp.AscendingSafe) {
     # this session's own lock (research/01, item 3).
     Write-Error "enter-code-lock: this session already holds $($topUp.Held -join ', '), which outranks missing domain(s) $($topUp.Missing -join ', ') in canonical order - acquiring them together without releasing risks a cross-session deadlock (S2200)." -ErrorAction Continue
     Write-Host "  Release the held domains and retake the full set in one call:" -ForegroundColor Yellow
-    Write-Host "    $(Get-SzaInvocation 'locks/exit-code-lock.ps1')" -ForegroundColor Gray
-    Write-Host "    $(Get-SzaInvocation 'locks/enter-code-lock.ps1') -Files <full changed set> -Reason '$Reason'" -ForegroundColor Gray
+    Write-Host "    $(Get-SzaInvocation 'locks/exit-code-lock.ps1') -Reason '$quotedReason'" -ForegroundColor Gray
+    Write-Host "    $(Get-SzaInvocation 'locks/enter-code-lock.ps1') -Files <full changed set> -Reason '$quotedReason'" -ForegroundColor Gray
     exit 4
 }
 
@@ -187,9 +195,11 @@ if ($missingDomains.Count -gt 0) {
 }
 $ticket = $tickets[$acquireDomains[0]]
 
+$releaseHint = "  Release when the edit is written: $(Get-SzaInvocation 'locks/exit-code-lock.ps1') -Reason '$quotedReason'"
 $result = Enter-AgentLock -Name 'Code' -Reason $Reason -Domains $acquireDomains -Tickets $tickets
 if ($result.Acquired) {
     Write-Host "Code domains acquired: $($domains -join ', ') (reason: '$Reason')." -ForegroundColor Green
+    Write-Host $releaseHint -ForegroundColor Gray
     exit 0
 }
 $lastResult = $result
@@ -199,6 +209,7 @@ if ($Wait) {
     $waited = Enter-AgentLock -Name 'Code' -Reason $Reason -Domains $acquireDomains -Wait -WaitTimeoutSeconds $WaitTimeoutSeconds -Tickets $tickets
     if ($waited.Acquired) {
         Write-Host "Code domains acquired: $($domains -join ', ') (reason: '$Reason')." -ForegroundColor Green
+        Write-Host $releaseHint -ForegroundColor Gray
         exit 0
     }
     $lastResult = $waited
@@ -231,7 +242,9 @@ if ($lastResult.PSObject.Properties['BlockedBy'] -and [string]$lastResult.Blocke
     $covered = @(if ($lastResult.PSObject.Properties['Covered']) { $lastResult.Covered })
     if ($covered.Count -eq 0) { $covered = @($acquireDomains[0]) }
     $buildOwner = Get-AgentLockBuildOwner -Status $buildStatus
-    Write-Error "enter-code-lock: $($covered -join ', ') is being compiled by a running build - $buildDomain is held by another session, so this edit is queued behind it (CANONR-0516)." -ErrorAction Continue
+    $ownBuildSession = ($buildOwner -and $buildOwner -eq (Get-AgentSessionId))
+    $heldByBuild = if ($ownBuildSession) { 'another process of this session (CANONR-1472)' } else { 'another session' }
+    Write-Error "enter-code-lock: $($covered -join ', ') is being compiled by a running build - $buildDomain is held by $heldByBuild, so this edit is queued behind it (CANONR-0516)." -ErrorAction Continue
     Write-Host "  Build: PID $($buildStatus.Pid), session $buildOwner, age $([int]$buildStatus.AgeSeconds)s, reason: '$($buildStatus.Reason)'." -ForegroundColor Yellow
     Write-Host "  Editing those sources now would let that build compile a half-written tree - do not edit them yet." -ForegroundColor Yellow
     Write-AgentChatContext -AgentId $buildOwner -Domain $buildDomain
@@ -269,8 +282,15 @@ $holder = Get-AgentLockStatus -Name $blocked
 # as `Holder: session  (age 0s, reason: '')` and sent whoever read it looking for a holder that
 # was not there. A free lock with a foreign queue head is a different fact and says so.
 if ($holder.Exists -and -not $holder.Stale) {
-    Write-Error "enter-code-lock: $blocked is held by another session - queued at position $($turn.Position), not yet your turn." -ErrorAction Continue
+    $ownSession = [string]$holder.SessionId -eq (Get-AgentSessionId)
+    $heldBy = if ($ownSession) { 'another holder of this session (CANONR-1471)' } else { 'another session' }
+    Write-Error "enter-code-lock: $blocked is held by $heldBy - queued at position $($turn.Position), not yet your turn." -ErrorAction Continue
     Write-Host "  Holder: session $($holder.SessionId) (age $([int]$holder.AgeSeconds)s, reason: '$($holder.Reason)')." -ForegroundColor Yellow
+    if ($ownSession) {
+        Write-Host "  Another agent of this session holds it - wait for it as for any holder. If that hold is YOUR OWN, do not wait:" -ForegroundColor Yellow
+        Write-Host "    $(Get-SzaInvocation 'locks/exit-code-lock.ps1') -Reason '$(([string]$holder.Reason) -replace "'", "''")'" -ForegroundColor Gray
+        Write-Host "  and run this acquire again." -ForegroundColor Gray
+    }
     $holderChatId = [string]$holder.SessionId
 }
 else {

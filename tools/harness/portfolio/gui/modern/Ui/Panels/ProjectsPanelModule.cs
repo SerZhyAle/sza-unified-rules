@@ -28,6 +28,7 @@ namespace PQShell.Modern.Ui.Panels
         private readonly ICodeChangesNavigator? _codeChangesNavigator;
         private List<PortfolioRepoItem> _lastRepos = new List<PortfolioRepoItem>();
         private Dictionary<string, string> _lastQueueTopTickets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private IReadOnlyDictionary<string, DashboardProjectMetrics> _metrics = new Dictionary<string, DashboardProjectMetrics>(StringComparer.Ordinal);
         private PageContent? _tabContent;
         private PageContent? _tearOffContent;
 
@@ -62,6 +63,9 @@ namespace PQShell.Modern.Ui.Panels
         public bool IsViewCreated => _tabContent != null || _tearOffContent != null;
         public PqTableStateController? TabTableState { get; private set; }
 
+        /// <summary>Tickets of all projects that wait for the owner's answer; 0 until a wide table was read.</summary>
+        internal int OpenQuestionCount => _metrics.Values.Sum(m => m.Questions);
+
         public PageContent GetOrCreateContent(PqModuleHostMode hostMode)
         {
             if (hostMode == PqModuleHostMode.TearOffWindow)
@@ -85,21 +89,26 @@ namespace PQShell.Modern.Ui.Panels
             _tearOffContent = null;
         }
 
-        private PageContent BuildPage(string contextKey)
+        /// <summary>
+        /// Builds the Projects table for one host. With a <paramref name="metricsReader"/> it carries the
+        /// Dashboard's wide column set and has no details pane.
+        /// </summary>
+        internal (PqDataTableHost<PortfolioRepoItem> Host, ListSpec<PortfolioRepoItem> Spec) BuildProjectsTable(
+            string contextKey,
+            DashboardProjectMetricsReader? metricsReader = null)
         {
-            PqTableColumnMeta[] meta = PqDashboardColumns.GetProjectsColumns();
+            bool wide = metricsReader != null;
+            PqTableColumnMeta[] meta = wide
+                ? PqDashboardColumns.GetDashboardProjectsColumns()
+                : PqDashboardColumns.GetProjectsColumns();
             var byId = meta.ToDictionary(m => m.Id, StringComparer.Ordinal);
 
-            var table = PqDataTableHost.Create(
-                _host,
-                contextKey,
-                PqDashboardTableIds.Projects,
-                "Registered portfolio repositories",
-                new[]
+            var columns = new List<PqTableColumn<PortfolioRepoItem>>
                 {
                     new PqTableColumn<PortfolioRepoItem>(byId["key"], r => r.Key)
                     {
-                        Secondary = r => r.IsHeld ? "[HELD]" : string.Empty,
+                        // The wide table shows the hold in its Status column.
+                        Secondary = r => r.IsHeld && !wide ? "[HELD]" : string.Empty,
                         Glyph = r => PqDashboardFormatters.FormatProjectStatus(r).GlyphId,
                         Tone = r => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatProjectStatus(r).Tone)
                     },
@@ -125,7 +134,19 @@ namespace PQShell.Modern.Ui.Panels
                     },
                     new PqTableColumn<PortfolioRepoItem>(byId["role"], r => r.Role),
                     new PqTableColumn<PortfolioRepoItem>(byId["path"], r => r.Path)
-                },
+                };
+            if (wide)
+            {
+                columns.AddRange(BuildMetricColumns(byId));
+                columns = meta.Select(m => columns.First(c => string.Equals(c.Meta.Id, m.Id, StringComparison.Ordinal))).ToList();
+            }
+
+            var table = PqDataTableHost.Create(
+                _host,
+                contextKey,
+                PqDashboardTableIds.Projects,
+                "Registered portfolio repositories",
+                columns,
                 r => r.Key,
                 defaultSortColumn: "order");
 
@@ -312,11 +333,16 @@ namespace PQShell.Modern.Ui.Panels
                 }
             };
 
-            return table.BuildListPage(
+            ListSpec<PortfolioRepoItem> spec = table.BuildListSpec(
                 async ct =>
                 {
                     IReadOnlyList<PortfolioRepoItem> repos = await _coordinator.DataService.GetRepositoriesAsync(ct).ConfigureAwait(false);
                     _lastRepos = repos.ToList();
+                    if (metricsReader != null)
+                    {
+                        // The first read parses every ledger, so it never runs on the UI thread.
+                        _metrics = await Task.Run(() => metricsReader.Read(repos), ct).ConfigureAwait(false);
+                    }
                     try
                     {
                         PortfolioQueueSnapshot queue = await _coordinator.DataService.GetQueueAsync(ct).ConfigureAwait(false);
@@ -343,9 +369,61 @@ namespace PQShell.Modern.Ui.Panels
                 emptyDetail: $"Data source: {_coordinator.DataService.DataSourceName} ({_coordinator.DataService.PortfolioRoot})",
                 filterText: r => $"{r.Key} {r.Role} {r.Path} {PqDashboardFormatters.FormatProjectStatus(r).Text}",
                 rowTone: r => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatProjectStatus(r).Tone),
-                details: BuildRepoDetails,
-                defaultCommand: "projects.open-queue",
-                shared: new[] { _consoleHost.BuildCollapsibleGroup() });
+                details: wide ? null : BuildRepoDetails,
+                defaultCommand: "projects.open-queue");
+            return (table, spec);
+        }
+
+        private PageContent BuildPage(string contextKey)
+        {
+            (_, ListSpec<PortfolioRepoItem> spec) = BuildProjectsTable(contextKey);
+            return new ListPage
+            {
+                List = spec,
+                // ToolsInHeader = true measures the command bar unbounded in PageHeader, preventing
+                // overflow into More and squeezing PART_Title at 1200 px beside the shell buttons.
+                ToolsInHeader = false,
+                Shared = new[] { _consoleHost.BuildCollapsibleGroup() }
+            };
+        }
+
+        private IEnumerable<PqTableColumn<PortfolioRepoItem>> BuildMetricColumns(IReadOnlyDictionary<string, PqTableColumnMeta> byId)
+        {
+            yield return new PqTableColumn<PortfolioRepoItem>(byId["release"], r => MetricsFor(r).Release)
+            {
+                Align = ColumnAlign.End
+            };
+            yield return CountColumn(byId["questions"], m => m.Questions, Tone.Info);
+            yield return CountColumn(byId["manualTests"], m => m.ManualTests, Tone.Info);
+            yield return CountColumn(byId["external"], m => m.External, Tone.Neutral);
+            yield return CountColumn(byId["blocked"], m => m.Blocked, Tone.Neutral);
+            yield return CountColumn(byId["toVerify"], m => m.ToVerify, Tone.Neutral);
+            yield return new PqTableColumn<PortfolioRepoItem>(byId["lastBuild"], r => ReleaseFor(r)?.LastBuild ?? string.Empty);
+            yield return new PqTableColumn<PortfolioRepoItem>(byId["github"], r =>
+                ReleaseFor(r) is { } release && release.Channels.TryGetValue("github", out PortfolioReleaseChannelCell? cell)
+                    ? PqDashboardFormatters.FormatReleaseCell(cell).Text
+                    : string.Empty);
+        }
+
+        private PqTableColumn<PortfolioRepoItem> CountColumn(PqTableColumnMeta meta, Func<DashboardProjectMetrics, int> count, Tone tone)
+        {
+            return new PqTableColumn<PortfolioRepoItem>(meta, r => MetricsFor(r).FormatCount(count(MetricsFor(r))))
+            {
+                Align = ColumnAlign.End,
+                SortKey = r => count(MetricsFor(r)),
+                Tone = r => count(MetricsFor(r)) > 0 ? tone : Tone.Neutral
+            };
+        }
+
+        private DashboardProjectMetrics MetricsFor(PortfolioRepoItem repo)
+        {
+            return _metrics.TryGetValue(repo.Key, out DashboardProjectMetrics? found) ? found : DashboardProjectMetrics.Empty;
+        }
+
+        private PortfolioReleaseRepoItem? ReleaseFor(PortfolioRepoItem repo)
+        {
+            return _coordinator.Steering.LastReleases?.Repos.FirstOrDefault(
+                r => string.Equals(r.Key, repo.Key, StringComparison.Ordinal));
         }
 
         private SettingGroup[] BuildRepoDetails(PortfolioRepoItem repo)

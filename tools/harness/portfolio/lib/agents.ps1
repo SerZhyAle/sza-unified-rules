@@ -720,15 +720,10 @@ function Test-PqOtherAgentCanTake($Registry, [string]$Name, [string]$Level, [int
 # The agent of the ticket's newest run row when that row is a self-yield, else ''.
 function Get-PqYieldedAgent([string]$Root, [string]$RepoKey, [string]$TicketId) {
     try {
-        $path = Join-Path $Root 'runs.jsonl'
-        if (-not (Test-SzaFileDoPath -Path $path -PathType Leaf -DotNet)) { return '' }
-        $last = $null
-        foreach ($line in (Get-SzaFileDoTextLines -Path $path)) {
-                if (-not $line.Contains("`"$TicketId`"")) { continue }
-                try { $row = ConvertFrom-Json -InputObject $line -DateKind String } catch { continue }
-                if ([string](Get-PqValue $row 'repo' '') -ceq $RepoKey -and [string](Get-PqValue $row 'ticket' '') -ceq $TicketId) { $last = $row }
-        }
-        if ($null -ne $last -and [string](Get-PqValue $last 'outcome' '') -ceq 'self-yield') { return [string](Get-PqValue $last 'agent' '') }
+        $line = Get-PqNewestRunLine -Root $Root -RepoKey $RepoKey -TicketId $TicketId
+        if (-not $line) { return '' }
+        $row = ConvertFrom-Json -InputObject $line -DateKind String
+        if ([string](Get-PqValue $row 'outcome' '') -ceq 'self-yield') { return [string](Get-PqValue $row 'agent' '') }
     }
     catch { }
     return ''

@@ -14,6 +14,7 @@ namespace PQShell.Modern.Help
             return new[]
             {
                 BuildOverview(),
+                BuildDashboard(),
                 BuildProjects(),
                 BuildTicketFlowBoard(),
                 BuildTicketWorkbench(),
@@ -59,7 +60,7 @@ namespace PQShell.Modern.Help
                 },
                 new[]
                 {
-                    new PqHelpElementEntry("sections", "Navigation sections", "Groups modules into Workspace, Operations, Diagnostics, and Shell.", "Workspace holds Projects, Ticket Flow, Ticket Workbench, Worker Observatory, and Terminal Deck. Operations holds Inbox & Quiz (with Portfolio Queue), Dependency Graph, Releases, and Health Hub. Diagnostics holds Lab Manager, Code Changes, and Telemetry. Shell holds Appearance."),
+                    new PqHelpElementEntry("sections", "Navigation sections", "Groups modules into Workspace, Operations, Diagnostics, and Shell.", "Workspace holds Dashboard, Projects, Ticket Flow, Ticket Workbench, Worker Observatory, and Terminal Deck. Operations holds Inbox & Quiz (with Portfolio Queue), Dependency Graph, Releases, and Health Hub. Diagnostics holds Lab Manager, Code Changes, and Telemetry. Shell holds Appearance."),
                     new PqHelpElementEntry("status-strip", "Bottom status strip", "Summarizes worker banner state, repository count, theme, and density.", "Non-color words show active, paused, or stopped states so status stays readable under every theme including High Contrast."),
                     new PqHelpElementEntry("pause-stop", "Pause, Resume, and Stop levels", "Controls launching new worker passes and stopping running work.", "Pause stops new launches cleanly. Stop offers four levels matching lib/stop.ps1: pass (finish current pass), drain (stop starting new passes and let active finish), halt (stop gracefully), and kill (terminate immediately after confirmation)."),
                     new PqHelpElementEntry("table-columns", "Table column toggles", "Customize which columns appear and how wide they are.", "Click Columns.. to toggle visibility, drag column borders to resize, drag headers to reorder, click headers to sort, and choose Reset to restore defaults. Settings save in modern-ui-state.json."),
@@ -68,6 +69,7 @@ namespace PQShell.Modern.Help
                 },
                 new[]
                 {
+                    "module.dashboard",
                     "module.project-workspace",
                     "module.ticket-flow-board",
                     "module.ticket-workbench",
@@ -93,6 +95,34 @@ namespace PQShell.Modern.Help
                     "dialog.about",
                     "dialog.external-control"
                 });
+        }
+
+        private static PqHelpTopic BuildDashboard()
+        {
+            return new PqHelpTopic(
+                "module.dashboard",
+                "Dashboard",
+                "Shows the whole portfolio on one screen: worker buttons on top, projects, queue and releases on the left, running workers and finished passes on the right, and the command log at the bottom.",
+                new[]
+                {
+                    "Press Start worker to start one more worker; Start.. offers one pass, the whole queue, or one project.",
+                    "Select a row in Projects or Queue: its name appears in the target field above the tables.",
+                    "Use Pin Top, Run now, Hold, Release, Up, or Down on that target.",
+                    "Right-click a row for everything else you can do with it; double-click opens it.",
+                    "Read what each button did in the command log at the bottom.",
+                    "Drag the lines between the parts to resize them; the sizes are kept."
+                },
+                new[]
+                {
+                    new PqHelpElementEntry("workers", "Start, Stop, Force kill, Pause", "Controls all workers at once.", "Stop workers lets each one finish its ticket. Force kill ends them at once after a question, and the tickets they were working on stay unfinished. Pause only stops new passes."),
+                    new PqHelpElementEntry("questions", "Answer questions", "Opens the tickets that wait for your answer.", "The number counts these tickets in all projects."),
+                    new PqHelpElementEntry("next-up", "Next up", "Names the tickets the workers take next.", "Click it to work the plan out again; Queue - Preview plan does the same."),
+                    new PqHelpElementEntry("target", "Target field", "The project or ticket the buttons beside it act on.", "Select a row or type 'repo' or 'repo:ticket'. Up and Down move a ticket one row, or a project one rank."),
+                    new PqHelpElementEntry("counts", "Project counts", "Questions, Manual test, External, Blocked, and To verify count the tickets in that state.", "A dash means the project keeps no ticket ledger. Last build and GitHub are read once when the page opens; the Releases tab with Refresh reads them again."),
+                    new PqHelpElementEntry("live-updates", "Live updates and Refresh", "Live updates reads the tables again every 4 seconds.", "Turn it off to keep the tables still, and press Refresh when you want new values."),
+                    new PqHelpElementEntry("open-window", "Open window", "Opens that table or the log in its own window.", "The Dashboard itself opens in a window with Shell - Open window.")
+                },
+                new[] { "module.project-workspace", "module.worker-observatory", "module.inbox-quiz", "module.releases", "module.command-log" });
         }
 
         private static PqHelpTopic BuildProjects()

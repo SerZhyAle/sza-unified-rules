@@ -242,12 +242,12 @@ print('OK')
         $rk = Get-PqBreakerKey 'gemini' 'm-test'
         Assert-Eq $rep.routes[$rk].window.Count 0 'breaker window must not record drift-requeue'
 
-        # Get-PqYieldedAgent uses fields 'repo', 'ticket', 'outcome', 'agent'.
+        # Get-PqYieldedAgent uses fields 'repo', 'id', 'outcome', 'agent', as loop.ps1 writes them.
         $agentRoot = Join-Path $scratch 'agent-root'
         $null = New-Item -ItemType Directory -Path $agentRoot -Force
         $runsFile = Join-Path $agentRoot 'runs.jsonl'
-        $syControl = '{"repo":"demo","ticket":"S0001","outcome":"self-yield","agent":"alpha","finishedAt":"2026-12-26T01:00:00"}'
-        $drLatest = '{"repo":"demo","ticket":"S0001","outcome":"drift-requeue","agent":"beta","finishedAt":"2026-12-26T02:00:00"}'
+        $syControl = '{"repo":"demo","id":"S0001","outcome":"self-yield","agent":"alpha","finishedAt":"2026-12-26T01:00:00"}'
+        $drLatest = '{"repo":"demo","id":"S0001","outcome":"drift-requeue","agent":"beta","finishedAt":"2026-12-26T02:00:00"}'
         [IO.File]::WriteAllLines($runsFile, @($syControl), [Text.Encoding]::UTF8)
         Assert-Eq (Get-PqYieldedAgent -Root $agentRoot -RepoKey 'demo' -TicketId 'S0001') 'alpha' 'control: newest self-yield returns agent'
 

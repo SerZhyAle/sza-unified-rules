@@ -6,7 +6,8 @@
 # Cases: 1 trip by no-progress; 2 trip by self-yield; 3 no trip on limit, ceiling and resource outcomes; 4 the probe
 # reopens a route, a bad probe holds it again, -NoProbe; 5 settings; 6 Select-PqAgent skips a held route, hands out one
 # probe, and waits as before; 7 no grade raise inside a tripped window, one trip row; 8 a score that differs from the
-# spec header is refused and the old score field is gone.
+# spec header is refused and the old score field is gone; 9 a state continued with appended rows equals a replay of the
+# whole file (CANONR-1470).
 $ErrorActionPreference = 'Stop'
 $pqLib = Join-Path (Split-Path $PSScriptRoot -Parent) 'harness/portfolio/lib'
 foreach ($lib in @('paths', 'events', 'registry', 'loop', 'ledger-watch', 'agents')) { . (Join-Path $pqLib "$lib.ps1") }
@@ -127,6 +128,40 @@ try {
         Assert-Eq (Test-PqTripRow $route $rows[-2]) $false 'an earlier row'
         $loop = [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1'))
         if ($loop -notmatch 'if \(\$routeFault\) \{ throw') { throw 'the loop does not gate the escalation' }
+    }
+
+    Test-Case '9 appended rows continue the state' {
+        $now = (Get-Date).Date.AddHours(12)
+        function Add-Runs($Rows) { [IO.File]::AppendAllText($runs, ((@($Rows) | ForEach-Object { $_ | ConvertTo-Json -Compress }) -join "`n") + "`n") }
+        function Get-Text($State) { (@($State.GetEnumerator() | Sort-Object Key | ForEach-Object { $v = $_.Value; "$($_.Key) $($v.why) $($v.until.ToString('s')) $($v.tripAt.ToString('s')) $($v.held)/$($v.probe)" })) -join ';' }
+        function Assert-AsFull([string]$What, [bool]$Continued) {
+            $routes = $script:PqBreakerCache.routes
+            $live = Get-Text (Get-PqBreakerState -Registry $reg -Root $scratch -Now $now)
+            Assert-Eq ([object]::ReferenceEquals($routes, $script:PqBreakerCache.routes)) $Continued "$What - continued"
+            $kept = $script:PqBreakerCache
+            $script:PqBreakerCache = $null
+            Assert-Eq $live (Get-Text (Get-PqBreakerState -Registry $reg -Root $scratch -Now $now)) $What
+            $script:PqBreakerCache = $kept
+        }
+        Set-Runs (New-Rows (@('no-progress') * 19) $now.AddHours(-2))
+        $script:PqBreakerCache = $null
+        Assert-Eq (Get-PqBreakerState -Registry $reg -Root $scratch -Now $now).Count 0 'a window not full'
+        Add-Runs (New-Rows @('no-progress') $now.AddHours(-1))
+        Assert-AsFull 'the appended row trips' $true
+        Add-Runs (New-Rows @('ok') $now.AddMinutes(-90) 'zai' 'glm')
+        Assert-AsFull 'an older row of another route' $true
+        $now = $now.AddMinutes(-10)
+        Add-Runs (New-Rows @('ok') $now.AddMinutes(-20) 'zai' 'glm')
+        Assert-AsFull 'a -Now taken a little earlier' $true
+        Add-Runs (New-Rows @('ok') $now.AddHours(-3))
+        Assert-AsFull 'an older row of the same route' $false
+        [IO.File]::AppendAllText($runs, (@(New-Rows @('ok') $now)[0] | ConvertTo-Json -Compress))
+        Assert-AsFull 'a row without its line break' $false
+        [IO.File]::AppendAllText($runs, "`n")
+        Assert-AsFull 'the line break arrives' $false
+        $now = $now.AddHours(2)
+        Add-Runs (New-Rows @('ok') $now)
+        Assert-AsFull 'the kept rows lag the lookback' $false
     }
 
     Test-Case '8 score against the header' {

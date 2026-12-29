@@ -23,6 +23,14 @@ namespace PQShell.Modern.Ui.Panels
 
         public string Key => $"{(Row.IsHeld ? "H" : "A")}:{Row.Line}:{Row.Target}";
         public string Target => Row.Target;
+
+        /// <summary>The queue target ('repo' or 'repo:ticket') a row <see cref="Key"/> was built from.</summary>
+        public static string TargetOfKey(string key)
+        {
+            string[] parts = (key ?? string.Empty).Split(new[] { ':' }, 3);
+            return parts.Length == 3 ? parts[2] : string.Empty;
+        }
+
         public string Repo => Row.Repo;
         public string? TicketId => Row.Id;
         public string Title => WalkRow?.Title ?? string.Empty;
@@ -99,9 +107,15 @@ namespace PQShell.Modern.Ui.Panels
             _tearOffContent = null;
         }
 
-        internal (PqDataTableHost<QueueDisplayRow> Host, ListSpec<QueueDisplayRow> Spec) BuildQueueTable(string contextKey)
+        internal (PqDataTableHost<QueueDisplayRow> Host, ListSpec<QueueDisplayRow> Spec) BuildQueueTable(string contextKey, bool forDashboard = false)
         {
             PqTableColumnMeta[] meta = PqDashboardColumns.GetQueueColumns();
+            if (forDashboard)
+            {
+                PqDashboardColumns.ShowByDefault(meta, "title", "frees");
+                // Half a window wide: the ticket id must stay readable.
+                meta.First(m => m.Id == "target").MinWidth = 180;
+            }
             var byId = meta.ToDictionary(m => m.Id, StringComparer.Ordinal);
 
             var table = PqDataTableHost.Create(
@@ -157,7 +171,7 @@ namespace PQShell.Modern.Ui.Panels
                 emptyDetail: "No active or held rows found in PORTFOLIO_QUEUE.md.",
                 filterText: q => $"{q.Target} {q.Status} {q.Title} {q.Cue.Text}",
                 rowTone: q => DashboardUiHelpers.ToUiTone(q.Cue.Tone),
-                details: BuildRowDetails,
+                details: forDashboard ? null : BuildRowDetails,
                 defaultCommand: "queue.open-spec");
 
             return (table, spec);
@@ -487,7 +501,7 @@ namespace PQShell.Modern.Ui.Panels
             return _coordinator.Steering.SelectedTarget;
         }
 
-        private static QuestionDialog BuildInitQueueConfirmDialog(string queuePath)
+        internal static QuestionDialog BuildInitQueueConfirmDialog(string queuePath)
         {
             string displayPath = string.IsNullOrWhiteSpace(queuePath) ? "PORTFOLIO_QUEUE.md" : queuePath;
             return new QuestionDialog(

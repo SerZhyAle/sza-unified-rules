@@ -79,6 +79,7 @@ param(
     [switch]$Claim,
     [string]$ClaimAs = '',
     [string]$Reason = 'spec-next-preflight',
+    [string]$Holder = '',
     [Parameter(DontShow)][switch]$RankProjection,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$AdditionalExclude = @(),
@@ -104,7 +105,7 @@ $SzaReuseProfile = $true
 $unknownOptions = @($AdditionalExclude | Where-Object { "$_" -match '^-' })
 if ($unknownOptions.Count -gt 0) {
     Write-Error ("spec-next-preflight: unknown option(s): $($unknownOptions -join ', '). Declared: " +
-        '-Exclude, -NoDrift, -Format, -MaxScan, -ScanAll, -Claim, -ClaimAs, -Reason. Nothing was ranked or claimed.') -ErrorAction Continue
+        '-Exclude, -NoDrift, -Format, -MaxScan, -ScanAll, -Claim, -ClaimAs, -Reason, -Holder. Nothing was ranked or claimed.') -ErrorAction Continue
     exit 2
 }
 
@@ -310,7 +311,9 @@ try {
 }
 if ($leaseFilesPresent -and (Test-SzaFileDoPath -Path $leasePath)) {
     $leaseRaw = $null
-    try { $leaseRaw = & { Set-StrictMode -Off; & $leasePath -Verb Status -Json } 2>$null }
+    $leaseStatusArgs = @{ Verb = 'Status'; Json = $true }
+    if (-not [string]::IsNullOrWhiteSpace($Holder)) { $leaseStatusArgs['Holder'] = $Holder }
+    try { $leaseRaw = & { Set-StrictMode -Off; & $leasePath @leaseStatusArgs } 2>$null }
     catch { $leaseRaw = $null }
     if ($leaseRaw) {
         try {
@@ -398,7 +401,9 @@ function Invoke-CandidateClaim {
     if (-not (Test-SzaFileDoPath -Path $leasePath)) {
         return [PSCustomObject]@{ outcome = 'claim-error'; exit_code = $null; session_id = $null; handoff_path = $null; held_by = $null; detail = "lease script missing: $leasePath" }
     }
-    $raw = @(& $pwshExe -NoProfile -File $leasePath -Verb Claim -Id $Id -Reason $Reason -Json 2>$null)
+    $claimCmdArgs = @('-NoProfile', '-File', $leasePath, '-Verb', 'Claim', '-Id', $Id, '-Reason', $Reason, '-Json')
+    if (-not [string]::IsNullOrWhiteSpace($Holder)) { $claimCmdArgs += @('-Holder', $Holder) }
+    $raw = @(& $pwshExe @claimCmdArgs 2>$null)
     $code = $LASTEXITCODE
     $payload = $null
     $jsonLine = @($raw | ForEach-Object { [string]$_ } | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1)

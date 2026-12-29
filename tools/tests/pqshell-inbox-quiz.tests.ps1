@@ -1935,7 +1935,7 @@ Instant filter recommended over submit button.
         Assert-That ($hostRaw.Contains('InboxQuizPreferences') -and $hostRaw.Contains('InboxQuizPreferencesChanged') -and $hostRaw.Contains('UpdateInboxQuizPreferences')) 'PqKitHost missing InboxQuiz preference wrappers'
 
         $qRaw = [IO.File]::ReadAllText($queueModulePath)
-        Assert-That ($qRaw.Contains('internal (PqDataTableHost<QueueDisplayRow> Host, ListSpec<QueueDisplayRow> Spec) BuildQueueTable(string contextKey)')) 'QueuePanelModule missing BuildQueueTable helper'
+        Assert-That ($qRaw.Contains('internal (PqDataTableHost<QueueDisplayRow> Host, ListSpec<QueueDisplayRow> Spec) BuildQueueTable(string contextKey')) 'QueuePanelModule missing BuildQueueTable helper'
     }
 
     Run-Case '26. InboxQuizShellAdapters AI quiz escalation, fallbacks, InboxSummarySnapshot & shell wiring (CANONR-1036)' {

@@ -453,7 +453,8 @@ try {
     $tlCall = @($script:mockedReleases | Where-Object { $_.script -ceq 'ticket-lease.ps1' })
     $dlCall = @($script:mockedReleases | Where-Object { $_.script -ceq 'device-lease.ps1' })
     Check ($tlCall.Count -eq 1 -and (($tlCall[0].args -join ' ') -ceq '-Verb Release -Id T0001 -Force')) "unexpected ticket-lease call: $($tlCall | ConvertTo-Json -Compress)"
-    Check ($dlCall.Count -eq 1 -and (($dlCall[0].args -join ' ') -ceq '-Verb Release -All -OwnerSessionId agent-sess-polite -Reason pq-stop T0001')) "unexpected device-lease call: $($dlCall | ConvertTo-Json -Compress)"
+    $dlArgLines = @($dlCall | ForEach-Object { $_.args -join ' ' })
+    Check ($dlCall.Count -eq 2 -and ($dlArgLines -ccontains '-Verb Release -All -OwnerSessionId agent-sess-polite -Reason pq-stop T0001') -and ($dlArgLines -ccontains '-Verb Release -All -OwnerSessionId sess-polite -Reason pq-stop T0001')) "unexpected device-lease call: $($dlCall | ConvertTo-Json -Compress)"
     Check (-not [IO.File]::Exists($seeded.RunChildPath) -and -not [IO.File]::Exists($seeded.TempChildPath)) 'active-child files leaked'
     Check (-not [IO.File]::Exists($seeded.HaltMarkerPath)) 'halt marker leaked'
     Check ($releasedTokens -contains 'build') 'resource token was not released'

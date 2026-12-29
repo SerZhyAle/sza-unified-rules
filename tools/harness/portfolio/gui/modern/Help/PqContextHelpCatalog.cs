@@ -420,6 +420,7 @@ namespace PQShell.Modern.Help
             AddPageWithAliases(IndexTopicId, "PQShell Overview & Help Index", "main", "index");
 
             // All registered IPqPanelModule surfaces (main tab id, module.<id>, tear-off window id).
+            AddModule("dashboard", "Dashboard");
             AddModule("project-workspace", "Projects");
             AddModule("ticket-flow-board", "Ticket Flow");
             AddModule("ticket-workbench", "Ticket Workbench");

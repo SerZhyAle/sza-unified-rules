@@ -93,6 +93,12 @@ as this pass's own reservation (mine=true, ownReservation=true, liveness='self' 
     regardless of liveness, so pairing the two states out loud what narrowing does silently.
     A value at or above the window is accepted bare, because it only makes Clean keep longer.
 
+.PARAMETER Holder
+    Optional label inside the session, for subagents that share its id and must not share or
+    release each other's ticket lease: a plain name matching ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$.
+    Default: the environment variable SZA_TICKET_HOLDER, else no label. Ownership within one
+    session is (sessionId, holder), case-insensitive on holder; missing/null reads as ''.
+
 .EXAMPLE
     pwsh -NoProfile -File scripts/spec_catalog/ticket-lease.ps1 -Verb Claim -Id S1234 -Reason "/spec-next"
     Takes S1234. Exit 0 on success, exit 3 when a live sibling got there first.
@@ -151,6 +157,7 @@ param(
 
     # Clean only - see .PARAMETER QuietMinutes. 0 means the shared liveness window.
     [Parameter(Position = 6)][int]$QuietMinutes = 0,
+    [string]$Holder = '',
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
 
@@ -177,6 +184,38 @@ if ($Verb -eq 'Clean' -and $QuietMinutes -gt 0 -and $QuietMinutes -lt $timings.S
         'Re-run without -QuietMinutes, or add -Force to state that leases go regardless of liveness.'
     Write-Error $floorRefusal -ErrorAction Continue
     exit 2
+}
+
+$script:TicketHolderPattern = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'
+
+function Resolve-TicketLeaseHolder {
+    param([string]$Value = '')
+    if ($Value) { return $Value }
+    return [string]$env:SZA_TICKET_HOLDER
+}
+
+function Test-TicketLeaseHolder {
+    param([string]$Value = '')
+    return ($Value -eq '' -or $Value -cmatch $script:TicketHolderPattern)
+}
+
+function Get-TicketLeaseHolderLabel {
+    param($Lease)
+    if ($null -eq $Lease) { return '' }
+    $prop = $Lease.PSObject.Properties['holder']
+    if ($null -eq $prop -or $null -eq $prop.Value) { return '' }
+    return [string]$prop.Value
+}
+
+function Test-TicketLeaseSameHolder {
+    param($Lease, [string]$CallerHolder = '')
+    return ((Get-TicketLeaseHolderLabel -Lease $Lease) -ieq $CallerHolder)
+}
+
+$Holder = Resolve-TicketLeaseHolder -Value $Holder
+if (-not (Test-TicketLeaseHolder -Value $Holder)) {
+    Write-Error "ticket-lease: holder '$Holder' is not a plain label (letters, digits and . _ : -, at most 64)." -ErrorAction Continue
+    exit 1
 }
 
 # Test seam (S2404): the hermetic suite points this at a throwaway root so a run never reads
@@ -221,7 +260,8 @@ function Save-TicketLeaseHandoff {
     #>
     param(
         [Parameter(Mandatory)][string]$TicketId,
-        [Parameter(Mandatory)][string]$SessionId
+        [Parameter(Mandatory)][string]$SessionId,
+        [string]$HolderLabel = ''
     )
     # Under the same root as the leases above, so the test seam moves both.
     $dir = Join-Path $root (Get-SzaPath 'leaseHandoffDir' -Relative)
@@ -234,6 +274,7 @@ function Save-TicketLeaseHandoff {
         schema    = 1
         id        = $TicketId
         sessionId = $SessionId
+        holder    = $HolderLabel
         createdAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         reason    = $Reason
     } | ConvertTo-Json -Compress
@@ -243,7 +284,7 @@ function Save-TicketLeaseHandoff {
 
 function Read-TicketLeaseHandoff {
     <#
-        S2404. The sessionId a valid handoff names, or $null. Valid means: the file exists, parses,
+        S2404. The sessionId and holder a valid handoff names, or $null. Valid means: the file exists, parses,
         names THIS ticket (a handoff for another ticket proves nothing here), carries a sessionId,
         and is younger than the liveness window - an old handoff names a lease the sweep has long
         reclaimed, and honouring it would let a dead intent release a live successor's lease.
@@ -263,7 +304,8 @@ function Read-TicketLeaseHandoff {
     if ([string]::IsNullOrWhiteSpace([string]$raw.sessionId) -or -not $raw.createdAt) { return $null }
     $ageMinutes = ((Get-Date) - [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$raw.createdAt).LocalDateTime).TotalMinutes
     if ($ageMinutes -gt $StaleMinutes) { return $null }
-    return [string]$raw.sessionId
+    $handoffHolder = if ($raw.PSObject.Properties['holder'] -and $null -ne $raw.holder) { [string]$raw.holder } else { '' }
+    return [pscustomobject]@{ sessionId = [string]$raw.sessionId; holder = $handoffHolder }
 }
 
 function Read-PassReservation {
@@ -276,28 +318,36 @@ function Read-PassReservation {
         that session, so a released or re-taken ticket is judged by the caller's own identity. No age
         bound, unlike a handoff: the variable dies with the child's process tree.
     #>
-    param([string]$TicketId)
+    param(
+        [string]$TicketId,
+        [string]$CallerHolder = ''
+    )
     if ([string]::IsNullOrWhiteSpace($TicketId)) { return $null }
     $parts = @(([string]$env:SZA_PASS_LEASE) -split ':', 2)
     if ($parts.Count -ne 2 -or $parts[0] -ne $TicketId -or [string]::IsNullOrWhiteSpace($parts[1])) { return $null }
     $lease = Read-Lease -Path (Get-LeasePath -TicketId $TicketId)
     if ($null -eq $lease -or [string]$lease.sessionId -ne $parts[1]) { return $null }
+    if (-not (Test-TicketLeaseSameHolder -Lease $lease -CallerHolder $CallerHolder)) { return $null }
     return $parts[1]
 }
 
 function Test-LeaseIsPassReservation {
     <#
         CANONR-0365 (TASK-FLOW 0.60 rule 29). True when SZA_PASS_LEASE ('<id>:<sessionId>') names
-        this exact live lease (same ticket id and holder sessionId). Lets Status and Sweep recognise
-        the runner's reservation as this pass's own even when the child replaced <envPrefix>_AGENT_ID,
+        this exact live lease (same ticket id, holder sessionId and holder label). Lets Status and Sweep
+        recognise the runner's reservation as this pass's own even when the child replaced <envPrefix>_AGENT_ID,
         whether or not Status was called with -Id.
     #>
-    param([Parameter(Mandatory)]$Lease)
+    param(
+        [Parameter(Mandatory)]$Lease,
+        [string]$CallerHolder = ''
+    )
     $raw = [string]$env:SZA_PASS_LEASE
     if ([string]::IsNullOrWhiteSpace($raw)) { return $false }
     $parts = @($raw -split ':', 2)
     if ($parts.Count -ne 2 -or [string]::IsNullOrWhiteSpace($parts[0]) -or [string]::IsNullOrWhiteSpace($parts[1])) { return $false }
-    return ([string]$Lease.id -ceq $parts[0] -and [string]$Lease.sessionId -ceq $parts[1])
+    return ([string]$Lease.id -ceq $parts[0] -and [string]$Lease.sessionId -ceq $parts[1] -and
+        (Test-TicketLeaseSameHolder -Lease $Lease -CallerHolder $CallerHolder))
 }
 
 function Get-LeaseAgeMinutes {
@@ -540,7 +590,7 @@ function Invoke-LeaseSweep {
             }
             continue
         }
-        if (Test-LeaseIsPassReservation -Lease $lease) { continue }
+        if (Test-LeaseIsPassReservation -Lease $lease -CallerHolder $effectiveHolder) { continue }
         $liveness = Get-LeaseLiveness -Lease $lease
         if ($liveness -eq 'undetermined') { continue }
         $ageMinutes = Get-LeaseAgeMinutes -Lease $lease
@@ -557,9 +607,10 @@ function Get-LiveLeases {
     foreach ($file in (Get-SzaFileDoChildFiles -Path $leaseDir -Filter '*.json')) {
         $lease = Read-Lease -Path $file.FullName
         if ($null -eq $lease) { continue }
-        $ownReservation = Test-LeaseIsPassReservation -Lease $lease
+        $ownReservation = Test-LeaseIsPassReservation -Lease $lease -CallerHolder $effectiveHolder
+        $sameHolder = Test-TicketLeaseSameHolder -Lease $lease -CallerHolder $effectiveHolder
         $adoptedMatch = (-not [string]::IsNullOrWhiteSpace($Id) -and $null -ne $adoptedSessionId -and
-            [string]$lease.id -ceq $Id -and [string]$lease.sessionId -ceq $adoptedSessionId)
+            [string]$lease.id -ceq $Id -and [string]$lease.sessionId -ceq $adoptedSessionId -and $sameHolder)
         $liveness = Get-LeaseLiveness -Lease $lease
         if ($ownReservation -or $adoptedMatch) { $liveness = 'self' }
         # S2372: every evidence of life counts - transcript, heartbeat, chat - through the one helper
@@ -569,6 +620,7 @@ function Get-LiveLeases {
         $out += [pscustomobject]@{
             id              = [string]$lease.id
             sessionId       = [string]$lease.sessionId
+            holder          = (Get-TicketLeaseHolderLabel -Lease $lease)
             host            = [string]$lease.host
             pid             = $lease.pid
             reason          = [string]$lease.reason
@@ -576,7 +628,7 @@ function Get-LiveLeases {
             ageMinutes      = [math]::Round((Get-LeaseAgeMinutes -Lease $lease), 1)
             lastSeenMinutes = $lastSeenMinutes
             liveness        = $liveness
-            mine            = ($liveness -eq 'self')
+            mine            = (($liveness -eq 'self' -and $sameHolder) -or $ownReservation)
             ownReservation  = $ownReservation
         }
     }
@@ -650,12 +702,14 @@ function Write-LeaseFile {
     param(
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$TicketId,
-        [Parameter(Mandatory)][string]$SessionId
+        [Parameter(Mandatory)][string]$SessionId,
+        [string]$HolderLabel = ''
     )
     $payload = [ordered]@{
         schema         = 1
         id             = $TicketId
         sessionId      = $SessionId
+        holder         = $HolderLabel
         host           = $env:COMPUTERNAME
         # S2605: identity of the pwsh that WROTE this file, kept for forensics only. That process
         # exits seconds after the claim, so this pid is dead for every lease ever written and proves
@@ -689,12 +743,14 @@ function Update-LeaseHeartbeat {
         # window and "a command ran under it" cannot say which of the window's chats ran it, so it
         # vouches for none of the window's OTHER tickets. Empty keeps S1448 whole for every other
         # shape, where the identity is one session and refreshing all its leases is honest.
-        [string]$OnlyId
+        [string]$OnlyId,
+        [string]$HolderLabel = ''
     )
 
     foreach ($file in (Get-SzaFileDoChildFiles -Path $leaseDir -Filter '*.json')) {
         $lease = Read-Lease -Path $file.FullName
         if ($null -eq $lease -or [string]$lease.sessionId -ne $SessionId) { continue }
+        if (-not (Test-TicketLeaseSameHolder -Lease $lease -CallerHolder $HolderLabel)) { continue }
         if (-not [string]::IsNullOrWhiteSpace($OnlyId) -and [string]$lease.id -ne $OnlyId) { continue }
         try {
             $lease | Add-Member -NotePropertyName 'lastSeenAt' -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Force
@@ -750,8 +806,19 @@ $sessionId = Get-SessionId
 # invocation refreshes and the "already-mine" comparison below target that identity - this is
 # the refresh path a no-session-id runtime was missing. An unusable handoff adopts nothing and
 # every verb falls back to the caller's own identity, i.e. today's semantics.
-$adoptedSessionId = Read-TicketLeaseHandoff -Path $Handoff -TicketId $Id
-if (-not $adoptedSessionId) { $adoptedSessionId = Read-PassReservation -TicketId $Id }
+$effectiveHolder = $Holder
+$adoptedSessionId = $null
+$handoffInfo = Read-TicketLeaseHandoff -Path $Handoff -TicketId $Id
+if ($null -ne $handoffInfo) {
+    if ([string]::IsNullOrEmpty($Holder)) {
+        $adoptedSessionId = $handoffInfo.sessionId
+        $effectiveHolder = $handoffInfo.holder
+    }
+    elseif ($Holder -ieq $handoffInfo.holder) {
+        $adoptedSessionId = $handoffInfo.sessionId
+    }
+}
+if (-not $adoptedSessionId) { $adoptedSessionId = Read-PassReservation -TicketId $Id -CallerHolder $effectiveHolder }
 $effectiveSessionId = if ($adoptedSessionId) { $adoptedSessionId } else { $sessionId }
 # S2578: for a host- owner, scope the refresh to the ticket this invocation names - exactly one
 # lease for Claim and Release, and none for List, Status, Sweep and Clean, so reading the store
@@ -760,7 +827,7 @@ $effectiveSessionId = if ($adoptedSessionId) { $adoptedSessionId } else { $sessi
 # how three leases stayed immortal together and why the operator's own -Verb Status could not
 # outlast them. Every other identity is one session, so it keeps S1448's whole-store refresh.
 $heartbeatOnlyId = if (Test-LeaseIdentityIsHostWindow -Id ([string]$effectiveSessionId)) { $Id } else { '' }
-Update-LeaseHeartbeat -SessionId $effectiveSessionId -OnlyId $heartbeatOnlyId
+Update-LeaseHeartbeat -SessionId $effectiveSessionId -OnlyId $heartbeatOnlyId -HolderLabel $effectiveHolder
 
 switch ($Verb) {
 
@@ -778,13 +845,13 @@ switch ($Verb) {
 
         if (Test-SzaFileDoPath -Path $path) {
             $existing = Read-Lease -Path $path
-            if ($null -ne $existing -and [string]$existing.sessionId -eq $effectiveSessionId) {
+            if ($null -ne $existing -and [string]$existing.sessionId -eq $effectiveSessionId -and (Test-TicketLeaseSameHolder -Lease $existing -CallerHolder $effectiveHolder)) {
                 # Re-claiming our own lease is a no-op, so a resumed round does not fight itself.
                 # The handoff is rewritten on every no-op too: its age bound is the liveness
                 # window, so a long ticket must not age out mid-session between phase boundaries.
-                $handoffPath = Save-TicketLeaseHandoff -TicketId $Id -SessionId ([string]$existing.sessionId)
+                $handoffPath = Save-TicketLeaseHandoff -TicketId $Id -SessionId ([string]$existing.sessionId) -HolderLabel $effectiveHolder
                 if ($sweptForClaim.Count -gt 0) { Sync-LeaseQueueVisibility }
-                if ($Json) { [pscustomobject]@{ outcome = 'already-mine'; id = $Id; sessionId = $effectiveSessionId; handoffPath = $handoffPath } | ConvertTo-Json -Compress }
+                if ($Json) { [pscustomobject]@{ outcome = 'already-mine'; id = $Id; sessionId = $effectiveSessionId; holder = $effectiveHolder; handoffPath = $handoffPath } | ConvertTo-Json -Compress }
                 else {
                     Write-Host "ticket-lease: $Id already held by this session." -ForegroundColor DarkGray
                     Write-Host "ticket-lease: lease handoff: $handoffPath"
@@ -794,22 +861,30 @@ switch ($Verb) {
         }
 
         try {
-            Write-LeaseFile -Path $path -TicketId $Id -SessionId $sessionId
+            Write-LeaseFile -Path $path -TicketId $Id -SessionId $sessionId -HolderLabel $effectiveHolder
         }
         catch [System.IO.IOException] {
-            $holder = Read-Lease -Path $path
-            $holderId = if ($holder) { [string]$holder.sessionId } else { 'unknown' }
-            $holderHost = if ($holder) { [string]$holder.host } else { 'unknown' }
+            $existingHolder = Read-Lease -Path $path
+            $holderId = if ($existingHolder) { [string]$existingHolder.sessionId } else { 'unknown' }
+            $holderHost = if ($existingHolder) { [string]$existingHolder.host } else { 'unknown' }
+            $holderLabel = if ($existingHolder) { Get-TicketLeaseHolderLabel -Lease $existingHolder } else { '' }
             # S2372: the refusal carries what the holder is doing, so the loser can decide between
             # waiting and other work without asking anyone. Best effort - the verdict stays exit 3.
             $holderChat = @()
             try { $holderChat = @(Get-AgentChatMessages -Stream all -AgentId $holderId -Last 3 | ForEach-Object { Format-AgentChatLine $_ }) } catch { $holderChat = @() }
             if ($sweptForClaim.Count -gt 0) { Sync-LeaseQueueVisibility }
             if ($Json) {
-                [pscustomobject]@{ outcome = 'claim-lost'; id = $Id; heldBy = $holderId; host = $holderHost; holderChat = $holderChat } | ConvertTo-Json -Compress
+                [pscustomobject]@{ outcome = 'claim-lost'; id = $Id; heldBy = $holderId; heldByHolder = $holderLabel; host = $holderHost; holderChat = $holderChat } | ConvertTo-Json -Compress
             }
             else {
-                Write-Host "ticket-lease: $Id already claimed by session $holderId on $holderHost." -ForegroundColor Yellow
+                if ($holderId -eq $effectiveSessionId) {
+                    $who = if ($holderLabel) { "holder '$holderLabel' of this session" } else { 'this session (no holder label)' }
+                    Write-Host "ticket-lease: $Id already claimed by $who on $holderHost." -ForegroundColor Yellow
+                }
+                else {
+                    $holderSuffix = if ($holderLabel) { " (holder '$holderLabel')" } else { '' }
+                    Write-Host "ticket-lease: $Id already claimed by session $holderId$holderSuffix on $holderHost." -ForegroundColor Yellow
+                }
                 Write-AgentChatContext -AgentId $holderId
                 # S2407: the rule belongs where it is already being read. The sibling that took
                 # S2406 had exactly this block on screen, saw a chat row two minutes old, and
@@ -827,9 +902,9 @@ switch ($Verb) {
         }
 
         [void](Send-AgentChatMessage -Kind ticket -Ticket $Id -Note "claimed ${Id}: $Reason")
-        $handoffPath = Save-TicketLeaseHandoff -TicketId $Id -SessionId $sessionId
+        $handoffPath = Save-TicketLeaseHandoff -TicketId $Id -SessionId $sessionId -HolderLabel $effectiveHolder
         Sync-LeaseQueueVisibility
-        if ($Json) { [pscustomobject]@{ outcome = 'claimed'; id = $Id; sessionId = $sessionId; handoffPath = $handoffPath } | ConvertTo-Json -Compress }
+        if ($Json) { [pscustomobject]@{ outcome = 'claimed'; id = $Id; sessionId = $sessionId; holder = $effectiveHolder; handoffPath = $handoffPath } | ConvertTo-Json -Compress }
         else {
             Write-Host "ticket-lease: claimed $Id (session $sessionId)." -ForegroundColor Green
             Write-Host "ticket-lease: lease handoff: $handoffPath"
@@ -858,7 +933,23 @@ switch ($Verb) {
         # S2404: a handoff naming this lease's owner is proof the caller succeeded the claiming
         # invocation - stronger than the liveness guess and weaker than -Force, which asserts a
         # supervised exit. A handoff naming anyone else proves nothing and the refusal stands.
-        $handoffProof = ($null -ne $lease -and $null -ne $adoptedSessionId -and [string]$lease.sessionId -eq $adoptedSessionId)
+        $sameHolder = ($null -ne $lease -and (Test-TicketLeaseSameHolder -Lease $lease -CallerHolder $effectiveHolder))
+        $handoffProof = ($null -ne $lease -and $null -ne $adoptedSessionId -and [string]$lease.sessionId -eq $adoptedSessionId -and $sameHolder)
+        $siblingHeld = ($null -ne $lease -and $liveness -eq 'self' -and -not $sameHolder -and -not $handoffProof)
+
+        if ($siblingHeld) {
+            $ownerWorking = Test-LeaseOwnerWorksTicket -Lease $lease
+            if (-not $Force -or $ownerWorking) {
+                $holderId = [string]$lease.sessionId
+                $holderLabel = Get-TicketLeaseHolderLabel -Lease $lease
+                if ($Json) { [pscustomobject]@{ outcome = 'release-refused'; id = $Id; heldBy = $holderId; heldByHolder = $holderLabel; processAlive = $false; ownerWorking = $ownerWorking } | ConvertTo-Json -Compress }
+                else {
+                    $who = if ($holderLabel) { "holder '$holderLabel' of this session owns it" } else { 'this session holds it with no holder label' }
+                    Write-Host "ticket-lease: refusing to release $Id - $who." -ForegroundColor Yellow
+                }
+                exit 4
+            }
+        }
 
         # S2500: process check. Is the owner process demonstrably STILL ALIVE on this system?
         $processAlive = $false
@@ -907,7 +998,8 @@ switch ($Verb) {
 
         if ($liveness -eq 'foreign-live' -and -not $handoffProof -and (-not $Force -or $processAlive -or $ownerWorking)) {
             $holderId = [string]$lease.sessionId
-            if ($Json) { [pscustomobject]@{ outcome = 'release-refused'; id = $Id; heldBy = $holderId; processAlive = $processAlive; ownerWorking = $ownerWorking } | ConvertTo-Json -Compress }
+            $holderLabel = Get-TicketLeaseHolderLabel -Lease $lease
+            if ($Json) { [pscustomobject]@{ outcome = 'release-refused'; id = $Id; heldBy = $holderId; heldByHolder = $holderLabel; processAlive = $processAlive; ownerWorking = $ownerWorking } | ConvertTo-Json -Compress }
             else {
                 # Name the signal that fired. A refusal that only says "live session owns it" leaves
                 # the caller to guess whether waiting or re-running would change the answer, and the
@@ -922,7 +1014,7 @@ switch ($Verb) {
             exit 4
         }
 
-        $forced = ($liveness -eq 'foreign-live') -and -not $handoffProof
+        $forced = (($liveness -eq 'foreign-live') -or $siblingHeld) -and -not $handoffProof
         $viaHandoff = $handoffProof -and ($liveness -eq 'foreign-live')
         Remove-SzaFileDoItem -Path $path -Permanent -NoUndo
         [void](Send-AgentChatMessage -Kind ticket -Ticket $Id -Note "released $Id$(if ($forced) { ' (forced)' })$(if ($viaHandoff) { ' (via handoff)' })")
@@ -963,9 +1055,10 @@ switch ($Verb) {
             $marker = if ($l.mine) { '>' } else { ' ' }
             $seen = if ($null -ne $l.lastSeenMinutes) { "last seen $($l.lastSeenMinutes) min ago" } else { 'last seen unknown' }
             $color = if ($l.mine) { 'Green' } else { 'Gray' }
+            $holderTag = if ($l.holder) { "  [holder: $($l.holder)]" } else { '' }
             $ownTag = if ($l.ownReservation) { "  [this pass's own reservation]" } else { '' }
-            Write-Host ("  {0} {1}  {2} on {3}  ({4}, held {5} min)  {6}{7}" -f `
-                    $marker, $l.id, $l.sessionId, $l.host, $seen, $l.ageMinutes, $l.reason, $ownTag) -ForegroundColor $color
+            Write-Host ("  {0} {1}  {2} on {3}  ({4}, held {5} min)  {6}{7}{8}" -f `
+                    $marker, $l.id, $l.sessionId, $l.host, $seen, $l.ageMinutes, $l.reason, $holderTag, $ownTag) -ForegroundColor $color
         }
         exit 0
     }

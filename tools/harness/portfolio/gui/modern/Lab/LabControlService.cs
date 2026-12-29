@@ -506,6 +506,8 @@ namespace PQShell.Modern.Lab
                     long unixMs = now.ToUnixTimeMilliseconds();
                     var payload = new Dictionary<string, object?>
                     {
+                        // DEVICE-LEASE rule 3: without it FileDO reads the hold as a corrupt file and sweeps it.
+                        ["schema"] = 1,
                         ["id"] = key,
                         ["sessionId"] = LabInventoryReader.OwnerHoldSessionId,
                         ["reason"] = effectiveReason,

@@ -491,6 +491,17 @@ try {
         [IO.File]::WriteAllText($destPath, "#nullable enable`n" + [IO.File]::ReadAllText($srcPath))
         $tempCsFiles.Add($destPath)
     }
+    $stageVerifySrc = [IO.File]::ReadAllText((Join-Path $modernRoot 'Stage\StageVerifyRunner.cs'))
+    $overflowMethodMatch = [regex]::Match($stageVerifySrc, '(?s)internal static \(double DesiredContentWidth,.*?\r?\n        \}')
+    Assert-That $overflowMethodMatch.Success 'StageVerifyRunner.cs must define internal static ComputeTextBlockContentOverflow'
+    $wrapMethodMatch = [regex]::Match($stageVerifySrc, '(?s)internal static \(bool Wrapped,.*?\r?\n        \}')
+    Assert-That $wrapMethodMatch.Success 'StageVerifyRunner.cs must define internal static EvaluatePageTitleWrapping'
+    $probeMethod = $overflowMethodMatch.Value -replace '^internal static', 'public static'
+    $wrapProbeMethod = $wrapMethodMatch.Value -replace '^internal static', 'public static'
+    $probeSource = "#nullable enable`nusing System;`nnamespace PQShell.Modern.Stage`n{`n    public static class StageVerifyMathProbe`n    {`n$probeMethod`n`n$wrapProbeMethod`n    }`n}`n"
+    $probePath = Join-Path $compileDir 'StageVerifyMathProbe.cs'
+    [IO.File]::WriteAllText($probePath, $probeSource)
+    $tempCsFiles.Add($probePath)
     $tempCsFiles.Add($feSupport.BridgeSourcePath)
     $refDlls = @([IO.Directory]::GetFiles((Join-Path $PSHOME 'ref'), '*.dll')) + @($feSupport.AssemblyPath, $atomicSupport.AssemblyPath)
     $typeSuffix = [guid]::NewGuid().ToString('N').Substring(0, 6)
@@ -512,12 +523,12 @@ try {
 
         $glyphText = [IO.File]::ReadAllText($glyphsPath)
         $expectedSurfaces = @(
-            'project-workspace', 'ticket-flow-board', 'ticket-workbench', 'worker-observatory', 'terminal-deck',
+            'dashboard', 'project-workspace', 'ticket-flow-board', 'ticket-workbench', 'worker-observatory', 'terminal-deck',
             'inbox-quiz', 'dependency-graph', 'releases', 'health-hub',
             'lab-manager', 'code-changes', 'telemetry'
         )
         $descriptors = [PQShell.Modern.Modules.PqModuleDescriptor]::CreateDefaultWaveDescriptors()
-        Assert-That ($descriptors.Count -eq 12) "Expected 12 Wave 2-3 surface descriptors, got $($descriptors.Count)"
+        Assert-That ($descriptors.Count -eq 13) "Expected 13 Wave 2-3 surface descriptors, got $($descriptors.Count)"
         $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($d in $descriptors) {
             Assert-That (-not [string]::IsNullOrWhiteSpace($d.Id)) 'Descriptor Id must not be empty'
@@ -1911,6 +1922,63 @@ beta:BET-0001   26-12-25 10:10  Approved
         $progText = [IO.File]::ReadAllText((Join-Path $modernRoot 'Program.cs'))
         Assert-That ((Test-Path -LiteralPath $stageCs -PathType Leaf) -and (Test-Path -LiteralPath $stagePs1 -PathType Leaf)) 'Missing StageVerifyRunner.cs or Run-StageVerify.ps1'
         Assert-That ($progText.Contains('StageVerifyRunner.ShouldRun') -and $progText.Contains('StageVerifyRunner.Run')) 'Program.cs must wire StageVerifyRunner'
+
+        # Verify StageVerifyRunner subtracts FrameworkElement.Margin from DesiredSize (CANONR-1464)
+        $stageCode = Remove-CsCommentsAndStrings ([IO.File]::ReadAllText($stageCs))
+        Assert-That ($stageCode.Contains('ComputeTextBlockContentOverflow(') -and $stageCode.Contains('tb.Margin') -and
+                     $stageCode.Contains('margin.Left') -and $stageCode.Contains('margin.Top') -and
+                     $stageCode.Contains('margin.Right') -and $stageCode.Contains('margin.Bottom') -and
+                     $stageCode.Contains('tb.DesiredSize')) `
+            'StageVerifyRunner.cs must call ComputeTextBlockContentOverflow with tb.DesiredSize and tb.Margin'
+        Assert-That ((-not $stageCode.Contains('desired.Width - tb.ActualWidth')) -and
+                     (-not $stageCode.Contains('desired.Height - tb.ActualHeight'))) `
+            'StageVerifyRunner.cs must not subtract tb.ActualWidth/ActualHeight directly from DesiredSize'
+
+        Assert-That $pureCompiled "Pure-.NET compilation failed: $compileErr"
+        $probeType = [PQShell.Modern.Stage.StageVerifyMathProbe]
+        $rIdle = $probeType::ComputeTextBlockContentOverflow(25, 28, 0, 0, 0, 8, 318, 20)
+        Assert-That ($rIdle.Item1 -eq 25 -and $rIdle.Item2 -eq 20 -and $rIdle.Item3 -le 2.5 -and $rIdle.Item4 -eq 0) "Idle row should not clip: $rIdle"
+        $rQueue = $probeType::ComputeTextBlockContentOverflow(105, 32, 0, 8, 0, 8, 318, 16)
+        Assert-That ($rQueue.Item1 -eq 105 -and $rQueue.Item2 -eq 16 -and $rQueue.Item3 -le 2.5 -and $rQueue.Item4 -eq 0) "Next queued tickets row should not clip: $rQueue"
+        $rVClip = $probeType::ComputeTextBlockContentOverflow(25, 28, 0, 0, 0, 8, 318, 14)
+        Assert-That ($rVClip.Item2 -eq 20 -and $rVClip.Item4 -eq 6) "Genuine vertical clip with margin must report overflow 6: $rVClip"
+        $rHClip = $probeType::ComputeTextBlockContentOverflow(120, 16, 0, 0, 0, 0, 80, 16)
+        Assert-That ($rHClip.Item3 -eq 40) "Genuine horizontal clip without margin must report overflow 40: $rHClip"
+        $rHChip = $probeType::ComputeTextBlockContentOverflow(58, 16, 0, 0, 8, 0, 50, 16)
+        Assert-That ($rHChip.Item1 -eq 50 -and $rHChip.Item3 -eq 0 -and $rHChip.Item4 -eq 0) "Horizontal margin chip label should not clip: $rHChip"
+        $rNegTop = $probeType::ComputeTextBlockContentOverflow(100, 19, 0, -1, 0, 0, 100, 20)
+        Assert-That ($rNegTop.Item2 -eq 20 -and $rNegTop.Item4 -eq 0) "Negative top margin must expand content height to 20: $rNegTop"
+        $rClamp = $probeType::ComputeTextBlockContentOverflow(4, 4, 8, 8, 0, 0, 4, 4)
+        Assert-That ($rClamp.Item1 -eq 0 -and $rClamp.Item2 -eq 0) "Content dimensions must clamp at zero: $rClamp"
+
+        # Verify Project Workspace keeps ToolsInHeader = false and StageVerifyRunner catches wrapped page titles (CANONR-1465)
+        $projectsCode = Remove-CsCommentsAndStrings ([IO.File]::ReadAllText((Join-Path $modernUiRoot 'Panels\ProjectsPanelModule.cs')))
+        $buildPageMatch = [regex]::Match($projectsCode, '(?s)private PageContent BuildPage\(string contextKey\).*?\r?\n        \}')
+        Assert-That $buildPageMatch.Success 'ProjectsPanelModule.cs must define BuildPage(string contextKey)'
+        Assert-That ($buildPageMatch.Value -match '\bToolsInHeader\s*=\s*false\b' -and $buildPageMatch.Value -notmatch '\bToolsInHeader\s*=\s*true\b') `
+            'ProjectsPanelModule.BuildPage must set ToolsInHeader = false so the page title stays on one line at 1200 px'
+
+        $stageRaw = [IO.File]::ReadAllText($stageCs)
+        Assert-That ($stageCode.Contains('EvaluatePageTitleWrapping(') -and $stageCode.Contains('AutomationProperties.GetAutomationId(') -and
+                     $stageRaw.Contains('"PART_Title"') -and $stageRaw.Contains('"page-title"')) `
+            'StageVerifyRunner.cs must check wrapped page titles by PART_Title and page-title using EvaluatePageTitleWrapping'
+
+        $tCompact1 = $probeType::EvaluatePageTitleWrapping(15, 20, 20)
+        Assert-That (-not $tCompact1.Item1) "1-line compact title should not flag wrapped: $tCompact1"
+        $tSlack1 = $probeType::EvaluatePageTitleWrapping(15, 20, 22)
+        Assert-That (-not $tSlack1.Item1) "1-line title with rounding slack should not flag wrapped: $tSlack1"
+        $tWrap2 = $probeType::EvaluatePageTitleWrapping(15, 20, 40)
+        Assert-That $tWrap2.Item1 "2-line wrapped title must flag wrapped: $tWrap2"
+        $tSqueezed = $probeType::EvaluatePageTitleWrapping(15, 20, 180)
+        Assert-That $tSqueezed.Item1 "Squeezed vertical title must flag wrapped: $tSqueezed"
+        $tScale1 = $probeType::EvaluatePageTitleWrapping(22.5, 30, 30)
+        Assert-That (-not $tScale1.Item1) "150% text scale 1-line title should not flag wrapped: $tScale1"
+        $tScale2 = $probeType::EvaluatePageTitleWrapping(22.5, 30, 60)
+        Assert-That $tScale2.Item1 "150% text scale 2-line title must flag wrapped: $tScale2"
+        $tNan1 = $probeType::EvaluatePageTitleWrapping(15, [double]::NaN, 20)
+        Assert-That (-not $tNan1.Item1) "NaN LineHeight 1-line title should not flag wrapped: $tNan1"
+        $tNan2 = $probeType::EvaluatePageTitleWrapping(15, [double]::NaN, 40)
+        Assert-That $tNan2.Item1 "NaN LineHeight 2-line title must flag wrapped: $tNan2"
     }
 
     Run-Case '26. Worker Observatory shell wiring, tear-off spec, state round-trip defaults, F1 help anchors, and W2/W3/W8 guard (CANONR-1017)' {

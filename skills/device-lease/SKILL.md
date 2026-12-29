@@ -90,8 +90,7 @@ the parent's target claims with no label of its own and never releases what the 
 device has no use for MCP or adb tools at all ([AI_USAGE.md](../../rules/AI_USAGE.md) section 3).
 
 Subagents that drive **their own** targets side by side each take a **holder label**: `-Holder <label>` on every call
-(`device-lease.ps1`, `windows-stage.ps1`), or `SZA_DEVICE_HOLDER` set in the same command (`android-device.ps1` reads
-only the variable). Another holder of the session is then refused like a stranger and told the label, and `-Verb Release -All`
+(`device-lease.ps1`, `windows-stage.ps1`, `windows-host.ps1`, `android-device.ps1`), or `SZA_DEVICE_HOLDER` set in the same command. Another holder of the session is then refused like a stranger and told the label, and `-Verb Release -All`
 keeps to the caller's own. A label is at most 64 letters, digits, `.` `_` `:` `-`. A lease left by a subagent that died
 is given back with `-Verb Release -Id <key> -Holder <its label>`.
 

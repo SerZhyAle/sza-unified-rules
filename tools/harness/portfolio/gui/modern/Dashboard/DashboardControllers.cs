@@ -61,6 +61,29 @@ namespace PQShell.Modern.Dashboard
             new PqTableColumnMeta { Id = "path", Header = "Folder", MinWidth = 120, MaxWidth = 520, DefaultWidth = 260, DefaultVisible = false, LtrValue = true }
         };
 
+        /// <summary>
+        /// The Projects table of the Dashboard: the column set of the original control panel, all visible.
+        /// Its state is kept under the Dashboard's own context, so Project Workspace keeps its short set.
+        /// </summary>
+        public static PqTableColumnMeta[] GetDashboardProjectsColumns() => new[]
+        {
+            new PqTableColumnMeta { Id = "order", Header = "#", MinWidth = 36, MaxWidth = 80, DefaultWidth = 42, Priority = 3 },
+            new PqTableColumnMeta { Id = "key", Header = "Project", Required = true, MinWidth = 118, MaxWidth = 280, DefaultWidth = 130, Priority = 1 },
+            new PqTableColumnMeta { Id = "release", Header = "Release", MinWidth = 55, MaxWidth = 110, DefaultWidth = 64, Priority = 9 },
+            new PqTableColumnMeta { Id = "state", Header = "Status", MinWidth = 132, MaxWidth = 240, DefaultWidth = 140, Priority = 2 },
+            new PqTableColumnMeta { Id = "queued", Header = "Queued", MinWidth = 58, MaxWidth = 120, DefaultWidth = 66, Priority = 4 },
+            new PqTableColumnMeta { Id = "runnable", Header = "Ready", MinWidth = 52, MaxWidth = 120, DefaultWidth = 60, Priority = 5 },
+            new PqTableColumnMeta { Id = "questions", Header = "Questions", MinWidth = 62, MaxWidth = 120, DefaultWidth = 74, Priority = 6 },
+            new PqTableColumnMeta { Id = "manualTests", Header = "Manual test", MinWidth = 66, MaxWidth = 130, DefaultWidth = 82, Priority = 7 },
+            new PqTableColumnMeta { Id = "external", Header = "External", MinWidth = 58, MaxWidth = 120, DefaultWidth = 68, Priority = 10 },
+            new PqTableColumnMeta { Id = "blocked", Header = "Blocked", MinWidth = 56, MaxWidth = 120, DefaultWidth = 66, Priority = 11 },
+            new PqTableColumnMeta { Id = "toVerify", Header = "To verify", MinWidth = 60, MaxWidth = 120, DefaultWidth = 70, Priority = 8 },
+            new PqTableColumnMeta { Id = "lastBuild", Header = "Last build", MinWidth = 80, MaxWidth = 240, DefaultWidth = 110, Priority = 12 },
+            new PqTableColumnMeta { Id = "github", Header = "GitHub", MinWidth = 75, MaxWidth = 240, DefaultWidth = 100, Priority = 13 },
+            new PqTableColumnMeta { Id = "role", Header = "Role", MinWidth = 70, MaxWidth = 160, DefaultWidth = 95, DefaultVisible = false },
+            new PqTableColumnMeta { Id = "path", Header = "Folder", MinWidth = 120, MaxWidth = 520, DefaultWidth = 260, DefaultVisible = false, LtrValue = true }
+        };
+
         public static PqTableColumnMeta[] GetQueueColumns() => new[]
         {
             new PqTableColumnMeta { Id = "target", Header = "Target", Required = true, MinWidth = 120, MaxWidth = 360, DefaultWidth = 200, Priority = 1 },
@@ -112,6 +135,19 @@ namespace PQShell.Modern.Dashboard
             new PqTableColumnMeta { Id = "exitCode", Header = "Exit", MinWidth = 48, MaxWidth = 90, DefaultWidth = 56, DefaultVisible = false },
             new PqTableColumnMeta { Id = "finished", Header = "Finished", MinWidth = 105, MaxWidth = 200, DefaultWidth = 140, DefaultVisible = false, LtrValue = true }
         };
+
+        /// <summary>Turns optional columns on by default for a host with room for them.</summary>
+        public static void ShowByDefault(PqTableColumnMeta[] columns, params string[] ids)
+        {
+            foreach (PqTableColumnMeta column in columns)
+            {
+                if (Array.IndexOf(ids, column.Id) >= 0)
+                {
+                    column.DefaultVisible = true;
+                    column.Priority = columns.Length;
+                }
+            }
+        }
 
         public static PqTableColumnMeta[] GetColumnsForTable(string tableId)
         {
@@ -975,7 +1011,9 @@ namespace PQShell.Modern.Dashboard
             _console.Append($"Loading releases ('{cmd}')..", CommandLogTone.Command);
             PortfolioReleasesSnapshot snap = await _dataService.GetReleasesAsync(probe, ct).ConfigureAwait(false);
             _steering.LastReleases = snap;
-            _console.Append(snap.BuildProbeSummary(), snap.Ok ? CommandLogTone.Success : CommandLogTone.Error);
+            string summary = snap.BuildProbeSummary();
+            const string badge = "[ERR] "; // the log adds its own
+            _console.Append(!snap.Ok && summary.StartsWith(badge, StringComparison.Ordinal) ? summary.Substring(badge.Length) : summary, snap.Ok ? CommandLogTone.Success : CommandLogTone.Error);
             return snap;
         }
 

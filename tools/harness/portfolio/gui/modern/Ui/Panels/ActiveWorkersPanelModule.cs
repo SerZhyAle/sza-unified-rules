@@ -86,9 +86,13 @@ namespace PQShell.Modern.Ui.Panels
             _tearOffContent = null;
         }
 
-        internal (PqDataTableHost<PortfolioWorkerItem> Host, ListSpec<PortfolioWorkerItem> Spec) BuildWorkersTable(string contextKey)
+        internal (PqDataTableHost<PortfolioWorkerItem> Host, ListSpec<PortfolioWorkerItem> Spec) BuildWorkersTable(string contextKey, bool forDashboard = false)
         {
             PqTableColumnMeta[] workerMeta = PqDashboardColumns.GetWorkersColumns();
+            if (forDashboard)
+            {
+                PqDashboardColumns.ShowByDefault(workerMeta, "title", "seen");
+            }
             var wById = workerMeta.ToDictionary(m => m.Id, StringComparer.Ordinal);
 
             var workersTable = PqDataTableHost.Create(

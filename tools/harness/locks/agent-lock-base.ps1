@@ -127,3 +127,13 @@ $Script:AgentLockTimings = @{
         StallMinutes         = 0
     }
 }
+
+# Lightweight fallback for callers that dot-source agent-lock-base.ps1 without the full lock library.
+# agent-lock.ps1 overrides this with its profile-domain table lookup when loaded.
+if (-not (Test-Path -LiteralPath 'Function:\Get-AgentLockTimings')) {
+    function Get-AgentLockTimings {
+        param([Parameter(Mandatory)][string]$Name)
+        if ($Script:AgentLockTimings.ContainsKey($Name)) { return $Script:AgentLockTimings[$Name] }
+        throw "Unknown coordination resource name '$Name'."
+    }
+}

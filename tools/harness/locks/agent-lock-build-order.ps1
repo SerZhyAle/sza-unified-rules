@@ -66,26 +66,23 @@ function Get-AgentLockCompiledCodeDomains {
 function Test-AgentLockBuildHeldBySelf {
     <#
     .SYNOPSIS
-        True when a live build lock belongs to the caller: the same agent identity, the same process, or
-        an ancestor whose BUILD_LOCK_HELD_BY stamp (pid:start ticks) this process inherited.
+        True when a live build lock belongs to this exact process, or an ancestor whose
+        BUILD_LOCK_HELD_BY stamp (pid:start ticks) this process inherited.
     .DESCRIPTION
-        The owner's session id and process start are read from the lock file itself: Get-AgentLockStatus
-        deliberately leaves SessionId empty on a build lock (the head-of-queue reservation and the
-        self-ownership checks read it), so it is not widened here.
+        CANONR-1472: subagents of one session share the session id, so matching sessionId alone let
+        sibling subagent B edit under subagent A's running build. Ownership is therefore process-based:
+        same $PID, or inherited BUILD_LOCK_HELD_BY matching the holder's pid and procStart ticks.
     #>
     param([Parameter(Mandatory)]$Status)
 
     if ($null -ne $Status.Pid -and [int]$Status.Pid -eq $PID) { return $true }
-    $owner = ''
     $holderTicks = [int64]0
     try {
         $raw = Get-SzaFileDoText -Path $Status.Path | ConvertFrom-Json -ErrorAction Stop
         $fields = @($raw.PSObject.Properties.Name)
-        if ($fields -contains 'sessionId') { $owner = [string]$raw.sessionId }
         if ($fields -contains 'procStart') { $holderTicks = [int64]$raw.procStart }
     }
     catch { return $false }
-    if ($owner -and $owner -eq (Get-AgentSessionId)) { return $true }
     if ((Get-SzaEnv 'BUILD_LOCK_HELD_BY') -match '^(\d+):(\d+)$') {
         if ($holderTicks -ne 0 -and [int]$Matches[1] -eq [int]$Status.Pid -and [int64]$Matches[2] -eq $holderTicks) { return $true }
     }
