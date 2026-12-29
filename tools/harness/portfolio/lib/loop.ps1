@@ -29,6 +29,9 @@
 if (-not (Test-SzaFunction Get-SzaFileDoTextLines)) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
+if (-not (Test-SzaFunction Read-PqState)) {
+    . (Join-Path $PSScriptRoot 'state-read.ps1')
+}
 if (-not (Test-SzaFunction Invoke-SzaFileDoSessionInterrupt)) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-session.ps1')
 }
@@ -295,23 +298,6 @@ function Get-PqNextRank {
     return $result
 }
 
-# Keys of enabled repositories whose shared queue stop file (rule 26, paths.queueStopFile) exists: the owner's `rs`, or
-# a release freeze that stopped the queue. It is read before a ticket is offered, because a start has to be refused
-# on the owner's stop and not merely survive it: the runner a pass starts clears a shared stop only when a recorded run
-# ended after it was written (S4464), and refuses to start - exit 3, nothing launched - when the stop is newer than
-# the last run, so offering work there would only burn a launch. Only the shared file counts: an instance's own stop
-# file is that instance's.
-# A repository whose paths cannot be read is left to the picker, which reports it.
-function Get-PqStoppedRepos($Registry) {
-    $stopped = [Collections.Generic.List[string]]::new()
-    foreach ($r in @($Registry.repos)) {
-        if ((Get-PqValue $r 'enabled' $false) -ne $true) { continue }
-        try { if ([IO.File]::Exists((Get-PqRepoPaths -RepoPath ([string]$r.path)).StopFile)) { $stopped.Add([string]$r.key) } } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
-        catch { }
-    }
-    return [string[]]@($stopped)
-}
-
 function Get-PqLocalDay([datetime]$Now = [datetime]::Now) {
     # The local calendar day, yyyy-MM-dd: the day a ledger row's `created` names, which the robot-filed cap counts by.
     return $Now.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
@@ -403,51 +389,51 @@ function Request-PqIntakeAnnounce([string[]]$Keys) {
 }
 
 # Serialize short state-file transactions across terminals; a dead process releases the mutex.
-function Invoke-PqStateLock([scriptblock]$Body) {
+function Invoke-PqStateLock([scriptblock]$Body, [Nullable[DateTimeOffset]]$PermitDeadline) {
     $bytes = [Text.Encoding]::UTF8.GetBytes((Get-PqRoot).ToLowerInvariant())
     $name = 'sza-pq-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
     $mutex = [Threading.Mutex]::new($false, $name)
     $held = $false
+    $ownerMap = $null
     try {
-        try { $held = $mutex.WaitOne(10000) }
-        catch [Threading.AbandonedMutexException] { $held = $true }
-        if (-not $held) { throw 'PortfolioStateBusy: state transaction timed out' }
+        $pauseMs = 50
+        do {
+            $timeoutMs = 10000
+            if ($null -ne $PermitDeadline) {
+                $leftMs = ($PermitDeadline - [DateTimeOffset]::UtcNow).TotalMilliseconds
+                $timeoutMs = [int][Math]::Clamp([Math]::Ceiling($leftMs), 0.0, [double]$pauseMs)
+            }
+            try { $held = $mutex.WaitOne($timeoutMs) }
+            catch [Threading.AbandonedMutexException] { $held = $true }
+            if ($held) { break }
+            if ($null -eq $PermitDeadline) { throw 'PortfolioStateBusy: state transaction timed out' }
+            $pauseMs = [Math]::Min(1000, $pauseMs * 2)
+        } while ([DateTimeOffset]::UtcNow -lt $PermitDeadline)
+
+        # A named mapping lives only while the owner holds it. Older workers publish no PID.
+        if ($IsWindows) {
+            try {
+                $ownerMap = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateOrOpen("$name-owner", 4)
+                $view = $ownerMap.CreateViewAccessor()
+                try {
+                    if ($held) { $view.Write(0, [int]$PID) }
+                    else { $holderPid = $view.ReadInt32(0) }
+                }
+                finally { $view.Dispose() }
+            }
+            catch { $holderPid = 0 } # Diagnostics must never prevent a transaction.
+        }
+        if (-not $held) {
+            $holder = if ($IsWindows -and $holderPid -gt 0) { "PID $holderPid" } else { 'unknown' }
+            throw [TimeoutException]::new("PortfolioStateBusy: state transaction timed out (holder: $holder)")
+        }
         & $Body
     }
     finally {
+        if ($null -ne $ownerMap) { $ownerMap.Dispose() }
         if ($held) { $mutex.ReleaseMutex() }
         $mutex.Dispose()
     }
-}
-
-function Test-PqProcessAlive([int]$ProcessId, $StartedAt) {
-    if ($ProcessId -le 0) { return $false }
-    try {
-        $pRec = @(Get-SzaFileDoProcesses -ProcessId $ProcessId -Details)
-        if ($pRec.Count -eq 0) { return $false }
-        if (-not $StartedAt) { return $true }
-        if ($pRec[0].ExactStartTime) { return ($pRec[0].StartedAtUtc.ToString('o') -ceq $StartedAt) }
-        if ($null -ne $pRec[0].StartedAtUtc) {
-            $expectedUtc = [DateTimeOffset]::Parse([string]$StartedAt, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
-            return ([Math]::Abs(($pRec[0].StartedAtUtc - $expectedUtc).TotalSeconds) -lt 2)
-        }
-    }
-    catch { }
-    return $true
-}
-
-# The owners of these files are processes, not agent sessions: the dispatcher lives for the whole run, and the pass it
-# started lives for the whole pass, so a process test is the right one here (unlike a lease or a code lock). A repository
-# lock also names its pass: a dispatcher ended on its own leaves its runner running, and the repository stays occupied
-# until that pass ends too (rule 60).
-function Test-PqStateOwner($State) {
-    if (Test-PqProcessAlive ([int](Get-PqValue $State 'pid' 0)) (Get-PqValue $State 'startedAt')) { return $true }
-    return (Test-PqProcessAlive ([int](Get-PqValue $State 'passPid' 0)) (Get-PqValue $State 'passStartedAt'))
-}
-
-# Lock-free readers share ReadWrite|Delete (matching PQShell PortfolioState.vb) so atomic state-file replaces never collide.
-function Read-PqTextShared([string]$Path) {
-    return (Get-SzaFileDoText -Path $Path -PreserveEol)
 }
 
 function Test-PqTransientReplaceError($ErrorRecord) {
@@ -518,6 +504,26 @@ function Test-PqResourceWaitEventDue {
     }
     $State[$TicketKey] = $sig
     return $true
+}
+
+# The console says one line per cause, however many tickets it stops; the events stay one per ticket. -Refused holds
+# @{ repo; id; why; resource; held; cap; news } and a cause is said only when one of its tickets has news.
+function Get-PqWaitSkipLines {
+    param([object[]]$Refused = @())
+    $causes = [ordered]@{}
+    foreach ($r in @($Refused)) {
+        $key = "$($r.repo)|$($r.why)|$($r.resource)|$($r.held)|$($r.cap)"
+        if (-not $causes.Contains($key)) { $causes[$key] = [Collections.Generic.List[object]]::new() }
+        $causes[$key].Add($r)
+    }
+    foreach ($rows in $causes.Values) {
+        if (@($rows | Where-Object { $_.news }).Count -eq 0) { continue }
+        $first = $rows[0]
+        $who = if ($rows.Count -eq 1) { "ticket $($first.repo):$($first.id) waits" } else { "$($rows.Count) tickets of $($first.repo) wait" }
+        $cause = if ($first.why -ceq 'domainConflict') { "for the code $($first.resource) works on" } else { "for the $($first.resource) resource ($($first.held) of $($first.cap) held)" }
+        $next = if ($rows.Count -eq 1) { 'the next ticket is taken' } else { 'skipped' }
+        "$who $cause - $next"
+    }
 }
 
 # CANONR-1331: one dispatch.skip (disk-low), resource.wait (disk) and console line per wait episode. The free GB is not
@@ -667,11 +673,6 @@ function Send-PqMemoryFloorWait {
     $prefix = if ($RepoKey -and $TicketId) { "ticket ${RepoKey}:${TicketId} waits - " } else { 'worker waits - ' }
     Write-Host "${prefix}$(Format-PqMemoryFloorHold $Hold) - no new pass started"
     return $true
-}
-
-function Read-PqState([string]$Path) {
-    try { return (ConvertFrom-Json -InputObject (Read-PqTextShared $Path) -DateKind String) }
-    catch { return $null }
 }
 
 function Get-PqOccupiedRepos($Registry, [switch]$ReadOnly) {
@@ -4031,6 +4032,7 @@ function Start-PqLoop {
                 # Emit deduplicated resource.wait and dispatch.skip (resource) for in-rank resource skips (PQ-RES03), and
                 # dispatch.skip (domainConflict), told again only when another ticket holds the domains.
                 $availRefused = @(Get-PqValue $rank 'availabilityRefused' @())
+                $waitSkips = [Collections.Generic.List[object]]::new()
                 foreach ($ar in $availRefused) {
                     if ($null -eq $ar -or [string](Get-PqValue $ar 'kind' '') -cnotin @('resource', 'domain')) { continue }
                     $arRepo = [string](Get-PqValue $ar 'repo' '')
@@ -4056,10 +4058,10 @@ function Start-PqLoop {
                         if ($arWhy -ceq 'resource') {
                             $null = Write-PqEvent -Log $log -Ev 'resource.wait' -Run $runId -Repo $arRepo -Id $arId -Worker $slot -D ([ordered]@{ resource = $arRes; verify = $arVer; held = $arHeld; cap = $arCap })
                         }
-                        if ($arWhy -ceq 'domainConflict') { Write-Host "ticket $arTk waits for the code $arRes works on - the next ticket is taken" }
-                        else { Write-Host "ticket $arTk waits for the $arRes resource ($arHeld of $arCap held) - the next ticket is taken" }
                     }
+                    $waitSkips.Add(@{ repo = $arRepo; id = $arId; why = $arWhy; resource = $arRes; held = $arHeld; cap = $arCap; news = $emitResWait })
                 }
+                foreach ($line in @(Get-PqWaitSkipLines -Refused $waitSkips.ToArray())) { Write-Host $line }
 
                 # 5. Handle empty candidates
                 if (@($rank.candidates).Count -eq 0) {

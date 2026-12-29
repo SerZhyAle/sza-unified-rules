@@ -325,14 +325,29 @@ public static class SzaStoreWideConsoleReader {
             var quoted = new List<string>(args.Length + 1) { "\"" + exePath + "\"" };
             foreach (var a in args) quoted.Add(a.IndexOfAny(new[] { ' ', '\t', '&', '|', '<', '>', '^' }) >= 0 ? "\"" + a + "\"" : a);
             psi.Arguments = "/d /c \"" + string.Join(" ", quoted) + "\"";
+        } else if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase)) {
+            string hostExe = null;
+            try { using (var cur = Process.GetCurrentProcess()) { hostExe = cur.MainModule != null ? cur.MainModule.FileName : null; } } catch {}
+            psi.FileName = !string.IsNullOrEmpty(hostExe) ? hostExe : "pwsh.exe";
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-File");
+            psi.ArgumentList.Add(exePath);
+            foreach (var a in args) psi.ArgumentList.Add(a);
         } else {
             psi.FileName = exePath;
             foreach (var a in args) psi.ArgumentList.Add(a);
         }
-        using (var proc = Process.Start(psi)) {
-            if (proc == null) { res.ExitCode = 1; res.Reason = "failed to start store CLI process"; return res; }
-            if (!proc.WaitForExit(timeoutMs)) { try { proc.Kill(true); } catch {} res.ExitCode = 124; res.Reason = "store CLI timed out in wide console"; return res; }
-            res.ExitCode = proc.ExitCode;
+        try {
+            using (var proc = Process.Start(psi)) {
+                if (proc == null) { res.ExitCode = 1; res.Reason = "failed to start store CLI process"; return res; }
+                if (!proc.WaitForExit(timeoutMs)) { try { proc.Kill(true); } catch {} res.ExitCode = 124; res.Reason = "store CLI timed out in wide console"; return res; }
+                res.ExitCode = proc.ExitCode;
+            }
+        } catch (Exception ex) {
+            res.ExitCode = 1;
+            res.Reason = "failed to start store CLI process: " + ex.Message;
+            return res;
         }
         if (!GetConsoleScreenBufferInfo(hOut, out var after)) { res.Reason = "GetConsoleScreenBufferInfo failed after run"; return res; }
         int lastRow = after.dwCursorPosition.Y, width = after.dwSize.X;

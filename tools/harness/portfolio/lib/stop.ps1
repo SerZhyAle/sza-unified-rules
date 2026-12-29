@@ -37,6 +37,7 @@
 #   Set-PqPause / Clear-PqPause   write / delete it.
 
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Read-PqState')) { . (Join-Path $PSScriptRoot 'state-read.ps1') }
 
 function Get-PqStopLevelRank([string]$Level) {
     switch ($Level) { 'drain' { 1 } 'pass' { 2 } 'halt' { 3 } 'kill' { 4 } default { 2 } }

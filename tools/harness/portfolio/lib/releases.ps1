@@ -11,7 +11,8 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
 
-function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
+function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only, [switch]$BuildsOnly) {
+    # -BuildsOnly reads builds.json alone (the unbuilt figure): channels, history and threads stay empty.
     $order = @(Get-PqRepoOrder $Registry)
     if ($PSBoundParameters.ContainsKey('Only')) { $order = @($order | Where-Object { @($Only) -ccontains [string]$_.key }) }
     $rows = [System.Collections.Generic.List[object]]::new()
@@ -26,7 +27,7 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
         Add-SzaFileDoTextCache -Path @(foreach ($p in $repoPaths) {
                 try {
                     $files = Get-RlFiles (Resolve-RlDirForRepo $p)
-                    $files.Channels; $files.Builds; $files.History
+                    if ($BuildsOnly) { $files.Builds } else { $files.Channels; $files.Builds; $files.History }
                 } catch { }
             })
     }
@@ -42,7 +43,13 @@ function Get-PqReleases($Registry, [switch]$ChannelsOnly, [string[]]$Only) {
             if (-not [IO.Directory]::Exists($path)) { throw "the repository path does not exist" } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
             $dir = Resolve-RlDirForRepo $path
             $row.dir = ConvertTo-RlRepoPath -RepoRoot $path -Path $dir
-            if ([IO.Directory]::Exists($dir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+            if ($BuildsOnly) {
+                if ([IO.Directory]::Exists($dir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+                    $row.builds = [object[]]@((Read-RlBuilds $dir).builds)
+                    $row.hasLedger = $true
+                }
+            }
+            elseif ([IO.Directory]::Exists($dir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
                 $snap = Get-RlSnapshot $dir -ChannelsOnly:$ChannelsOnly
                 $row.hasLedger = $true
                 $row.builds = [object[]]$snap.builds
@@ -150,6 +157,14 @@ function Get-PqClosedUnbuilt {
     # -Releases: Get-PqReleases' result. -Tickets and -Skipped: rows and skipped of Get-PqInboxRows ("<key> - <why>").
     param($Releases, $Tickets, $Skipped)
     $out = [ordered]@{}
+    # The rows of every repository in one pass; a pipeline per repository costs more than the figure.
+    $byRepo = [Collections.Generic.Dictionary[string, Collections.Generic.List[object]]]::new([StringComparer]::Ordinal)
+    foreach ($t in @($Tickets)) {
+        if ($null -eq $t) { continue }
+        $k = [string]$t.repo
+        if (-not $byRepo.ContainsKey($k)) { $byRepo[$k] = [Collections.Generic.List[object]]::new() }
+        $byRepo[$k].Add($t)
+    }
     foreach ($x in @($Releases.repos)) {
         $key = [string]$x.key
         $entry = [ordered]@{ available = $false; why = ''; lastBuiltAt = ''; lastKind = ''; implemented = $null; sinceBuild = $null }
@@ -157,7 +172,7 @@ function Get-PqClosedUnbuilt {
         if ($x.error) { $entry.why = "release ledger not read: $($x.error)"; continue }
         if (-not $x.hasLedger) { $entry.why = 'no release ledger'; continue }
         if (@(@($Skipped) | Where-Object { ([string]$_).StartsWith("$key - ", [StringComparison]::Ordinal) }).Count -gt 0) { $entry.why = 'ticket ledger not read'; continue }
-        $mine = [object[]]@(@($Tickets) | Where-Object { $null -ne $_ -and [string]$_.repo -ceq $key })
+        $mine = [object[]]@(if ($byRepo.ContainsKey($key)) { $byRepo[$key] })
         $f = Get-RlClosedSinceBuild -Builds ([object[]]@($x.builds)) -Tickets $mine
         $entry.implemented = $f.atStatus
         if (-not $f.lastBuiltAt) { $entry.why = 'no build recorded'; continue }
@@ -258,7 +273,7 @@ function Get-PqUnbuiltBacklog {
     }
     $keys = [string[]]@($counts.Keys | Where-Object { $counts[$_] -ge $Threshold })
     if ($keys.Count -eq 0) { return [ordered]@{} }
-    $rel = Get-PqReleases $Registry -Only $keys
+    $rel = Get-PqReleases $Registry -Only $keys -BuildsOnly
     return Get-PqClosedUnbuilt -Releases $rel -Tickets $Rows -Skipped $Skipped
 }
 

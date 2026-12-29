@@ -52,9 +52,11 @@
 if (-not (Test-SzaFunction Get-SzaFileDoTextLines)) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
-if (-not (Test-SzaFunction Get-SzaFileDoSessionResources)) {
-    $szaSessionLib = Join-Path $PSScriptRoot '..\..\lib\filedo-session.ps1'
-    if ([IO.File]::Exists($szaSessionLib)) { . $szaSessionLib } # native-guard: load-time check for optional session helper
+function Import-PqFileDoSession {
+    if (-not (Test-SzaFunction Get-SzaFileDoSessionResources)) {
+        $szaSessionLib = Join-Path $PSScriptRoot '..\..\lib\filedo-session.ps1'
+        if ([IO.File]::Exists($szaSessionLib)) { . $szaSessionLib } # native-guard: lazy load of optional session helper
+    }
 }
 $script:PqVerifyLevels = @('edit', 'build', 'emulator', 'device', 'stage')
 $script:PqResourcesSupportCache = $null
@@ -197,6 +199,7 @@ function Test-PqEmulatorLeaseKey([string]$Id) { return ($Id -cmatch '^(avd:|emul
 
 function Test-PqResourcesFileDoSupported {
     param([string]$FileDoPath = '')
+    Import-PqFileDoSession
     if (-not (Test-SzaFunction Get-SzaFileDoSessionResources) -or -not (Test-SzaFunction Test-SzaFileDoSessionResourcesSupported)) {
         return $false
     }
@@ -220,7 +223,9 @@ function Test-PqResourcesFileDoSupported {
 }
 
 function Test-PqFileDoLeaseDirMatches {
-    param([string]$FileDoPath = '')
+    # -RequireNamed (a caller that wants the leases alone): false unless the settings file names this lease folder,
+    # because FileDO then answers leasesStatus 'not-configured' after probing every device (CANONR-1475).
+    param([string]$FileDoPath = '', [switch]$RequireNamed)
     try {
         $effectiveExe = if (-not [string]::IsNullOrWhiteSpace($FileDoPath)) { $FileDoPath } else { [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_EXE') }
         if ($effectiveExe -and $effectiveExe.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) { return $true }
@@ -234,15 +239,15 @@ function Test-PqFileDoLeaseDirMatches {
             $cand = Join-Path $env:LOCALAPPDATA 'FileDO\state\cli-settings.json'
             if ([IO.File]::Exists($cand)) { $cfgPath = $cand } # native-guard: fast config check
         }
-        if (-not $cfgPath) { return $true }
+        if (-not $cfgPath) { return (-not $RequireNamed) }
         # native-guard: fast config check
         $rawCfg = [IO.File]::ReadAllText($cfgPath)
         if ($rawCfg.Length -gt 0 -and $rawCfg[0] -eq [char]0xFEFF) { $rawCfg = $rawCfg.Substring(1) }
         $cfg = ConvertFrom-Json -InputObject $rawCfg -DateKind String
         $devices = Get-PqValue $cfg 'devices' $null
-        if ($null -eq $devices) { return $true }
+        if ($null -eq $devices) { return (-not $RequireNamed) }
         $configuredDir = ([string](Get-PqValue $devices 'leasesDir' '')).Trim()
-        if (-not $configuredDir) { return $true }
+        if (-not $configuredDir) { return (-not $RequireNamed) }
         $expectedDir = [IO.Path]::GetFullPath((Get-PqDeviceLeaseDir)).TrimEnd('\', '/')
         $actualDir = [IO.Path]::GetFullPath($configuredDir).TrimEnd('\', '/')
         return $actualDir.Equals($expectedDir, [StringComparison]::OrdinalIgnoreCase)
@@ -256,6 +261,7 @@ function ConvertFrom-PqFileDoResourceLeases {
         [switch]$EmulatorOnly
     )
     if ($null -eq $Snapshot) { return @{ ok = $false; why = 'filedo-unknown'; leases = @(); source = 'filedo' } }
+    Import-PqFileDoSession
     $snapOk = [bool](Get-SzaSessionProp -Object $Snapshot -Name 'ok' $false)
     $devStatus = ([string](Get-SzaSessionProp -Object $Snapshot -Name 'devicesStatus' '')).Trim()
     $leasesStatus = ([string](Get-SzaSessionProp -Object $Snapshot -Name 'leasesStatus' '')).Trim()
@@ -341,6 +347,7 @@ function Get-PqFileDoSlotHolders {
         [Parameter(Mandatory)][string]$SlotName
     )
     if ($null -eq $Snapshot) { return @() }
+    Import-PqFileDoSession
     if (-not [bool](Get-SzaSessionProp -Object $Snapshot -Name 'ok' $false)) { return @() }
     if (([string](Get-SzaSessionProp -Object $Snapshot -Name 'slotsStatus' '')).Trim() -cne 'ok') { return @() }
     foreach ($slotEntry in @(Get-SzaSessionProp -Object $Snapshot -Name 'slots' @())) {
@@ -427,7 +434,7 @@ function Get-PqDeviceLeases {
             $conv = ConvertFrom-PqFileDoResourceLeases -Snapshot $ResourcesSnapshot -EmulatorOnly:$EmulatorOnly
             if ($conv.ok) { return $conv }
         }
-        elseif ($TimeoutSeconds -gt 0 -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath) -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath)) {
+        elseif ($TimeoutSeconds -gt 0 -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath -RequireNamed) -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath)) {
             $snap = Get-SzaFileDoSessionResources -FileDoPath $FileDoPath
             $conv = ConvertFrom-PqFileDoResourceLeases -Snapshot $snap -EmulatorOnly:$EmulatorOnly
             if ($conv.ok) { return $conv }
@@ -520,14 +527,18 @@ function Get-PqLiveResourceSnapshot {
     }
 
     $resSnap = $ResourcesSnapshot
-    if ($null -eq $resSnap -and $TimeoutSeconds -gt 0 -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath) -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath)) {
+    if ($null -eq $resSnap -and $TimeoutSeconds -gt 0 -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath) -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath)) {
         try { $resSnap = Get-SzaFileDoSessionResources -FileDoPath $FileDoPath } catch { $resSnap = $null }
     }
 
     $leaseRead = @{ ok = $true; why = $null; leases = @(); source = 'device-lease' }
     $leaseDir = Get-PqDeviceLeaseDir
     $hasLeaseFiles = [IO.Directory]::Exists($leaseDir) -and [IO.Directory]::GetFiles($leaseDir, '*.json').Length -gt 0 # native-guard: loop or polled path, the wrapper costs about 21 ms per call
-    if ($null -ne $resSnap -or $hasLeaseFiles) {
+    $resSnapHasLeases = ($null -ne $resSnap) -and (Test-SzaFunction Get-SzaSessionProp) -and
+        [bool](Get-SzaSessionProp -Object $resSnap -Name 'ok' $false) -and
+        (([string](Get-SzaSessionProp -Object $resSnap -Name 'devicesStatus' '')).Trim() -ceq 'ok') -and
+        (([string](Get-SzaSessionProp -Object $resSnap -Name 'leasesStatus' '')).Trim() -ceq 'ok')
+    if ($resSnapHasLeases -or $hasLeaseFiles) {
         try {
             $leaseRead = Get-PqDeviceLeases -TimeoutSeconds $TimeoutSeconds -ResourcesSnapshot $resSnap -FileDoPath $FileDoPath
         }
@@ -602,7 +613,7 @@ function Request-PqResources {
     # Read FileDO resources / device leases before the state transaction, never inside it (a child process under the lock
     # would hold every other worker). A lease that cannot be read is no lease.
     $resSnap = $ResourcesSnapshot
-    if ($null -eq $resSnap -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath) -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath)) {
+    if ($null -eq $resSnap -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath) -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath)) {
         try { $resSnap = Get-SzaFileDoSessionResources -FileDoPath $FileDoPath } catch { $resSnap = $null }
     }
     $leaseRead = @{ ok = $true; why = $null; leases = @() }

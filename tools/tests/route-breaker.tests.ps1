@@ -7,7 +7,7 @@
 # reopens a route, a bad probe holds it again, -NoProbe; 5 settings; 6 Select-PqAgent skips a held route, hands out one
 # probe, and waits as before; 7 no grade raise inside a tripped window, one trip row; 8 a score that differs from the
 # spec header is refused and the old score field is gone; 9 a state continued with appended rows equals a replay of the
-# whole file (CANONR-1470).
+# whole file (CANONR-1470); 10 the routes saved between processes equal the same replay (CANONR-1479).
 $ErrorActionPreference = 'Stop'
 $pqLib = Join-Path (Split-Path $PSScriptRoot -Parent) 'harness/portfolio/lib'
 foreach ($lib in @('paths', 'events', 'registry', 'loop', 'ledger-watch', 'agents')) { . (Join-Path $pqLib "$lib.ps1") }
@@ -164,6 +164,32 @@ try {
         Assert-AsFull 'the kept rows lag the lookback' $false
     }
 
+    Test-Case '10 routes saved between processes' {
+        $now = (Get-Date).Date.AddHours(12)
+        function Add-Runs($Rows) { [IO.File]::AppendAllText($runs, ((@($Rows) | ForEach-Object { $_ | ConvertTo-Json -Compress }) -join "`n") + "`n") }
+        function Get-Text($State) { (@($State.GetEnumerator() | Sort-Object Key | ForEach-Object { $v = $_.Value; "$($_.Key) $($v.why) $($v.until.ToString('s')) $($v.tripAt.ToString('s')) $($v.held)/$($v.probe)" })) -join ';' }
+        # A new process each call: no kept state in memory. $FromDisk says whether the saved routes were continued.
+        function Assert-Saved([string]$What, [bool]$FromDisk) {
+            $script:PqBreakerCache = $null
+            $saved = Get-Text (Get-PqBreakerState -Registry $reg -Root $scratch -Now $now -Persist)
+            Assert-Eq ($null -eq $script:PqBreakerCache.runs) $FromDisk "$What - from disk"
+            $script:PqBreakerCache = $null
+            Assert-Eq $saved (Get-Text (Get-PqBreakerState -Registry $reg -Root $scratch -Now $now)) $What
+        }
+        Set-Runs (New-Rows (@('no-progress') * 19) $now.AddHours(-2))
+        Assert-Saved 'the first call replays the file' $false
+        Assert-Saved 'an unchanged file' $true
+        Add-Runs (New-Rows @('no-progress') $now.AddHours(-1))
+        Assert-Saved 'the appended row trips' $true
+        Assert-Saved 'the saved trip' $true
+        Add-Runs (New-Rows @('ok') $now.AddHours(-3))
+        Assert-Saved 'an older row of the same route' $false
+        Set-Runs (New-Rows (@('ok') * 25) $now)
+        Assert-Saved 'a rewritten file' $false
+        $now = $now.AddHours(2)
+        Assert-Saved 'the saved rows lag the lookback' $false
+    }
+
     Test-Case '8 score against the header' {
         Assert-Eq (Test-PqPickScore @{ grade = 45 } @{ score = 4 }) $false 'old scale'
         Assert-Eq (Test-PqPickScore @{ grade = 45 } @{ score = 45 }) $true 'equal'
@@ -176,6 +202,7 @@ try {
 }
 finally {
     $env:SZA_PORTFOLIO_ROOT = $origEnv
+    Remove-Item -LiteralPath (Get-PqBreakerDiskPath $scratch) -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($failed) { Write-Host "$failed case(s) failed" -ForegroundColor Red; exit 1 }

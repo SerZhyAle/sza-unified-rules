@@ -126,9 +126,9 @@ This repository (`role: canon-home`) keeps `tools/` because that is the plugin's
 - `temp/build/` for local build scratch outside toolchain caches (`build/`, `bin/`, `obj/`, `.gradle/`).
 - `temp/scratch/` for unattached scratch; `temp/archive/` for staged retention.
 
-Run `tools/harness/temp/clean-temp.ps1` (7/30/90 lifecycle): stale items (>7 days, plus `temp/<TICKET-ID>/` for
-`Verified`, `Archived`, or catalog-absent tickets) move to `temp/archive/<stamp>/`, archive folders >30 days
-compress to verified `.zip` archives, and `.zip` archives >90 days are deleted.
+`tools/harness/temp/clean-temp.ps1`, run by the `pq` snapshot timer, moves items >7 days and dirs of
+`Verified`, `Archived` or catalog-absent tickets to `temp/archive/<stamp>/`, zips those >30 days and deletes zips
+>90 days. Git trees, links, leases and folders in use stay; `mapping.txt` is saved.
 
 ## Secrets - machine-level vault (never in the repo)
 

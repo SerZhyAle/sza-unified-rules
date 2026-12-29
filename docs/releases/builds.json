@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1229.5",
-      "builtAt": "2026-12-29T13:18:04+01:00",
-      "note": "CANONR-1435, CANONR-1450, CANONR-1456, CANONR-1462, CANONR-1463, CANONR-1464, CANONR-1465, CANONR-1466, CANONR-1468, CANONR-1469, CANONR-1470, CANONR-1471, CANONR-1472: Move pq providers and slots to FileDO host"
+      "version": "2026.1229.6",
+      "builtAt": "2026-12-29T19:55:28+01:00",
+      "note": "CANONR-1473, CANONR-1474, CANONR-1475, CANONR-1476, CANONR-1477, CANONR-1478, CANONR-1479, CANONR-1480, CANONR-1481, CANONR-1482, CANONR-1483, CANONR-1484: Clean old project temp folders automatically"
     }
   ]
 }

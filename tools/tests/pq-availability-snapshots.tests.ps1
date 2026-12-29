@@ -61,6 +61,10 @@ function Invoke-PqStateLock {
     param([scriptblock]$ScriptBlock)
     throw 'Invoke-PqStateLock must not be called by read-only snapshot helpers'
 }
+function Test-PqResourcesFileDoSupported {
+    param([string]$FileDoPath = '')
+    return $false
+}
 function Get-PqDeviceLeases {
     param([switch]$EmulatorOnly, [int]$TimeoutSeconds = 20)
     $script:leaseCalls++
@@ -141,6 +145,10 @@ try {
         Assert-Eq $snap.tokens.stage.held 0 'stage live held'
         Assert-Eq $snap.tokens.stage.cap 2 'stage dynamic cap from stage.json'
         Assert-That ($snap.leasesOk -eq $true) 'leasesOk true when skipped'
+        $noLeaseSnap = [pscustomobject]@{ ok = $true; slotsStatus = 'ok'; slots = @(); devicesStatus = 'ok'; leasesStatus = 'not-configured'; devices = @() }
+        $snapNoCfg = Get-PqLiveResourceSnapshot -Registry $reg -ResourcesSnapshot $noLeaseSnap
+        Assert-Eq $script:leaseCalls 0 'Get-PqDeviceLeases skipped when ResourcesSnapshot has leasesStatus=not-configured and devices dir has no *.json'
+        Assert-That ($snapNoCfg.leasesOk -eq $true) 'leasesOk true when snapshot leases are not-configured'
     }
 
     Test-Case '2 live resource snapshot single lease call + max(token, lease)' {

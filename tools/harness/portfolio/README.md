@@ -1342,6 +1342,16 @@ snapshot timer applies it every `intervalHours`, and on every run while a watche
 inside a registered repository, `extraRepos`, `backupDir` or the delivery root, and any folder holding `.git`, `PLAN`,
 `evidence`, `RELEASES.md`, `.keep` or a link.
 
+The same run then calls `clean-repo-temps.ps1 -Apply` (without `-Apply` it only reports): the retention cleaner
+[clean-temp.ps1](../temp/README.md) over the temp folder of every registered repository that has a profile. Closed
+tickets' folders and stale items are archived, later compressed, later deleted; open tickets, leased tickets, live
+state, git trees, links and folders named by a running process stay, and `mapping.txt` files are saved before an
+archive is deleted. Settings are `diskGuard.trim.repoTemp`: `enabled` (on while the trim is enabled), `minIdleHours`
+(48: a closed ticket's folder written later stays), `maxMinutes` (4: no further repository is started, the next run
+goes on), `skip` (repository keys) and `archiveAfterDays`, `compressAfterDays`, `deleteAfterDays` (else each
+repository's own `temp` block, 7/30/90). Archiving frees no space; compressing and deleting do, so shorten those two
+for a small drive. Each repository changed gets a `repo-temp` line in `safety-net.log`.
+
 Below `stopBuildFreeGb` on the drive of a repository or of a build cache (`extraPaths` only warn) a pass that builds -
 a `build` or `emulator` ticket, or any ticket of a repository with `commands.compileCheck`, a cross-model audit
 excepted - is held: `dispatch.skip` `disk-low`, `resource.wait` `disk` (`held` = free GB, `cap` = the threshold), a

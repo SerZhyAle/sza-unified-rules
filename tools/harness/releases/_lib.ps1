@@ -535,12 +535,22 @@ function Get-RlClosedSinceBuild {
     $floor = if ($null -ne $last) { $last.AddTicks(-($last.Ticks % [TimeSpan]::TicksPerMinute)) } else { $null }
     $atStatus = 0
     $since = 0
+    # Thousands of rows: a field is a plain member (an absent one reads $null only with strict mode off, which holds
+    # for this function alone), and `updated` carries minutes, so each value is parsed once (CANONR-1475).
+    Set-StrictMode -Off
+    $recent = [System.Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::Ordinal)
+    $counted = $false
     foreach ($row in $Tickets) {
-        if ([string](Get-RlProp $row 'status') -cne $Status) { continue }
+        if ([string]$row.status -cne $Status) { continue }
         $atStatus++
         if ($null -eq $floor) { continue }
-        $u = ConvertTo-RlInstant ([string](Get-RlProp $row 'updated'))
-        if ($null -eq $u -or $u -ge $floor) { $since++ }
+        $text = [string]$row.updated
+        if (-not $recent.TryGetValue($text, [ref]$counted)) {
+            $u = ConvertTo-RlInstant $text
+            $counted = $null -eq $u -or $u -ge $floor
+            $recent[$text] = $counted
+        }
+        if ($counted) { $since++ }
     }
     return [pscustomobject]@{ lastBuiltAt = $lastText; lastKind = $lastKind; atStatus = $atStatus; sinceBuild = $(if ($null -ne $floor) { $since } else { $null }) }
 }

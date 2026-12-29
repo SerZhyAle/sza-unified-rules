@@ -119,7 +119,7 @@ function Read-InboxPacketManifest {
         return $result
     }
     try {
-        $bytes = Read-SzaFileDoBytes -Path $Path
+        $bytes = [IO.File]::ReadAllBytes($Path) # native-guard: loop over every finished packet, FileDO costs about 45 ms a file (CANONR-1474)
         $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
     }
     catch {

@@ -448,7 +448,42 @@ try {
     $wbpBusy = Request-PqBuildPermitOnce -OwnerPid $otherPid -OwnerStartedAt $otherStart -RepoKey 'demo' -TicketId 'T3' -PassId 'p3' -Cap $wbpCap
     Check ($wbpBusy.state -ceq 'busy' -and $wbpBusy.held -eq 2 -and $wbpBusy.cap -eq 2) "with-build-permit T3 expected busy 2/2, got $($wbpBusy | ConvertTo-Json -Compress)"
     $wbpPass = Request-PqBuildPermitOnce -OwnerPid $otherPid -OwnerStartedAt $otherStart -RepoKey 'demo' -TicketId 'T1' -PassId 'p1' -Cap $wbpCap
+    Check ($wbpBusy.holders -match 'demo:T1' -and $wbpBusy.holders -match 'sess-b2') "missing build holders: $($wbpBusy.holders)"
     Check ($wbpPass.state -ceq 'passthrough' -and $wbpPass.held -eq 2 -and $wbpPass.cap -eq 2) "with-build-permit T1 expected passthrough 2/2, got $($wbpPass | ConvertTo-Json -Compress)"
+
+    # Another thread owns the real portfolio mutex. A zero budget still gets one immediate try.
+    $ready = [Threading.ManualResetEventSlim]::new()
+    $release = [Threading.ManualResetEventSlim]::new()
+    $worker = [PowerShell]::Create()
+    try {
+        $null = $worker.AddScript({
+            param($lib, $ready, $release)
+            . (Join-Path $lib 'paths.ps1')
+            . (Join-Path $lib 'loop.ps1')
+            Invoke-PqStateLock { $ready.Set(); $null = $release.Wait(4000) }
+        }).AddArgument($pqLib).AddArgument($ready).AddArgument($release)
+        $job = $worker.BeginInvoke()
+        Check ($ready.Wait(1500)) 'state holder failed to start'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $reason = ''
+        try {
+            Invoke-PqStateLock -PermitDeadline ([DateTimeOffset]::UtcNow.AddMilliseconds(180)) -Body { throw 'ran under contention' }
+        }
+        catch [TimeoutException] { $reason = $_.Exception.Message }
+        Check ($clock.ElapsedMilliseconds -ge 150 -and $clock.ElapsedMilliseconds -lt 1000) "state wait outside budget: $clock"
+        Check ($reason -match 'PortfolioStateBusy') "wrong timeout: $reason"
+        if ($IsWindows) { Check ($reason -match "holder: PID $PID\)") "missing state owner: $reason" }
+        $release.Set()
+        $null = $worker.EndInvoke($job)
+        $retry = Request-PqBuildPermitOnce -OwnerPid $otherPid -OwnerStartedAt $otherStart -RepoKey 'demo' -TicketId 'T1' -PassId 'p1' -Cap $wbpCap -PermitDeadline ([DateTimeOffset]::UtcNow)
+        Check ($retry.state -ceq 'passthrough') 'free state lock must allow an immediate attempt'
+    }
+    finally {
+        $release.Set()
+        $worker.Dispose()
+        $release.Dispose()
+        $ready.Dispose()
+    }
 
     # _device-lease.ps1: robot emulator claim enforces registry cap=1 using FileDO + local dedup, and falls back on unknown.
     Clear-PortfolioRunState

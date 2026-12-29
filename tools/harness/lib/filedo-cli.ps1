@@ -341,8 +341,9 @@ function Get-SzaFileDoText {
     )
     $prior = $null
     $session = $ExecutionContext.SessionState.PSVariable
-    if ($MaxBytes -le 0 -and $null -eq $session.GetValue('global:SzaFileDoTextStore') -and $null -ne ($cli = Resolve-SzaFileDoCli) -and
-        $null -ne ($fast = Get-SzaFileDoFast)) {
+    $st = $session.GetValue('global:SzaFileDoTextStore')
+    if ($MaxBytes -le 0 -and $null -ne ($cli = Resolve-SzaFileDoCli) -and $null -ne ($fast = Get-SzaFileDoFast) -and
+        ($null -eq $st -or $st.Map.Count -eq 0 -or -not $st.Map.ContainsKey([IO.Path]::GetFullPath([IO.Path]::Combine($PWD.ProviderPath, $Path))))) {
         $after = $fast::McpThreshold([int]$session.GetValue('global:SzaFileDoMcpAfter'))
         $count = if ($after -gt 0) { [int]$session.GetValue('global:SzaFileDoSingleReadCount') + 1 } else { 0 }
         if ($null -eq $session.GetValue('global:SzaFileDoMcpClient') -and ($after -le 0 -or $count -lt $after)) {

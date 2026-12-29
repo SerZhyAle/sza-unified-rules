@@ -40,6 +40,8 @@ if (-not $Key) {
         if (Test-PqTrimDue $stamp $trim $disks) {
             Set-SzaFileDoText -Path $stamp -Content (@{ at = (Get-Date).ToString('s') } | ConvertTo-Json) -Replace
             & (Join-Path $PSScriptRoot 'trim-dev-caches.ps1') -Apply
+            # The temp folders inside the repositories (CANONR-1473), last: it may use the rest of the task's time.
+            if ((Get-PqRepoTempSettings $config).enabled) { & (Join-Path $PSScriptRoot 'clean-repo-temps.ps1') -Apply }
         }
     }
     catch {

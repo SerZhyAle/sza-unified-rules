@@ -458,22 +458,153 @@ function New-PqDeliveryEvent {
     return (Write-PqEvent -Log $Log -Ev 'build.delivered' -Repo ([string]$Record.project) -Id ([string]$Record.ticket) -D $d)
 }
 
-# The newest build.delivered per project, in event order - what pq status prints.
+# The cache of the closed days' deliveries of one portfolio root, outside that root.
+function Get-PqDeliveryCachePath([string]$Root) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Root).ToLowerInvariant())
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0, 16)
+    return [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'sza', 'cache', "pq-deliveries-$hash.json")
+}
+
+# Keeps $Record when it is the newest delivery of its project so far.
+function Add-PqNewestDelivery($Latest, $Record) {
+    $prev = $Latest[$Record.project]
+    if ($null -eq $prev -or ([string]$Record.at -cgt [string]$prev.at)) { $Latest[$Record.project] = $Record }
+}
+
+# The newest build.delivered per project, in event order - what pq status prints. A writer moves to a new day file on
+# its first write of a later UTC day, so a day two days old never changes: what it delivered is read once and cached
+# (CANONR-1475). A cache that cannot be read or written changes nothing.
 function Get-PqLastDeliveries {
     $root = Get-PqRoot
     $latest = [ordered]@{}
-    # Plain day files and the archived ones (TASK-FLOW 0.51 item F): a delivery may be older than the plain days.
-    foreach ($date in @(Get-PqLogDates -Root $root)) {
-        foreach ($f in @(Read-PqDayFiles -Root $root -Date $date -EventName 'build.delivered')) {
-            foreach ($e in $f.day.events) {
-                $project = [string]$e.d.project
-                if (-not $project) { continue }
-                $prev = $latest[$project]
-                if ($null -eq $prev -or ([string]$e.ts -cgt [string]$prev.at)) {
-                    $latest[$project] = [pscustomobject]@{ project = $project; version = [string]$e.d.version; at = [string]$e.ts }
+    $closed = [ordered]@{}
+    $covered = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $openFiles = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $cachePath = Get-PqDeliveryCachePath $root
+    try {
+        if ([IO.File]::Exists($cachePath)) { # native-guard: one small cache file on the status path
+            $cache = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cachePath)) -DateKind String # native-guard: one small cache file on the status path
+            $rows = @(foreach ($r in @($cache.rows)) {
+                    if ($r) { [pscustomobject]@{ project = [string]$r.project; version = [string]$r.version; at = [string]$r.at } }
+                })
+            foreach ($date in @($cache.dates)) { [void]$covered.Add([string]$date) }
+            foreach ($r in $rows) { Add-PqNewestDelivery $closed $r }
+            if ($null -ne $cache.PSObject.Properties['openFiles'] -and $null -ne $cache.openFiles) {
+                foreach ($p in $cache.openFiles.PSObject.Properties) {
+                    $openFiles[[string]$p.Name] = $p.Value
                 }
             }
         }
+    }
+    catch {
+        $closed = [ordered]@{}
+        $covered.Clear()
+        $openFiles.Clear()
+    }
+    foreach ($r in @($closed.Values)) { Add-PqNewestDelivery $latest $r }
+    $openFrom = (Get-PqNow).UtcDateTime.AddDays(-1).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    $grown = $false
+    $logDir = Join-Path $root 'log'
+    $archiveDir = Get-PqArchiveDir $root
+    $seenOpenNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Plain day files and the archived ones (TASK-FLOW 0.51 item F): a delivery may be older than the plain days.
+    foreach ($date in @(Get-PqLogDates -Root $root)) {
+        if ($covered.Contains($date)) { continue }
+        $isClosed = [string]::CompareOrdinal($date, $openFrom) -lt 0
+        if (-not $isClosed) {
+            $pattern = '^events-' + [regex]::Escape($date) + '\.[^.\\/]+\.jsonl$'
+            $foundNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            if ([IO.Directory]::Exists($logDir)) { # native-guard: open-day delivery scan
+                foreach ($full in [IO.Directory]::EnumerateFiles($logDir, "events-$date.*.jsonl")) { # native-guard: open-day delivery scan
+                    $name = [IO.Path]::GetFileName($full)
+                    if ($name -cnotmatch $pattern) { continue }
+                    [void]$foundNames.Add($name)
+                    [void]$seenOpenNames.Add($name)
+                    $fi = $null
+                    try { $fi = [IO.FileInfo]::new($full) } catch { continue } # native-guard: open-day delivery stamp check
+                    if (-not $fi.Exists) { continue }
+                    $cachedFile = $null
+                    if ($openFiles.TryGetValue($name, [ref]$cachedFile) -and $null -ne $cachedFile -and
+                        [long]$cachedFile.len -eq $fi.Length -and [long]$cachedFile.ticks -eq $fi.LastWriteTimeUtc.Ticks) {
+                        foreach ($cr in @($cachedFile.rows)) {
+                            if ($cr) {
+                                Add-PqNewestDelivery $latest ([pscustomobject]@{ project = [string]$cr.project; version = [string]$cr.version; at = [string]$cr.at })
+                            }
+                        }
+                        continue
+                    }
+                    $day = Read-PqDay -Path $full -EventName 'build.delivered'
+                    $fRows = [Collections.Generic.List[object]]::new()
+                    foreach ($e in $day.events) {
+                        $project = [string]$e.d.project
+                        if (-not $project) { continue }
+                        $record = [pscustomobject]@{ project = $project; version = [string]$e.d.version; at = [string]$e.ts }
+                        Add-PqNewestDelivery $latest $record
+                        $fRows.Add([ordered]@{ project = $project; version = [string]$e.d.version; at = [string]$e.ts })
+                    }
+                    $openFiles[$name] = [ordered]@{ len = $fi.Length; ticks = $fi.LastWriteTimeUtc.Ticks; rows = @($fRows.ToArray()) }
+                    $grown = $true
+                }
+            }
+            $zipFile = Join-Path $archiveDir "events-$date.zip"
+            if ([IO.File]::Exists($zipFile)) { # native-guard: open-day archive check
+                try {
+                    $zipStream = [IO.FileStream]::new($zipFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: archive read
+                    try {
+                        $zip = [IO.Compression.ZipArchive]::new($zipStream, [IO.Compression.ZipArchiveMode]::Read)
+                        foreach ($entry in $zip.Entries) {
+                            $name = $entry.FullName
+                            if ($name -cnotmatch $pattern -or $foundNames.Contains($name)) { continue }
+                            $es = $entry.Open()
+                            try { $bytes = Read-PqStreamBytes $es }
+                            finally { $es.Dispose() }
+                            $day = ConvertFrom-PqDayBytes -Bytes $bytes -Name $name -EventName 'build.delivered'
+                            foreach ($e in $day.events) {
+                                $project = [string]$e.d.project
+                                if (-not $project) { continue }
+                                Add-PqNewestDelivery $latest ([pscustomobject]@{ project = $project; version = [string]$e.d.version; at = [string]$e.ts })
+                            }
+                        }
+                    }
+                    finally { $zipStream.Dispose() }
+                }
+                catch { }
+            }
+            continue
+        }
+        $whole = $true
+        foreach ($f in @(Read-PqDayFiles -Root $root -Date $date -EventName 'build.delivered')) {
+            # An archive that did not open is read again next time.
+            if ($f.name.EndsWith('.zip', [StringComparison]::Ordinal)) { $whole = $false }
+            foreach ($e in $f.day.events) {
+                $project = [string]$e.d.project
+                if (-not $project) { continue }
+                $record = [pscustomobject]@{ project = $project; version = [string]$e.d.version; at = [string]$e.ts }
+                Add-PqNewestDelivery $latest $record
+                Add-PqNewestDelivery $closed $record
+            }
+        }
+        if ($whole) {
+            [void]$covered.Add($date)
+            $grown = $true
+        }
+    }
+    $staleOpen = @($openFiles.Keys | Where-Object { -not $seenOpenNames.Contains($_) })
+    foreach ($so in $staleOpen) {
+        [void]$openFiles.Remove($so)
+        $grown = $true
+    }
+    if ($grown) {
+        try {
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($cachePath)) # native-guard: one small cache file on the status path
+            $part = "$cachePath.$PID.part"
+            $openOut = [ordered]@{}
+            foreach ($kv in $openFiles.GetEnumerator()) { $openOut[$kv.Key] = $kv.Value }
+            $json = ConvertTo-Json -InputObject ([ordered]@{ dates = [string[]]@($covered); rows = @($closed.Values); openFiles = $openOut }) -Depth 5 -Compress
+            [IO.File]::WriteAllText($part, $json) # native-guard: one small cache file on the status path
+            [IO.File]::Move($part, $cachePath, $true) # native-guard: one small cache file on the status path
+        }
+        catch { Write-Verbose "PqDeliveryCache: $($_.Exception.Message)" }
     }
     return @($latest.Values | Sort-Object -Property project)
 }

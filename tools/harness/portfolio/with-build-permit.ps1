@@ -20,6 +20,7 @@
       - If owner PID, repo, or id is absent (or owner PID is not a positive integer), runs the command with no token.
       - If a live `build` token for the same repo and id already exists (e.g. a dispatcher reservation), runs the
         command without claiming, releasing, or emitting acquire/release events.
+      - State lock contention shares the permit deadline. On timeout, reports the holder PID when available.
       - If live tokens reach `resources.build` (default 3), waits up to -WaitSec (default 600), then exits 3 with
         a named reason on stderr.
       - Emits `resource.acquire`, `resource.release` (including stale clears), and `resource.wait` (deduplicated per
@@ -217,7 +218,8 @@ function Request-PqBuildPermitOnce {
         [Parameter(Mandatory)][string]$RepoKey,
         [Parameter(Mandatory)][string]$TicketId,
         [AllowEmptyString()][string]$PassId,
-        [Parameter(Mandatory)][int]$Cap
+        [Parameter(Mandatory)][int]$Cap,
+        [Nullable[DateTimeOffset]]$PermitDeadline
     )
     $tokenFile = Get-PqPath -Kind resourceToken -Token 'build' -Repo $RepoKey -Id $TicketId
     $hostBuildHolders = @()
@@ -229,7 +231,7 @@ function Request-PqBuildPermitOnce {
         catch { $hostBuildHolders = @() }
     }
     $permitSessionId = ([string]$env:SZA_AGENT_ID).Trim()
-    return (Invoke-PqStateLock {
+    return (Invoke-PqStateLock -PermitDeadline $PermitDeadline -Body {
             $stale = [Collections.Generic.List[string]]::new()
             $h = Get-PqResourceHeld -Token 'build' -ClearStale
             foreach ($s in @($h.stale)) { $stale.Add("build/$s") }
@@ -247,8 +249,17 @@ function Request-PqBuildPermitOnce {
                 }
             }
             if ($heldNow -ge $Cap) {
+                $holders = @(
+                    foreach ($live in $h.live) { "$(Get-PqValue $live 'repo'):$(Get-PqValue $live 'id')" }
+                    foreach ($slot in $hostBuildHolders) {
+                        $session = Get-PqValue $slot 'sessionId'
+                        if (-not $session) { $session = Get-PqValue $slot 'id' }
+                        if ($session) { "session $session" }
+                    }
+                )
                 return @{
                     state     = 'busy'
+                    holders   = $holders -join ', '
                     tokenFile = $tokenFile
                     held      = $heldNow
                     cap       = $Cap
@@ -328,6 +339,7 @@ $ownerStartedAt = if ($null -ne $ownerStartInfo.Utc) { $ownerStartInfo.Utc.ToStr
 $runId = if ($passId -match '^(?<run>.+)\.\d+$') { $Matches['run'] } else { $null }
 $cap = Get-PqBuildPermitCap
 $waitLimit = [Math]::Max(0, $WaitSec)
+$pollMs = 50
 $deadline = [DateTimeOffset]::UtcNow.AddSeconds($waitLimit)
 $waitState = @{}
 $log = $null
@@ -344,7 +356,15 @@ function Get-PermitLog {
 
 try {
     while ($true) {
-        $req = Request-PqBuildPermitOnce -OwnerPid $ownerPid -OwnerStartedAt $ownerStartedAt -RepoKey $repoKey -TicketId $ticketId -PassId $passId -Cap $cap
+        try {
+            $req = Request-PqBuildPermitOnce -OwnerPid $ownerPid -OwnerStartedAt $ownerStartedAt -RepoKey $repoKey -TicketId $ticketId -PassId $passId -Cap $cap -PermitDeadline $deadline
+        }
+        catch [TimeoutException] {
+            if ($_.Exception.Message -notlike 'PortfolioStateBusy:*') { throw }
+            Write-PermitError "build not started for ${repoKey}:$ticketId after ${waitLimit}s - $($_.Exception.Message)"
+            $cmdExit = 3
+            break
+        }
         foreach ($sk in @($req.stale)) {
             $null = Write-PqEvent -Log (Get-PermitLog) -Ev 'resource.release' -Run $runId -D ([ordered]@{
                     resource = ($sk -split '/')[0]
@@ -381,11 +401,13 @@ try {
         }
         $remainingMs = ($deadline - [DateTimeOffset]::UtcNow).TotalMilliseconds
         if ($remainingMs -le 0) {
-            Write-PermitError "build permit busy for $tk ($($req.held) of $($req.cap) held) after ${waitLimit}s"
+            $holders = if ($req.holders) { $req.holders } else { 'unknown' }
+            Write-PermitError "build not started: build permit busy for $tk ($($req.held) of $($req.cap) held) after ${waitLimit}s (holders: $holders)"
             $cmdExit = 3
             break
         }
-        $sleepMs = [int][Math]::Min(250, [Math]::Ceiling($remainingMs))
+        $sleepMs = [int][Math]::Min([double]$pollMs, [Math]::Ceiling($remainingMs))
+        $pollMs = [Math]::Min(1000, $pollMs * 2)
         if ($sleepMs -gt 0) { [Threading.Thread]::Sleep($sleepMs) }
     }
 

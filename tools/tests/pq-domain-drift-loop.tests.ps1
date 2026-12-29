@@ -288,10 +288,11 @@ exit 0
                 [Parameter(Mandatory)][string]$Script, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId,
                 [string]$TicketTitle = '', [string]$Instance = 'pq1', [Parameter(Mandatory)][string]$PermissionMode,
                 [scriptblock]$OnStarted, [string[]]$AgentArgs = @(), [scriptblock]$OnTick, [scriptblock]$StopWatcher, [scriptblock]$OnBeat,
-                [string]$Follow = '', [string]$LogPath = '', [switch]$Compact, [string]$StatusBefore = '', [int]$Slot = 0, [int]$PassNum = 0,
+                [string]$Follow = '', [string]$FollowFallback = '', [string]$LogPath = '', [switch]$Compact, [string]$StatusBefore = '', [int]$Slot = 0, [int]$PassNum = 0,
                 [string]$Agent = '', [int]$RouteMax = -1, [int]$AgentCeiling = -1, [int]$TicketGrade = -1,
                 [switch]$CrossAudit, [string]$ImplAgent = '', [string]$ImplModel = '', [string]$CrossAuditTrigger = '',
-                [int]$CrossAuditBounce = -1, [int]$Concurrent = -1, [string[]]$AllowedDomains = @(), [string]$PermitRepo = '', [string]$PermitPass = ''
+                [int]$CrossAuditBounce = -1, [int]$Concurrent = -1, [string[]]$AllowedDomains = @(), [string]$PermitRepo = '', [string]$PermitPass = '',
+                [AllowNull()]$AgentRecord = $null, [string]$HaltMode = '', [double]$HaltGraceSeconds = 0, [int]$HaltRunnerExitWaitMs = 5000
             )
             $script:capturedByTicket[$TicketId] = [ordered]@{
                 bound   = $PSBoundParameters.ContainsKey('AllowedDomains')

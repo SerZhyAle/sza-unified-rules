@@ -89,7 +89,8 @@
 # they are; DateTime and DateTimeOffset become UTC yyyy-MM-ddTHH:mm:ss.fffZ, an ErrorRecord or an Exception its
 # message (as log.error reports a failure), any other object (an enum, a FileInfo, a type) its text, never its
 # property graph; every string made so passes (1) and (2).
-#   Read-PqDay -Path <file>         one event file -> @{ events; bad; unsupported; partial; gaps } (below).
+#   Read-PqDay -Path <file>         one event file -> @{ events; bad; unsupported; partial; gaps } (below). With
+#                                   -EventName and -Since <ts> the older lines are dropped before the parse.
 #   Get-PqLogDates -Root <root>     the UTC days the log holds, plain or archived, in order.
 #   Read-PqDayFiles -Root <root> -Date <yyyy-MM-dd>
 #                                   every events-<date>.*.jsonl of the day, from <root>\log and from the day's
@@ -870,19 +871,35 @@ function Test-PqEnvelope {
 # ---- the reader (rules 53-55) ----
 
 function Read-PqDay {
-    param([string]$Path, [string]$EventName)
+    param([string]$Path, [string]$EventName, [string]$Since)
     if (-not [IO.File]::Exists($Path)) { return @{ events = [object[]]@(); bad = 0; unsupported = 0; partial = $null; gaps = [object[]]@() } } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
-    $bytes = Read-SzaFileDoBytes -Path $Path
-    return (ConvertFrom-PqDayBytes -Bytes $bytes -Name ([IO.Path]::GetFileName($Path)) -EventName $EventName)
+    # A status call reads every file of the log (4,000 on 2026-12-29), and one FileDO read costs about 45 ms (CANONR-1474).
+    $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: loop over the whole event log, FileDO costs about 45 ms a file
+    try { $bytes = Read-PqStreamBytes $fs }
+    finally { $fs.Dispose() }
+    return (ConvertFrom-PqDayBytes -Bytes $bytes -Name ([IO.Path]::GetFileName($Path)) -EventName $EventName -Since $Since)
+}
+
+function Read-PqStreamBytes([IO.Stream]$Stream) {
+    $ms = [IO.MemoryStream]::new()
+    $Stream.CopyTo($ms)
+    return , $ms.ToArray()
 }
 
 # The bytes of one event file, from the log or from an archive, in the shape of Read-PqDay.
 function ConvertFrom-PqDayBytes {
-    param([byte[]]$Bytes, [string]$Name, [string]$EventName)
+    param([byte[]]$Bytes, [string]$Name, [string]$EventName, [string]$Since)
     $result = @{ events = [object[]]@(); bad = 0; unsupported = 0; partial = $null; gaps = [object[]]@() }
     $offset = 0
     if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) { $offset = 3 }
-    $parts = [Text.Encoding]::UTF8.GetString($Bytes, $offset, $Bytes.Length - $offset).Split("`n")
+    $text = [Text.Encoding]::UTF8.GetString($Bytes, $offset, $Bytes.Length - $offset)
+    if ($EventName -and -not ($text.Contains('"' + $EventName + '"') -or $text.Contains('\u'))) {
+        # No line can carry the event, so nothing is split or parsed; only the unfinished last line is reported.
+        $tail = $text.Substring($text.LastIndexOf([char]10) + 1)
+        if ($tail.Length -gt 0) { $result.partial = $tail }
+        return $result
+    }
+    $parts = $text.Split("`n")
     $last = $parts.Length - 1
     if ($parts[$last].Length -gt 0) { $result.partial = $parts[$last] }
     $file = $Name
@@ -894,6 +911,10 @@ function ConvertFrom-PqDayBytes {
         # A filtered read projects events only. Skip unrelated lines before envelope validation, while allowing
         # JSON unicode escapes and checking the actual event field after parsing.
         if ($EventName -and -not ($line.Contains($needle) -or $line.Contains('\u'))) { continue }
+        # -Since (an envelope ts, with -EventName): a line that opens in the writers' own shape and is older is dropped
+        # on its text, before the parse. A line of any other shape is checked as before (CANONR-1479).
+        if ($Since -and $line.Length -gt 37 -and $line.StartsWith('{"v":1,"ts":"', [StringComparison]::Ordinal) -and
+            $line[36] -ceq 'Z' -and $line[37] -ceq '"' -and [string]::CompareOrdinal($line, 13, $Since, 0, 24) -lt 0) { continue }
         $check = Get-PqEnvelopeCheck $line
         $o = $check.Object
         if ($null -eq $o) { $result.bad++; continue }
@@ -987,14 +1008,14 @@ function Get-PqLogDates {
     $dates = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
     $logDir = Join-Path $Root 'log'
     if ([IO.Directory]::Exists($logDir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
-        foreach ($f in @(Get-SzaFileDoChildFiles -Path $logDir -Filter 'events-*.jsonl' -IncludeHidden)) {
-            if ($f.Name -cmatch $script:PqDayFileName) { [void]$dates.Add($Matches[1]) }
+        foreach ($f in [IO.Directory]::EnumerateFiles($logDir, 'events-*.jsonl')) { # native-guard: loop over the whole event log (thousands of files), FileDO costs hundreds of ms
+            if ([IO.Path]::GetFileName($f) -cmatch $script:PqDayFileName) { [void]$dates.Add($Matches[1]) }
         }
     }
     $archive = Get-PqArchiveDir $Root
     if ([IO.Directory]::Exists($archive)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
-        foreach ($f in @(Get-SzaFileDoChildFiles -Path $archive -Filter 'events-*.zip' -IncludeHidden)) {
-            if ($f.Name -cmatch '^events-(\d{4}-\d{2}-\d{2})\.zip$') { [void]$dates.Add($Matches[1]) }
+        foreach ($f in [IO.Directory]::EnumerateFiles($archive, 'events-*.zip')) { # native-guard: loop over the event log archive directory
+            if ([IO.Path]::GetFileName($f) -cmatch '^events-(\d{4}-\d{2}-\d{2})\.zip$') { [void]$dates.Add($Matches[1]) }
         }
     }
     return [string[]]@($dates)
@@ -1006,21 +1027,27 @@ function Read-PqDayFiles {
     $pattern = '^events-' + [regex]::Escape($Date) + '\.[^.\\/]+\.jsonl$'
     $logDir = Join-Path $Root 'log'
     if ([IO.Directory]::Exists($logDir)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
-        foreach ($f in @(Get-SzaFileDoChildFiles -Path $logDir -Filter "events-$Date.*.jsonl" -IncludeHidden)) {
-            $name = $f.Name
-            if ($name -cmatch $pattern) { $found[$name] = @{ name = $name; day = (Read-PqDay -Path $f.FullName -EventName $EventName) } }
+        foreach ($f in [IO.Directory]::EnumerateFiles($logDir, "events-$Date.*.jsonl")) { # native-guard: loop over the whole event log (thousands of files), FileDO costs hundreds of ms
+            $name = [IO.Path]::GetFileName($f)
+            if ($name -cmatch $pattern) { $found[$name] = @{ name = $name; day = (Read-PqDay -Path $f -EventName $EventName) } }
         }
     }
     $zipFile = Join-Path (Get-PqArchiveDir $Root) "events-$Date.zip"
     if ([IO.File]::Exists($zipFile)) { # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
         try {
-            $listed = @(Get-SzaFileDoZipEntry -Path $zipFile)
-            foreach ($entry in $listed) {
-                $name = $entry.Name
-                if ($name -cnotmatch $pattern -or $found.ContainsKey($name)) { continue }
-                $bytes = [Text.Encoding]::UTF8.GetBytes([string](Get-SzaFileDoZipEntryText -Path $zipFile -Entry $name -Listed $listed))
-                $found[$name] = @{ name = $name; day = (ConvertFrom-PqDayBytes -Bytes $bytes -Name $name -EventName $EventName) }
+            $zipStream = [IO.FileStream]::new($zipFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) # native-guard: loop over every archived event file, FileDO costs about 45 ms an entry
+            try {
+                $zip = [IO.Compression.ZipArchive]::new($zipStream, [IO.Compression.ZipArchiveMode]::Read)
+                foreach ($entry in $zip.Entries) {
+                    $name = $entry.FullName
+                    if ($name -cnotmatch $pattern -or $found.ContainsKey($name)) { continue }
+                    $es = $entry.Open()
+                    try { $bytes = Read-PqStreamBytes $es }
+                    finally { $es.Dispose() }
+                    $found[$name] = @{ name = $name; day = (ConvertFrom-PqDayBytes -Bytes $bytes -Name $name -EventName $EventName) }
+                }
             }
+            finally { $zipStream.Dispose() }
         }
         catch {
             $name = [IO.Path]::GetFileName($zipFile)

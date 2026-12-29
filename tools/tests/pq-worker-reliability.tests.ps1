@@ -163,6 +163,7 @@ try {
     $pqAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $harness 'portfolio/pq.ps1'), [ref]$pqTokens, [ref]$pqErrors)
     Assert-Equal $pqErrors.Count 0 'pq.ps1 parses with zero syntax errors'
     $statusFn = $pqAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Invoke-PqStatus' }, $true)
+    . (Join-Path $harness 'portfolio/lib/status-cache.ps1')
     . ([scriptblock]::Create($statusFn.Extent.Text))
     $Json = $false
     $Next = $false
@@ -171,7 +172,7 @@ try {
     function Get-PqDeviceLeases { return @{ leases = @() } }
     function Resolve-InboxSpoolRoot { param($x) return '' }
     function Get-InboxSpoolAge { param($Root) return $null }
-    function Get-InboxDrainSummary { param($Root) return $null }
+    function Get-InboxDrainSummary { param($Root, $Spool = $null) return $null }
     function Get-PqLastDeliveries { return @() }
     function Format-InboxSpoolStatusLines { param($Spool) return @() }
     $statusOut = @(Invoke-PqStatus | Where-Object { $_ -is [string] })
@@ -353,6 +354,15 @@ try {
     Assert-True (Test-PqResourceWaitEventDue -State $rwState -TicketKey 'demo:DEMO-0001' -Why 'resource' -Resource 'emulator' -Verify 'emulator' -Held 2 -Cap 2) 'slice F: changed cap emits again'
     $rwState.Remove('demo:DEMO-0001')
     Assert-True (Test-PqResourceWaitEventDue -State $rwState -TicketKey 'demo:DEMO-0001' -Why 'resource' -Resource 'emulator' -Verify 'emulator' -Held 1 -Cap 1) 'slice F: new episode after release emits again'
+
+    $skips = @(
+        @{ repo = 'demo'; id = 'DEMO-0001'; why = 'domainConflict'; resource = 'DEMO-0009'; held = 0; cap = 0; news = $true }
+        @{ repo = 'demo'; id = 'DEMO-0002'; why = 'domainConflict'; resource = 'DEMO-0009'; held = 0; cap = 0; news = $false }
+        @{ repo = 'demo'; id = 'DEMO-0003'; why = 'resource'; resource = 'emulator'; held = 1; cap = 1; news = $true }
+        @{ repo = 'other'; id = 'OTH-0001'; why = 'resource'; resource = 'build'; held = 1; cap = 1; news = $false }
+    )
+    Assert-Equal (@(Get-PqWaitSkipLines -Refused $skips) -join "`n") ("2 tickets of demo wait for the code DEMO-0009 works on - skipped`n" + 'ticket demo:DEMO-0003 waits for the emulator resource (1 of 1 held) - the next ticket is taken') 'slice F: one line per cause, a cause with no news stays silent'
+    Assert-Equal @(Get-PqWaitSkipLines).Count 0 'slice F: nothing refused says nothing'
 
     # End-to-end Start-PqLoop over 5 resource-blocked re-ranks (3 at 1/1, 2 at 2/1) -> only 2 resource.wait & 2 dispatch.skip.
     foreach ($lf in [IO.Directory]::GetFiles($logDir, '*.jsonl')) { [IO.File]::Delete($lf) }

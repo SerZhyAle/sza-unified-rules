@@ -155,6 +155,30 @@ function Get-PqTrimSettings($Config) {
     }
 }
 
+# Settings of clean-repo-temps.ps1 (CANONR-1473), `diskGuard.trim.repoTemp`; they work only while the trim is enabled:
+#   { "enabled": true, "minIdleHours": 48, "maxMinutes": 4, "skip": ["<repo key>"],
+#     "archiveAfterDays": 7, "compressAfterDays": 30, "deleteAfterDays": 90 }
+# A day count left out ($null) is the repository's own, from the `temp` block of its .sza-profile.json.
+function Get-PqRepoTempSettings($Config) {
+    $guard = if ($Config -and $Config['diskGuard']) { $Config['diskGuard'] } else { @{} }
+    $trim = if ($guard['trim']) { $guard['trim'] } else { @{} }
+    $raw = if ($trim['repoTemp']) { $trim['repoTemp'] } else { @{} }
+    $whole = {
+        param($Value, $Default)
+        $n = 0
+        if ($null -ne $Value -and [int]::TryParse([string]$Value, [ref]$n) -and $n -gt 0) { $n } else { $Default }
+    }
+    [pscustomobject]@{
+        enabled           = [bool]$trim['enabled'] -and ($null -eq $raw['enabled'] -or [bool]$raw['enabled'])
+        minIdleHours      = & $whole $raw['minIdleHours'] 48
+        maxMinutes        = & $whole $raw['maxMinutes'] 4
+        skip              = @($raw['skip'] | Where-Object { $_ })
+        archiveAfterDays  = & $whole $raw['archiveAfterDays'] $null
+        compressAfterDays = & $whole $raw['compressAfterDays'] $null
+        deleteAfterDays   = & $whole $raw['deleteAfterDays'] $null
+    }
+}
+
 # Full path with every junction and link on the way followed, so a guard cannot be walked around.
 function Resolve-PqTrimPath([string]$Path) {
     $current = [IO.Path]::GetFullPath($Path)

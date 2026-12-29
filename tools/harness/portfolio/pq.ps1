@@ -236,37 +236,44 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $lib = Join-Path $PSScriptRoot 'lib'
+$pqLeanLoad = ($Help -or -not $Verb -or ($Verb -ceq 'status' -and -not $Next))
+# CANONR-0681: only the real entry point may start the Claude CLI for its mode check.
+$script:PqClaudeModeProbeEnabled = $true
 . (Join-Path $lib 'paths.ps1')
 . (Join-Path $lib 'events.ps1')
 . (Join-Path $lib 'delivery.ps1')
 . (Join-Path $lib 'registry.ps1')
 . (Join-Path $lib 'queue-file.ps1')
 . (Join-Path $lib 'health.ps1')
-. (Join-Path $lib 'picker.ps1')
-. (Join-Path $lib 'rank.ps1')
 . (Join-Path $lib 'ledger-watch.ps1')
 . (Join-Path $lib 'xrepo.ps1')
 . (Join-Path $lib 'inbox.ps1')
-. (Join-Path $lib 'queue-order.ps1')
 . (Join-Path $lib 'inbox-spool.ps1')
 . (Join-Path $lib 'inbox-drain.ps1')
-. (Join-Path $lib 'discovery.ps1')
-. (Join-Path $lib 'loop.ps1')
-# CANONR-0681: only the real entry point may start the Claude CLI for its mode check.
-$script:PqClaudeModeProbeEnabled = $true
-. (Join-Path $lib 'agents.ps1')
+. (Join-Path $lib 'state-read.ps1')
+. (Join-Path $lib 'claude-mode.ps1')
+. (Join-Path $lib 'breaker.ps1')
 . (Join-Path $lib 'stop.ps1')
-. (Join-Path $lib 'occupancy.ps1')
 . (Join-Path $lib 'resources.ps1')
-. (Join-Path $lib 'safety-net.ps1')
-. (Join-Path $lib 'waiting.ps1')
-. (Join-Path $lib 'console.ps1')
-if (-not (Test-Path -LiteralPath 'Function:\Send-SzaFileDoSessionMessage')) { . (Join-Path $PSScriptRoot '..\lib\filedo-session.ps1') }
-. (Join-Path $lib 'analysis.ps1')
 . (Join-Path $lib 'releases.ps1')
+. (Join-Path $lib 'status-cache.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\_release-prep.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\_portfolio-order.ps1')
-. (Join-Path $PSScriptRoot '..\spec_catalog\_queue-flow.ps1')
+if (-not $pqLeanLoad) {
+    . (Join-Path $lib 'picker.ps1')
+    . (Join-Path $lib 'rank.ps1')
+    . (Join-Path $lib 'queue-order.ps1')
+    . (Join-Path $lib 'discovery.ps1')
+    . (Join-Path $lib 'loop.ps1')
+    . (Join-Path $lib 'agents.ps1')
+    . (Join-Path $lib 'occupancy.ps1')
+    . (Join-Path $lib 'safety-net.ps1')
+    . (Join-Path $lib 'waiting.ps1')
+    . (Join-Path $lib 'console.ps1')
+    if (-not (Test-Path -LiteralPath 'Function:\Send-SzaFileDoSessionMessage')) { . (Join-Path $PSScriptRoot '..\lib\filedo-session.ps1') }
+    . (Join-Path $lib 'analysis.ps1')
+    . (Join-Path $PSScriptRoot '..\spec_catalog\_queue-flow.ps1')
+}
 
 function Write-PqError([string]$Name, [string]$Message) {
     # CANONR-0641: a thrown message carries its own '<Name>: ' prefix - strip it, the line already names the error once.
@@ -1578,8 +1585,11 @@ function Invoke-PqStatus {
     $workers = [Collections.Generic.List[object]]::new()
     $runDir = Join-Path $root 'run'
     if ([IO.Directory]::Exists($runDir)) { # native-guard: repeated by the status watch loop
-        $wFiles = [string[]]@(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })
+        $wFiles = [string[]]@([IO.Directory]::EnumerateFiles($runDir, 'worker-*.json')) # native-guard: repeated by the status watch loop
         [Array]::Sort($wFiles, [StringComparer]::Ordinal)
+        if ($wFiles.Count -ge 2 -and (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache')) {
+            try { Add-SzaFileDoTextCache -Path $wFiles } catch { }
+        }
         foreach ($wf in $wFiles) {
             $fn = [IO.Path]::GetFileNameWithoutExtension($wf)
             $k = [int]($fn.Substring('worker-'.Length))
@@ -1628,11 +1638,8 @@ function Invoke-PqStatus {
         }
     }
 
-    $passesToday = [ordered]@{}
-    foreach ($e in @(Read-PqCliEvents -Today -EventName 'pass.end')) {
-        $oc = [string]$e.d.outcome
-        if ($passesToday.Contains($oc)) { $passesToday[$oc]++ } else { $passesToday[$oc] = 1 }
-    }
+    $statusCache = Read-PqStatusCache $root
+    $passesToday = Get-PqStatusPassesTodayCached -Root $root -Cache $statusCache
 
     # The rank is the expensive part (it walks every ledger and spec), so it runs only with -Next (S0025).
     $nextCandidate = $null
@@ -1664,17 +1671,20 @@ function Invoke-PqStatus {
     $closedUnbuilt = [ordered]@{}
     # The blockers no robot will take (CANONR-0869): what waits behind them waits for the owner.
     $heldBlockers = @()
+    $releasePrepList = [Collections.Generic.List[object]]::new()
+    # One ledger snapshot per repository, shared by the counts, the held blockers and release preparation (CANONR-1475).
+    $ledgerSnaps = @{}
+    # The rank's memo (CANONR-1187): one call asks each repository's paths and blocker specs many times.
+    $global:SzaRankMemo = @{}
     if ($null -ne $reg) {
         try {
-            $waitRows = Get-PqInboxRows $reg -WaitingOnly
-            $waiting = Get-PqInboxCounts -Rows $waitRows.rows
+            $repoBundle = Get-PqStatusRepoBundle -Registry $reg -Cache $statusCache -LedgerSnaps $ledgerSnaps
+            $waiting = $repoBundle.waiting
+            $closedUnbuilt = $repoBundle.closedUnbuilt
+            $releasePrepList = $repoBundle.releasePrep
             try {
-                $qpHeld = Get-PqQueuePath $reg
-                $queueHeldRows = @(if ([IO.File]::Exists($qpHeld)) { (Read-PqQueueFile -Path $qpHeld).held }) # native-guard: repeated by the status watch loop
-                $heldBlockers = @(Get-PqHeldBlockers -Registry $reg -Rows $waitRows.rows -QueueHeld $queueHeldRows)
+                $heldBlockers = @(Get-PqStatusHeldBlockersCached -Registry $reg -Cache $statusCache -LedgerSnaps $ledgerSnaps -BtSig $repoBundle.btSig)
             } catch { }
-            # CANONR-0392: repositories with 10 or more Implemented tickets since their last build, from the same rows.
-            try { $closedUnbuilt = Get-PqUnbuiltBacklog -Registry $reg -Rows $waitRows.rows -Skipped $waitRows.skipped } catch { }
         } catch { }
     }
 
@@ -1684,7 +1694,7 @@ function Invoke-PqStatus {
     try { $spool = Get-InboxSpoolAge -Root (Resolve-InboxSpoolRoot '') } catch { }
     # S0047: the drain's half - tickets a packet filed that no drain has decided yet (run or recorded not-run).
     $drain = $null
-    try { $drain = Get-InboxDrainSummary -Root (Resolve-InboxSpoolRoot '') } catch { }
+    try { $drain = Get-InboxDrainSummary -Root (Resolve-InboxSpoolRoot '') -Spool $spool } catch { }
     # S0048: the newest build.delivered per project (project, version, age), read-only over the event log.
     $lastBuilds = @()
     try { $lastBuilds = @(Get-PqLastDeliveries) } catch { }
@@ -1730,56 +1740,19 @@ function Invoke-PqStatus {
         if (Test-SzaFunction Get-PqCrossAuditSummary) {
             $caSum = Get-PqCrossAuditSummary
         }
+        elseif (Test-SzaFunction Get-PqCrossAuditSummaryLite) {
+            $caSum = Get-PqCrossAuditSummaryLite
+        }
     }
     catch { }
 
     # TASK-FLOW 0.75 section 51: the routes the breaker keeps out, one line each.
-    $trippedRoutes = @((Get-PqBreakerState -Registry $reg -Root $root).Values | Sort-Object { "$($_.agent)|$($_.model)" })
+    $trippedRoutes = @((Get-PqBreakerState -Registry $reg -Root $root -Persist).Values | Sort-Object { "$($_.agent)|$($_.model)" })
 
     $claudeMode = Get-PqClaudeModeVerdict -Record ([pscustomobject]@{ name = 'claude' })
 
-    $releasePrepList = [Collections.Generic.List[object]]::new()
-    if ($null -ne $reg) {
-        foreach ($r in @($reg.repos)) {
-            try {
-                $rpPaths = Get-PqRepoPaths -RepoPath ([string]$r.path)
-                $rpState = Read-ReleasePrepState -SpecsDir $rpPaths.SpecsDir
-                $rpSnap = Get-PqLedgerSnapshot -Paths $rpPaths -SkipArchive
-                $rpRecords = if ($rpSnap.complete -and $rpSnap.ledgerRead) { @($rpSnap.tickets.Values) } else { @() }
-                if ($rpState.open -and $rpSnap.complete -and $rpSnap.PSObject.Properties['statusNotes']) {
-                    $notes = $rpSnap.statusNotes
-                    $rpRecords = @(foreach ($rec in $rpRecords) {
-                        $rid = [string]$rec.id
-                        $rn = if ($notes.ContainsKey($rid)) { [string]$notes[$rid] } else { '' }
-                        [pscustomobject]@{
-                            id = $rid; name = [string](Get-PqValue $rec 'name' ''); status = [string]$rec.status
-                            file = [string](Get-PqValue $rec 'file' ''); type = [string](Get-PqValue $rec 'type' '')
-                            tags = @(Get-PqValue $rec 'tags' @()); source = [string](Get-PqValue $rec 'source' '')
-                            kind = [string](Get-PqValue $rec 'kind' ''); statusNote = $rn
-                        }
-                    })
-                }
-                $rpHeld = Get-ReleasePrepHeldCounts -SpecsDir $rpPaths.SpecsDir -ProjectRoot ([string]$r.path) -Records $rpRecords -State $rpState
-                if ($rpState.open -or $rpState.warning -or $rpHeld.total -gt 0) {
-                    $releasePrepList.Add([ordered]@{
-                        repo              = [string]$r.key
-                        open              = [bool]$rpState.open
-                        finishing         = [bool]$rpState.open
-                        phase             = $rpState.phase
-                        freezeActive      = [bool]$rpState.freezeActive
-                        heldReleasePrep   = [int]$rpHeld.releasePrep
-                        heldAfterRelease  = [int]$rpHeld.afterRelease
-                        heldNewEpics      = [int]$rpHeld.finishingNewEpic
-                        releaseChainCount = [int]$rpHeld.releaseChainCount
-                        releaseChainIds   = @($rpHeld.releaseChainIds)
-                        heldTotal         = [int]$rpHeld.total
-                        warning           = $rpState.warning
-                    })
-                }
-            }
-            catch { }
-        }
-    }
+    if ($statusCache.dirty) { Save-PqStatusCache -Root $root -Cache $statusCache }
+    $global:SzaRankMemo = $null
 
     if ($Json) {
         $res = [ordered]@{
@@ -2016,11 +1989,15 @@ function Read-PqCliEvents([switch]$Today, [string]$EventName) {
         # span two of them, so the neighbouring dates are read too and the events are kept by their own ts.
         $now = [DateTimeOffset]::Now
         $localToday = $now.LocalDateTime.Date
+        # The local midnight as an envelope ts: yesterday's UTC file holds mostly older events.
+        $since = $localToday.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture)
         $dates = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($d in -1, 0, 1) { $null = $dates.Add($now.AddDays($d).UtcDateTime.ToString('yyyy-MM-dd')) }
         foreach ($date in $dates) {
             foreach ($f in (Get-SzaFileDoChildFiles -Path $logDir -Filter ('events-' + $date + '.*.jsonl') -IncludeHidden | ForEach-Object { $_.FullName })) {
-                foreach ($e in (Read-PqDay -Path $f -EventName $EventName).events) {
+                # pass.end is the workers' alone, so the per-process files of the tools are not opened (CANONR-1475).
+                if ($EventName -ceq 'pass.end' -and $f -cmatch '\.(cli|imp|an)-[0-9]+\.jsonl$') { continue }
+                foreach ($e in (Read-PqDay -Path $f -EventName $EventName -Since $since).events) {
                     $ts = [DateTimeOffset]::MinValue
                     if ([DateTimeOffset]::TryParse([string]$e.ts, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$ts) -and $ts.LocalDateTime.Date -eq $localToday) {
                         $events.Add($e)

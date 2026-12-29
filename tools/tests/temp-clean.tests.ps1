@@ -37,6 +37,18 @@ function Write-Utf8([string]$Path, [string]$Text, [Nullable[datetime]]$MTime = $
     if ($null -ne $MTime) { [IO.File]::SetLastWriteTime($Path, [datetime]$MTime) }
 }
 
+function New-Zip([string]$Path, [hashtable]$Entries) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force
+    $zip = [IO.Compression.ZipFile]::Open($Path, 'Create')
+    try {
+        foreach ($name in $Entries.Keys) {
+            $writer = [IO.StreamWriter]::new($zip.CreateEntry($name).Open())
+            try { $writer.Write($Entries[$name]) } finally { $writer.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+}
+
 function Set-DirMTime([string]$Path, [datetime]$MTime) {
     [IO.Directory]::SetLastWriteTime($Path, $MTime)
 }
@@ -155,7 +167,7 @@ try {
 
         Write-Utf8 (Join-Path $r "temp/archive/$stamp35/loose/old.txt") 'payload'
         Write-Utf8 (Join-Path $r "temp/archive/$stamp10/loose/recent.txt") 'recent'
-        Write-Utf8 (Join-Path $r "temp/archive/$stamp95.zip") 'oldzip'
+        New-Zip (Join-Path $r "temp/archive/$stamp95.zip") @{ 'loose/a.txt' = 'old' }
         Write-Utf8 (Join-Path $r "temp/archive/$stamp45.zip") 'keepzip'
 
         $raw = (& $cleaner -RepoRoot $r -Now $now -Stamp '20261214_120000' -Json | Out-String)
@@ -181,7 +193,7 @@ try {
         $stamp6 = $now.AddDays(-6).ToString('yyyyMMdd_HHmmss')
         $stamp12 = $now.AddDays(-12).ToString('yyyyMMdd_HHmmss')
         Write-Utf8 (Join-Path $r "temp/archive/$stamp6/a.txt") 'a'
-        Write-Utf8 (Join-Path $r "temp/archive/$stamp12.zip") 'z'
+        New-Zip (Join-Path $r "temp/archive/$stamp12.zip") @{ 'a.txt' = 'z' }
 
         $raw = (& $cleaner -RepoRoot $r -Now $now -Stamp '20261214_120000' -Json | Out-String)
         Assert ($LASTEXITCODE -eq 0) "expected exit 0, got $LASTEXITCODE"

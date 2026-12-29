@@ -58,12 +58,14 @@ foreach ($d in @($portfolio, (Join-Path $portfolio 'log'), (Join-Path $portfolio
 
 $origPortfolio = $env:SZA_PORTFOLIO_ROOT
 $origProject = $env:SZA_PROJECT_ROOT
+$origFileDoDisable = [Environment]::GetEnvironmentVariable('FILEDO_CLI_DISABLE')
 $origCaVars = @{}
 foreach ($vn in @('SZA_PQ_CROSS_AUDIT', 'SZA_PQ_IMPL_AGENT', 'SZA_PQ_IMPL_MODEL', 'SZA_PQ_CROSS_AUDIT_TRIGGER', 'SZA_PQ_CROSS_AUDIT_BOUNCE', 'SZA_PQ_CONCURRENT')) {
     $origCaVars[$vn] = [Environment]::GetEnvironmentVariable($vn)
 }
 $env:SZA_PORTFOLIO_ROOT = $portfolio
 $env:SZA_PROJECT_ROOT = $repoA
+$env:FILEDO_CLI_DISABLE = '1'
 
 $profileJson = '{"schema":1,"paths":{"specsDir":"PLAN","specArchiveDir":"PLAN/DONE","journal":"PLAN/spec-catalog.jsonl","releaseQueue":"PLAN/RELEASE_QUEUE.md","queueRunsDir":"runs","leasesDir":"leases"},"grammar":{"ticketIdPattern":"^DEMO-\\d{4}$","specFilePattern":"^PLAN/(DONE/)?DEMO-\\d{4}_","specFileTemplate":"PLAN/{0}_{1}.md"},"commands":{"compileCheck":""}}'
 [IO.File]::WriteAllText((Join-Path $repoA '.sza-profile.json'), $profileJson, $utf8)
@@ -524,10 +526,11 @@ exit 0
                 [Parameter(Mandatory)][string]$Script, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId,
                 [string]$TicketTitle = '', [string]$Instance = 'pq1', [Parameter(Mandatory)][string]$PermissionMode,
                 [scriptblock]$OnStarted, [string[]]$AgentArgs = @(), [scriptblock]$OnTick, [scriptblock]$StopWatcher, [scriptblock]$OnBeat,
-                [string]$Follow = '', [string]$Agent = '', [int]$RouteMax = -1, [int]$AgentCeiling = -1, [int]$TicketGrade = -1,
+                [string]$Follow = '', [string]$FollowFallback = '', [string]$Agent = '', [int]$RouteMax = -1, [int]$AgentCeiling = -1, [int]$TicketGrade = -1,
                 [switch]$CrossAudit, [string]$ImplAgent = '', [string]$ImplModel = '', [string]$CrossAuditTrigger = '',
                 [int]$CrossAuditBounce = -1, [int]$Concurrent = -1, [string]$PermitRepo = '', [string]$PermitPass = '',
-                [string]$LogPath = '', [switch]$Compact, [string]$StatusBefore = '', [int]$Slot = 0, [int]$PassNum = 0, [string[]]$AllowedDomains = @()
+                [string]$LogPath = '', [switch]$Compact, [string]$StatusBefore = '', [int]$Slot = 0, [int]$PassNum = 0, [string[]]$AllowedDomains = @(),
+                [AllowNull()]$AgentRecord = $null, [string]$HaltMode = '', [double]$HaltGraceSeconds = 0, [int]$HaltRunnerExitWaitMs = 5000
             )
             $script:loopPhase++
             $n = $script:loopPhase
@@ -736,6 +739,7 @@ exit 0
 finally {
     $env:SZA_PORTFOLIO_ROOT = $origPortfolio
     $env:SZA_PROJECT_ROOT = $origProject
+    [Environment]::SetEnvironmentVariable('FILEDO_CLI_DISABLE', $origFileDoDisable)
     foreach ($vn in $origCaVars.Keys) { [Environment]::SetEnvironmentVariable($vn, $origCaVars[$vn]) }
     if (-not $KeepScratch -and [IO.Directory]::Exists($scratch)) {
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue

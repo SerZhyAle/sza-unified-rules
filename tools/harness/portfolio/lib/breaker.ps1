@@ -2,7 +2,8 @@
 #
 # The state is not kept in a file of its own. It is replayed from the run rows (<root>\runs.jsonl), so the dispatcher,
 # `pq status` and `pq breaker` answer from one function and a restart changes nothing. A live process keeps the replayed
-# routes and feeds them only the appended rows (CANONR-1470).
+# routes and feeds them only the appended rows (CANONR-1470); `pq status` keeps them between its calls the same way, in
+# a cache file outside the portfolio root (CANONR-1479).
 #
 # A route trips when, over its last `window` judged passes, the no-progress share reaches `noProgressShare` or the
 # self-yield share reaches `selfYieldShare`. It is then skipped for `holdHours`; the first judged pass that starts after
@@ -278,10 +279,90 @@ function Get-PqBreakerRoutes($Settings, [string]$Root, [datetime]$Now, [string]$
     return @{ routes = $result.routes; settingsKey = $SettingsKey; runs = $(if ($runs.tail) { $null } else { $runs }); fed = $runs.lines.Count; since = $since }
 }
 
+# The routes kept between processes, outside the portfolio root (CANONR-1479): `pq status` is a new process each call.
+# Raise the number when a rule of the replay changes.
+$script:PqBreakerDiskVersion = 1
+
+function Get-PqBreakerDiskPath([string]$Root) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Root).ToLowerInvariant())
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0, 16)
+    return [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'sza', 'cache', "pq-breaker-$hash.json")
+}
+
+# -Offset and -Mark are the read position of runs.jsonl and the bytes just before it, as Get-PqRunsCache keeps them. A
+# state that cannot be written changes nothing.
+function Save-PqBreakerDisk([string]$Root, [string]$SettingsKey, [datetime]$Since, [long]$Offset, [string]$Mark, $Routes) {
+    try {
+        $rows = @(foreach ($r in $Routes.Values) {
+                [ordered]@{ agent = $r.agent; model = $r.model; window = [string[]]@($r.window); until = $r.until.Ticks
+                    probing = $r.probing; why = $r.why; tripAt = $r.tripAt.Ticks; lastAt = $r.lastAt.Ticks }
+            })
+        $json = ConvertTo-Json -InputObject ([ordered]@{ version = $script:PqBreakerDiskVersion; settingsKey = $SettingsKey
+                since = $Since.Ticks; offset = $Offset; mark = $Mark; routes = $rows }) -Depth 4 -Compress
+        $path = Get-PqBreakerDiskPath $Root
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) # native-guard: one small cache file on the status path
+        $part = "$path.$PID.part"
+        [IO.File]::WriteAllText($part, $json) # native-guard: one small cache file on the status path
+        [IO.File]::Move($part, $path, $true) # native-guard: one small cache file on the status path
+    }
+    catch { Write-Verbose "PqBreakerDisk: $($_.Exception.Message)" }
+}
+
+# The saved routes continued with the rows appended since, in the shape of Get-PqBreakerRoutes. $null when there is
+# nothing to continue: another version or settings, a base too far from -Since, a file that is not an append of the one
+# read, a row without its line break, a row out of order, or a state that cannot be read.
+function Get-PqBreakerDiskRoutes($Settings, [string]$Root, [datetime]$Since, [string]$SettingsKey) {
+    try {
+        $path = Get-PqBreakerDiskPath $Root
+        if (-not [IO.File]::Exists($path)) { return $null } # native-guard: one small cache file on the status path
+        $d = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)) -DateKind String # native-guard: one small cache file on the status path
+        if ($d.version -ne $script:PqBreakerDiskVersion -or $d.settingsKey -cne $SettingsKey) { return $null }
+        $base = [datetime]::new([long]$d.since)
+        if ([Math]::Abs(($Since - $base).TotalHours) -gt $script:PqBreakerRebaseHours) { return $null }
+        $markLength = [Convert]::FromBase64String([string]$d.mark).Length
+        $start = [long]$d.offset - $markLength
+        # native-guard: only the appended bytes are read; a writer may be appending
+        $stream = [IO.FileStream]::new((Join-Path $Root 'runs.jsonl'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+        try {
+            if ($start -lt 0 -or $stream.Length -lt [long]$d.offset) { return $null }
+            $null = $stream.Seek($start, [IO.SeekOrigin]::Begin)
+            $buffer = [IO.MemoryStream]::new()
+            $stream.CopyTo($buffer)
+            $bytes = $buffer.ToArray()
+        }
+        finally { $stream.Dispose() }
+        if ($bytes.Length -lt $markLength -or [Convert]::ToBase64String($bytes, 0, $markLength) -cne $d.mark) { return $null }
+        $appended = $bytes.Length -gt $markLength
+        if ($appended -and $bytes[-1] -ne 10) { return $null }
+        $routes = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        foreach ($r in @($d.routes)) {
+            $window = [Collections.Generic.List[string]]::new()
+            foreach ($o in @($r.window)) { if ($o) { $window.Add([string]$o) } }
+            $routes[(Get-PqBreakerKey $r.agent $r.model)] = @{ agent = [string]$r.agent; model = [string]$r.model; window = $window
+                until = [datetime]::new([long]$r.until); probing = [bool]$r.probing; why = [string]$r.why
+                tripAt = [datetime]::new([long]$r.tripAt); lastAt = [datetime]::new([long]$r.lastAt) }
+        }
+        if ($appended) {
+            $lines = [Collections.Generic.List[string]]::new()
+            foreach ($line in [Text.Encoding]::UTF8.GetString($bytes, $markLength, $bytes.Length - $markLength).Split([char]10)) {
+                if (-not [string]::IsNullOrWhiteSpace($line)) { $lines.Add($line.TrimEnd([char]13)) }
+            }
+            $rows = Read-PqBreakerRows $Root $base -Cache @{ lines = $lines; times = [Collections.Generic.List[long]]::new(); tail = '' }
+            $result = Invoke-PqBreakerReplay -Rows $rows -Settings $Settings -Routes $routes
+            if ($result.outOfOrder) { return $null }
+            $markNow = [Math]::Min($bytes.Length, $script:PqRunsMarkBytes)
+            Save-PqBreakerDisk $Root $SettingsKey $base ($start + $bytes.Length) ([Convert]::ToBase64String($bytes, $bytes.Length - $markNow, $markNow)) $routes
+        }
+        return @{ routes = $routes; settingsKey = $SettingsKey; runs = $null; fed = 0; since = $base }
+    }
+    catch { return $null }
+}
+
 # The live state of every route, brought up to date once per change of runs.jsonl: key -> @{ agent; model; why; until;
 # tripAt; held (the hold runs now); probe (the hold ended, one probe pass is due) }, only the routes that are not open.
+# -Persist starts from the routes an earlier process saved and saves them for the next one (a short-lived caller).
 function Get-PqBreakerState {
-    param($Registry, [string]$Root, [datetime]$Now = [datetime]::Now)
+    param($Registry, [string]$Root, [datetime]$Now = [datetime]::Now, [switch]$Persist)
     $open = @{}
     $settings = Get-PqBreakerSettings $Registry
     if (-not $settings.enabled) { return $open }
@@ -291,7 +372,16 @@ function Get-PqBreakerState {
         $settingsKey = "$($file.FullName)|$($settings.window)|$($settings.noProgressShare)|$($settings.selfYieldShare)|$($settings.holdHours)"
         $stamp = "$settingsKey|$($file.Length)|$($file.LastWriteTimeUtc.Ticks)"
         if ($null -eq $script:PqBreakerCache -or $script:PqBreakerCache.stamp -cne $stamp) {
-            $state = Get-PqBreakerRoutes $settings $Root $Now $settingsKey
+            $state = $null
+            if ($Persist -and $null -eq $script:PqBreakerCache) {
+                $state = Get-PqBreakerDiskRoutes $settings $Root $Now.AddDays(-$script:PqBreakerLookbackDays) $settingsKey
+            }
+            if ($null -eq $state) {
+                $state = Get-PqBreakerRoutes $settings $Root $Now $settingsKey
+                if ($Persist -and $null -ne $state.runs) {
+                    Save-PqBreakerDisk $Root $settingsKey $state.since $state.runs.offset $state.runs.mark $state.routes
+                }
+            }
             $state.stamp = $stamp
             $script:PqBreakerCache = $state
         }

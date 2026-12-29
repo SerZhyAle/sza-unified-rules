@@ -12,7 +12,10 @@
          lock/queue files derived from locks.domains, and profile temp.protected* entries stay.
       2. Compress: compresses archive/<stamp>/ directories older than CompressAfterDays into
          verified archive/<stamp>.zip files and removes the source directory after verification.
-      3. Delete: removes archive/<stamp>.zip files older than DeleteAfterDays.
+      3. Delete: removes archive/<stamp>.zip files older than DeleteAfterDays. Every mapping.txt inside goes to
+         archive/release-mappings/<stamp>/ first; an archive that cannot be read stays.
+    Held back at every stage: a folder with .git or a link inside, a folder a running process names, a ticket with
+    a lease file, and every ticket folder while the catalog journal is missing or has an unreadable line.
 
 .PARAMETER ArchiveAfterDays
     Age threshold in days before loose/bucket items move to archive/<stamp>/. Negative uses profile temp.archiveAfterDays (default 7).
@@ -22,6 +25,9 @@
 
 .PARAMETER DeleteAfterDays
     Age threshold in days before archive/<stamp>.zip files are deleted. Negative uses profile temp.deleteAfterDays (default 90).
+
+.PARAMETER MinIdleHours
+    Hold back a closed ticket's folder, too, while anything in it was written within this many hours (default 0, off).
 
 .PARAMETER DryRun
     Report planned archive, compress, and delete operations without modifying disk.
@@ -55,6 +61,7 @@ param(
     [int]$ArchiveAfterDays = -1,
     [int]$CompressAfterDays = -1,
     [int]$DeleteAfterDays = -1,
+    [ValidateRange(0, 87600)][int]$MinIdleHours = 0,
     [switch]$DryRun,
     [switch]$Json,
     [string]$Stamp = '',
@@ -107,6 +114,7 @@ try {
     $compressedList = [System.Collections.Generic.List[object]]::new()
     $deletedList = [System.Collections.Generic.List[object]]::new()
     $skippedList = [System.Collections.Generic.List[string]]::new()
+    $heldList = [System.Collections.Generic.List[object]]::new()
     $errorList = [System.Collections.Generic.List[string]]::new()
 
     if (-not (Test-SzaFileDoPath -Path $tempDir -PathType Container)) {
@@ -119,6 +127,7 @@ try {
             compressed = @()
             deleted  = @()
             skipped  = @()
+            held     = @()
             errors   = @()
         }
         if ($Json) { $emptyResult | ConvertTo-Json -Depth 5 }
@@ -133,7 +142,7 @@ try {
     $protectedBucketSubpaths = [System.Collections.Generic.List[string]]::new()
 
     $bucketNames = @('investigations', 'build', 'scratch')
-    foreach ($b in @('archive') + $bucketNames) { [void]$protectedDirs.Add($b) }
+    foreach ($b in @('archive', 'DEVICE.STATE') + $bucketNames) { [void]$protectedDirs.Add($b) }
 
     $harnessDirKeys = @('leasesDir', 'leaseHandoffDir', 'lockHandoffDir', 'agentChatDir', 'queueRunsDir', 'migrateDoneDir', 'contextSignalDir')
     $harnessFileKeys = @('queueStopFile', 'skipCache')
@@ -184,6 +193,9 @@ try {
         [void]$protectedFiles.Add($wf)
     }
 
+    $protectedFilePatterns.Add('active-child.*')
+    $protectedFilePatterns.Add('spec-next-session.*')
+
     if ($tempCfg) {
         if (Test-SzaHasProperty -Object $tempCfg -Name 'protectedDirs') {
             foreach ($p in @($tempCfg.protectedDirs)) {
@@ -208,7 +220,9 @@ try {
     # Build ticket id matcher and live ticket set from the catalog journal.
     $liveIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $journalPath = Get-SzaPath 'journal'
+    $journalWhole = $false # a ticket counts as absent only against a journal read whole
     if (Test-SzaFileDoPath -Path $journalPath -PathType Leaf) {
+        $journalWhole = $true
         foreach ($line in @(Get-SzaFileDoTextLines -Path $journalPath)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             try {
@@ -225,7 +239,7 @@ try {
                         }
                     }
                 }
-            } catch { }
+            } catch { $journalWhole = $false }
         }
     }
 
@@ -279,6 +293,41 @@ try {
         }
     }
 
+    $leasesDir = Get-SzaPath 'leasesDir'
+    $script:cleanTempProcesses = $null
+
+    # Why a candidate must stay where it is, or $null. Links are not followed. $NewestAllowed: nothing inside may be newer.
+    function Get-HoldReason {
+        param([string]$Path, [Nullable[datetime]]$NewestAllowed = $null)
+        $root = if ([IO.Directory]::Exists($Path)) { [IO.DirectoryInfo]::new($Path) } else { [IO.FileInfo]::new($Path) } # native-guard: looped check
+        if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'a link' }
+        if ($null -ne $NewestAllowed -and $root.LastWriteTime -gt $NewestAllowed) { return 'written recently' }
+        if ($root -is [IO.DirectoryInfo]) {
+            $pending = [System.Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+            $pending.Push($root)
+            try {
+                while ($pending.Count) {
+                    foreach ($child in $pending.Pop().EnumerateFileSystemInfos()) { # native-guard: one walk reads names, times and links
+                        if ($child.Name -eq '.git') { return 'holds a git tree' }
+                        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'holds a link' }
+                        if ($child -is [IO.DirectoryInfo]) { $pending.Push($child) }
+                        elseif ($null -ne $NewestAllowed -and $child.LastWriteTime -gt $NewestAllowed) { return 'written recently' }
+                    }
+                }
+            }
+            catch { return 'cannot be read' }
+        }
+        if ($null -eq $script:cleanTempProcesses) {
+            $script:cleanTempProcesses = try {
+                @(Get-SzaFileDoProcesses -Details | ForEach-Object { "$($_.Path) $($_.CommandLine)".Replace('/', '\') })
+            } catch { @() }
+        }
+        if (-not @($script:cleanTempProcesses).Count) { return 'running processes cannot be read' }
+        $rx = [regex]::Escape($root.FullName.Replace('/', '\').TrimEnd('\')) + '(?![\w.-])'
+        foreach ($line in $script:cleanTempProcesses) { if ($line -match $rx) { return 'used by a running process' } }
+        return $null
+    }
+
     # Stage 1: Archive closed tickets and stale loose/bucket items.
     $archivePlan = [System.Collections.Generic.List[object]]::new()
     foreach ($item in @(Get-SzaFileDoChildItems -Path $tempDir -IncludeHidden)) {
@@ -293,6 +342,13 @@ try {
                 if ($m.Success) {
                     $tid = $m.Groups['id'].Value.ToUpperInvariant()
                     if ($liveIds.Contains($tid)) {
+                        $skippedList.Add($name)
+                        continue
+                    }
+                    $hold = if (-not $journalWhole) { 'the ticket journal cannot be read whole' }
+                    elseif ([IO.File]::Exists((Join-Path $leasesDir "$tid.json"))) { 'ticket is leased' } # native-guard: looped check
+                    if ($hold) {
+                        $heldList.Add([ordered]@{ name = $name; reason = $hold })
                         $skippedList.Add($name)
                         continue
                     }
@@ -372,7 +428,15 @@ try {
         }
     }
 
+    $idleCutoff = $nowRef.AddHours(-$MinIdleHours)
     foreach ($entry in $archivePlan) {
+        $newest = if ($entry.Category -ne 'tickets') { $archiveCutoff } elseif ($MinIdleHours -gt 0) { $idleCutoff } else { $null }
+        $hold = Get-HoldReason -Path $entry.Source -NewestAllowed $newest
+        if ($hold) {
+            $heldList.Add([ordered]@{ name = $entry.Name; reason = $hold })
+            $skippedList.Add($entry.Name)
+            continue
+        }
         $targetDir = Join-Path $archiveDest $entry.Category
         $targetPath = Join-Path $targetDir (Split-Path -Leaf $entry.Source)
         if ($DryRun) {
@@ -401,12 +465,33 @@ try {
         return $Fallback
     }
 
+    # An R8 mapping.txt may exist nowhere else, so it leaves the archive before the archive goes. Throws when it cannot.
+    function Save-ReleaseMapping {
+        param([string]$ZipPath, [string]$Folder)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $reader = [IO.Compression.ZipFile]::OpenRead($ZipPath)
+        try {
+            $base = [IO.Path]::GetFullPath($Folder) + [IO.Path]::DirectorySeparatorChar
+            foreach ($e in $reader.Entries) {
+                if (($e.FullName -split '[\\/]')[-1] -ne 'mapping.txt') { continue }
+                $target = [IO.Path]::GetFullPath((Join-Path $Folder $e.FullName))
+                if (-not $target.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) { throw "entry '$($e.FullName)' points outside the archive" }
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target, $true) # native-guard: one entry, exact bytes
+                if ([IO.FileInfo]::new($target).Length -ne $e.Length) { throw "'$($e.FullName)' was not extracted whole" }
+            }
+        }
+        finally { $reader.Dispose() }
+    }
+
     # Stage 2 & Stage 3: Compress archive folders > CompressAfterDays; delete archive zips > DeleteAfterDays.
     if (Test-SzaFileDoPath -Path $archiveRoot -PathType Container) {
         foreach ($dir in @(Get-SzaFileDoChildItems -Path $archiveRoot -IncludeHidden | Where-Object { $_.PSIsContainer })) {
-            if ($dir.Name -eq $Stamp) { continue }
+            if ($dir.Name -in @($Stamp, 'release-mappings')) { continue }
             $stampDate = Get-StampDate -Name $dir.Name -Fallback $dir.LastWriteTime
             if ($stampDate -ge $compressCutoff) { continue }
+            $hold = Get-HoldReason -Path $dir.FullName
+            if ($hold) { $heldList.Add([ordered]@{ name = "archive/$($dir.Name)"; reason = $hold }); continue }
 
             $zipPath = Join-Path $archiveRoot ($dir.Name + '.zip')
             if ($DryRun) {
@@ -415,8 +500,10 @@ try {
             }
             try {
                 New-SzaFileDoZip -Source $dir.FullName -Destination $zipPath
-                # The folder goes only once the archive can be read back; an unreadable one throws here.
-                $null = @(Get-SzaFileDoZipEntry -Path $zipPath)
+                # The folder goes only once the archive can be read back whole; an unreadable one throws here.
+                $packed = @(Get-SzaFileDoZipEntry -Path $zipPath | Where-Object { $_.Name -notmatch '[\\/]$' }).Count
+                $files = @([IO.Directory]::EnumerateFiles($dir.FullName, '*', [IO.SearchOption]::AllDirectories)).Count # native-guard: count only
+                if ($packed -lt $files) { throw "the archive holds $packed of $files files; the folder stays" }
                 Set-SzaFileDoFileTime -Path $zipPath -LastWriteTimeUtc ([DateTime]::SpecifyKind($stampDate, [DateTimeKind]::Local).ToUniversalTime()) -Permanent -NoUndo
                 Remove-SzaFileDoItem -Path $dir.FullName -Permanent
                 $compressedList.Add([ordered]@{ folder = $dir.Name; zip = "$($dir.Name).zip"; stampDate = $stampDate.ToString('s') })
@@ -435,6 +522,7 @@ try {
                 continue
             }
             try {
+                Save-ReleaseMapping -ZipPath $zip.FullName -Folder (Join-Path $archiveRoot "release-mappings/$baseName")
                 Remove-SzaFileDoItem -Path $zip.FullName -Permanent
                 $deletedList.Add([ordered]@{ zip = $zip.Name; stampDate = $stampDate.ToString('s') })
             } catch {
@@ -453,6 +541,7 @@ try {
         compressed = @($compressedList)
         deleted    = @($deletedList)
         skipped    = @($skippedList)
+        held       = @($heldList)
         errors     = @($errorList)
     }
 
@@ -460,7 +549,8 @@ try {
         $summary | ConvertTo-Json -Depth 6
     } else {
         $modeTag = if ($DryRun) { ' [DryRun]' } else { '' }
-        Write-Host ("clean-temp{0}: archived={1} compressed={2} deleted={3} skipped={4} errors={5}" -f $modeTag, $archivedList.Count, $compressedList.Count, $deletedList.Count, $skippedList.Count, $errorList.Count)
+        Write-Host ("clean-temp{0}: archived={1} compressed={2} deleted={3} skipped={4} held={5} errors={6}" -f $modeTag, $archivedList.Count, $compressedList.Count, $deletedList.Count, $skippedList.Count, $heldList.Count, $errorList.Count)
+        foreach ($h in $heldList) { Write-Host "  HELD $($h.name) - $($h.reason)" }
     }
 
     if ($errorList.Count -gt 0) { exit 1 }

@@ -99,8 +99,9 @@ function Get-TacticalPhaseCounter {
     if ($null -ne $memo -and $memo.ContainsKey($memoKey)) { return $memo[$memoKey] }
 
     $counter = $null
-    # The probe stays on FileDO (CANONR-1187); the memo above keeps it to one call per blocker per rank.
-    if (Test-SzaFileDoPath -Path $index) {
+    # Memoized portfolio walks check hundreds of INDEX.md files per call; unmemoized callers stay on FileDO.
+    $indexExists = if ($null -ne $memo) { [IO.File]::Exists($index) } else { Test-SzaFileDoPath -Path $index } # native-guard: memoized blocker walk; 100+ calls per status
+    if ($indexExists) {
         $text = try { Get-SzaFileDoText -Path $index } catch { '' }
         if ($text) {
             $m = [regex]::Match($text, '(?m)^\*\*Phases:\*\*\s*(\d+)\s*/\s*(\d+)\s*done')

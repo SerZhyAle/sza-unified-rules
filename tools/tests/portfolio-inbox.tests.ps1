@@ -9,7 +9,7 @@
     or written. Starts no agent and no pq child, so the whole file takes a few seconds.
 
       1. pq inbox prints one line per kind (count, oldest age, the command that clears it), then the tickets with
-         id, age and note; BlockByOtherTask prints as chain roots ("beta:S0021 (held, owner decision) frees 2"),
+         id, age and note; BlockByOtherTask prints as chain roots ("beta:S0021 (held, owner decision) frees 2, 2 in other projects"),
          a ticket whose blockers are all released prints as an ordinary ticket; the last line is the total.
       2. pq inbox -Json carries the same data for the GUI: counts, roots with frees and held, tickets with full note.
       3. pq status ends with "waiting for you: questions N, tests N, outside N, chain N, unbuilt N -> pq inbox",
@@ -151,7 +151,7 @@ try {
         Assert-That (@($r.lines | Where-Object { $_ -match '^outside\s+1\s+oldest ' }).Count -eq 1) 'outside line'
         Assert-That (@($r.lines | Where-Object { $_ -match '^chain\s+4\s+oldest ' }).Count -eq 1) 'chain line'
         Assert-That (@($r.lines | Where-Object { $_ -match '^unbuilt\s+1\s+oldest ' }).Count -eq 1) 'unbuilt line'
-        Assert-That (@($r.lines | Where-Object { $_ -eq '  beta:S0021 (held, owner decision) frees 2' }).Count -eq 1) "chain root line: $($r.text)"
+        Assert-That (@($r.lines | Where-Object { $_ -eq '  beta:S0021 (held, owner decision) frees 2, 2 in other projects' }).Count -eq 1) "chain root line: $($r.text)"
         Assert-That (@($r.lines | Where-Object { $_ -match '^  gamma:S0053 \(being worked\) frees 1$' }).Count -eq 1) 'local-blocker root line'
         Assert-That (@($r.lines | Where-Object { $_ -match '^  gamma:S0051\s+p40\s+age \d+[dhm]\s+stale: blocker released$' }).Count -eq 1) 'released-blocker ticket prints as a ticket'
         Assert-That (@($r.lines | Where-Object { $_ -match '^  alpha:S0031\s+p80\s+age \d+[dhm]\s+owner call: name and remote$' }).Count -eq 1) 'question ticket with age and note'

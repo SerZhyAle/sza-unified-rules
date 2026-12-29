@@ -724,6 +724,99 @@ if (`$LASTEXITCODE -ne 2 -or `$mOut.Count -ne 1 -or `$mOut[0] -notmatch 'manual'
     $childRes = '' | & pwsh -NoProfile -EncodedCommand $encodedChild 2>&1
     Assert-Sub ($LASTEXITCODE -eq 0) "process 7b/7c failed ($LASTEXITCODE): $($childRes -join ' | ')"
 
+    # 7e: CANONR-1482 .ps1 stand-in via -MsstoreCommand (space in path, Unicode, exit propagation, end-to-end)
+    $ps1Stub = Join-Path $stubDir 'msstore stub.ps1'
+    $ps1Log = Join-Path $scratch 'stub-ps1-calls.log'
+    [IO.File]::WriteAllText($ps1Stub, @'
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [Parameter(ValueFromPipeline = $true)][object]$StdinLine,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
+)
+begin { $stdinBuf = [System.Collections.Generic.List[string]]::new() }
+process { if ($null -ne $StdinLine) { $stdinBuf.Add("$StdinLine") } }
+end {
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    if ($env:SZA_TEST_PS1_LOG) {
+        [IO.File]::AppendAllText($env:SZA_TEST_PS1_LOG, ($Rest -join ' ') + "`n", $utf8NoBom)
+    }
+    if ($Rest.Count -ge 2 -and $Rest[0] -ceq 'submission' -and $Rest[1] -ceq 'get') {
+        if ($env:SZA_TEST_PS1_MODE -eq 'fail') {
+            Write-Output 'SellerId is not set'
+            exit 4
+        }
+        $src = if ($env:SZA_TEST_DRAFT_FILE -and (Test-Path -LiteralPath $env:SZA_TEST_DRAFT_FILE)) {
+            $env:SZA_TEST_DRAFT_FILE
+        } else {
+            $env:SZA_TEST_LIVE_FILE
+        }
+        Write-Output ([IO.File]::ReadAllText($src, $utf8NoBom))
+        exit 0
+    }
+    if ($Rest.Count -ge 1 -and $Rest[0] -ceq 'publish') {
+        [IO.File]::Copy($env:SZA_TEST_PUB_DRAFT_FILE, $env:SZA_TEST_DRAFT_FILE, $true)
+        Write-Output 'Draft created'
+        exit 0
+    }
+    if ($Rest.Count -ge 2 -and $Rest[0] -ceq 'submission' -and $Rest[1] -ceq 'updateMetadata') {
+        $payload = ($stdinBuf -join "`n")
+        $obj = $payload | ConvertFrom-Json -ErrorAction Stop
+        $pretty = $obj | ConvertTo-Json -Depth 12
+        [IO.File]::WriteAllText($env:SZA_TEST_DRAFT_FILE, "Found a Pending Submission`n$pretty", $utf8NoBom)
+        Write-Output 'Updated'
+        exit 0
+    }
+    exit 1
+}
+'@, [Text.UTF8Encoding]::new($false))
+
+    $utf8NoBomTest = [Text.UTF8Encoding]::new($false)
+    $env:SZA_TEST_PS1_LOG = $ps1Log
+    $env:SZA_TEST_PS1_MODE = 'ok'
+    $unicodePayload = [ordered]@{
+        en = 'Hello world'
+        ru = 'Привет мир'
+        uk = 'Оновлення'
+        zh = '你好世界 13 种语言'
+    } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText($liveFile, "Found a Pending Submission`n$unicodePayload", $utf8NoBomTest)
+    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
+    if (Test-Path -LiteralPath $ps1Log) { Remove-Item -LiteralPath $ps1Log -Force }
+
+    $ps1Wc = Invoke-StoreCliWideConsole -ExecutablePath $ps1Stub -Arguments @('submission', 'get', 'ABCDEFGHIJKL')
+    Assert-Sub ($ps1Wc.ExitCode -eq 0) "ps1 wide-console get exited $($ps1Wc.ExitCode): $($ps1Wc.ExactReason)"
+    Assert-Sub $ps1Wc.Exact "ps1 wide-console get was not exact: $($ps1Wc.ExactReason)"
+    $ps1Parsed = ConvertFrom-StoreCliJson -Text $ps1Wc.Text -What 'ps1 wide-console unicode'
+    if (-not $ps1Parsed.Ok) { throw "ps1 wide-console JSON did not parse: $($ps1Parsed.Error)" }
+    Assert-Sub ($ps1Parsed.Data.ru -ceq 'Привет мир' -and $ps1Parsed.Data.uk -ceq 'Оновлення' -and $ps1Parsed.Data.zh -ceq '你好世界 13 种语言') 'ps1 wide-console non-Latin text mismatch'
+
+    $env:SZA_TEST_PS1_MODE = 'fail'
+    $ps1Fail = Invoke-StoreCliWideConsole -ExecutablePath $ps1Stub -Arguments @('submission', 'get', 'ABCDEFGHIJKL')
+    Assert-Sub ($ps1Fail.ExitCode -eq 4) "ps1 wide-console fail exited $($ps1Fail.ExitCode) (expected 4): $($ps1Fail.ExactReason)"
+    Assert-Sub ($ps1Fail.Text -match 'SellerId is not set') "ps1 wide-console fail missing stderr/stdout text: $($ps1Fail.Text)"
+
+    $env:SZA_TEST_PS1_MODE = 'ok'
+    [IO.File]::WriteAllText($liveFile, "Could not find a Pending Submission, but found the Last Published Submission`n$liveObjJson", $utf8NoBomTest)
+    [IO.File]::WriteAllText($pubDraftFile, "Found a Pending Submission`n$pubDraftSmall", $utf8NoBomTest)
+    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
+    if (Test-Path -LiteralPath $ps1Log) { Remove-Item -LiteralPath $ps1Log -Force }
+
+    $ps1E2EOut = & pwsh -NoProfile -File $scriptFull -MsstoreCommand $ps1Stub -IdentityFile $identityFile -ProductName Sample -Package $goodPkg -ListingDir $deckDir -ReplaceExisting -Json 2>&1
+    $ps1E2EExit = $LASTEXITCODE
+    Assert-Sub ($ps1E2EExit -eq 0) "ps1 stub end-to-end prepare failed ($ps1E2EExit): $($ps1E2EOut -join ' | ')"
+    $ps1E2EJson = ($ps1E2EOut | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1) | ConvertFrom-Json
+    Assert-Sub ($ps1E2EJson.mode -ceq 'prepared' -and $ps1E2EJson.submissionId -ceq '33333333-4444-5555-6666-777777777777') 'ps1 stub end-to-end -Json output unexpected'
+    $ps1Calls = @([IO.File]::ReadAllLines($ps1Log, $utf8NoBomTest) | Where-Object { $_.Trim() })
+    Assert-Sub (@($ps1Calls | Where-Object { $_ -cmatch '^submission get ' }).Count -eq 3) "expected 3 submission get calls in ps1 stub log, got: $($ps1Calls -join '; ')"
+    Assert-Sub (@($ps1Calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 1) "expected 1 publish call in ps1 stub log, got: $($ps1Calls -join '; ')"
+    Assert-Sub (@($ps1Calls | Where-Object { $_ -cmatch '^submission updateMetadata ' }).Count -eq 1) "expected 1 updateMetadata call in ps1 stub log, got: $($ps1Calls -join '; ')"
+    $ps1DraftParsed = ConvertFrom-StoreCliJson -Text ([IO.File]::ReadAllText($draftFile, $utf8NoBomTest)) -What 'ps1 stub updated draft'
+    if (-not $ps1DraftParsed.Ok) { throw "ps1 stub updated draft did not parse: $($ps1DraftParsed.Error)" }
+    Assert-Sub ($ps1DraftParsed.Data.Listings.'en-us'.BaseListing.Description -ceq 'Standing description') 'ps1 stub updated draft lost en-us Description'
+    Assert-Sub ($ps1DraftParsed.Data.Listings.uk.BaseListing.Description -ceq 'Ukrainian description') 'ps1 stub updated draft lost uk Description'
+    Assert-Sub ($ps1DraftParsed.Data.Listings.'en-us'.BaseListing.ReleaseNotes -ceq 'New notes') 'ps1 stub updated draft missing en-us ReleaseNotes'
+    Assert-Sub ($ps1DraftParsed.Data.Listings.uk.BaseListing.ReleaseNotes -ceq 'Нові нотатки') 'ps1 stub updated draft missing uk ReleaseNotes'
+
     Write-Host 'PASS: store-submission rules 19-26, 0.7 pre-auth, >65KB UTF-8 stdin, refusals, manual fallback, hygiene'
 } finally {
     $env:SZA_TICKET_SOURCE = $savedTicketSource
@@ -734,6 +827,8 @@ if (`$LASTEXITCODE -ne 2 -or `$mOut.Count -ne 1 -or `$mOut[0] -notmatch 'manual'
     Remove-Item Env:SZA_TEST_DRAFT_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:SZA_TEST_PUB_DRAFT_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:SZA_TEST_STDIN_LEN -ErrorAction SilentlyContinue
+    Remove-Item Env:SZA_TEST_PS1_MODE -ErrorAction SilentlyContinue
+    Remove-Item Env:SZA_TEST_PS1_LOG -ErrorAction SilentlyContinue
     Remove-Item function:global:msstore -ErrorAction SilentlyContinue
     if ([IO.Directory]::Exists($scratch)) { [IO.Directory]::Delete($scratch, $true) }
 }

@@ -9,9 +9,11 @@
 #   Read-PqLedgerRows -RepoPath <dir>
 #       every row of one project's ledger as it stands: @{ Root; Id; Name; Status; Priority; Updated; File; Note }
 #       (note flattened to one line). A line that is not a JSON object is skipped, never thrown.
-#   Get-PqInboxRows -Registry
+#   Get-PqInboxRows -Registry [-WaitingOnly] [-Snapshots <hashtable>]
 #       @{ rows; skipped } over every registered repository; each row gains `repo` (the registry key). A repository
-#       whose folder or ledger cannot be read lands in skipped with its key, never as an error.
+#       whose folder or ledger cannot be read lands in skipped with its key, never as an error. With -Snapshots the
+#       rows come from one ledger snapshot per repository, left in that cache for Get-PqXrepoTicket (xrepo.ps1) and
+#       the caller, so one call reads each ledger once; a repeated id then counts once.
 #   Get-PqInboxCounts -Rows
 #       the five kinds of the inbox as an ordered map label -> count.
 #   Get-PqInbox -Registry [-Held <set of "key:id">]
@@ -65,6 +67,9 @@ function Get-PqRowProp($Object, [string] $Name, $Default = $null) {
 # Every row of one project's ledger, as it stands. A line that is not a JSON object is skipped, never thrown: a
 # half-written last line must not hide the rest.
 function Read-PqLedgerRows([string] $RepoPath, [string[]]$Status) {
+    # Thousands of rows: a field is a plain member (absent reads $null only with strict mode off, which holds for this
+    # function alone), never a Get-PqRowProp call.
+    Set-StrictMode -Off
     $paths = Get-PqRepoPaths -RepoPath $RepoPath
     if (-not [IO.File]::Exists($paths.Ledger)) { return @() } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
     $text = Get-SzaFileDoText -Path $paths.Ledger
@@ -77,27 +82,56 @@ function Read-PqLedgerRows([string] $RepoPath, [string[]]$Status) {
         try { $row = ConvertFrom-Json -InputObject $line -DateKind String -NoEnumerate } catch { continue }
         if ($row -isnot [Management.Automation.PSCustomObject]) { continue }
         if ($row.PSObject.Properties['id'] -isnot [Management.Automation.PSPropertyInfo]) { continue }
-        $rowStatus = [string](Get-PqRowProp $row 'status' '')
+        $rowStatus = [string]$row.status
         if ($Status -and $Status -cnotcontains $rowStatus) { continue }
-        $note = [regex]::Replace([string](Get-PqRowProp $row 'statusNote' ''), '\s*[\r\n]+\s*', ' ')
+        $note = [string]$row.statusNote
+        if ($note) { $note = [regex]::Replace($note, '\s*[\r\n]+\s*', ' ') }
+        # TASK-FLOW 0.37: the old ids a prefix migration replaced (CANONR-0195 G4).
+        $former = [string[]]@()
+        if ($null -ne $row.formerIds) { $former = [string[]]@(foreach ($f in @($row.formerIds)) { if ($f) { [string]$f } }) }
         $rows.Add([pscustomobject]@{
             Root     = $paths.Root
-            Id       = [string](Get-PqRowProp $row 'id' '')
-            Name     = [string](Get-PqRowProp $row 'name' '')
+            Id       = [string]$row.id
+            Name     = [string]$row.name
             Status   = $rowStatus
-            Priority = [int](Get-PqRowProp $row 'priority' 0)
-            Updated  = [string](Get-PqRowProp $row 'updated' '')
-            File     = [string](Get-PqRowProp $row 'file' '')
+            Priority = [int]$row.priority
+            Updated  = [string]$row.updated
+            File     = [string]$row.file
             Note     = $note
-            # TASK-FLOW 0.37: the old ids a prefix migration replaced (CANONR-0195 G4).
-            FormerIds = [string[]]@(@(Get-PqRowProp $row 'formerIds' @()) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+            FormerIds = $former
         })
     }
     return $rows.ToArray()
 }
 
+# One repository's rows from the shared snapshot (-Snapshots of Get-PqInboxRows), in Get-PqInboxRows' row shape.
+function Add-PqSnapshotInboxRows {
+    param($Repo, [hashtable] $Snapshots, [Collections.Generic.HashSet[string]] $Wanted, $Rows)
+    Set-StrictMode -Off
+    $key = [string]$Repo.key
+    $paths = Get-PqRepoPaths -RepoPath ([string]$Repo.path)
+    $snap = Get-PqLedgerSnapshot -Paths $paths -SkipArchive
+    if (-not $snap.complete) { throw ($snap.errors -join '; ') }
+    # The keys Get-PqXrepoTicket reads: the snapshot, and the archive it merges on the first miss.
+    $Snapshots[$key] = $snap
+    $Snapshots["archive|$key"] = $paths.Archive
+    $notes = $snap.statusNotes
+    $root = $paths.Root
+    foreach ($t in $snap.tickets.Values) {
+        $status = [string]$t.status
+        if ($Wanted -and -not $Wanted.Contains($status)) { continue }
+        $id = [string]$t.id
+        $note = ''
+        if ($notes.TryGetValue($id, [ref]$note)) { $note = [regex]::Replace($note, '\s*[\r\n]+\s*', ' ') } else { $note = '' }
+        $Rows.Add([pscustomobject]@{
+                repo = $key; id = $id; name = [string]$t.name; status = $status; priority = [int]$t.priority
+                updated = [string]$t.updated; file = [string]$t.file; note = $note; root = $root
+            })
+    }
+}
+
 # Every registered repository's rows, read-only. $Registry is the registry with defaults applied.
-function Get-PqInboxRows($Registry, [switch]$WaitingOnly) {
+function Get-PqInboxRows($Registry, [switch]$WaitingOnly, [hashtable]$Snapshots = $null) {
     $rows = [Collections.Generic.List[object]]::new()
     $skipped = [Collections.Generic.List[string]]::new()
     $status = if ($WaitingOnly) { [string[]]@($script:PqInboxKinds.Values | ForEach-Object { $_.status }) }
@@ -117,6 +151,11 @@ function Get-PqInboxRows($Registry, [switch]$WaitingOnly) {
         $key = [string]$r.key
         if (-not $repoExists[$i]) { $skipped.Add("$key - folder missing"); continue }
         try {
+            if ($null -ne $Snapshots) {
+                $wanted = if ($status) { [Collections.Generic.HashSet[string]]::new([string[]]$status, [StringComparer]::Ordinal) }
+                Add-PqSnapshotInboxRows -Repo $r -Snapshots $Snapshots -Wanted $wanted -Rows $rows
+                continue
+            }
             foreach ($row in @(Read-PqLedgerRows -RepoPath ([string]$r.path) -Status $status)) {
                 $rows.Add([pscustomobject]@{
                     repo = $key; id = $row.Id; name = $row.Name; status = $row.Status; priority = $row.Priority
@@ -186,14 +225,13 @@ function Get-PqInboxCounts($Rows) {
                 if ($root -and $fileRel) { try { Resolve-PqRepoPathValue $root $fileRel } catch { } }
             })
     }
+    $labelOf = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($label in $script:PqInboxKinds.Keys) { $labelOf[[string]$script:PqInboxKinds[$label].status] = $label }
+    $label = ''
     foreach ($row in @($Rows)) {
-        foreach ($label in $script:PqInboxKinds.Keys) {
-            if ($row.status -ceq $script:PqInboxKinds[$label].status) {
-                $counts[$label]++
-                if ($label -ceq 'questions' -and (Test-PqRowHasOpenApproval $row)) { $approvals++ }
-                break
-            }
-        }
+        if (-not $labelOf.TryGetValue([string]$row.status, [ref]$label)) { continue }
+        $counts[$label]++
+        if ($label -ceq 'questions' -and (Test-PqRowHasOpenApproval $row)) { $approvals++ }
     }
     $counts['approvals'] = $approvals
     return $counts

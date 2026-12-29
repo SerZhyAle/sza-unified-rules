@@ -97,7 +97,7 @@ function Get-InboxManifestKeys([string]$PacketPath) {
 }
 
 function Get-InboxDonePackets {
-    param([Parameter(Mandatory)][string]$Root)
+    param([Parameter(Mandatory)][string]$Root, $DecidedState = $null)
     $doneDir = Join-Path $Root 'done'
     if (-not (Test-SzaFileDoPath -Path $doneDir -PathType Container -DotNet)) { return @() }
     $list = [Collections.Generic.List[object]]::new()
@@ -110,12 +110,24 @@ function Get-InboxDonePackets {
         if (-not [IO.File]::Exists($resultPath)) { continue } # native-guard: loop or per-item read, FileDO costs about 21 ms a call
         try { $result = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $resultPath) -AsHashtable -DateKind String } catch { throw "InboxResultUnreadable: $resultPath" }
         if ($result -isnot [Collections.IDictionary] -or $result['tickets'] -isnot [array]) { throw "InboxResultUnreadable: $resultPath" }
+        $packetId = Split-Path -Leaf $dir
+        $tickets = @(@($result['tickets']) | Where-Object { $_ -is [string] -and $_ -match '^[^:\s]+:[^:\s]+$' })
+        $skipManifest = $false
+        if ($null -ne $DecidedState -and $DecidedState.packets.Contains($packetId)) {
+            $known = $DecidedState.packets[$packetId]
+            $hasOpen = $false
+            foreach ($t in $tickets) {
+                $e = if ($known.executions.Contains($t)) { $known.executions[$t] } else { $null }
+                if (-not (Test-InboxExecutionDecided $e)) { $hasOpen = $true; break }
+            }
+            if (-not $hasOpen) { $skipManifest = $true }
+        }
         $list.Add([pscustomobject]@{
-            packetId = Split-Path -Leaf $dir
+            packetId = $packetId
             path     = $dir
-            tickets  = @(@($result['tickets']) | Where-Object { $_ -is [string] -and $_ -match '^[^:\s]+:[^:\s]+$' })
+            tickets  = $tickets
             at       = [string]$result['at']
-            named    = @(Get-InboxManifestKeys $dir)
+            named    = $(if ($skipManifest) { @() } else { @(Get-InboxManifestKeys $dir) })
             result   = $result
         })
     }
@@ -139,7 +151,7 @@ function Test-InboxExecutionDecided($Entry) {
 function Get-InboxDrainPending {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$State)
     $pending = [Collections.Generic.List[object]]::new()
-    foreach ($p in @(Get-InboxDonePackets -Root $Root)) {
+    foreach ($p in @(Get-InboxDonePackets -Root $Root -DecidedState $State)) {
         $known = if ($State.packets.Contains($p.packetId)) { $State.packets[$p.packetId] } else { $null }
         $open = @(foreach ($t in @($p.tickets)) {
                 $e = if ($null -ne $known -and $known.executions.Contains($t)) { $known.executions[$t] } else { $null }
@@ -199,8 +211,8 @@ function Set-InboxResultExecution {
 }
 
 function Get-InboxDrainSummary {
-    param([Parameter(Mandatory)][string]$Root)
-    $age = Get-InboxSpoolAge -Root $Root
+    param([Parameter(Mandatory)][string]$Root, $Spool = $null)
+    $age = if ($null -ne $Spool) { $Spool } else { Get-InboxSpoolAge -Root $Root }
     $out = @{ present = $age.present; new = 0; filedWaiting = 0; oldestAge = 'none'; stale = 0 }
     if (-not $age.present) { return $out }
     $out.new = [int]$age.unprocessedWaiting + [int]$age.unprocessedProcessing

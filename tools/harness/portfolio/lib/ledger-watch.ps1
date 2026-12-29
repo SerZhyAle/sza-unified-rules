@@ -9,8 +9,9 @@
 #
 #   Get-PqRepoPaths -RepoPath <dir>
 #       -> [pscustomobject] Root, EnvPrefix, Ledger, Archive, Queue, Ready, Done, LeasesDir, RunsDir, SpecsDir,
-#          TempDir, CommandsDir, StopFile. Each path is the profile's paths.<key> (journal, journalArchive, releaseQueue,
-#          releaseReady, releaseQueueDone, leasesDir, queueRunsDir, specsDir, tempDir, commandsDir, queueStopFile) over the shipped
+#          SpecArchiveDir, TempDir, SkipCache, CommandsDir, StopFile. Each path is the profile's paths.<key>
+#          (journal, journalArchive, releaseQueue, releaseReady, releaseQueueDone, leasesDir, queueRunsDir, specsDir,
+#          specArchiveDir, tempDir, skipCache, commandsDir, queueStopFile) over the shipped
 #          default, resolved as Get-SzaPath resolves it: a relative value joined onto Root with the OS separator, an
 #          absolute one as given. LeasesDir follows Get-LeaseStoreDir of batch/run-spec-queue.ps1: when the variable
 #          <envPrefix>_TICKET_LEASE_ROOT is set it replaces Root as the base of the relative leasesDir. Profile keys
@@ -20,7 +21,7 @@
 #          paths.<key> throws 'ProfileUnreadable: <profile path> - <why>'. Creates nothing.
 #   Get-PqLedgerSnapshot -RepoPath <dir> [-Key <registry key>] [-At <DateTimeOffset>] [-Paths <Get-PqRepoPaths>]
 #       -> [pscustomobject] repo (the key, $null without one), root, at (UTC; the system clock without -At),
-#          tickets (id -> [pscustomobject] id, status, updated, created, priority, file, type, tags; ordinal ids, the ledger's
+#          tickets (id -> [pscustomobject] id, name, title, status, updated, created, priority, file, type, tags, source, kind; ordinal ids, the ledger's
 #          rows in file order, then the archive's), bad, ledgerRead, archiveRead, complete, errors.
 #          The ledger and the archive are read line by line, never written and never locked (FileShare.ReadWrite and
 #          Delete). A BOM and CR before LF are tolerated, a blank line is skipped. A line that is not a JSON object
@@ -251,12 +252,11 @@ function Get-PqRepoPaths {
 
 # ---- the snapshot ----
 
-# The text of a ledger value that is not a plain string: $( ) takes a one-element array to its element, a composite
-# reads as $null.
+# The text of a ledger value that is not a plain string: any composite (array, list, dictionary or object, including
+# a one-element array) reads as $null.
 function ConvertTo-PqLedgerText($Value) {
-    $v = $($Value)
-    if ($null -eq $v -or (Test-PqLwComposite $v)) { return $null }
-    return [string]$v
+    if ($null -eq $Value -or (Test-PqLwComposite $Value)) { return $null }
+    return [string]$Value
 }
 
 # CANONR-1297: the compiled reader of the ordinary rows. Read(...) takes lines from $start on and returns the index of
@@ -454,17 +454,17 @@ function Read-PqLedgerFile($Snap, [string]$Path, [bool]$IsArchive, [string]$Only
         if ($row -isnot [Management.Automation.PSCustomObject]) { $Snap.bad++; continue }
         $props = $row.PSObject.Properties
         $propId = $props['id']
-        $id = if ($null -ne $propId) { $propId.Value } else { $null }
-        if ($OnlyId -and $id -cne $OnlyId) { continue }
+        if ($null -ne $propId) { $id = $propId.Value } else { $id = $null }
+        if ($OnlyId -and ($id -isnot [string] -or $id -cne $OnlyId)) { continue }
         $pStatus = $props['status']
-        $status = if ($null -ne $pStatus) { $pStatus.Value } else { $null }
+        if ($null -ne $pStatus) { $status = $pStatus.Value } else { $status = $null }
         if ($id -isnot [string] -or $id.Length -eq 0 -or $status -isnot [string] -or $status.Length -eq 0) { $Snap.bad++; continue }
         if ($Snap.tickets.Contains($id)) { $Snap.bad++; continue }
         # A priority that is an array or an object is kept as its compact JSON, so two looks at an unchanged row
         # compare equal (a reference compare would make it touched every time); ranking judges such a value, the
         # reader only keeps it. updated, created and file that are no scalar read as $null.
         $pPri = $props['priority']
-        $priority = if ($null -ne $pPri) { $pPri.Value } else { $null }
+        if ($null -ne $pPri) { $priority = $pPri.Value } else { $priority = $null }
         if ($null -ne $priority -and ($priority -is [array] -or $priority -is [Collections.IList] -or $priority -is [Collections.IDictionary] -or $priority -is [Management.Automation.PSCustomObject])) {
             $priority = ConvertTo-Json -InputObject $priority -Compress -Depth 20 -WarningAction Ignore
         }

@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     CANONR-0818: many files read with one FileDO call answer as one read per file does.
@@ -126,6 +126,81 @@ try {
     $before = Get-ReadCalls
     $wrong = @(for ($i = 0; $i -lt 250; $i++) { if ((Get-SzaFileDoText -Path $many[$i]) -cne "file $i") { $i } })
     Check '250 files are all held with their own text' ($wrong.Count -eq 0 -and (Get-ReadCalls) -eq $before)
+
+    # CANONR-1481: uncached single reads stay on the compiled fast path once the text store exists.
+    if ($env:OS -eq 'Windows_NT' -and $null -ne (Get-SzaFileDoFast)) {
+        $savedMcpAfter = [Environment]::GetEnvironmentVariable('FILEDO_CLI_MCP_AFTER')
+        $savedEngineServe = [Environment]::GetEnvironmentVariable('FILEDO_CLI_ENGINE_SERVE')
+        $bp = $null
+        try {
+            $env:FILEDO_CLI_MCP_AFTER = '0'
+            Reset-SzaFileDoCliCache
+            $held1 = Join-Path $scratch 'held1.md'
+            $held2 = Join-Path $scratch 'held2.md'
+            $uncached = Join-Path $scratch 'uncached.md'
+            [IO.File]::WriteAllText($held1, "h1`r`nh2`r`n", $utf8)
+            [IO.File]::WriteAllText($held2, "old-content`n", $utf8)
+            [IO.File]::WriteAllText($uncached, "u1`r`nu2`r`n", $utf8)
+            Add-SzaFileDoTextCache -Path @($held1, $held2)
+
+            $script:fullReadCalls = 0
+            $bp = Set-PSBreakpoint -Command Read-SzaFileDoTextFull -Action { $script:fullReadCalls++ }
+
+            $before = Get-ReadCalls
+            $uPlain = Get-SzaFileDoText -Path $uncached
+            $uExact = Get-SzaFileDoText -Path $uncached -PreserveEol
+            $uNorm = Get-SzaFileDoText -Path $uncached -NormalizeEol
+            $uStrict = Get-SzaFileDoText -Path $uncached -StrictUtf8
+            Push-Location -LiteralPath $scratch
+            try { $uRel = Get-SzaFileDoText -Path 'uncached.md' } finally { Pop-Location }
+            Check 'CANONR-1481 uncached reads return exact expected texts' (
+                $uPlain -ceq "u1`nu2" -and $uExact -ceq "u1`r`nu2`r`n" -and
+                $uNorm -ceq "u1`nu2`n" -and $uStrict -ceq "u1`nu2" -and $uRel -ceq "u1`nu2"
+            ) "plain=[$uPlain] exact=[$uExact] norm=[$uNorm] strict=[$uStrict] rel=[$uRel]"
+            Check 'CANONR-1481 uncached reads skip Read-SzaFileDoTextFull when store exists' ($script:fullReadCalls -eq 0) "fullReadCalls=$($script:fullReadCalls)"
+            Check 'CANONR-1481 uncached reads each execute one FileDO call' ((Get-ReadCalls) -eq ($before + 5)) "calls: $((Get-ReadCalls) - $before)"
+
+            $before = Get-ReadCalls
+            $hAbs = Get-SzaFileDoText -Path $held1
+            Push-Location -LiteralPath $scratch
+            try { $hRel = Get-SzaFileDoText -Path 'held1.md' -PreserveEol } finally { Pop-Location }
+            Check 'CANONR-1481 held file served from store for abs and rel paths' (
+                $hAbs -ceq "h1`nh2" -and $hRel -ceq "h1`r`nh2`r`n" -and (Get-ReadCalls) -eq $before
+            ) "abs=[$hAbs] rel=[$hRel] calls=$((Get-ReadCalls) - $before)"
+
+            [IO.File]::WriteAllText($held2, "fresh-v2`n", $utf8)
+            $evicted = Get-SzaFileDoText -Path $held2
+            $script:fullReadCalls = 0
+            $afterEvict = Get-SzaFileDoText -Path $held2
+            Check 'CANONR-1481 stale entry evicts and subsequent read takes fast path' (
+                $evicted -ceq 'fresh-v2' -and $afterEvict -ceq 'fresh-v2' -and $script:fullReadCalls -eq 0
+            ) "evicted=[$evicted] after=[$afterEvict] fullReadCalls=$($script:fullReadCalls)"
+
+            Reset-SzaFileDoCliCache
+            $env:FILEDO_CLI_MCP_AFTER = '3'
+            Remove-Item Env:FILEDO_CLI_ENGINE_SERVE -ErrorAction SilentlyContinue
+            Add-SzaFileDoTextCache -Path @($held1, $held2)
+            $null = Get-SzaFileDoText -Path $held1
+            $null = Get-SzaFileDoText -Path $held1
+            Check 'CANONR-1481 held hits do not increment single-read counter or open MCP' (
+                [int]$global:SzaFileDoSingleReadCount -eq 0 -and $null -eq $global:SzaFileDoMcpClient
+            ) "count=$($global:SzaFileDoSingleReadCount)"
+            $script:fullReadCalls = 0
+            $null = Get-SzaFileDoText -Path $uncached
+            $null = Get-SzaFileDoText -Path $uncached
+            $midCount = [int]$global:SzaFileDoSingleReadCount
+            $midFull = $script:fullReadCalls
+            $null = Get-SzaFileDoText -Path $uncached
+            Check 'CANONR-1481 uncached reads count toward MCP threshold and yield at 3' (
+                $midFull -eq 0 -and $midCount -eq 2 -and $script:fullReadCalls -eq 1
+            ) "midFull=$midFull midCount=$midCount finalFull=$($script:fullReadCalls)"
+        } finally {
+            if ($null -ne $bp) { Remove-PSBreakpoint -Breakpoint $bp }
+            Reset-SzaFileDoCliCache
+            [Environment]::SetEnvironmentVariable('FILEDO_CLI_MCP_AFTER', $savedMcpAfter)
+            [Environment]::SetEnvironmentVariable('FILEDO_CLI_ENGINE_SERVE', $savedEngineServe)
+        }
+    }
 
     $env:FILEDO_CLI_DISABLE = '1'
     try {

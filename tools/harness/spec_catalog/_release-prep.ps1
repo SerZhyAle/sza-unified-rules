@@ -220,19 +220,24 @@ function Get-SpecHeaderBlock {
 
 function Read-SpecHeaderForStage {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not [IO.File]::Exists($Path)) { return '' } # native-guard: header read called once per record, a wrapper call costs about 21 ms
-    $sb = [Text.StringBuilder]::new()
-    $sr = [IO.StringReader]::new((Get-SzaFileDoText -Path $Path -NormalizeEol))
-    try {
-        while ($sb.Length -lt 8192) {
-            $line = $sr.ReadLine()
-            if ($null -eq $line) { break }
-            if ($line -match '^##\s') { break }
-            $null = $sb.Append($line).Append("`n")
-        }
+    $info = [IO.FileInfo]::new($Path) # native-guard: header read called once per record, a wrapper call costs about 21 ms
+    if (-not $info.Exists) { return '' }
+    $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
+    $held = $null
+    $text = if ($null -ne $store -and $store.Map.TryGetValue($info.FullName, [ref]$held) -and
+        $held.Length -eq $info.Length -and $held.Ticks -eq $info.LastWriteTimeUtc.Ticks) {
+        $held.Text
     }
-    finally { $sr.Dispose() }
-    return $sb.ToString()
+    else {
+        Get-SzaFileDoText -Path $Path -NormalizeEol
+    }
+    if ([string]::IsNullOrEmpty($text)) { return '' }
+    $limit = [Math]::Min($text.Length, 8192)
+    $m = [regex]::Match($text, '(?m)^##\s')
+    if ($m.Success -and $m.Index -lt $limit) { $limit = $m.Index }
+    $head = $text.Substring(0, $limit)
+    if ($head.IndexOf([char]13) -ge 0) { $head = $head.Replace("`r`n", "`n").Replace("`r", "`n") }
+    return $head
 }
 
 function Get-SpecStage {

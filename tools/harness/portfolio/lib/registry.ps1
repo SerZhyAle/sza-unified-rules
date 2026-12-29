@@ -588,6 +588,15 @@ function Test-PqRegistry {
     else {
         $keys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        if ($null -eq $ProfileReader -and (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache')) {
+            $concProfiles = @(foreach ($rr in @($Registry.repos)) {
+                    if (-not (Test-PqObjectValue $rr)) { continue }
+                    $isConc = ((Get-PqValue $rr 'concurrent') -eq $true) -or ([string](Get-PqValue $rr 'concurrencyMode' '') -ceq 'domain') -or ([int](Get-PqValue $rr 'maxWorkers' 1) -gt 1)
+                    $rp = Get-PqValue $rr 'path'
+                    if ($isConc -and (Test-PqAbsolutePath $rp)) { Join-Path ([string]$rp) '.sza-profile.json' }
+                })
+            if ($concProfiles.Count -ge 2) { Add-SzaFileDoTextCache -Path ([string[]]$concProfiles) }
+        }
         $i = 0
         foreach ($r in @($Registry.repos)) {
             $w = "repos[$i]"
@@ -797,8 +806,8 @@ function Convert-PqRegistryToGrade100($Registry) {
 }
 
 # The registry with the defaults of rules 41 and 42 applied, as a copy; the document itself is never changed.
-function Get-PqRegistryWithDefaults($Document) {
-    $r = Copy-PqJson $Document
+function Get-PqRegistryWithDefaults($Document, [string]$RawJson = '') {
+    $r = if ($RawJson) { ConvertFrom-Json -InputObject $RawJson -DateKind String -NoEnumerate } else { Copy-PqJson $Document }
     Add-PqDefault $r 'schemaVersion' '1.0'
     Add-PqDefault $r 'maxWorkers' 8
     Add-PqDefault $r 'autoEnable' $true
@@ -884,7 +893,7 @@ function Read-PqRegistry {
     $result.errors = $check.errors
     $result.warnings = $check.warnings
     $result.ok = $check.ok
-    $result.registry = Get-PqRegistryWithDefaults $doc
+    $result.registry = Get-PqRegistryWithDefaults -Document $doc -RawJson $text
     return $result
 }
 
