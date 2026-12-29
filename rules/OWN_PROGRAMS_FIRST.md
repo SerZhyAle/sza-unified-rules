@@ -85,7 +85,7 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 To see every registered product's commands and operation families across the portfolio, run
 `tools/harness/portfolio/app-commands-list.ps1` (see the [app-commands](../skills/app-commands/SKILL.md) skill).
 
-The shared machine-readable family table [own-programs-families.json](../tools/own-programs-families.json) is the
+The shared family table [own-programs-families.json](../tools/own-programs-families.json) is the
 single source of truth for step families and the native patterns they replace, read by both
 `hooks/nudge-own-programs.ps1` and `tools/count-own-programs.py`. A new owner program joins only through a canon
 ticket; individual projects add no entries to it.
@@ -102,13 +102,14 @@ Operational traps discovered during script migration and live CLI use:
 
 ## 3. What stays with other tools
 
-Version control (`git`, `gh`), compilers and build tools, package managers, text search (`rg`, Grep/Glob),
+Version control (`git`, `gh`), compilers and build tools, package managers, the built-in Grep/Glob tools,
 web browsers, and low-level `adb` calls for tests stay as they are.
 
 Two proven-unequal FileDO exceptions keep the native tool (never stopped by a guard; speed alone is not an exception, §1 item 5):
 
 1. **The `Security` event log and raw registry hives:** refused by the FileDO service by design (`filedo query registry` reads ordinary registry keys and values, while raw hive files such as `SAM`, `SYSTEM`, `SOFTWARE`, `SECURITY`, `DEFAULT`, `NTUSER.DAT`, `UsrClass.dat` and `HKLM:`/`Registry::` provider walks stay native).
-2. **Text search** (`rg`, Grep/Glob): stays with those tools.
+2. **Text search** by built-in Grep/Glob stays. **Shell** reads and searches (`cat`, `head`, `tail`, `sed -n`, `grep`,
+   `rg`, `findstr`, `Get-Content`, `Select-String`) are refused in guard mode; pipeline filters (`git log | grep`) pass.
 
 ## 4. Recording gaps, errors, and friction
 
@@ -175,7 +176,7 @@ then the native tool (with a one-line fallback reason per §1 item 2):
   also sets `"ownProgramsGuardPilot": true`; elsewhere it stays an advisory reminder. In guard mode it exits `2`
   (Antigravity: JSON `deny`) on proven-equal guarded rules in `own-programs-families.json` (listing/sizes, event logs,
   process details, handles, copy, delete/move, in-place `sed`/`perl` and literal read-replace-write PowerShell/Python,
-  plus pilot rules such as plain literal `Get-Content`/`gc` reads), naming the matching FileDO replacement; other
+  shell file reading and searching, plus pilot rules), naming the matching FileDO replacement; other
   families still warn. When a matched `guardRule` declares `mcpHint` and `filedo` MCP is available (repo `.mcp.json`,
   `~/.claude.json`, `~/.gemini/antigravity/mcp_config.json`, or `SZA_PQ_TRIAL_CONTEXT=1` with `filedo` on `PATH`), the
   refusal names the MCP function first and the CLI second (`SZA_MCP_CONFIG_FILE` overrides the user config in tests).

@@ -1205,6 +1205,136 @@ function Split-UnquotedPipes([string]$text) {
     return $parts.ToArray()
 }
 
+# A shell command that only reads or searches files (CANONR-1422). Judged on the first pipeline stage: a
+# downstream filter (git log | grep x) is not a read. Anything doubtful returns $false (false-deny averse).
+function Test-ShellRead([string]$Clause, [string]$Leaf) {
+    $stages = @(Split-UnquotedPipes $Clause.Trim())
+    $first = $stages[0].Trim().TrimStart('(', '{', ' ') -replace '^(?:(?:sudo|command|time)\s+|[A-Za-z_]\w*=[^\s$()]*\s+)*', ''
+    $tokens = @([regex]::Matches($first, '(?:"[^"]*"|''[^'']*''|[^\s"''])+') | ForEach-Object { $_.Value })
+    if ($tokens.Count -eq 0) { return $false }
+    if ((($tokens[0] -split '[\\/]')[-1].ToLowerInvariant() -replace '\.exe$', '') -ne $Leaf) { return $false }
+
+    # A later stage that feeds a program or a file keeps the pipeline; a viewer or line filter does not.
+    for ($n = 1; $n -lt $stages.Count; $n++) {
+        $st = Remove-QuotedStrings ($stages[$n] -replace '2>(?:&1|\s*\S+)?', ' ')
+        if ($st -notmatch '^\s*(?:grep|egrep|fgrep|rg|head|tail|select-string|sls|select-object|select|sed\s+-n)(?:\s|$)') { return $false }
+        if ($st -match '[<>]') { return $false }
+        if ($st -cmatch '(?:^|\s)(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent|-Quiet)(?:\s|$)') { return $false }
+    }
+    if ($Leaf -in @('get-content', 'gc') -and ($stages.Count -lt 2 -or ($stages[1..($stages.Count - 1)] -join '|') -notmatch '(?i)(?:^|\|)\s*(?:grep|rg|select-string|sls)\b')) { return $false }
+
+    $words = New-Object System.Collections.Generic.List[string]
+    for ($n = 1; $n -lt $tokens.Count; $n++) {
+        $t = $tokens[$n]
+        if ($t -match '^2>') { if ($t -eq '2>') { $n++ }; continue }
+        if ((Remove-QuotedStrings $t) -match '[<>]') { return $false }
+        $words.Add($t)
+    }
+
+    $valueLetters = ''
+    $valueLong = @()
+    switch -regex ($Leaf) {
+        '^(?:grep|egrep|fgrep)$' { $valueLetters = 'efABCmdD'; $valueLong = @('--regexp', '--file', '--max-count', '--context', '--after-context', '--before-context') }
+        '^rg$' { $valueLetters = 'efABCmgtTMjdEr'; $valueLong = @('--regexp', '--file', '--glob', '--iglob', '--type', '--type-not', '--max-count', '--max-depth', '--context', '--after-context', '--before-context', '--sort', '--sortr', '--encoding', '--max-columns', '--threads') }
+        '^(?:head|tail)$' { $valueLetters = 'nc'; $valueLong = @('--lines', '--bytes') }
+        '^sed$' { $valueLetters = 'ef'; $valueLong = @('--expression', '--file') }
+    }
+
+    $positional = New-Object System.Collections.Generic.List[string]
+    $scripts = New-Object System.Collections.Generic.List[string]
+    $flags = New-Object System.Collections.Generic.List[string]
+    $named = @{}
+    $patternGiven = $false
+    $literalRest = $false
+    $psStyle = ($Leaf -in @('get-content', 'gc', 'select-string', 'sls', 'cat'))
+    for ($n = 0; $n -lt $words.Count; $n++) {
+        $w = $words[$n]
+        if ($literalRest) { $positional.Add($w); continue }
+        if ($w -eq '--') { $literalRest = $true; continue }
+        if ($Leaf -eq 'findstr') {
+            if ($w -match '^/') { $flags.Add($w.ToLowerInvariant()); if ($w -match '^(?i)/[cg]:') { $patternGiven = $true } } else { $positional.Add($w) }
+            continue
+        }
+        if ($w.Length -lt 2 -or $w[0] -ne '-') { $positional.Add($w); continue }
+        if ($psStyle -and $w -match '^(?i)-(Path|LiteralPath|Pattern|TotalCount|Head|First|Tail|Last|Encoding|ErrorAction|EA|Context)$') {
+            $name = $Matches[1].ToLowerInvariant()
+            if (($n + 1) -lt $words.Count) { $named[$name] = $words[++$n] }
+            continue
+        }
+        $flags.Add($w)
+        $takes = $false
+        if ($valueLetters -and $w -cmatch '^-([A-Za-z]+)$') {
+            $cluster = $Matches[1]
+            $at = $cluster.IndexOfAny($valueLetters.ToCharArray())
+            if ($at -ge 0) {
+                $letter = [string]$cluster[$at]
+                if ($letter -cin @('e', 'f')) { $patternGiven = $true }
+                $takes = ($at -eq $cluster.Length - 1)
+                if ($takes -and $letter -ceq 'e' -and ($n + 1) -lt $words.Count) { $scripts.Add($words[$n + 1]) }
+            }
+        }
+        elseif ($w -match '^--(?:regexp|file|expression)(?:=|$)') { $patternGiven = $true; $takes = ($w -notmatch '=') }
+        elseif ($valueLong -ccontains $w) { $takes = $true }
+        if ($takes) { $n++ }
+    }
+
+    $recursive = $false
+    $files = @($positional)
+    switch -regex ($Leaf) {
+        '^(?:grep|egrep|fgrep|rg)$' {
+            foreach ($f in $flags) {
+                if ($f -cmatch '^(?:--quiet|--silent|--help|--version|--files|--type-list|--replace.*|-V)$') { return $false }
+                if ($f -cmatch '^-[A-Za-z]*q[A-Za-z]*$') { return $false }
+                if ($Leaf -eq 'rg' -and $f -cmatch '^-(?:h|r.*)$') { return $false }
+                if ($f -cmatch '^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive)$') { $recursive = $true }
+            }
+            if ($Leaf -eq 'rg') { $recursive = $true }
+            if (-not $patternGiven) {
+                if ($files.Count -eq 0) { return $false }
+                $files = @($files | Select-Object -Skip 1)
+            }
+        }
+        '^findstr$' {
+            $recursive = ($flags -contains '/s')
+            if (-not $patternGiven) {
+                if ($files.Count -eq 0) { return $false }
+                $files = @($files | Select-Object -Skip 1)
+            }
+        }
+        '^(?:select-string|sls)$' {
+            if (@($flags | Where-Object { $_ -match '^(?i)-(?:Quiet|InputObject)$' }).Count) { return $false }
+            if (-not $named.ContainsKey('pattern')) { $files = @($files | Select-Object -Skip 1) }
+        }
+        '^sed$' {
+            if (-not @($flags | Where-Object { $_ -cmatch '^(?:-[nEr]*n[nEr]*|--quiet|--silent)$' }).Count) { return $false }
+            if (@($flags | Where-Object { $_ -cmatch '^(?:-[A-Za-z]*i.*|--in-place.*)$' }).Count) { return $false }
+            if (-not $patternGiven) {
+                if ($files.Count -eq 0) { return $false }
+                $scripts.Add($files[0])
+                $files = @($files | Select-Object -Skip 1)
+            }
+            $addr = '(?:\d+|\$|/(?:\\.|[^/])*/)'
+            $print = "$addr(?:\s*,\s*$addr)?\s*p"
+            if ($scripts.Count -eq 0) { return $false }
+            foreach ($sc in $scripts) { if ($sc.Trim('"', "'") -notmatch "^\s*$print(?:\s*;\s*$print)*\s*;?\s*$") { return $false } }
+        }
+        '^tail$' { if (@($flags | Where-Object { $_ -cmatch '^(?:-[A-Za-z0-9]*[fF]|--follow.*|--pid.*|--retry)$' }).Count) { return $false } }
+        '^(?:cat|get-content|gc)$' {
+            if (@($flags | Where-Object { $_ -cmatch '^(?:-[AvetET]+|--show.*)$' }).Count) { return $false }
+            if (@($flags | Where-Object { $_ -match '^(?i)-(?:Wait|AsByteStream|Stream|Delimiter|ReadCount)' }).Count) { return $false }
+        }
+    }
+    foreach ($k in @('path', 'literalpath')) { if ($named.ContainsKey($k)) { $files += $named[$k] } }
+
+    # Computed names and MSYS virtual paths have no literal FileDO equivalent.
+    foreach ($f in $files) {
+        if ($f -eq '-') { return $false }
+        if ($f -notmatch "^'" -and $f -match '[$`]') { return $false }
+        if ($f.Trim('"', "'") -match '^/(?:tmp|proc|dev)(?:/|$)') { return $false }
+    }
+    return ($files.Count -gt 0 -or $recursive)
+}
+
 function Test-SingleDirLeafGlob([string]$RawPath) {
     if ([string]::IsNullOrWhiteSpace($RawPath)) { return $false }
     if ($RawPath -match '[\[\]{}]' -or $RawPath -match '\*\*') { return $false }
@@ -2127,6 +2257,21 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                                 }
                                 break
                             }
+                            if ([string]$rule.evaluator -eq 'shellRead') {
+                                if ($rHeads -notcontains $leaf) { continue }
+                                if (-not (Test-ShellRead $clause $leaf)) { continue }
+                                $guardRuleMatched = $true
+                                if ($clauseGlobalExcluded -or $famGuardExcl) {
+                                    $guardRuleExcluded = $true
+                                    break
+                                }
+                                Add-FamilyHit $fam $clauseCovered
+                                $ruleStage = if ($null -ne $rule.PSObject.Properties['guardStage'] -and $rule.guardStage) { ([string]$rule.guardStage).Trim().ToLowerInvariant() } else { $famStage }
+                                if (Test-GuardStageActive $ruleStage $pilotActive) {
+                                    Add-GuardHit $prog $leaf ([string]$rule.guardHint) ([string]$rule.mcpHint) $clauseCovered
+                                }
+                                break
+                            }
                             continue
                         }
                         if ($rHeads -notcontains $leaf) { continue }
@@ -2145,6 +2290,7 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                             break
                         }
                         $ruleStage = if ($null -ne $rule.PSObject.Properties['guardStage'] -and $rule.guardStage) { ([string]$rule.guardStage).Trim().ToLowerInvariant() } else { $famStage }
+                        if ($null -ne $rule.PSObject.Properties['remind'] -and $rule.remind) { Add-FamilyHit $fam $clauseCovered }
                         if (Test-GuardStageActive $ruleStage $pilotActive) {
                             $gHint = if ($null -ne $rule.PSObject.Properties['guardHint'] -and $rule.guardHint) { [string]$rule.guardHint } else { $hint }
                             $mHint = if ($null -ne $rule.PSObject.Properties['mcpHint'] -and $rule.mcpHint) { [string]$rule.mcpHint } else { '' }
@@ -2238,10 +2384,9 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
                 if ([string]$execPsClauses[$ai].text -notmatch [string]$rule.assignRegex) { continue }
                 $sliceRx = '^\s*\$' + $Matches[1] + '\['
                 if (-not ($execPsClauses | Select-Object -Skip ($ai + 1) | Where-Object { $_.text -match $sliceRx })) { continue }
+                Add-FamilyHit $fam $execPsClauses[$ai].covered
                 if (Test-GuardStageActive ([string]$rule.guardStage) $pilotActive) {
                     Add-GuardHit ([string]$fam.program) 'get-content' ([string]$rule.guardHint) ([string]$rule.mcpHint) $execPsClauses[$ai].covered
-                } else {
-                    Add-FamilyHit $fam $execPsClauses[$ai].covered
                 }
                 break
             }

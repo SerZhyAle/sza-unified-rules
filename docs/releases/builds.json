@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1228.4",
-      "builtAt": "2026-12-28T23:12:52+01:00",
-      "note": "CANONR-1416, CANONR-1417, CANONR-1419, CANONR-1420"
+      "version": "2026.1229.1",
+      "builtAt": "2026-12-29T01:28:40+01:00",
+      "note": "CANONR-1421, CANONR-1422, CANONR-1423, CANONR-1424, CANONR-1425"
     }
   ]
 }

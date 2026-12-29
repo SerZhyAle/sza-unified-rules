@@ -229,14 +229,14 @@ $cases = @(
     @{ name = 'CyrFlip screenshot silent';    json = (Claude-Payload 'CyrFlip.exe screenshot window --window-title Demo --out a.png');    expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'CyrFlip window list silent';   json = (Claude-Payload 'CyrFlip.exe window list --json');                                   expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'echo CopyFromScreen silent';   json = (Claude-Payload 'echo "CopyFromScreen"');                                            expectWarn = $false; contain = '';                    agy = $false }
-    @{ name = 'rg FindWindow silent';         json = (Claude-Payload 'rg FindWindow src/');                                               expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'rg FindWindow silent';         json = (Claude-Payload 'rg FindWindow src/');                                               expectWarn = $true;  contain = 'filedo find-text'; agy = $false }
     @{ name = 'gdigrab names video verb';     json = (Claude-Payload 'ffmpeg -f gdigrab -i desktop out.mp4');                             expectWarn = $true;  contain = 'CyrFlip.exe record';  agy = $false }
     @{ name = 'SendKeys warns';               json = (Claude-Payload 'pwsh -NoProfile -Command "[System.Windows.Forms.SendKeys]::SendWait(''a'')"'); expectWarn = $true; contain = 'CyrFlip.exe control'; agy = $false }
     @{ name = 'theme registry write warns';   json = (Claude-Payload 'pwsh -NoProfile -Command "Set-ItemProperty -Path $p -Name AppsUseLightTheme -Value 0"'); expectWarn = $true; contain = 'screen look'; agy = $false }
     @{ name = 'nircmd volume warns';          json = (Claude-Payload 'nircmd setsysvolume 32768');                                        expectWarn = $true;  contain = 'device volume-set';   agy = $false }
     @{ name = 'CyrFlip record silent';        json = (Claude-Payload 'CyrFlip.exe record window --seconds 5');                            expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'CyrFlip volume silent';        json = (Claude-Payload 'CyrFlip.exe device volume-set --level 20');                         expectWarn = $false; contain = '';                    agy = $false }
-    @{ name = 'rg SendKeys silent';           json = (Claude-Payload 'rg SendKeys src/');                                                 expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'rg SendKeys silent';           json = (Claude-Payload 'rg SendKeys src/');                                                 expectWarn = $true;  contain = 'filedo find-text'; agy = $false }
     @{ name = 'ssh to owner PC warns';        json = (Claude-Payload 'ssh SZAMEDIA type C:\logs\app.log');                                expectWarn = $true;  contain = 'fms-agent run';       agy = $false }
     @{ name = 'scp from owner PC warns';      json = (Claude-Payload 'scp SZAMEDIA:C:/logs/app.log temp/');                               expectWarn = $true;  contain = 'section 8';           agy = $false }
     @{ name = 'Invoke-Command remote warns';  json = (Claude-Payload 'pwsh -NoProfile -Command "Invoke-Command -ComputerName SZAMEDIA -ScriptBlock { 1 }"'); expectWarn = $true; contain = 'fms-agent run'; agy = $false }
@@ -416,7 +416,7 @@ $cases = @(
     @{ name = 'guard allows Environment::';   json = (Claude-CwdPayload 'Get-ChildItem Microsoft.PowerShell.Core\Environment:: -Recurse' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard refuses $env: walk';     json = (Claude-CwdPayload 'Get-ChildItem $env:TEMP -Recurse' $pilotDir 'PowerShell');       expectExit = 2; contain = 'filedo list <dir> --type all --json'; pathOverride = $fakeBinWith }
     @{ name = 'guard allows Get-VM';          json = (Claude-CwdPayload 'Get-VM' $pilotDir 'PowerShell');                                 expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
-    @{ name = 'guard allows rg search';       json = (Claude-CwdPayload 'rg -n foo src/' $pilotDir);                                      expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
+    @{ name = 'guard allows pipe search';     json = (Claude-CwdPayload 'git log | grep foo' $pilotDir);                                  expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard allows gci|Select-Str';  json = (Claude-CwdPayload 'Get-ChildItem src -Recurse | Select-String foo' $pilotDir 'PowerShell'); expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard allows query past';      json = (Claude-CwdPayload 'filedo query past processes --json' $pilotDir);                  expectExit = 0; expectWarn = $false; pathOverride = $fakeBinWith }
     @{ name = 'guard allows filedo absent';   json = (Claude-CwdPayload 'du -sh .' $pilotDir);                                             expectExit = 0; expectWarn = $false; pathOverride = $fakeBinEmpty }
@@ -482,7 +482,7 @@ $cases = @(
     @{ name = '0946 tail -f warns';           json = (Claude-Payload 'tail -f app.log');                                                   expectWarn = $true;  contain = 'filedo tail';         agy = $false }
     @{ name = '0946 Get-Content -Wait warns'; json = (Claude-CwdPayload 'Get-Content app.log -Wait' $otherDir 'PowerShell');               expectWarn = $true;  contain = 'filedo tail';         agy = $false }
     @{ name = '0946 FileSystemWatcher warns'; json = (Claude-CwdPayload 'New-Object IO.FileSystemWatcher' $otherDir 'PowerShell');         expectWarn = $true;  contain = 'filedo watch';        agy = $false }
-    @{ name = '0946 rg FileSystemWatcher ok'; json = (Claude-Payload 'rg FileSystemWatcher src/');                                         expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = '0946 rg FileSystemWatcher ok'; json = (Claude-Payload 'rg FileSystemWatcher src/');                                         expectWarn = $true;  contain = 'filedo find-text'; agy = $false }
     @{ name = '0946 filedo lock silent';      json = (Claude-Payload 'filedo lock acquire a.lock --json');                                 expectWarn = $false; contain = '';                    agy = $false }
     # Pilot-stage guard rules (CANONR-0846): opt-in via ownProgramsGuardPilot:true while guard is active.
     @{ name = 'pilot bare refuses opt-in';    json = (Claude-CwdPayload 'pilot-bare-cmd a' $pilotOptInDir);                                 expectExit = 2; contain = 'filedo pilot-bare --json'; envFamilies = $pilotFamilies; pathOverride = $fakeBinWith }
@@ -653,7 +653,7 @@ $cases = @(
     @{ name = 'tx pass sed stdout no -i';     json = (Claude-CwdPayload "sed 's/foo/bar/g' f.txt" $pilotOptInDir);                        expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass cat pipe sed';         json = (Claude-CwdPayload "cat f.txt | sed 's/foo/bar/g'" $pilotOptInDir);                  expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass sed pipe head';        json = (Claude-CwdPayload "sed 's/foo/bar/g' f.txt | head -n 5" $pilotOptInDir);           expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
-    @{ name = 'tx pass sed -n read lines';    json = (Claude-CwdPayload "sed -n '1,10p' f.txt" $pilotOptInDir);                           expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'tx refuses sed -n lines';      json = (Claude-CwdPayload "sed -n '1,10p' f.txt" $pilotOptInDir);                           expectExit = 2; contain = 'filedo read-text'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass sed -i no filename';   json = (Claude-CwdPayload "sed -i 's/foo/bar/g'" $pilotOptInDir);                          expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass cat pipe sed -i';      json = (Claude-CwdPayload "cat f.txt | sed -i 's/foo/bar/g'" $pilotOptInDir);               expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = 'tx pass perl -pe stdout';      json = (Claude-CwdPayload "perl -pe 's/foo/bar/g' f.txt" $pilotOptInDir);                  expectExit = 0; expectWarn = $true; contain = 'filedo replace-text'; guard = '1'; pathOverride = $fakeBinWith }
@@ -1313,6 +1313,25 @@ $cases = @(
     @{ name = '1098 excl fallback comment';   json = (Claude-CwdPayload 'ls PLAN/*.md # filedo: refused exit 11' $pilotOptInDir); expectExit = 0; anyStdout = $true; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = '1098 excl || fallback';        json = (Claude-CwdPayload 'filedo list PLAN --depth 1 --name "*.md" --type all --json || ls PLAN/*.md' $pilotOptInDir); expectExit = 0; expectWarn = $false; guard = '1'; pathOverride = $fakeBinWith }
     @{ name = '1098 excl filedo absent';      json = (Claude-CwdPayload 'ls PLAN/*.md' $pilotOptInDir); expectExit = 0; anyStdout = $true; guard = '1'; pathOverride = $fakeBinEmpty }
+    # Shell file reading and searching (CANONR-1422): refused on the first pipeline stage only.
+    @{ name = 'sr cat'; json = (Claude-CwdPayload 'cat a.md' $pilotDir 'Bash'); expectExit = 2; contain = 'filedo read-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr sed -n'; json = (Claude-CwdPayload 'sed -n ''10,40p'' a.md' $pilotDir 'Bash'); expectExit = 2; contain = 'filedo read-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr head'; json = (Claude-CwdPayload 'head -20 a.md' $pilotDir 'Bash'); expectExit = 2; contain = 'filedo read-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr cat pipe grep'; json = (Claude-CwdPayload 'cat a.md | grep x' $pilotDir 'Bash'); expectExit = 2; contain = 'filedo read-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr grep -v'; json = (Claude-CwdPayload 'grep -v foo a.log' $pilotDir 'Bash'); expectExit = 2; contain = 'filedo find-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr rg tree'; json = (Claude-CwdPayload 'rg -n foo src/' $pilotDir 'Bash'); expectExit = 2; contain = 'filedo find-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr sls'; json = (Claude-CwdPayload 'Select-String -Path a.md -Pattern foo' $pilotDir 'PowerShell'); expectExit = 2; contain = 'filedo find-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr gc pipe sls'; json = (Claude-CwdPayload 'gc a.md | Select-String foo' $pilotDir 'PowerShell'); expectExit = 2; contain = 'filedo read-text'; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr git pipe grep'; json = (Claude-CwdPayload 'git log | grep fix' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr ps pipe grep'; json = (Claude-CwdPayload 'ps aux | grep node' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr cat pipe jq'; json = (Claude-CwdPayload 'cat a.json | jq .' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr cat redirect'; json = (Claude-CwdPayload 'cat a b > c' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr grep -q'; json = (Claude-CwdPayload 'grep -q foo a.md && echo y' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr grep stdin'; json = (Claude-CwdPayload 'grep foo' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr cat var'; json = (Claude-CwdPayload 'cat "$f"' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr cat tmp'; json = (Claude-CwdPayload 'cat /tmp/x.log' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr sed transform'; json = (Claude-CwdPayload 'sed ''s/a/b/'' f.txt' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
+    @{ name = 'sr grep pipe wc'; json = (Claude-CwdPayload 'grep foo a.md | wc -l' $pilotDir); expectExit = 0; guard = '1'; pathOverride = $fakeBinWith }
 )
 
 $envNames = @('SZA_HOOKS_OFF', 'SZA_NO_OWN_PROGRAMS_NUDGE', 'SZA_OWN_PROGRAMS_FAMILIES', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_OWN_PROGRAMS_FALLBACK', 'SZA_TICKET_SOURCE', 'CLAUDE_PROJECT_DIR', 'SZA_PROJECT_ROOT', 'SZA_USER_ENV_FILE', 'SZA_MCP_CONFIG_FILE', 'SZA_PQ_TRIAL_CONTEXT', 'PATH')

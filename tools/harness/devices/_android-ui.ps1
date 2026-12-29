@@ -73,9 +73,12 @@ function Add-AndroidCliLayoutNode {
     param([System.Xml.XmlDocument]$Doc, [System.Xml.XmlElement]$Parent, $Node)
     $el = $Doc.CreateElement('node')
     $interactions = @($Node.interactions | ForEach-Object { "$_".ToUpperInvariant() })
+    # The android CLI emits the state flags as `state` (singular); `states` is read as a fallback.
     $states = @()
-    if ($Node.PSObject.Properties['states'] -and $null -ne $Node.states) {
-        $states = @($Node.states | ForEach-Object { "$_".ToUpperInvariant() })
+    foreach ($stateProp in @('state', 'states')) {
+        if ($Node.PSObject.Properties[$stateProp] -and $null -ne $Node.$stateProp) {
+            $states += @($Node.$stateProp | ForEach-Object { "$_".ToUpperInvariant() })
+        }
     }
     $flags = @($interactions + $states)
     $hasProp = { param([string]$Name) ($Node.PSObject.Properties[$Name] -and [bool]$Node.$Name) }

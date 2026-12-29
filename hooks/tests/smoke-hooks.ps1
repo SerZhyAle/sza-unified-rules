@@ -550,7 +550,9 @@ try {
         Invoke-Case "guard: read allowed: $c" 'nudge-own-programs.ps1' (ReadPayload $c) 0
     }
     Write-SmokeUtf8 $readProfile '{"ownProgramsGuard":true}'
-    Invoke-Case 'guard: read outside pilot only reminds' 'nudge-own-programs.ps1' (ReadPayload 'Get-Content a.md') 0 -MustContain 'filedo read-text'
+    Invoke-Case 'guard: read refused outside pilot' 'nudge-own-programs.ps1' (ReadPayload 'Get-Content a.md') 2 -MustContain 'filedo read-text'
+    Invoke-Case 'guard: shell search refused' 'nudge-own-programs.ps1' (ReadPayload 'rg -n foo src/') 2 -MustContain 'filedo find-text'
+    Invoke-Case 'guard: pipeline filter allowed' 'nudge-own-programs.ps1' (ReadPayload 'git log | grep foo') 0
     $pilotPayload =(@{ tool_name = 'Bash'; cwd = (Join-Path $guardSmokeRoot 'pilot'); tool_input = @{ command = 'du -sh .' } } | ConvertTo-Json -Compress)
     Invoke-Case 'guard: pilot profile refused (exit 2)'   'nudge-own-programs.ps1' $pilotPayload 2 -MustContain 'filedo sizes <dir> --json'
     $env:PATH = $guardSmokeEmpty

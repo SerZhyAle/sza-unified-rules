@@ -255,9 +255,11 @@ shares. Reconciled against the portfolio; per-project records in `contrib/`.
 - Never run two heavyweight jobs that collide (e.g. two builds) - serialize via the project's advisory
   lock (DEVELOPMENT §10).
 - Give a subagent only the tools it needs; don't hand UI/emulator automation tools to an agent that
-  only reads code. In particular, **disable a subagent's MCP tools unless it must drive the UI/emulator** -
-  each MCP-enabled agent can spin up its own server process, so a read-only agent with MCP on is pure
-  overhead.
+  only reads code. In particular, **disable a subagent's MCP tools unless it must drive the UI/emulator or
+  do FileDO file/system work** - each MCP-enabled agent can spin up its own server process, so a read-only
+  agent with MCP on is pure overhead. FileDO is the exception: its MCP tools stay on every restricted `tools:`
+  list ([OWN_PROGRAMS_FIRST](OWN_PROGRAMS_FIRST.md) §1), because a subagent that cannot reach FileDO falls back
+  to native shell commands.
 
 ## 4. Persistent memory
 

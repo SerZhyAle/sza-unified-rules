@@ -378,7 +378,12 @@ foreach ($named in @(
     '(Get-Item CLAUDE.md).Length',
     'Get-Item P:\ | Select-Object Length',
     'ls CLAUDE.md',
-    'ls -d src'
+    'ls -d src',
+    'cat a.md',
+    'head -20 a.md',
+    'rg foo',
+    'grep -n x a.md',
+    'x; cat a.md'
 )) {
     Assert-Case "named Bash: $named" $ownPat (Json $named) 'match'
     if ($psOwnPat) { Assert-Case "named PS: $named" $psOwnPat (Json $named) 'match' }
@@ -478,9 +483,7 @@ foreach ($skip in @(
     'npm test',
     'git ls-files',
     'echo tools false also pulls',
-    'rg foo',
     'node x.js',
-    'rg -n pattern src/',
     'filedo copy src dst',
     'filedo query system --json',
     'CyrFlip.exe screenshot window --window-title Demo --out a.png',
@@ -493,7 +496,6 @@ foreach ($skip in @(
     'echo action package script unit skill regex parent desktop concat handle_error',
     'New-Item a.txt',
     'Add-Content a.log hi',
-    'tail -n 20',
     'echo --timeout 30',
     'Get-Date | where { $_.Year }',
     'dir C:\x',
@@ -503,7 +505,7 @@ foreach ($skip in @(
     'python -c "print(1)"'
 )) {
     Assert-Case "skip Bash: $skip" $ownPat (Json $skip) 'nomatch'
-    if ($psOwnPat -and $skip -in @('git status', 'npm test', 'rg foo', 'node x.js')) {
+    if ($psOwnPat -and $skip -in @('git status', 'npm test', 'node x.js')) {
         Assert-Case "skip PS: $skip" $psOwnPat (Json $skip) 'nomatch'
     }
 }
