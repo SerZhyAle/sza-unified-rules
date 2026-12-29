@@ -33,6 +33,11 @@ namespace PQShell.Modern.RemoteBridge
         public string Title { get; set; } = "";
         public string State { get; set; } = "";
         public bool Waiting { get; set; }
+        public bool HostBacked { get; set; }
+        public string HostSessionId { get; set; } = "";
+        public string Profile { get; set; } = "";
+        public string Model { get; set; } = "";
+        public string StartedBy { get; set; } = "";
         public int Columns { get; set; }
         public int Rows { get; set; }
         public int ProcessId { get; set; }
@@ -348,7 +353,15 @@ namespace PQShell.Modern.RemoteBridge
             string? ticketId = null,
             string? runtime = null,
             string? preset = null,
-            bool? waiting = null)
+            bool? waiting = null,
+            bool? hostBacked = null,
+            string? hostSessionId = null,
+            string? profile = null,
+            string? model = null,
+            string? startedBy = null,
+            string? title = null,
+            string? state = null,
+            int? exitCode = null)
         {
             if (string.IsNullOrWhiteSpace(sessionId)) return false;
             lock (gate)
@@ -361,6 +374,14 @@ namespace PQShell.Modern.RemoteBridge
                 if (runtime != null) summary.Runtime = runtime;
                 if (preset != null) summary.Preset = preset;
                 if (waiting.HasValue) summary.Waiting = waiting.Value;
+                if (hostBacked.HasValue) summary.HostBacked = hostBacked.Value;
+                if (hostSessionId != null) summary.HostSessionId = hostSessionId;
+                if (profile != null) summary.Profile = profile;
+                if (model != null) summary.Model = model;
+                if (startedBy != null) summary.StartedBy = startedBy;
+                if (!string.IsNullOrWhiteSpace(title)) summary.Title = title.Trim();
+                if (!string.IsNullOrWhiteSpace(state)) summary.State = state.Trim().ToLowerInvariant();
+                if (exitCode.HasValue) summary.ExitCode = exitCode;
                 return true;
             }
         }
@@ -453,6 +474,11 @@ namespace PQShell.Modern.RemoteBridge
                 Title = s.Title,
                 State = s.State,
                 Waiting = s.Waiting,
+                HostBacked = s.HostBacked,
+                HostSessionId = s.HostSessionId,
+                Profile = s.Profile,
+                Model = s.Model,
+                StartedBy = s.StartedBy,
                 Columns = s.Columns,
                 Rows = s.Rows,
                 ProcessId = s.ProcessId,
@@ -522,12 +548,17 @@ namespace PQShell.Modern.RemoteBridge
                     SessionId = meta.SessionId,
                     ProjectKey = meta.ProjectKey,
                     TicketId = existingTicket,
-                    Runtime = existingRuntime,
+                    Runtime = string.IsNullOrEmpty(existingRuntime) && meta.IsHostBacked ? meta.Profile : existingRuntime,
                     Preset = existingPreset,
                     SessionType = meta.SessionType.ToString().ToLowerInvariant(),
                     Title = meta.Title,
                     State = snapshot.State.ToString().ToLowerInvariant(),
                     Waiting = existingWaiting,
+                    HostBacked = meta.IsHostBacked,
+                    HostSessionId = meta.HostSessionId,
+                    Profile = meta.Profile,
+                    Model = meta.Model,
+                    StartedBy = meta.StartedBy,
                     Columns = snapshot.Columns,
                     Rows = snapshot.Rows,
                     ProcessId = snapshot.ProcessId,
@@ -559,6 +590,11 @@ namespace PQShell.Modern.RemoteBridge
                 sessionType = meta.SessionType.ToString().ToLowerInvariant(),
                 title = meta.Title,
                 state = snapshot.State.ToString().ToLowerInvariant(),
+                hostBacked = meta.IsHostBacked,
+                hostSessionId = meta.HostSessionId,
+                profile = meta.Profile,
+                model = meta.Model,
+                startedBy = meta.StartedBy,
                 columns = snapshot.Columns,
                 rows = snapshot.Rows,
                 processId = snapshot.ProcessId,

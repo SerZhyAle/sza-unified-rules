@@ -9,6 +9,11 @@ Mutating tools and checked host fields:
   - write_text, replace_text, delete, undo (with run-id > 0), android_packages (with install): host
   - copy, copy_batch: host, to-host (from-host is read-only)
   - move, move_batch: host, to-host, from-host (source is removed)
+  - power: host, every action except status and wake (wake changes the computer named by mac, which has no lease
+    mapping here)
+Refused without a lease question: power without a host (this PC) for shutdown, restart, sleep, hibernate and
+screen-off. An MCP call has no place for the owner's word, so the refusal names the shell form that has one
+(guard-host-gui.ps1, OWN_PROGRAMS_FIRST.md section 8).
 Skipped without loading the lease library:
   - read-only tools, local calls (missing/empty/'local'), dry-run: true,
     undo without positive run-id, android_packages without install.
@@ -63,7 +68,7 @@ function Get-ObjProp($Obj, [string]$Name) {
 
 function Get-RemoteMutatedHosts([string]$ToolName, $ToolArgs) {
     $hostFields = switch -CaseSensitive ($ToolName) {
-        { $_ -in @('write_text', 'replace_text', 'delete', 'undo', 'android_packages') } { @('host'); break }
+        { $_ -in @('write_text', 'replace_text', 'delete', 'undo', 'android_packages', 'power') } { @('host'); break }
         { $_ -in @('copy', 'copy_batch') } { @('host', 'to-host'); break }
         { $_ -in @('move', 'move_batch') } { @('host', 'to-host', 'from-host'); break }
         default { return @() }
@@ -77,6 +82,7 @@ function Get-RemoteMutatedHosts([string]$ToolName, $ToolArgs) {
         $install = Get-ObjProp $ToolArgs 'install'
         if ([string]::IsNullOrWhiteSpace([string]$install)) { return @() }
     }
+    if ($ToolName -ceq 'power' -and ([string](Get-ObjProp $ToolArgs 'action')).Trim() -in @('status', 'wake')) { return @() }
     if ($ToolName -ceq 'undo') {
         $runId = Get-ObjProp $ToolArgs 'run-id'
         if ($null -eq $runId -or [string]::IsNullOrWhiteSpace([string]$runId)) { return @() }
@@ -177,6 +183,12 @@ try {
     }
 
     $targets = @(Get-RemoteMutatedHosts -ToolName $mcpTool -ToolArgs $toolArgs)
+    if ($mcpTool -ceq 'power' -and $targets.Count -eq 0) {
+        $action = ([string](Get-ObjProp $toolArgs 'action')).Trim().ToLowerInvariant()
+        if ($action -in @('shutdown', 'restart', 'sleep', 'hibernate', 'screen-off')) {
+            Deny "REFUSED (sza host power, OWN_PROGRAMS_FIRST.md section 8): power $action without 'host' changes the owner's PC, which needs the owner's word. If the owner asked for it in this session, run it in the shell with their words: filedo power $action --yes --json # owner-word: <what the owner wrote>. For another computer pass host."
+        }
+    }
     if ($targets.Count -eq 0) { Allow }
 
     if (-not (Get-Command Get-DeviceLeasePath -CommandType Function -ErrorAction SilentlyContinue)) {

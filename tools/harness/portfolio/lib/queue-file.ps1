@@ -1181,7 +1181,7 @@ function Repair-PqTicketFileRefs {
         $err = $null
         try {
             $r = Invoke-PqRepoChild -RepoPath $repoPath -Script (Join-Path (Get-PqHarnessRoot $HarnessRoot) 'spec_catalog\update.ps1') `
-                -Arguments @('-Id', $id, '-File', $to) -TimeoutSeconds 120 -ExtraEnv @{ SZA_PQ_IN_SYNC = '1' }
+                -Arguments @('-Id', $id, '-File', $to) -TimeoutSeconds 120 -ExtraEnv @{ SZA_PQ_IN_SYNC = '1'; SZA_AGENT_RUNTIME = 'pq-robot' }
         }
         catch { $err = $_.Exception.Message }
         $ok = ($null -ne $r -and -not $r.timedOut -and $r.code -eq 0)

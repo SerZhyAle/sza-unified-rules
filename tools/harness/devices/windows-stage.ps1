@@ -636,6 +636,7 @@ function Wait-Stage($Stage, [string]$OldBoot) {
     }
 }
 
+# Native on purpose, not `filedo power restart`: a stage has no FileDO by default, and its power switch is off.
 function Restart-StageGuest($Stage, [string]$OldBoot) {
     $result = Invoke-StageSsh $Stage @('shutdown', '/r', '/t', '3')
     if ($result.Code -ne 0) { Stop-Stage 2 "the stage refused to reboot (ssh exit $($result.Code)): $(($result.Lines | Select-Object -Last 3) -join ' | ')" }

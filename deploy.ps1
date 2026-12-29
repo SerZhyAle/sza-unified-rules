@@ -699,7 +699,7 @@ function Update-MusePlugin {
 }
 $null = Update-MusePlugin -Root $root -Branch $branch -Skip:$NoPluginUpdate
 
-# Antigravity loads sza through junctions under ~/.gemini/config/plugins/sza; keep its manifest and CANON_VERSION in step.
+# Antigravity loads sza through junctions under ~/.gemini/config/plugins/sza; keep its manifest, CANON_VERSION and hooks.json in step.
 function Sync-AgyPluginManifest {
     param(
         [Parameter(Mandatory)][string]$Root,
@@ -726,6 +726,22 @@ function Sync-AgyPluginManifest {
             $canonDst = Join-Path $AgyPluginDir 'CANON_VERSION'
             if (Test-Path -LiteralPath 'function:Copy-SzaFileDoItem') { Copy-SzaFileDoItem -Source $canonSrc -Destination $canonDst -Replace -Permanent }
             else { Copy-Item -LiteralPath $canonSrc -Destination $canonDst -Force }
+        }
+        $hooksSrc = Join-Path $Root 'templates/agy-hooks.json'
+        if (Test-SzaFileDoPath -Path $hooksSrc -PathType Leaf) {
+            $hooksDst = Join-Path $AgyPluginDir 'hooks.json'
+            $hooksTplText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $hooksSrc -PreserveEol } else { Get-Content -LiteralPath $hooksSrc -Raw }
+            $hooksTplNorm = ($hooksTplText -replace "`r`n", "`n").TrimEnd("`n") + "`n"
+            $hooksCurNorm = $null
+            if (Test-SzaFileDoPath -Path $hooksDst -PathType Leaf) {
+                $hooksCurText = if (Test-Path -LiteralPath 'function:Get-SzaFileDoText') { Get-SzaFileDoText -Path $hooksDst -PreserveEol } else { Get-Content -LiteralPath $hooksDst -Raw }
+                $hooksCurNorm = ($hooksCurText -replace "`r`n", "`n").TrimEnd("`n") + "`n"
+            }
+            if ($hooksCurNorm -cne $hooksTplNorm) {
+                if (Test-Path -LiteralPath 'function:Set-SzaFileDoText') { Set-SzaFileDoText -Path $hooksDst -Content $hooksTplNorm -Replace }
+                else { [IO.File]::WriteAllText($hooksDst, $hooksTplNorm, (New-Object System.Text.UTF8Encoding $false)) }
+                Write-Host 'deploy: synced Antigravity sza hooks.json from templates/agy-hooks.json' -ForegroundColor Green
+            }
         }
         return 'synced'
     }

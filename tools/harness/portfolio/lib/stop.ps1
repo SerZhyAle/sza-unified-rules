@@ -22,6 +22,16 @@
 #                              changed files collected; never decides a status and never throws.
 #   Complete-PqStop            honour a target stop that has nothing left in flight: delete its file; a repository stop
 #                              leaves the registry hold of that repository (rule 47).
+#   Test-PqAgentSessionInterrupt
+#                              true when an agent record supports polite sessionInterrupt halt (explicit sessionInterrupt
+#                              with sessionHost enabled or absent, or host-backed default when halt is empty).
+#   Get-PqAgentSessionHostGraceSeconds
+#                              configured sessionHost.graceSeconds (5-300) or default (60).
+#   Get-PqActiveSessionChild   reads active filedoHost session metadata from child-<instance>.json / active-child.<instance>.json.
+#   Get-PqPoliteHaltWrapUpMessage
+#                              builds the wrap-up operator message instructing the agent to stop edits, release locks,
+#                              and write ticket state via update.ps1 within grace seconds.
+#   Get-PqStopHaltLine         formats the pq stop -Level halt console line for a pass based on agent halt support.
 #   Get-PqPausePath            <root>\PAUSE: the pause of S0016 R56.
 #   Test-PqPaused              is the file there.
 #   Set-PqPause / Clear-PqPause   write / delete it.
@@ -95,6 +105,13 @@ function Get-PqWorkerFiles {
                 pinnedRepo = [string](Get-PqValue $s 'pinnedRepo' '')
                 strictRepo = [bool](Get-PqValue $s 'strictRepo' $false)
                 workMode = [string](Get-PqValue $s 'workMode' '')
+                sessionId = [string](Get-PqValue $s 'sessionId' '')
+                sessionLogPath = [string](Get-PqValue $s 'sessionLogPath' '')
+                launchBackend = [string](Get-PqValue $s 'launchBackend' '')
+                fallbackReason = [string](Get-PqValue $s 'fallbackReason' '')
+                filedoExe = [string](Get-PqValue $s 'filedoExe' '')
+                pass = [string](Get-PqValue $s 'pass' '')
+                run = [string](Get-PqValue $s 'run' '')
             })
     }
     return @($out)
@@ -183,7 +200,7 @@ function Clear-PqDeadLocks {
     $clear = [IO.Path]::Combine($HarnessRoot, 'locks', 'clear-agent-lock.ps1')
     foreach ($name in @('Build', 'Code')) {
         try {
-            $r = if ($null -ne $Invoker) { & $Invoker $RepoPath $clear @('-Name', $name) } else { Invoke-PqRepoChild -RepoPath $RepoPath -Script $clear -Arguments @('-Name', $name) -TimeoutSeconds 60 }
+            $r = if ($null -ne $Invoker) { & $Invoker $RepoPath $clear @('-Name', $name) } else { Invoke-PqRepoChild -RepoPath $RepoPath -Script $clear -Arguments @('-Name', $name) -TimeoutSeconds 60 -ExtraEnv @{ SZA_AGENT_RUNTIME = 'pq-robot' } }
             $result[$name] = if ($r.timedOut) { 'timeout' } else { [int]$r.code }
         }
         catch { $result[$name] = 'error' }
@@ -191,11 +208,126 @@ function Clear-PqDeadLocks {
     return $result
 }
 
-# Halt and kill cleanup past the lease and the resources (rule 47): the locks of dead processes cleared, the ledger
-# validated (rule 10), the files changed since the pass began collected for the owner. Never decides a status, never
-# throws. Returns validate, locks and changed.
+# Halt and kill cleanup past the lease and the resources (rule 47): stops any host-backed session, releases
+# resource tokens and device leases, clears the worker state slot, clears dead process locks, validates the
+# ledger (rule 10), and collects files changed since the pass began. Never decides a status, never throws.
 function Invoke-PqStopCleanup {
-    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$HarnessRoot, [Parameter(Mandatory)][datetime]$Since, [scriptblock]$Invoker = $null)
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$HarnessRoot,
+        [Parameter(Mandatory)][datetime]$Since,
+        [scriptblock]$Invoker = $null,
+        [string]$SessionId = '',
+        [string]$FileDoExe = '',
+        [int]$Slot = 0,
+        [string]$RepoKey = '',
+        [string]$TicketId = '',
+        [string]$PassId = '',
+        [string[]]$OwnerSessionIds = @()
+    )
+    $sessionStopped = $false
+    $releasedResources = [Collections.Generic.List[string]]::new()
+    $releasedLeases = [Collections.Generic.List[string]]::new()
+    $workerCleared = $false
+
+    $effSessionId = $SessionId.Trim()
+    $effFileDoExe = $FileDoExe.Trim()
+    $workerState = $null
+    if ($Slot -gt 0) {
+        try {
+            $wf = Join-Path (Join-Path (Get-PqRoot) 'run') "worker-$Slot.json"
+            if ([IO.File]::Exists($wf)) { # native-guard: cleanup path
+                $workerState = Read-PqState $wf
+                if (-not $effSessionId -and $null -ne $workerState) {
+                    $wBackend = [string](Get-PqValue $workerState 'launchBackend' '')
+                    $wSid = ([string](Get-PqValue $workerState 'sessionId' '')).Trim()
+                    if ($wSid -and (-not $wBackend -or $wBackend -ceq 'filedoHost')) {
+                        $effSessionId = $wSid
+                    }
+                }
+                if (-not $effFileDoExe -and $null -ne $workerState) {
+                    $effFileDoExe = ([string](Get-PqValue $workerState 'filedoExe' '')).Trim()
+                }
+            }
+        }
+        catch { }
+    }
+
+    if ($effSessionId) {
+        try {
+            if (-not (Test-Path -LiteralPath 'Function:\Stop-SzaFileDoSession')) {
+                $sessLib = [IO.Path]::Combine($HarnessRoot, 'lib', 'filedo-session.ps1')
+                if ([IO.File]::Exists($sessLib)) { . $sessLib } # native-guard: optional session lib load
+            }
+            if (Test-Path -LiteralPath 'Function:\Stop-SzaFileDoSession') {
+                $stopRes = Stop-SzaFileDoSession -SessionId $effSessionId -Grace '1s' -FileDoPath $effFileDoExe
+                if ($null -ne $stopRes -and ($stopRes.ok -or ([string]$stopRes.reason -cin @('ended', 'not-found')))) {
+                    $sessionStopped = $true
+                }
+            }
+        }
+        catch { }
+    }
+
+    if ($RepoKey -and $TicketId -and (Test-Path -LiteralPath 'Function:\Remove-PqResources')) {
+        try {
+            $relArgs = @{ RepoKey = $RepoKey; TicketId = $TicketId }
+            if ($PassId) { $relArgs.PassId = $PassId }
+            foreach ($rt in @(Remove-PqResources @relArgs)) {
+                if ($rt) { $releasedResources.Add([string]$rt) }
+            }
+        }
+        catch { }
+    }
+
+    $allOwners = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($osid in @($OwnerSessionIds)) {
+        $t = ([string]$osid).Trim()
+        if ($t) { [void]$allOwners.Add($t) }
+    }
+    if ($effSessionId) { [void]$allOwners.Add($effSessionId) }
+    if ($allOwners.Count -gt 0) {
+        try {
+            $devicesDir = Join-Path (Get-PqRoot) 'devices'
+            $hasLeaseFiles = [IO.Directory]::Exists($devicesDir) -and @(Get-SzaFileDoChildFiles -Path $devicesDir -Filter '*.json' -IncludeHidden).Count -gt 0 # native-guard: cleanup path
+            if ($hasLeaseFiles) {
+                $leaseScript = [IO.Path]::Combine($HarnessRoot, 'devices', 'device-lease.ps1')
+                if ([IO.File]::Exists($leaseScript)) { # native-guard: cleanup path
+                    foreach ($osid in @($allOwners)) {
+                        $leaseArgs = @('-Verb', 'Release', '-All', '-OwnerSessionId', $osid, '-Reason', "pq-stop $TicketId")
+                        $lr = if ($null -ne $Invoker) {
+                            & $Invoker $RepoPath $leaseScript $leaseArgs
+                        }
+                        else {
+                            Invoke-PqRepoChild -RepoPath $RepoPath -Script $leaseScript -Arguments $leaseArgs -TimeoutSeconds 60 -ExtraEnv @{ SZA_AGENT_RUNTIME = 'pq-robot' }
+                        }
+                        if ($null -ne $lr -and -not $lr.timedOut -and [int]$lr.code -eq 0) {
+                            $releasedLeases.Add($osid)
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
+    if ($Slot -gt 0 -and (Test-Path -LiteralPath 'Function:\Set-PqWorkerState')) {
+        try {
+            $wf = Join-Path (Join-Path (Get-PqRoot) 'run') "worker-$Slot.json"
+            if ([IO.File]::Exists($wf)) { # native-guard: cleanup path
+                $curSt = Read-PqState $wf
+                $curPid = [int](Get-PqValue $curSt 'pid' 0)
+                $curTk = [string](Get-PqValue $curSt 'ticket' '')
+                $curAg = [string](Get-PqValue $curSt 'agent' '')
+                if ($null -ne $curSt -and $curPid -eq $PID -and ($curTk -or $curAg) -and (-not $TicketId -or -not $curTk -or $curTk -ceq $TicketId)) {
+                    Set-PqWorkerState -Slot $Slot -Repo $null -Ticket $null
+                    $workerCleared = $true
+                }
+            }
+        }
+        catch { }
+    }
+
     $locks = Clear-PqDeadLocks -RepoPath $RepoPath -HarnessRoot $HarnessRoot -Invoker $Invoker
     $validate = $null
     try {
@@ -205,7 +337,15 @@ function Invoke-PqStopCleanup {
     }
     catch { $validate = 'error' }
     $changed = @(Get-PqChangedSince -RepoPath $RepoPath -Since $Since)
-    return [ordered]@{ validate = $validate; locks = $locks; changed = $changed }
+    return [ordered]@{
+        validate          = $validate
+        locks             = $locks
+        changed           = $changed
+        sessionStopped    = $sessionStopped
+        releasedResources = @($releasedResources)
+        releasedLeases    = @($releasedLeases)
+        workerCleared     = $workerCleared
+    }
 }
 
 # Honours a target stop (never the whole-portfolio STOP, which a later start clears): the file goes, and a repository
@@ -220,6 +360,99 @@ function Complete-PqStop {
         }
     }
     catch { }
+}
+
+# True when an agent record supports polite sessionInterrupt halt (TASK-FLOW 0.97 section 72 item B).
+function Test-PqAgentSessionInterrupt {
+    param([AllowNull()]$AgentRecord)
+    if ($null -eq $AgentRecord) { return $false }
+    $halt = [string](Get-PqValue $AgentRecord 'halt' '')
+    if ($halt -cin @('none', 'ctrlBreak', 'closeMain')) { return $false }
+    $sh = Get-PqValue $AgentRecord 'sessionHost' $null
+    $hasSh = ($null -ne $sh) -and ($sh -isnot [string]) -and ($sh -isnot [ValueType]) -and ($sh -isnot [array])
+    $shEnabled = $hasSh -and ((Get-PqValue $sh 'enabled' $false) -eq $true)
+    if ($halt -ceq 'sessionInterrupt') {
+        return ((-not $hasSh) -or $shEnabled)
+    }
+    if ([string]::IsNullOrWhiteSpace($halt) -and $shEnabled) {
+        return $true
+    }
+    return $false
+}
+
+# Returns sessionHost.graceSeconds (integer 5-300) from an agent record, or $Default (60).
+function Get-PqAgentSessionHostGraceSeconds {
+    param([AllowNull()]$AgentRecord, [int]$Default = 60)
+    if ($null -eq $AgentRecord) { return $Default }
+    $sh = Get-PqValue $AgentRecord 'sessionHost' $null
+    if ($null -eq $sh -or $sh -is [string] -or $sh -is [ValueType] -or $sh -is [array]) { return $Default }
+    $raw = Get-PqValue $sh 'graceSeconds' $null
+    if ($null -eq $raw) { return $Default }
+    $parsed = 0
+    if ([int]::TryParse([string]$raw, [ref]$parsed) -and $parsed -ge 5 -and $parsed -le 300) {
+        return $parsed
+    }
+    return $Default
+}
+
+# Reads active filedoHost session metadata written by run-spec-queue.ps1 for an instance.
+function Get-PqActiveSessionChild {
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$Instance,
+        [string]$TicketId = ''
+    )
+    try {
+        $paths = Get-PqRepoPaths -RepoPath $RepoPath
+        $runChild = Join-Path $paths.RunsDir "child-$Instance.json"
+        $tempChild = Join-Path $paths.TempDir "active-child.$Instance.json"
+        $haltMarker = Join-Path $paths.RunsDir "halt-$Instance.json"
+        foreach ($candidate in @($runChild, $tempChild)) {
+            if (-not [IO.File]::Exists($candidate)) { continue } # native-guard: polled by wait loops
+            $raw = Read-PqTextShared $candidate
+            if ([string]::IsNullOrWhiteSpace($raw)) { continue }
+            $rec = $null
+            try { $rec = ConvertFrom-Json -InputObject $raw -DateKind String } catch { continue }
+            if ($null -eq $rec) { continue }
+            $backend = [string](Get-PqValue $rec 'launchBackend' '')
+            $sid = [string](Get-PqValue $rec 'sessionId' '')
+            if ($backend -cne 'filedoHost' -or [string]::IsNullOrWhiteSpace($sid)) { continue }
+            $recTicket = [string](Get-PqValue $rec 'ticket' '')
+            if ($TicketId -and $recTicket -and $recTicket -cne $TicketId) { continue }
+            return [pscustomobject]@{
+                sessionId      = $sid
+                sessionLogPath = [string](Get-PqValue $rec 'sessionLogPath' '')
+                filedoExe      = [string](Get-PqValue $rec 'filedoExe' '')
+                launchBackend  = $backend
+                ticket         = $recTicket
+                instance       = [string](Get-PqValue $rec 'instance' $Instance)
+                runnerPid      = [int](Get-PqValue $rec 'runnerPid' 0)
+                runChildPath   = $runChild
+                tempChildPath  = $tempChild
+                haltMarkerPath = $haltMarker
+            }
+        }
+    }
+    catch { }
+    return $null
+}
+
+# Builds the polite-halt wrap-up message sent after interrupting an active session turn.
+function Get-PqPoliteHaltWrapUpMessage {
+    param([string]$TicketId = '', [double]$GraceSeconds = 60)
+    $sec = [int][Math]::Ceiling([Math]::Max(1.0, $GraceSeconds))
+    $target = if (-not [string]::IsNullOrWhiteSpace($TicketId)) { " for $TicketId" } else { '' }
+    return "Operator halt requested$target. Stop all new edits immediately. Release any locks or leases you hold, write the current ticket state via update.ps1, and finish this turn cleanly within ${sec}s."
+}
+
+# Formats the pq stop -Level halt status line for one pass based on whether its agent supports sessionInterrupt.
+function Get-PqStopHaltLine {
+    param([Parameter(Mandatory)][string]$PassKey, [AllowNull()]$AgentRecord = $null)
+    if (Test-PqAgentSessionInterrupt -AgentRecord $AgentRecord) {
+        $g = Get-PqAgentSessionHostGraceSeconds -AgentRecord $AgentRecord
+        return "  halting the pass on $PassKey (sending polite sessionInterrupt with ${g}s grace for wrap-up)"
+    }
+    return "  halting the pass on $PassKey (no polite interrupt exists for the agent, so it is ended at once)"
 }
 
 function Get-PqPausePath { return (Join-Path (Get-PqRoot) 'PAUSE') }

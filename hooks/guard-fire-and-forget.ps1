@@ -94,7 +94,8 @@ $verdictBearing = @(
     @{ Pattern = '\bassert-[A-Za-z0-9_.-]+\.ps1\b';                         What = 'a quality gate' }
     @{ Pattern = '\bcheck-compliance\.ps1\b';                               What = 'a compliance gate' }
     @{ Pattern = '\bsmoke-[A-Za-z0-9_.-]+\.ps1\b';                          What = 'a smoke test' }
-    @{ Pattern = '[\\/](spec_catalog|document_registry|all_features)[\\/]'; What = 'a catalog mutator or query' }
+    # Also as a forwarder argument: harness.ps1 spec_catalog/update.
+    @{ Pattern = '[\\/\s"''](spec_catalog|document_registry|all_features)[\\/]'; What = 'a catalog mutator or query' }
     @{ Pattern = '\badd_to_dev_log\.ps1\b';                                 What = 'a journal mutator' }
     @{ Pattern = '\bcatalog_sync\.ps1\b';                                   What = 'an index rebuild' }
     @{ Pattern = '\ba\.ps1\s+(fk|fkn|fc|fr|fg|dq|ch|ss|bf|fw|fwr|fwu)\b';  What = 'a fast check' }

@@ -306,14 +306,59 @@ function Get-AgentIdentityId {
     return (Get-AgentIdentityResolution).Id
 }
 
+function Resolve-AgentRuntimeFromProcessName {
+    param([AllowEmptyString()][string]$Name = '')
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $null }
+    $key = $Name.Trim().ToLowerInvariant()
+    if ($key -match '^host-([a-z0-9-]+)-\d+-\d+$') { $key = $Matches[1] }
+    switch -Regex ($key) {
+        '^claude(\.exe)?$'                   { return 'claude-code' }
+        '^codex(\.exe)?$'                    { return 'codex' }
+        '^(agy|antigravity)(\.exe)?$'        { return 'antigravity' }
+        '^muse(-bin-[a-z0-9._-]+)?(\.exe)?$' { return 'muse-code' }
+        '^pqshell(modern)?(\.exe)?$'         { return 'pqshell' }
+        '^opencode(\.exe)?$'                 { return 'opencode' }
+        '^vibe-acp(\.exe)?$'                 { return 'mistral-vibe' }
+        default                              { return $null }
+    }
+}
+
 function Get-AgentIdentityRuntime {
+    param(
+        [AllowEmptyString()][string]$HostId = '',
+        [AllowEmptyCollection()][string[]]$AncestorNames
+    )
     $explicit = (Get-SzaEnv 'AGENT_RUNTIME')
+    if ([string]::IsNullOrWhiteSpace($explicit)) { $explicit = $env:SZA_AGENT_RUNTIME }
     if (-not [string]::IsNullOrWhiteSpace($explicit)) { return $explicit.Trim() }
     if (-not [string]::IsNullOrWhiteSpace($env:CLAUDECODE)) { return 'claude-code' }
+    if (-not [string]::IsNullOrWhiteSpace($env:ANTIGRAVITY_AGENT)) { return 'antigravity' }
+    if (-not [string]::IsNullOrWhiteSpace($env:MUSE_PLUGIN_ROOT)) { return 'muse-code' }
     if (-not [string]::IsNullOrWhiteSpace($env:GEMINI_CLI)) { return 'gemini' }
-    $names = @([Environment]::GetEnvironmentVariables().Keys) # native-guard: in-process environment block scan, avoids spawning filedo query env on every status chat post
-    if (@($names | Where-Object { $_ -like 'CODEX_*' }).Count -gt 0) { return 'codex' }
+    $envVars = [Environment]::GetEnvironmentVariables() # native-guard: in-process environment block scan, avoids spawning filedo query env on every status chat post
+    $names = @($envVars.Keys | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$envVars[$_]) })
+    if (@($names | Where-Object { $_ -like 'ANTIGRAVITY_*' }).Count -gt 0) { return 'antigravity' }
+    if (@($names | Where-Object { $_ -like 'CODEX_*' -and $_ -ine 'CODEX_HOME' }).Count -gt 0) { return 'codex' }
     if (@($names | Where-Object { $_ -like 'COPILOT_*' }).Count -gt 0) { return 'copilot' }
+    if (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_CODE_SESSION_ID)) { return 'claude-code' }
+    $fromHost = Resolve-AgentRuntimeFromProcessName -Name $HostId
+    if ($fromHost) { return $fromHost }
+    if ($PSBoundParameters.ContainsKey('AncestorNames')) {
+        foreach ($ancestorName in @($AncestorNames)) {
+            $fromAncestor = Resolve-AgentRuntimeFromProcessName -Name ([string]$ancestorName)
+            if ($fromAncestor) { return $fromAncestor }
+        }
+    }
+    else {
+        $walkSwitch = [string](Get-SzaEnv 'AGENT_HOST_WALK')
+        if ([string]::IsNullOrWhiteSpace($walkSwitch) -or
+            $walkSwitch.Trim().ToLowerInvariant() -notin @('0', 'off', 'false', 'no')) {
+            foreach ($ancestor in @(Get-AgentHostAncestorChain)) {
+                $fromAncestor = Resolve-AgentRuntimeFromProcessName -Name ([string]$ancestor.ProcessName)
+                if ($fromAncestor) { return $fromAncestor }
+            }
+        }
+    }
     return 'unknown'
 }
 
@@ -395,14 +440,21 @@ function Get-AgentIdentity {
     #>
     $resolution = Get-AgentIdentityResolution
     $id = $resolution.Id
+    $runtime = Get-AgentIdentityRuntime -HostId $id
     $name = (Get-SzaEnv 'AGENT_NAME')
     if ([string]::IsNullOrWhiteSpace($name)) { $name = Get-AgentNickname -Id $id }
     if ([string]::IsNullOrWhiteSpace($name)) { $name = $id }
     $entrypoint = $env:CLAUDE_CODE_ENTRYPOINT
+    if ([string]::IsNullOrWhiteSpace($entrypoint) -and $env:SZA_TICKET_SOURCE -ceq 'robot') { $entrypoint = 'robot' }
     if ([string]::IsNullOrWhiteSpace($entrypoint)) { $entrypoint = '-' }
     $model = (Get-SzaEnv 'AGENT_MODEL')
+    if ([string]::IsNullOrWhiteSpace($model)) { $model = $env:SZA_AGENT_MODEL }
+    if ([string]::IsNullOrWhiteSpace($model) -and $runtime -ceq 'claude-code' -and -not [string]::IsNullOrWhiteSpace($env:ANTHROPIC_MODEL)) {
+        $model = $env:ANTHROPIC_MODEL
+    }
     if ([string]::IsNullOrWhiteSpace($model)) { $model = 'unknown' }
     $instance = (Get-SzaEnv 'QUEUE_INSTANCE')
+    if ([string]::IsNullOrWhiteSpace($instance)) { $instance = $env:SZA_QUEUE_INSTANCE }
     if ([string]::IsNullOrWhiteSpace($instance)) { $instance = '-' }
     $hostName = $env:COMPUTERNAME
     if ([string]::IsNullOrWhiteSpace($hostName)) { $hostName = [Environment]::MachineName }
@@ -421,7 +473,7 @@ function Get-AgentIdentity {
     return [pscustomobject]@{
         id         = $id
         name       = $name.Trim()
-        runtime    = Get-AgentIdentityRuntime
+        runtime    = $runtime
         entrypoint = $entrypoint.Trim()
         model      = $model.Trim()
         instance   = $instance.Trim()

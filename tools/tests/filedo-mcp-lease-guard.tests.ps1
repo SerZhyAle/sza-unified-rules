@@ -17,6 +17,8 @@
       5. Fails open on malformed JSON, missing stage.json, and SZA_HOOKS_OFF=1, and leaves lease files untouched.
       6. Verifies both Claude Code (exit 2, stderr) and Antigravity (exit 0, stdout deny JSON) shapes, plus
          agy-hook.cjs zero-spawn pre-filtering and deny forwarding.
+      7. power (CANONR-1430): a lease guards every action with host except status and wake; without host the five
+         actions that change this PC are refused and name the shell form with the owner's word.
 
     Exit codes: 0 all passed; 1 assertion failed.
 #>
@@ -158,6 +160,12 @@ try {
         @{ name = 'own lease matching session and holder'; j = (Claude-Call 'write_text' @{ host = 'BOXMINE'; path = 'C:/a.txt'; text = 'x' }) }
         @{ name = 'stale lease allowed'; j = (Claude-Call 'write_text' @{ host = 'BOXSTALE'; path = 'C:/a.txt'; text = 'x' }) }
         @{ name = 'ceiling-expired lease allowed'; j = (Claude-Call 'write_text' @{ host = 'BOXOLD'; path = 'C:/a.txt'; text = 'x' }) }
+        @{ name = 'power status on held host'; j = (Claude-Call 'power' @{ action = 'status'; host = 'BOXA' }) }
+        @{ name = 'power wake (mac names another computer)'; j = (Claude-Call 'power' @{ action = 'wake'; host = 'BOXA'; mac = '00-11-22-AA-BB-CC' }) }
+        @{ name = 'power restart on own lease'; j = (Claude-Call 'power' @{ action = 'restart'; host = 'BOXMINE'; yes = $true }) }
+        @{ name = 'local power status'; j = (Claude-Call 'power' @{ action = 'status' }) }
+        @{ name = 'local power cancel'; j = (Claude-Call 'power' @{ action = 'cancel' }) }
+        @{ name = 'local power screen-on'; j = (Claude-Call 'power' @{ action = 'screen-on' }) }
         @{ name = 'dead-owner past grace allowed'; j = (Claude-Call 'write_text' @{ host = 'BOXDEAD'; path = 'C:/a.txt'; text = 'x' }) }
     )) {
         $r = Invoke-Guard $tc.j
@@ -178,12 +186,22 @@ try {
         @{ name = 'move_batch both held names both'; j = (Claude-Call 'move_batch' @{ 'from-host' = 'BOXA'; 'to-host' = 'BOXB'; items = @(@{ src = 'C:/a'; dst = 'C:/b' }); yes = $true }); want = 'Beta'; key = 'node:BOXA' }
         @{ name = 'undo with positive run-id'; j = (Claude-Call 'undo' @{ host = 'BOXA'; 'run-id' = 3 }); want = 'Alpha'; key = 'node:BOXA' }
         @{ name = 'android_packages with install'; j = (Claude-Call 'android_packages' @{ host = 'adb:SER1234'; install = 'app.apk' }); want = 'Mob'; key = 'SER1234' }
+        @{ name = 'power restart on held host'; j = (Claude-Call 'power' @{ action = 'restart'; host = 'BOXA'; yes = $true }); want = 'Alpha'; key = 'node:BOXA' }
+        @{ name = 'power cancel on held host'; j = (Claude-Call 'power' @{ action = 'cancel'; host = 'BOXA' }); want = 'Alpha'; key = 'node:BOXA' }
+        @{ name = 'power sleep on owner-hold'; j = (Claude-Call 'power' @{ action = 'sleep'; host = 'BOXOWNER'; yes = $true }); want = 'owner-hold'; key = 'node:BOXOWNER' }
         @{ name = 'owner-hold refused'; j = (Claude-Call 'write_text' @{ host = 'BOXOWNER'; path = 'C:/a'; text = 'x' }); want = 'owner-hold'; key = 'node:BOXOWNER' }
         @{ name = 'same session different holder refused'; j = (Claude-Call 'write_text' @{ host = 'STAGEBOX'; path = 'C:/a'; text = 'x' }); want = 'sub-other'; key = 'node:STAGEBOX' }
     )) {
         $r = Invoke-Guard $tc.j
         $ok = $r.code -eq 2 -and $r.err -match [regex]::Escape($tc.want) -and $r.err -match [regex]::Escape($tc.key) -and $r.err -match 'device-lease\.ps1'
         Assert-Case "refuse claude: $($tc.name)" $ok "code=$($r.code) err=$($r.err)"
+    }
+
+    foreach ($action in 'shutdown', 'restart', 'sleep', 'hibernate', 'screen-off') {
+        foreach ($extra in @{}, @{ host = 'local' }) {
+            $r = Invoke-Guard (Claude-Call 'power' (@{ action = $action; yes = $true } + $extra))
+            Assert-Case "refuse claude: power $action on this PC ($($extra.Count) host field)" ($r.code -eq 2 -and $r.err -match "filedo power $action" -and $r.err -match 'owner-word:') "code=$($r.code) err=$($r.err)"
+        }
     }
 
     # 3. Antigravity payload shape (exit 0 + stdout JSON decision deny/allow), including JSON-string Arguments
@@ -240,10 +258,14 @@ cp.spawnSync = (file, argv, opt) => { process.stderr.write('SPAWN ' + argv[argv.
         @{ name = 'agy spy: android_packages list = 0 spawns'; json = (Agy-Call 'android_packages' @{ host = 'adb:SER1234' }); want = 'allow'; spawns = 0 }
         @{ name = 'agy spy: undo list = 0 spawns'; json = (Agy-Call 'undo' @{ host = 'BOXA' }); want = 'allow'; spawns = 0 }
         @{ name = 'agy spy: dry-run true = 0 spawns'; json = (Agy-Call 'delete' @{ host = 'BOXA'; paths = @('C:/x'); 'dry-run' = $true }); want = 'allow'; spawns = 0 }
+        @{ name = 'agy spy: power status = 0 spawns'; json = (Agy-Call 'power' @{ action = 'status'; host = 'BOXA' }); want = 'allow'; spawns = 0 }
+        @{ name = 'agy spy: local power cancel = 0 spawns'; json = (Agy-Call 'power' @{ action = 'cancel' }); want = 'allow'; spawns = 0 }
+        @{ name = 'agy spy: local power restart = 1 spawn deny'; json = (Agy-Call 'power' @{ action = 'restart'; yes = $true }); want = 'deny'; spawns = 1; match = 'owner-word:' }
+        @{ name = 'agy spy: remote power restart held = 1 spawn deny'; json = (Agy-Call 'power' @{ action = 'restart'; host = 'BOXA'; yes = $true }); want = 'deny'; spawns = 1 }
         @{ name = 'agy spy: non-filedo MCP = 0 spawns'; json = (Agy-Call 'write_text' @{ host = 'BOXA'; path = 'C:/a' } 'github'); want = 'allow'; spawns = 0 }
         @{ name = 'agy spy: remote write_text held = 1 spawn deny'; json = (Agy-Call 'write_text' @{ host = 'BOXA'; path = 'C:/a'; text = 'x' }); want = 'deny'; spawns = 1 }
     )
-    # Run all 8 spy cases inside one node driver (avoids 8 pwsh parallel runspaces while still exercising real agy-hook.cjs).
+    # Run all spy cases inside one node driver (avoids that many pwsh parallel runspaces while still exercising real agy-hook.cjs).
     $driver = Join-Path $scratch 'driver.cjs'
     $casesPath = Join-Path $scratch 'agy-cases.json'
     [IO.File]::WriteAllText($casesPath, ($agyCases | ConvertTo-Json -Depth 6 -Compress), [Text.UTF8Encoding]::new($false))
@@ -252,15 +274,22 @@ const fs = require('fs');
 const cp = require('child_process');
 const [, , spy, agyHook, casesPath] = process.argv;
 const cases = JSON.parse(fs.readFileSync(casesPath, 'utf8'));
-const out = cases.map(c => {
-  const res = cp.spawnSync(process.execPath, ['-r', spy, agyHook, 'pretool'], { input: c.json, encoding: 'utf8' });
+const run = c => new Promise(resolve => {
+  const p = cp.spawn(process.execPath, ['-r', spy, agyHook, 'pretool']);
+  const res = { stdout: '', stderr: '' };
+  p.stdout.setEncoding('utf8').on('data', d => { res.stdout += d; });
+  p.stderr.setEncoding('utf8').on('data', d => { res.stderr += d; });
+  p.on('close', code => resolve({ ...res, status: code }));
+  p.stdin.end(c.json);
+});
+Promise.all(cases.map(async c => {
+  const res = await run(c);
   const spawns = (res.stderr || '').split(/\r?\n/).filter(l => l.startsWith('SPAWN ')).length;
   let v = null;
   try { v = JSON.parse((res.stdout || '').trim()); } catch {}
-  const ok = res.status === 0 && v !== null && v.decision === c.want && spawns === c.spawns && (c.want !== 'deny' || /device-lease\.ps1/.test(v.reason || ''));
+  const ok = res.status === 0 && v !== null && v.decision === c.want && spawns === c.spawns && (c.want !== 'deny' || new RegExp(c.match || 'device-lease\\.ps1').test(v.reason || ''));
   return { ok, name: c.name, detail: `exit=${res.status} spawns=${spawns} out=${(res.stdout || '').trim()}` };
-});
-process.stdout.write(JSON.stringify(out));
+})).then(out => process.stdout.write(JSON.stringify(out)));
 '@, [Text.UTF8Encoding]::new($false))
     $psi = [Diagnostics.ProcessStartInfo]::new('node')
     foreach ($a in $driver, $spy, $agyHook, $casesPath) { $psi.ArgumentList.Add($a) }

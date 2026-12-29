@@ -58,6 +58,8 @@ namespace PQShell.Modern.Ui
         private readonly ExternalControlWindow _externalControlWindow;
         private readonly SessionSkillRemoteHookAdapter? _sessionSkillHooks;
         private SessionStateDetector? _subscribedStateDetector;
+        private TerminalDeckRuntime? _subscribedDeckRuntime;
+        private bool _mainCloseConfirmed;
         private IDisposable? _terminalMirrorSubscription;
         private KitWindow? _consoleWindow;
         private bool _disposed;
@@ -249,8 +251,18 @@ namespace PQShell.Modern.Ui
                         PqScriptPath = (DataService as FilePortfolioDataService)?.PqScriptPath,
                         RepoRootResolver = ResolveRepoRootForKey,
                         SkillsRoots = ResolveDefaultSkillsRoots(),
+                        SessionLauncherAsync = async (startReq, ct) =>
+                        {
+                            TerminalSessionLaunchResult launched = await Registry.TerminalDeckModule
+                                .LaunchSessionAsync(startReq, ct)
+                                .ConfigureAwait(false);
+                            return launched.Session;
+                        },
                     });
-                SessionStateDetector detector = Registry.TerminalDeckModule.Runtime.StateDetector;
+                TerminalDeckRuntime deckRuntime = Registry.TerminalDeckModule.Runtime;
+                deckRuntime.HostLaunchFallback += OnTerminalHostLaunchFallback;
+                _subscribedDeckRuntime = deckRuntime;
+                SessionStateDetector detector = deckRuntime.StateDetector;
                 detector.StateChanged += OnTerminalBadgeStateChanged;
                 _subscribedStateDetector = detector;
             }
@@ -387,7 +399,9 @@ namespace PQShell.Modern.Ui
             _sessionSkillHooks?.MirrorWaitingState(
                 e.SessionId,
                 e.CurrentState == TerminalBadgeState.WaitingForInput,
-                e.Snapshot?.Reason);
+                e.Snapshot?.Reason,
+                e.Snapshot != null ? e.Snapshot.LifecycleState.ToString().ToLowerInvariant() : null,
+                e.Snapshot?.ExitCode);
         }
 
         private ISelectiveSessionLauncher CreateSelectiveSessionLauncher()
@@ -418,7 +432,7 @@ namespace PQShell.Modern.Ui
                             Command = "pwsh -NoLogo -NoProfile -NoExit -Command \"Write-Host ('Selective session for ' + $env:SZA_TICKET_TARGET) -ForegroundColor Cyan\"",
                             EnvironmentVariables = env
                         };
-                        TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                        TerminalSession session = LaunchDeckSession(startReq).Session;
                         Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
                         NavigateToModule(PqSurfaceIds.TerminalDeck);
                         return new SelectiveSessionLaunchResult
@@ -453,10 +467,11 @@ namespace PQShell.Modern.Ui
                         Title = plan.Title,
                         WorkingDirectory = plan.WorkingDirectory,
                         Command = plan.ShellCommand,
+                        Prompt = plan.SlashCommand,
                         EnvironmentVariables = new Dictionary<string, string>(plan.EnvironmentVariables, StringComparer.OrdinalIgnoreCase)
                     };
 
-                    TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                    TerminalSession session = LaunchDeckSession(startReq).Session;
                     Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
                     NavigateToModule(PqSurfaceIds.TerminalDeck);
                     return InboxAiQuizEscalationResult.Succeeded(
@@ -676,10 +691,11 @@ namespace PQShell.Modern.Ui
                             : request.Title,
                         WorkingDirectory = workDir,
                         Command = "pwsh -NoLogo -NoProfile -NoExit -Command \"Write-Host ('GUIDED RELEASE: ' + $env:SZA_RELEASE_PROJECT + ' ' + $env:SZA_RELEASE_VERSION + ' (preflight ' + $env:SZA_RELEASE_PREFLIGHT + ')') -ForegroundColor Yellow; Write-Host $env:SZA_RELEASE_GO_PROMPT\"",
+                        Prompt = request.Prompt,
                         EnvironmentVariables = env
                     };
 
-                    TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                    TerminalSession session = LaunchDeckSession(startReq).Session;
                     Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
                     NavigateToModule(PqSurfaceIds.TerminalDeck);
                     return Task.FromResult(ReleaseHookResult.Success(
@@ -870,12 +886,13 @@ namespace PQShell.Modern.Ui
                         Title = title,
                         WorkingDirectory = workDir,
                         Command = "pwsh -NoLogo -NoProfile -NoExit -Command \"" + notice + "Write-Host $env:SZA_HEALTH_DRAFT_PROMPT\"",
+                        Prompt = request.Prompt,
                         EnvironmentVariables = env
                     };
 
                     try
                     {
-                        TerminalSession session = Registry.TerminalDeckModule.SessionManager.CreateAndStartSession(startReq);
+                        TerminalSession session = LaunchDeckSession(startReq).Session;
                         Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
                         NavigateToModule(PqSurfaceIds.TerminalDeck);
                         return HealthHookResult.Success($"Opened draft AI session '{title}' in Session Deck.");
@@ -1255,20 +1272,90 @@ namespace PQShell.Modern.Ui
             Registry.WorkerObservatoryModule?.Coordinator.Start();
             KitWindow window = KitApp.OpenWindow(mainSpec, ownerHandle);
             MainWindow = window;
+            _mainCloseConfirmed = false;
             if (_panelFreshness.IsStale && !_staleBuildWarned)
             {
                 _staleBuildWarned = true;
                 window.Session.Notify(_panelFreshness.WarningText, Tone.Warning);
             }
             window.PreviewKeyDown += OnWindowPreviewKeyDown;
+            window.Closing += OnMainWindowClosing;
             window.Closed += (_, _) =>
             {
                 window.PreviewKeyDown -= OnWindowPreviewKeyDown;
+                window.Closing -= OnMainWindowClosing;
                 StopRemoteBridgeSync();
                 CloseAllTearOffWindows();
                 MainWindow = null;
             };
             return window;
+        }
+
+        private TerminalSessionLaunchResult LaunchDeckSession(TerminalSessionStartRequest startReq)
+        {
+            TerminalDeckModule deckModule = Registry.TerminalDeckModule
+                ?? throw new InvalidOperationException("Session Deck is not registered.");
+            return deckModule.LaunchSession(startReq);
+        }
+
+        private void OnTerminalHostLaunchFallback(object? sender, TerminalSessionLaunchFallbackEventArgs e)
+        {
+            if (_disposed || e == null)
+            {
+                return;
+            }
+            _coordinator.Console.Append(e.FormatLogLine(), CommandLogTone.Warning);
+        }
+
+        private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (_mainCloseConfirmed || _disposed || MainWindow == null)
+            {
+                return;
+            }
+            if (CloseToTrayPolicy?.Invoke() == true)
+            {
+                return;
+            }
+            TerminalDeckModule? deckModule = Registry.TerminalDeckModule;
+            if (deckModule == null)
+            {
+                return;
+            }
+            SafeCloseSessionCoordinator coord = deckModule.DeckWindow.DeckControl.SafeCloseCoordinator;
+            if (!coord.RequiresConfirmationForDeck(deckModule.DeckController))
+            {
+                _ = coord.DetachHostSessionsForWindowClose(deckModule.DeckController);
+                return;
+            }
+            e.Cancel = true;
+            _ = HandleMainWindowSafeCloseAsync(MainWindow, deckModule);
+        }
+
+        private async Task HandleMainWindowSafeCloseAsync(KitWindow window, TerminalDeckModule deckModule)
+        {
+            try
+            {
+                var presenter = new SafeCloseSessionDialog(() => MainWindow);
+                SafeCloseExecutionResult result = await deckModule.DeckWindow.DeckControl.SafeCloseCoordinator
+                    .GuardCloseDeckWindowAsync(deckModule.DeckController, presenter);
+                if (!result.AllowCloseUi || MainWindow == null)
+                {
+                    return;
+                }
+                await window.Dispatcher.InvokeAsync(() =>
+                {
+                    if (MainWindow != null)
+                    {
+                        _mainCloseConfirmed = true;
+                        window.Close();
+                    }
+                });
+            }
+            catch
+            {
+                // Keep window open if confirmation fails.
+            }
         }
 
         /// <summary>Set by the tray icon: true hides the main window on close. Unset, close really closes.</summary>
@@ -2192,9 +2279,15 @@ namespace PQShell.Modern.Ui
             if (MainWindow != null)
             {
                 MainWindow.PreviewKeyDown -= OnWindowPreviewKeyDown;
+                MainWindow.Closing -= OnMainWindowClosing;
             }
             StopRemoteBridgeSync();
             _externalControlWindow.Dispose();
+            if (_subscribedDeckRuntime != null)
+            {
+                _subscribedDeckRuntime.HostLaunchFallback -= OnTerminalHostLaunchFallback;
+                _subscribedDeckRuntime = null;
+            }
             if (_subscribedStateDetector != null)
             {
                 _subscribedStateDetector.StateChanged -= OnTerminalBadgeStateChanged;

@@ -16,6 +16,8 @@
          heredoc mentions, console python self-tests, malformed/empty JSON (fail-open), and explicit
          SZA_ALLOW_HOST_GUI=1 / SZA_HOOKS_OFF=1.
       5. Refuses unreadable, reassigned, computed, non-stage, or unset script variables with a literal-path hint.
+      6. Refuses a change of this PC's power state without `# owner-word: ..` (CANONR-1430); another computer,
+         status, cancel, wake, and a mention of the command pass.
 
     Exit codes: 0 all passed; 1 assertion failed.
 #>
@@ -262,6 +264,71 @@ try {
             $r = Invoke-Guard (Bash-Payload $cmd $scratch)
             Assert-That ($r.code -eq 2) "'$cmd' expected exit 2, got $($r.code)"
             Assert-That (-not $r.err.Contains($hint)) "'$cmd' should not contain var hint, got: $($r.err)"
+        }
+    }
+
+    Run-Case '11 a power change of this PC needs the owner''s word' {
+        $refused = @(
+            'filedo power restart --yes --json',
+            'filedo.exe power shutdown --delay 1m --yes',
+            'filedo power --yes --json screen-off',
+            'filedo power sleep --host local --yes',
+            '& "C:\Program Files\FileDO\filedo.exe" power hibernate --yes',
+            'filedo run --json -- shutdown /r /t 0',
+            'git status; shutdown /s /t 60',
+            'C:\Windows\System32\shutdown.exe -r -t 0',
+            'Restart-Computer -Force',
+            'if ($ok) { Stop-Computer }',
+            'cmd /c shutdown /r /t 0',
+            'pwsh -NoProfile -Command "Start-Sleep 5; Restart-Computer -Force"',
+            'Start-Process shutdown -ArgumentList ''/r /t 0'' -Verb RunAs',
+            'rundll32.exe powrprof.dll,SetSuspendState 0,1,0',
+            'nircmd monitor off',
+            'CyrFlip.exe device sleep --json',
+            'FastMediaSorterCompanion.exe device restart --json | Out-String'
+        )
+        foreach ($cmd in $refused) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 2 -and $r.err.Contains('owner-word:')) "'$cmd' expected a refusal, got $($r.code): $($r.err)"
+            $r = Invoke-Guard (Bash-Payload "$cmd # owner-word: restart it now" $scratch)
+            Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' with the owner's word, got $($r.code): $($r.err)"
+        }
+        foreach ($empty in '# owner-word:', '# owner-word: <what the owner wrote>') {
+            $r = Invoke-Guard (Bash-Payload "filedo power restart --yes $empty" $scratch)
+            Assert-That ($r.code -eq 2) "an empty owner's word '$empty' must not pass, got $($r.code)"
+        }
+        $env:SZA_ALLOW_HOST_GUI = '1'
+        try { Assert-That ((Invoke-Guard (Bash-Payload 'Restart-Computer' $scratch)).code -eq 2) 'SZA_ALLOW_HOST_GUI must not open the power check' }
+        finally { $env:SZA_ALLOW_HOST_GUI = $null }
+    }
+
+    Run-Case '12 other computers, harmless power calls and mentions are allowed' {
+        foreach ($cmd in @(
+            'filedo power status --json',
+            'filedo power cancel --json',
+            'filedo power screen-on',
+            'filedo power wake --mac 00-11-22-AA-BB-CC',
+            'filedo power restart --host SZAMEDIA --yes --json',
+            'filedo can power --json',
+            'filedo find-text docs --pattern "power restart" --json',
+            'shutdown /a',
+            'shutdown /r /m \\SZAMEDIA /t 0',
+            'Restart-Computer -ComputerName SZAMEDIA',
+            'Restart-Computer -WhatIf',
+            'ssh STAGING shutdown /r /t 3',
+            'pwsh -NoProfile -File tools/harness/devices/windows-host.ps1 run -Name W25 -Command "Restart-Computer" -AllowRestart',
+            'pwsh tools/harness/devices/windows-host.ps1 run -Name W25 -Command "shutdown /r /t 0"',
+            'fms-agent run SZAMEDIA "device restart" --json',
+            'dotnet build-server shutdown',
+            'filedo vm restart STAGING --json',
+            'CyrFlip.exe device volume-get --json',
+            'git commit -m "refuse filedo power restart; shutdown /r"',
+            'rg -n "Restart-Computer" tools',
+            '"shutdown /r /t 0" | Out-File note.txt',
+            "cat <<'EOF' > note.md`nshutdown /r /t 0`nEOF"
+        )) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' expected exit 0, got $($r.code): $($r.err)"
         }
     }
 }

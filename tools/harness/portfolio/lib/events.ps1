@@ -188,7 +188,7 @@ function Get-PqEventNames {
         'lease.observed', 'lock.observed',
         'log.error', 'log.rotate',
         'owner.action',
-        'pass.beat', 'pass.end', 'pass.firstOutput', 'pass.halt', 'pass.kill', 'pass.launch', 'pass.limit', 'pass.providerError',
+        'pass.beat', 'pass.end', 'pass.firstOutput', 'pass.halt', 'pass.kill', 'pass.launch', 'pass.limit', 'pass.message', 'pass.providerError',
         'pass.stall', 'pass.timeout',
         'poll.change', 'poll.summary',
         'queue.edited', 'queue.row',

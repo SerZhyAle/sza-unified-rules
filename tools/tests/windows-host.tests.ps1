@@ -132,7 +132,7 @@ try {
         Assert-That (@(Get-ChildItem -LiteralPath $fake -Filter 'sza-host-*').Count -eq 0) 'the uploaded script must be gone'
     }
     Run-Case '3. a restart is refused on a host, not on a stage' {
-        foreach ($line in 'Restart-Computer -Force', 'shutdown /r /t 0', 'shutdown.exe -s') {
+        foreach ($line in 'Restart-Computer -Force', 'shutdown /r /t 0', 'shutdown.exe -s', 'filedo power restart --yes --json', '& "C:\Tools\filedo.exe" power --delay 1m sleep --yes') {
             $r = Invoke-Tool 'run' @{ Name = 'live'; Command = $line }
             Assert-That ($r.Code -eq 2 -and $r.Text -like '*may not be restarted*' -and -not (Test-Called)) "${line}: $($r.Code) $($r.Text)"
         }
@@ -140,6 +140,7 @@ try {
         Assert-That ((Invoke-Tool 'run' @{ Name = 'live'; Command = $quoted; AllowRestart = $true }).Code -eq 0) '-AllowRestart must let it through'
         Assert-That ((Invoke-Tool 'run' @{ Name = 'stage1'; Command = $quoted }).Code -eq 0) 'a stage may be restarted'
         Assert-That ((Invoke-Tool 'run' @{ Name = 'live'; Command = "'shutdown log'" }).Code -eq 0) 'the bare word is no restart'
+        Assert-That ((Invoke-Tool 'run' @{ Name = 'live'; Command = "'filedo power status --json'" }).Code -eq 0) 'power status is no restart'
     }
     Run-Case '4. push and pull copy; protected and relative paths are refused' {
         $item = Join-Path $project 'a.txt'

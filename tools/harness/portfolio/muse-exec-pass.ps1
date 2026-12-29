@@ -138,6 +138,8 @@ $museArgs += @('--', $Prompt)
 
 Remove-Item Env:META_API_KEY -ErrorAction SilentlyContinue
 $env:MUSE_CONTRIBUTOR_MODE = '0'
+if ([string]::IsNullOrWhiteSpace($env:SZA_AGENT_RUNTIME)) { $env:SZA_AGENT_RUNTIME = 'muse-code' }
+if ([string]::IsNullOrWhiteSpace($env:SZA_AGENT_MODEL) -and $Model -and $Model -cne 'default') { $env:SZA_AGENT_MODEL = $Model }
 
 # A native command that writes to stderr must not end this script.
 $ErrorActionPreference = 'Continue'

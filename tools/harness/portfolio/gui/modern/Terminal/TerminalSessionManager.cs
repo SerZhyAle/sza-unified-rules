@@ -40,7 +40,7 @@ namespace PQShell.Modern.Terminal
                 throw new ArgumentNullException(nameof(request));
             }
 
-            var session = new TerminalSession(request, _hostFactory);
+            var session = new TerminalSession(request, request.HostFactory ?? _hostFactory);
             List<GlobalMirrorSubscription> mirrorsToAttach;
 
             lock (_syncRoot)
@@ -294,6 +294,49 @@ namespace PQShell.Modern.Terminal
             GetSession(sessionId).Terminate(exitCode, reason);
         }
 
+        public bool TryGetSessionByHostId(string hostSessionId, out TerminalSession? session)
+        {
+            if (string.IsNullOrWhiteSpace(hostSessionId))
+            {
+                session = null;
+                return false;
+            }
+
+            string target = hostSessionId.Trim();
+            lock (_syncRoot)
+            {
+                foreach (TerminalSession candidate in _sessions.Values)
+                {
+                    if (candidate.IsHostBacked &&
+                        string.Equals(candidate.Metadata.HostSessionId, target, StringComparison.Ordinal))
+                    {
+                        session = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            session = null;
+            return false;
+        }
+
+        public IReadOnlyList<TerminalSession> GetHostBackedSessions()
+        {
+            var hostBacked = new List<TerminalSession>();
+            lock (_syncRoot)
+            {
+                foreach (TerminalSession session in _sessions.Values)
+                {
+                    if (session.IsHostBacked)
+                    {
+                        hostBacked.Add(session);
+                    }
+                }
+            }
+
+            return hostBacked;
+        }
+
         public bool RemoveSession(string sessionId, bool terminateIfRunning = false)
         {
             TerminalSession? session;
@@ -317,6 +360,35 @@ namespace PQShell.Modern.Terminal
             if (terminateIfRunning && session.IsAlive)
             {
                 session.Terminate(1, "removed");
+            }
+
+            session.Dispose();
+            SessionRemoved?.Invoke(this, sessionId);
+            return true;
+        }
+
+        /// <summary>
+        /// Detaches a host-backed (or already exited) session from the manager without calling stop/terminate on the host.
+        /// Throws <see cref="InvalidOperationException"/> if the session is live and not host-backed.
+        /// </summary>
+        public bool DetachSession(string sessionId)
+        {
+            TerminalSession? session;
+            lock (_syncRoot)
+            {
+                if (!_sessions.TryGetValue(sessionId, out session))
+                {
+                    return false;
+                }
+
+                if (session.IsAlive && !session.IsHostBacked)
+                {
+                    throw new InvalidOperationException(
+                        $"Session '{sessionId}' is a live local session. Stop it or use RemoveSession(terminateIfRunning: true).");
+                }
+
+                _sessions.Remove(sessionId);
+                session.StateChanged -= OnSessionStateChanged;
             }
 
             session.Dispose();

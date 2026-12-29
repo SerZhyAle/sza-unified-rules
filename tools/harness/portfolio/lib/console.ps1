@@ -17,6 +17,7 @@
 #                                            the same live view inside the worker window (see the block above them).
 
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoSessionOutput')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-session.ps1') }
 $script:PqAgyBrainCache = @{}
 
 function Format-PqTranscriptRecord([string]$Line) {
@@ -722,36 +723,752 @@ function ConvertTo-PqCompactRecords {
     return @($out)
 }
 
+function Resolve-PqFollowerHostInfo {
+    param([Parameter(Mandatory)]$State)
+    $ticket = if ($State.ContainsKey('ticket')) { [string]$State.ticket } else { '' }
+    $repo = if ($State.ContainsKey('repo')) { [string]$State.repo } else { '' }
+    $instance = if ($State.ContainsKey('instance')) { [string]$State.instance } else { '' }
+    $slot = if ($State.ContainsKey('slot')) { [int]$State.slot } else { 0 }
+    $acPath = if ($State.ContainsKey('activeChildPath')) { [string]$State.activeChildPath } else { '' }
+
+    $candidates = [Collections.Generic.List[string]]::new()
+    if ($acPath) {
+        $candidates.Add($acPath)
+    }
+    elseif ($instance -and $repo) {
+        try {
+            $paths = Get-PqRepoPaths -RepoPath $repo
+            $primary = Join-Path $paths.TempDir "active-child.$instance.json"
+            $State.activeChildPath = $primary
+            $candidates.Add($primary)
+            $fallback = Join-Path $paths.RunsDir "child-$instance.json"
+            if ($fallback -cne $primary) { $candidates.Add($fallback) }
+        }
+        catch { }
+    }
+    if ($slot -gt 0) {
+        try {
+            $wf = Join-Path (Join-Path (Get-PqRoot) 'run') "worker-$slot.json"
+            $candidates.Add($wf)
+        }
+        catch { }
+    }
+
+    foreach ($cand in $candidates) {
+        if (-not $cand -or -not [IO.File]::Exists($cand)) { continue } # native-guard: polled live tail
+        $rec = Read-PqState $cand
+        if ($null -eq $rec) { continue }
+        $recTicket = [string](Get-PqValue $rec 'ticket' '')
+        if ($ticket -and $recTicket -and $recTicket -cne $ticket) { continue }
+        $lb = [string](Get-PqValue $rec 'launchBackend' '')
+        $sid = [string](Get-PqValue $rec 'sessionId' '')
+        if ($lb -or $sid) {
+            return @{
+                launchBackend  = $lb
+                sessionId      = $sid
+                sessionLogPath = [string](Get-PqValue $rec 'sessionLogPath' '')
+                filedoExe      = [string](Get-PqValue $rec 'filedoExe' '')
+                fallbackReason = [string](Get-PqValue $rec 'fallbackReason' '')
+            }
+        }
+    }
+    return $null
+}
+
+function Read-PqSessionLogFallback {
+    param([string]$Path, [long]$Offset = 0)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { # native-guard: polled live tail
+        return @{ text = ''; nextOffset = $Offset }
+    }
+    $fs = $null
+    try {
+        $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        if ($Offset -gt $fs.Length) { $Offset = [long]0 }
+        if ($fs.Length -le $Offset) {
+            return @{ text = ''; nextOffset = $Offset }
+        }
+        $null = $fs.Seek($Offset, [IO.SeekOrigin]::Begin)
+        $remaining = [int][Math]::Min([long]65536, $fs.Length - $Offset)
+        $buf = [byte[]]::new($remaining)
+        $read = 0
+        while ($read -lt $remaining) {
+            $n = $fs.Read($buf, $read, $remaining - $read)
+            if ($n -le 0) { break }
+            $read += $n
+        }
+        return @{
+            text       = [Text.Encoding]::UTF8.GetString($buf, 0, $read)
+            nextOffset = $Offset + [long]$read
+        }
+    }
+    catch {
+        return @{ text = ''; nextOffset = $Offset }
+    }
+    finally {
+        if ($null -ne $fs) { $fs.Dispose() }
+    }
+}
+
+function Get-PqHostTextContent {
+    param($Obj)
+    if ($null -eq $Obj) { return '' }
+    if ($Obj -is [string]) { return $Obj }
+    if ($Obj -is [Collections.IEnumerable] -and $Obj -isnot [Collections.IDictionary]) {
+        $parts = [Collections.Generic.List[string]]::new()
+        foreach ($el in $Obj) {
+            if ($null -eq $el) { continue }
+            if ($el -is [string]) { if ($el) { $parts.Add($el) }; continue }
+            $t = [string](Get-PqValue $el 'text' (Get-PqValue $el 'content' ''))
+            if ($t) { $parts.Add($t) }
+        }
+        return ($parts -join ' ')
+    }
+    return [string](Get-PqValue $Obj 'text' (Get-PqValue $Obj 'content' ''))
+}
+
+function Flush-PqFollowerDelta {
+    param(
+        [Parameter(Mandatory)]$State,
+        [Parameter(Mandatory)]$Out,
+        [ValidateSet('raw', 'compact')][string]$Mode = 'compact'
+    )
+    $buf = if ($State.ContainsKey('deltaBuf')) { [string]$State.deltaBuf } else { '' }
+    if ([string]::IsNullOrWhiteSpace($buf)) {
+        $State.deltaBuf = ''
+        return
+    }
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 1) + '..' } else { $s } }
+    foreach ($ln in ($buf -split '\r?\n')) {
+        if (-not $ln.Trim()) { continue }
+        if ($Mode -ceq 'compact') {
+            foreach ($s in @(Format-PqStageText -Text $ln)) { Add-PqCompactLine -State $State -Out $Out -Line $s }
+        }
+        else {
+            $Out.Add('> ' + (& $cut $ln 240))
+        }
+    }
+    $State.deltaBuf = ''
+    $State.deltaEmitted = $true
+    $itemId = if ($State.ContainsKey('deltaItemId')) { [string]$State.deltaItemId } else { '' }
+    if ($itemId -and $State.ContainsKey('emittedAgentItems') -and $null -ne $State.emittedAgentItems) {
+        [void]$State.emittedAgentItems.Add($itemId)
+    }
+}
+
+function Add-PqFollowerDeltaChunk {
+    param(
+        [Parameter(Mandatory)]$State,
+        [Parameter(Mandatory)]$Out,
+        [ValidateSet('raw', 'compact')][string]$Mode = 'compact',
+        [string]$Text = '',
+        [string]$ItemId = ''
+    )
+    if ([string]::IsNullOrEmpty($Text)) { return }
+    $curId = if ($State.ContainsKey('deltaItemId')) { [string]$State.deltaItemId } else { '' }
+    if ($ItemId -and $curId -and $ItemId -cne $curId) {
+        Flush-PqFollowerDelta -State $State -Out $Out -Mode $Mode
+    }
+    if ($ItemId) { $State.deltaItemId = $ItemId }
+    $State.deltaBuf = ([string]($(if ($State.ContainsKey('deltaBuf')) { $State.deltaBuf } else { '' }))) + $Text
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 1) + '..' } else { $s } }
+    $nl = $State.deltaBuf.LastIndexOf("`n")
+    if ($nl -ge 0) {
+        $complete = $State.deltaBuf.Substring(0, $nl)
+        $State.deltaBuf = $State.deltaBuf.Substring($nl + 1)
+        foreach ($ln in ($complete -split '\r?\n')) {
+            if (-not $ln.Trim()) { continue }
+            if ($Mode -ceq 'compact') {
+                foreach ($s in @(Format-PqStageText -Text $ln)) { Add-PqCompactLine -State $State -Out $Out -Line $s }
+            }
+            else {
+                $Out.Add('> ' + (& $cut $ln 240))
+            }
+        }
+        $State.deltaEmitted = $true
+        $effId = if ($State.ContainsKey('deltaItemId')) { [string]$State.deltaItemId } else { '' }
+        if ($effId -and $State.ContainsKey('emittedAgentItems') -and $null -ne $State.emittedAgentItems) {
+            [void]$State.emittedAgentItems.Add($effId)
+        }
+    }
+}
+
+function Format-PqSessionHostRecord {
+    param(
+        [string]$Line = '',
+        [Parameter(Mandatory)]$State,
+        [ValidateSet('raw', 'compact')][string]$Mode = 'compact',
+        [Parameter(Mandatory)]$Out
+    )
+    if ([string]::IsNullOrWhiteSpace($Line)) { return }
+    $cut = { param($t, $n) $s = ([string]$t -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 1) + '..' } else { $s } }
+    $repo = [string]$State.repo
+    $raw = $Line.TrimEnd("`r")
+    $stream = ''
+    $stripped = $raw.Trim()
+    if ($stripped -match '^\[(stdout|stderr|stdin|message|user)\]\s*(.*)$') {
+        $stream = $Matches[1].ToLowerInvariant()
+        $stripped = $Matches[2].Trim()
+    }
+    if (-not $stripped) { return }
+
+    $emitLine = {
+        param([string]$Display)
+        if ([string]::IsNullOrWhiteSpace($Display)) { return }
+        Flush-PqFollowerDelta -State $State -Out $Out -Mode $Mode
+        if ($Mode -ceq 'compact') { Add-PqCompactLine -State $State -Out $Out -Line $Display }
+        else { $Out.Add($Display) }
+    }
+    $emitUserMessage = {
+        param([string]$Text, [string]$Sender = '')
+        $clean = (& $cut $Text $(if ($Mode -ceq 'compact') { 140 } else { 240 }))
+        if (-not $clean) { return }
+        $attr = if ($Sender) { "[$Sender] " } else { '' }
+        if ($Mode -ceq 'compact') { & $emitLine ('* Message    ' + $attr + $clean) }
+        else { & $emitLine ('* user: ' + $attr + $clean) }
+    }
+
+    if (-not $State.ContainsKey('seenUserItems') -or $null -eq $State.seenUserItems) { $State.seenUserItems = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+    if (-not $State.ContainsKey('seenEditItems') -or $null -eq $State.seenEditItems) { $State.seenEditItems = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+    if (-not $State.ContainsKey('emittedAgentItems') -or $null -eq $State.emittedAgentItems) { $State.emittedAgentItems = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+
+    if ($stripped.StartsWith('{')) {
+        $rec = $null
+        try { $rec = ConvertFrom-Json -InputObject $stripped -DateKind String } catch { $rec = $null }
+        if ($null -ne $rec) {
+            $method = [string](Get-PqValue $rec 'method' '')
+            $type = [string](Get-PqValue $rec 'type' '')
+            $params = Get-PqValue $rec 'params'
+
+            if ($method) {
+                if ($method -ceq 'item/agentMessage/delta') {
+                    $deltaText = [string](Get-PqValue $params 'delta' (Get-PqValue $params 'text' ''))
+                    $itemId = [string](Get-PqValue $params 'itemId' (Get-PqValue $params 'item_id' ''))
+                    Add-PqFollowerDeltaChunk -State $State -Out $Out -Mode $Mode -Text $deltaText -ItemId $itemId
+                    return
+                }
+                if ($method -cin @('item/reasoning/summaryTextDelta', 'item/reasoning/textDelta')) {
+                    $t = [string](Get-PqValue $params 'delta' (Get-PqValue $params 'text' ''))
+                    if ($t.Trim()) {
+                        if ($Mode -ceq 'compact') { & $emitLine ('+ Think      ' + (& $cut $t 120)) }
+                        else { & $emitLine ('~ ' + (& $cut $t 240)) }
+                    }
+                    return
+                }
+                if ($method -ceq 'turn/started') {
+                    if ($Mode -ceq 'compact') { & $emitLine '+ Turn       started' }
+                    else { & $emitLine '* turn started' }
+                    return
+                }
+                if ($method -ceq 'turn/completed') {
+                    $turnObj = Get-PqValue $params 'turn'
+                    $st = [string](Get-PqValue $turnObj 'status' (Get-PqValue $params 'status' 'completed'))
+                    if ($st -ceq 'failed') {
+                        $errObj = Get-PqValue $turnObj 'error'
+                        if ($null -eq $errObj) { $errObj = Get-PqValue $params 'error' }
+                        $msg = [string](Get-PqValue $errObj 'message' 'turn failed')
+                        & $emitLine ('! ' + (& $cut $msg 160))
+                    }
+                    elseif ($st -ceq 'interrupted') {
+                        if ($Mode -ceq 'compact') { & $emitLine '* Turn       interrupted' }
+                        else { & $emitLine '* turn interrupted' }
+                    }
+                    else {
+                        if ($Mode -ceq 'compact') { & $emitLine '* Turn       completed' }
+                        else { & $emitLine '* turn completed' }
+                    }
+                    return
+                }
+                if ($method -cin @('item/started', 'item/completed')) {
+                    $item = Get-PqValue $params 'item'
+                    if ($null -eq $item) { $item = $params }
+                    $itemType = [string](Get-PqValue $item 'type' '')
+                    $itemId = [string](Get-PqValue $item 'id' '')
+                    $isCompleted = ($method -ceq 'item/completed')
+
+                    if ($itemType -cin @('userMessage', 'user_message')) {
+                        if ($itemId -and -not $State.seenUserItems.Add($itemId)) { return }
+                        $uText = Get-PqHostTextContent (Get-PqValue $item 'content')
+                        if (-not $uText) { $uText = [string](Get-PqValue $item 'text' (Get-PqValue $params 'text' '')) }
+                        $sender = [string](Get-PqValue $item 'sender' (Get-PqValue $params 'sender' ''))
+                        & $emitUserMessage $uText $sender
+                        return
+                    }
+                    if ($itemType -cin @('agentMessage', 'assistantMessage')) {
+                        if (-not $isCompleted) {
+                            if ($itemId -and -not $State.emittedAgentItems.Contains($itemId)) {
+                                $State.deltaEmitted = $false
+                                $State.deltaItemId = $itemId
+                            }
+                            return
+                        }
+                        Flush-PqFollowerDelta -State $State -Out $Out -Mode $Mode
+                        if ($itemId -and $State.emittedAgentItems.Contains($itemId)) {
+                            $State.deltaEmitted = $false
+                            return
+                        }
+                        if (-not $itemId -and [bool]($(if ($State.ContainsKey('deltaEmitted')) { $State.deltaEmitted } else { $false }))) {
+                            $State.deltaEmitted = $false
+                            return
+                        }
+                        $aText = [string](Get-PqValue $item 'text' '')
+                        if (-not $aText) { $aText = Get-PqHostTextContent (Get-PqValue $item 'content') }
+                        if ($aText.Trim()) {
+                            if ($itemId) { [void]$State.emittedAgentItems.Add($itemId) }
+                            if ($Mode -ceq 'compact') {
+                                foreach ($s in @(Format-PqStageText -Text $aText)) { & $emitLine $s }
+                            }
+                            else {
+                                & $emitLine ('> ' + (& $cut $aText 240))
+                            }
+                        }
+                        return
+                    }
+                    if ($itemType -ceq 'reasoning') {
+                        if (-not $isCompleted) { return }
+                        $rText = Get-PqHostTextContent (Get-PqValue $item 'summary')
+                        if (-not $rText) { $rText = Get-PqHostTextContent (Get-PqValue $item 'text' (Get-PqValue $item 'content')) }
+                        if ($rText.Trim()) {
+                            if ($Mode -ceq 'compact') { & $emitLine ('+ Think      ' + (& $cut $rText 120)) }
+                            else { & $emitLine ('~ ' + (& $cut $rText 240)) }
+                        }
+                        return
+                    }
+                    if ($itemType -ceq 'commandExecution') {
+                        if (-not $isCompleted) {
+                            $rawCmd = Get-PqValue $item 'command' (Get-PqValue $item 'cmd' '')
+                            $cmdStr = if ($rawCmd -is [Collections.IEnumerable] -and $rawCmd -isnot [string]) { (@($rawCmd) | ForEach-Object { [string]$_ }) -join ' ' } else { [string]$rawCmd }
+                            if ($cmdStr.Trim()) {
+                                if ($Mode -ceq 'compact') { & $emitLine (Format-PqCompactCommand -Cmd $cmdStr -RepoPath $repo) }
+                                else { & $emitLine ('. Shell ' + (& $cut $cmdStr 120)) }
+                            }
+                        }
+                        else {
+                            $ec = Get-PqValue $item 'exitCode' (Get-PqValue $item 'exit_code' $null)
+                            if ($null -ne $ec -and [int]$ec -gt 0) { & $emitLine ('! exit code ' + [int]$ec) }
+                        }
+                        return
+                    }
+                    if ($itemType -cin @('fileChange', 'patch')) {
+                        if ($itemId -and -not $State.seenEditItems.Add($itemId)) { return }
+                        $pathsList = [Collections.Generic.List[string]]::new()
+                        foreach ($ch in @(Get-PqValue $item 'changes' @())) {
+                            $cp = [string](Get-PqValue $ch 'path' (Get-PqValue $ch 'file' ''))
+                            if ($cp) { $pathsList.Add($cp) }
+                        }
+                        if ($pathsList.Count -eq 0) {
+                            $sp = [string](Get-PqValue $item 'path' (Get-PqValue $item 'file' ''))
+                            if ($sp) { $pathsList.Add($sp) }
+                        }
+                        foreach ($fp in $pathsList) {
+                            $short = Format-PqShortPath $fp $repo
+                            if ($Mode -ceq 'compact') { & $emitLine "  edit  $short" }
+                            else { & $emitLine ". Edit $short" }
+                        }
+                        return
+                    }
+                    if ($itemType -cin @('mcpToolCall', 'toolCall', 'dynamicToolCall')) {
+                        if (-not $isCompleted) {
+                            $tName = [string](Get-PqValue $item 'tool' (Get-PqValue $item 'name' $itemType))
+                            $tArgs = Get-PqValue $item 'arguments' (Get-PqValue $item 'input' $null)
+                            $argStr = ''
+                            if ($tArgs -is [string]) { $argStr = $tArgs }
+                            elseif ($null -ne $tArgs) {
+                                foreach ($k in @('path', 'file_path', 'command', 'pattern', 'query', 'url', 'paths')) {
+                                    $v = Get-PqValue $tArgs $k
+                                    if ($null -ne $v) {
+                                        $argStr = if ($v -is [Collections.IEnumerable] -and $v -isnot [string]) { [string](@($v) | Select-Object -First 1) } else { [string]$v }
+                                        if ($argStr) { break }
+                                    }
+                                }
+                            }
+                            if ($Mode -ceq 'compact') {
+                                if ($tName -match '(?i)(?:^|__)(read|read_file|read_text|find_text|list|glob|grep|ls|file_info|exists|sizes)$') {
+                                    & $emitLine "__READ__:$(Format-PqShortPath $argStr $repo)"
+                                }
+                                elseif ($tName -match '(?i)(?:^|__)(edit|write|edit_file|write_file|replace_text|multiedit)$') {
+                                    & $emitLine "  edit  $(Format-PqShortPath $argStr $repo)"
+                                }
+                                elseif ($tName -match '(?i)(?:^|__)(shell|bash|powershell|run_command)$' -and $argStr) {
+                                    & $emitLine (Format-PqCompactCommand -Cmd $argStr -RepoPath $repo)
+                                }
+                                else {
+                                    $shortArg = if ($argStr) { ' ' + (& $cut (Format-PqShortPath $argStr $repo) 100) } else { '' }
+                                    & $emitLine ('. ' + $tName + $shortArg)
+                                }
+                            }
+                            else {
+                                $shortArg = if ($argStr) { ' ' + (& $cut $argStr 120) } else { '' }
+                                & $emitLine ('. ' + $tName + $shortArg)
+                            }
+                        }
+                        else {
+                            $st = [string](Get-PqValue $item 'status' '')
+                            $errObj = Get-PqValue $item 'error' $null
+                            if ($st -ceq 'failed' -or $null -ne $errObj) {
+                                $errMsg = if ($errObj -is [string]) { $errObj } elseif ($null -ne $errObj) { [string](Get-PqValue $errObj 'message' 'tool failed') } else { 'tool failed' }
+                                & $emitLine ('! ' + (& $cut $errMsg 160))
+                            }
+                        }
+                        return
+                    }
+                    return
+                }
+                if ($method -cin @('userMessage', 'user_message') -or ($stream -ceq 'stdin' -and $method -cin @('turn/steer', 'turn/start', 'session/prompt'))) {
+                    $inText = Get-PqHostTextContent (Get-PqValue $params 'input')
+                    if (-not $inText) { $inText = Get-PqHostTextContent (Get-PqValue $params 'prompt') }
+                    if (-not $inText) { $inText = [string](Get-PqValue $params 'text' (Get-PqValue $params 'message' '')) }
+                    $sender = [string](Get-PqValue $params 'sender' '')
+                    & $emitUserMessage $inText $sender
+                    return
+                }
+                if ($method -ceq 'session/update') {
+                    $upd = Get-PqValue $params 'update'
+                    if ($null -eq $upd) { $upd = $params }
+                    $kind = [string](Get-PqValue $upd 'sessionUpdate' '')
+                    if ($kind -ceq 'agent_message_chunk') {
+                        $cText = Get-PqHostTextContent (Get-PqValue $upd 'content')
+                        if (-not $cText) { $cText = [string](Get-PqValue $upd 'text' '') }
+                        Add-PqFollowerDeltaChunk -State $State -Out $Out -Mode $Mode -Text $cText -ItemId 'acp-agent'
+                        return
+                    }
+                    if ($kind -ceq 'agent_thought_chunk') {
+                        $tText = Get-PqHostTextContent (Get-PqValue $upd 'content')
+                        if (-not $tText) { $tText = [string](Get-PqValue $upd 'text' '') }
+                        if ($tText.Trim()) {
+                            if ($Mode -ceq 'compact') { & $emitLine ('+ Think      ' + (& $cut $tText 120)) }
+                            else { & $emitLine ('~ ' + (& $cut $tText 240)) }
+                        }
+                        return
+                    }
+                    if ($kind -ceq 'tool_call') {
+                        $title = [string](Get-PqValue $upd 'title' (Get-PqValue $upd 'name' 'tool'))
+                        $tk = [string](Get-PqValue $upd 'kind' '')
+                        if ($Mode -ceq 'compact') {
+                            $rawIn = Get-PqValue $upd 'rawInput'
+                            $locPath = ''
+                            foreach ($loc in @(Get-PqValue $upd 'locations' @())) {
+                                $lp = [string](Get-PqValue $loc 'path' '')
+                                if ($lp) { $locPath = $lp; break }
+                            }
+                            if ($tk -cin @('read', 'search') -or $title -match '(?i)^(?:read|search|find|list|grep|glob)\b') {
+                                $target = $locPath
+                                if (-not $target -and $null -ne $rawIn) {
+                                    foreach ($rk in @('path', 'Path', 'file_path', 'paths', 'pattern', 'query')) {
+                                        $rv = Get-PqValue $rawIn $rk
+                                        if ($null -ne $rv) {
+                                            $target = if ($rv -is [Collections.IEnumerable] -and $rv -isnot [string]) { [string](@($rv) | Select-Object -First 1) } else { [string]$rv }
+                                            if ($target) { break }
+                                        }
+                                    }
+                                }
+                                if (-not $target) { $target = ($title -replace '(?i)^(?:read|search|find|list|grep|glob)\s*', '') }
+                                & $emitLine "__READ__:$(Format-PqShortPath $target $repo)"
+                            }
+                            elseif ($tk -ceq 'edit') {
+                                $target = $locPath
+                                if (-not $target -and $null -ne $rawIn) {
+                                    foreach ($rk in @('path', 'Path', 'file_path', 'paths')) {
+                                        $rv = Get-PqValue $rawIn $rk
+                                        if ($null -ne $rv) {
+                                            $target = if ($rv -is [Collections.IEnumerable] -and $rv -isnot [string]) { [string](@($rv) | Select-Object -First 1) } else { [string]$rv }
+                                            if ($target) { break }
+                                        }
+                                    }
+                                }
+                                if (-not $target) { $target = ($title -replace '(?i)^(?:edit|write|update|patch|modify|replace_text|edit_file|write_file)\s+', '') }
+                                & $emitLine "  edit  $(Format-PqShortPath $target $repo)"
+                            }
+                            elseif ($tk -ceq 'execute') {
+                                $cmdText = $title
+                                if ($title -match '(?i)^(?:run_command|shell|bash|powershell|execute)$' -and $null -ne $rawIn) {
+                                    $rc = [string](Get-PqValue $rawIn 'command' (Get-PqValue $rawIn 'CommandLine' ''))
+                                    if ($rc) { $cmdText = $rc }
+                                }
+                                & $emitLine (Format-PqCompactCommand -Cmd $cmdText -RepoPath $repo)
+                            }
+                            else {
+                                & $emitLine ('. ' + (& $cut $title 120))
+                            }
+                        }
+                        else {
+                            & $emitLine ('. ' + (& $cut $title 120))
+                        }
+                        return
+                    }
+                    if ($kind -ceq 'tool_call_update') {
+                        if ([string](Get-PqValue $upd 'status' '') -ceq 'failed') {
+                            $detail = [string](Get-PqValue $upd 'title' '')
+                            if (-not $detail.Trim()) { $detail = Get-PqHostTextContent (Get-PqValue $upd 'content') }
+                            if (-not $detail.Trim()) {
+                                $ro = Get-PqValue $upd 'rawOutput'
+                                if ($ro -is [string]) { $detail = $ro }
+                                elseif ($null -ne $ro) { $detail = [string](Get-PqValue $ro 'error' (Get-PqValue $ro 'message' '')) }
+                            }
+                            if (-not $detail.Trim()) { $detail = [string](Get-PqValue $upd 'toolCallId' '') }
+                            if (-not $detail.Trim()) { $detail = 'tool failed' }
+                            & $emitLine ('! ' + (& $cut $detail 140))
+                        }
+                        return
+                    }
+                    if ($kind -ceq 'plan') {
+                        if ($Mode -ceq 'compact') {
+                            foreach ($entry in @(Get-PqValue $upd 'entries' @())) {
+                                if ([string](Get-PqValue $entry 'status' '') -ceq 'in_progress') {
+                                    $pc = [string](Get-PqValue $entry 'content' '')
+                                    if ($pc.Trim()) {
+                                        & $emitLine ('+ Step       ' + (& $cut $pc 120))
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                        return
+                    }
+                    if ($kind -cin @('user_message_chunk', 'user_message')) {
+                        $uText = Get-PqHostTextContent (Get-PqValue $upd 'content')
+                        if (-not $uText) { $uText = [string](Get-PqValue $upd 'text' '') }
+                        & $emitUserMessage $uText ([string](Get-PqValue $upd 'sender' ''))
+                        return
+                    }
+                    if ($kind -cin @('usage_update', 'config_option_update', 'session_info_update', 'available_commands_update', 'current_mode_update')) {
+                        return
+                    }
+                    return
+                }
+                if ($method -ceq 'error') {
+                    $errObj = Get-PqValue $params 'error'
+                    $msg = [string](Get-PqValue $errObj 'message' (Get-PqValue $params 'message' 'error'))
+                    & $emitLine ('! ' + (& $cut $msg 160))
+                    return
+                }
+                if ($method -cin @('thread/tokenUsage/updated', 'account/rateLimits/updated', 'thread/started', 'thread/status/changed', 'item/commandExecution/outputDelta')) {
+                    return
+                }
+                return
+            }
+
+            if ($type) {
+                if ($type -ceq 'assistant') {
+                    Flush-PqFollowerDelta -State $State -Out $Out -Mode $Mode
+                    $hadStream = ($State.ContainsKey('deltaEmitted') -and [bool]$State.deltaEmitted -and $State.ContainsKey('deltaItemId') -and [string]$State.deltaItemId -ceq 'claude-stream')
+                    $State.deltaEmitted = $false
+                    $State.deltaItemId = ''
+                    $isApiErr = (Get-PqValue $rec 'isApiErrorMessage' $false) -eq $true
+                    $apiErr = [string](Get-PqValue $rec 'apiError' '')
+                    $errVal = Get-PqValue $rec 'error' $null
+                    $errStr = if ($errVal -is [string]) { $errVal } elseif ($null -ne $errVal) { [string](Get-PqValue $errVal 'message' '') } else { '' }
+                    if ($isApiErr -or -not [string]::IsNullOrWhiteSpace($apiErr) -or -not [string]::IsNullOrWhiteSpace($errStr)) {
+                        $errText = Get-PqHostTextContent (Get-PqValue (Get-PqValue $rec 'message') 'content')
+                        if (-not $errText) { $errText = if ($errStr) { $errStr } else { $apiErr } }
+                        & $emitLine ('! ' + (& $cut $errText 160))
+                        return
+                    }
+                    $items = if ($Mode -ceq 'compact') { @(ConvertTo-PqCompactRecords -Kind 'claude' -Line $stripped -State $State) } else { @(Format-PqTranscriptRecord $stripped) }
+                    foreach ($d in $items) {
+                        if ($hadStream -and ($d.StartsWith('> ', [StringComparison]::Ordinal) -or $d.StartsWith('+ Stage ', [StringComparison]::Ordinal))) { continue }
+                        if ($Mode -ceq 'compact') { Add-PqCompactLine -State $State -Out $Out -Line $d }
+                        else { $Out.Add($d) }
+                    }
+                    return
+                }
+                if ($type -ceq 'user') {
+                    Flush-PqFollowerDelta -State $State -Out $Out -Mode $Mode
+                    $msg = Get-PqValue $rec 'message'
+                    $content = Get-PqValue $msg 'content'
+                    $hasToolResult = $false
+                    if ($null -ne $content -and $content -isnot [string]) {
+                        foreach ($b in @($content)) {
+                            if ([string](Get-PqValue $b 'type' '') -ceq 'tool_result') {
+                                $hasToolResult = $true
+                                break
+                            }
+                        }
+                    }
+                    if ($hasToolResult) {
+                        $items = if ($Mode -ceq 'compact') { @(ConvertTo-PqCompactRecords -Kind 'claude' -Line $stripped -State $State) } else { @(Format-PqTranscriptRecord $stripped) }
+                        foreach ($d in $items) {
+                            if ($Mode -ceq 'compact') { Add-PqCompactLine -State $State -Out $Out -Line $d }
+                            else { $Out.Add($d) }
+                        }
+                    }
+                    else {
+                        $uText = Get-PqHostTextContent $content
+                        if (-not $uText) { $uText = [string](Get-PqValue $rec 'text' '') }
+                        $sender = [string](Get-PqValue $rec 'sender' (Get-PqValue $msg 'sender' ''))
+                        & $emitUserMessage $uText $sender
+                    }
+                    return
+                }
+                if ($type -cin @('userMessage', 'user_message', 'host_message')) {
+                    $uText = [string](Get-PqValue $rec 'text' '')
+                    if (-not $uText) { $uText = Get-PqHostTextContent (Get-PqValue $rec 'content') }
+                    $sender = [string](Get-PqValue $rec 'sender' '')
+                    & $emitUserMessage $uText $sender
+                    return
+                }
+                if ($type -ceq 'stream_event') {
+                    $ev = Get-PqValue $rec 'event'
+                    $evType = [string](Get-PqValue $ev 'type' '')
+                    if ($evType -ceq 'content_block_delta') {
+                        $dl = Get-PqValue $ev 'delta'
+                        $dlType = [string](Get-PqValue $dl 'type' '')
+                        if ($dlType -ceq 'text_delta') {
+                            Add-PqFollowerDeltaChunk -State $State -Out $Out -Mode $Mode -Text ([string](Get-PqValue $dl 'text' '')) -ItemId 'claude-stream'
+                        }
+                        elseif ($dlType -ceq 'thinking_delta') {
+                            $th = [string](Get-PqValue $dl 'thinking' (Get-PqValue $dl 'text' ''))
+                            if ($th.Trim()) {
+                                if ($Mode -ceq 'compact') { & $emitLine ('+ Think      ' + (& $cut $th 120)) }
+                                else { & $emitLine ('~ ' + (& $cut $th 240)) }
+                            }
+                        }
+                    }
+                    elseif ($evType -ceq 'message_stop') {
+                        Flush-PqFollowerDelta -State $State -Out $Out -Mode $Mode
+                    }
+                    return
+                }
+                if ($type -ceq 'result') {
+                    Flush-PqFollowerDelta -State $State -Out $Out -Mode $Mode
+                    $State.deltaEmitted = $false
+                    $State.deltaItemId = ''
+                    $isErr = (Get-PqValue $rec 'is_error' $false) -eq $true
+                    $sub = [string](Get-PqValue $rec 'subtype' '')
+                    if ($isErr -or $sub -match '^error') {
+                        $errText = [string](Get-PqValue $rec 'result' '')
+                        if (-not $errText) {
+                            $evErr = Get-PqValue $rec 'error' $null
+                            if ($evErr -is [string]) { $errText = $evErr }
+                            elseif ($null -ne $evErr) { $errText = [string](Get-PqValue $evErr 'message' '') }
+                        }
+                        if (-not $errText) {
+                            $errsArr = Get-PqValue $rec 'errors' $null
+                            if ($null -ne $errsArr) {
+                                $errParts = @(@($errsArr) | ForEach-Object { if ($_ -is [string]) { $_ } else { [string](Get-PqValue $_ 'message' '') } } | Where-Object { $_ })
+                                $errText = $errParts -join ' '
+                            }
+                        }
+                        if (-not $errText) { $errText = $sub }
+                        & $emitLine ('! ' + (& $cut $errText 160))
+                    }
+                    elseif ($sub -ceq 'success') {
+                        if ($Mode -ceq 'compact') { & $emitLine '* Turn       completed' }
+                        else { & $emitLine '* turn completed' }
+                    }
+                    return
+                }
+                if ($type -ceq 'rate_limit_event') {
+                    $rlInfo = Get-PqValue $rec 'rate_limit_info'
+                    if ([string](Get-PqValue $rlInfo 'status' '') -ceq 'rejected') {
+                        $rlType = [string](Get-PqValue $rlInfo 'rateLimitType' '')
+                        $rlMsg = if ($rlType) { "! rate limit rejected ($rlType)" } else { '! rate limit rejected' }
+                        & $emitLine $rlMsg
+                    }
+                    return
+                }
+                if ($type -ceq 'system') {
+                    if ([string](Get-PqValue $rec 'subtype' '') -ceq 'compact_boundary') {
+                        if ($Mode -ceq 'compact') { & $emitLine '* Compact    context compacted' }
+                        else { & $emitLine '* context compacted' }
+                    }
+                    return
+                }
+                return
+            }
+
+            $respResult = Get-PqValue $rec 'result' $null
+            if ($null -ne $respResult) {
+                $stopReason = ([string](Get-PqValue $respResult 'stopReason' '')).Trim().ToLowerInvariant()
+                if ($stopReason -ceq 'end_turn') {
+                    if ($Mode -ceq 'compact') { & $emitLine '* Turn       completed' }
+                    else { & $emitLine '* turn completed' }
+                }
+                elseif ($stopReason -cin @('cancelled', 'canceled')) {
+                    if ($Mode -ceq 'compact') { & $emitLine '* Turn       interrupted' }
+                    else { & $emitLine '* turn interrupted' }
+                }
+                elseif ($stopReason -cin @('refusal', 'error', 'failed')) {
+                    & $emitLine ("! turn $stopReason")
+                }
+                return
+            }
+            $respErr = Get-PqValue $rec 'error' $null
+            if ($null -ne $respErr) {
+                $errMsg = if ($respErr -is [string]) { $respErr } else { [string](Get-PqValue $respErr 'message' $respErr) }
+                & $emitLine ('! ' + (& $cut $errMsg 160))
+            }
+            return
+        }
+    }
+
+    if ($stream -cin @('stdin', 'message', 'user')) {
+        & $emitUserMessage $stripped
+        return
+    }
+    if ($stream -ceq 'stderr') {
+        if ($Mode -ceq 'raw') { & $emitLine $stripped; return }
+        if ($stripped -match '(?i)\b(error|failed|fatal|exception|denied)\b') {
+            & $emitLine ('! ' + (& $cut $stripped 150))
+            return
+        }
+        foreach ($d in @(Format-PqLogLine -Line $stripped -RepoPath $repo -Mode 'compact')) { & $emitLine $d }
+        return
+    }
+    foreach ($d in @(Format-PqLogLine -Line $stripped -RepoPath $repo -Mode $Mode)) { & $emitLine $d }
+}
+
 function New-PqPassFollower {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
         [Parameter(Mandatory)][string]$TicketId,
         [datetime]$Since = [datetime]::Now,
-        [ValidateSet('claude', 'codex', 'agy', 'log')][string]$Kind = 'claude',
+        [ValidateSet('claude', 'codex', 'agy', 'log', 'sessionHost')][string]$Kind = 'claude',
         [string]$BrainRoot = '',
         [string]$LogPath = '',
-        [ValidateSet('raw', 'compact')][string]$Mode = 'raw'
+        [ValidateSet('raw', 'compact')][string]$Mode = 'raw',
+        [string]$SessionId = '',
+        [string]$SessionLogPath = '',
+        [string]$FileDoExe = '',
+        [string]$Instance = '',
+        [int]$Slot = 0,
+        [string]$ActiveChildPath = '',
+        [ValidateSet('', 'claude', 'codex', 'agy', 'log')][string]$FallbackKind = ''
     )
     return @{
-        kind       = $Kind
-        mode       = $Mode
-        repo       = $RepoPath
-        ticket     = $TicketId
-        since      = $Since.ToUniversalTime()
-        brainRoot  = $BrainRoot
-        logPath    = $LogPath
-        session    = ''
-        path       = ''
-        offset     = [long]0
-        carry      = ''
-        steps         = 0
-        agyNextScanMs = [long]0
-        agyBackoffMs  = 2000
-        agyBrainMtime = [long]-1
-        readCount     = 0
-        readBatch  = [Collections.Generic.List[string]]::new()
-        readSeen   = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        lastIntent = ''
+        kind              = $Kind
+        mode              = $Mode
+        repo              = $RepoPath
+        ticket            = $TicketId
+        since             = $Since.ToUniversalTime()
+        brainRoot         = $BrainRoot
+        logPath           = $LogPath
+        session           = ''
+        path              = ''
+        offset            = [long]0
+        carry             = ''
+        sessionId         = $SessionId
+        sessionLogPath    = $SessionLogPath
+        filedoExe         = $FileDoExe
+        instance          = $Instance
+        slot              = $Slot
+        activeChildPath   = $ActiveChildPath
+        fallbackKind      = $FallbackKind
+        hostOffset        = [long]0
+        hostCarry         = ''
+        deltaBuf          = ''
+        deltaItemId       = ''
+        deltaEmitted      = $false
+        seenUserItems     = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        seenEditItems     = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        emittedAgentItems = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        steps             = 0
+        agyNextScanMs     = [long]0
+        agyBackoffMs      = 2000
+        agyBrainMtime     = [long]-1
+        readCount         = 0
+        readBatch         = [Collections.Generic.List[string]]::new()
+        readSeen          = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        lastIntent        = ''
     }
 }
 
@@ -765,7 +1482,89 @@ function Step-PqPassFollower {
         elseif (-not [string]::IsNullOrEmpty($Line)) { $out.Add($Line) }
     }
     try {
-        if ($State.kind -ceq 'log') {
+        # Live auto-switch to sessionHost before touching any CLI-private transcript or rollout file.
+        if ($State.kind -cne 'sessionHost' -and (
+            ($State.ContainsKey('activeChildPath') -and $State.activeChildPath) -or
+            ($State.ContainsKey('instance') -and $State.instance) -or
+            ($State.ContainsKey('slot') -and [int]$State.slot -gt 0)
+        )) {
+            $hostInfo = Resolve-PqFollowerHostInfo -State $State
+            if ($null -ne $hostInfo -and $hostInfo.launchBackend -ceq 'filedoHost' -and $hostInfo.sessionId) {
+                $State.kind = 'sessionHost'
+                $State.sessionId = $hostInfo.sessionId
+                $State.sessionLogPath = $hostInfo.sessionLogPath
+                $State.filedoExe = $hostInfo.filedoExe
+                $State.hostOffset = [long]0
+                $State.hostCarry = ''
+                $State.deltaBuf = ''
+                $State.deltaItemId = ''
+                $State.deltaEmitted = $false
+            }
+        }
+
+        if ($State.kind -ceq 'sessionHost') {
+            if (-not ($State.ContainsKey('sessionId') -and $State.sessionId)) {
+                $hostInfo = Resolve-PqFollowerHostInfo -State $State
+                if ($null -ne $hostInfo -and $hostInfo.launchBackend -ceq 'filedoHost' -and $hostInfo.sessionId) {
+                    $State.sessionId = $hostInfo.sessionId
+                    $State.sessionLogPath = $hostInfo.sessionLogPath
+                    $State.filedoExe = $hostInfo.filedoExe
+                }
+                elseif ($null -ne $hostInfo -and $hostInfo.launchBackend -ceq 'direct' -and ($State.ContainsKey('fallbackKind') -and $State.fallbackKind)) {
+                    $State.kind = [string]$State.fallbackKind
+                }
+                else {
+                    return @()
+                }
+            }
+        }
+
+        if ($State.kind -ceq 'sessionHost') {
+            $sid = [string]$State.sessionId
+            $fExe = if ($State.ContainsKey('filedoExe')) { [string]$State.filedoExe } else { '' }
+            $hOff = if ($State.ContainsKey('hostOffset')) { [long]$State.hostOffset } else { [long]0 }
+            $chunk = ''
+            $res = Get-SzaFileDoSessionOutput -SessionId $sid -Offset $hOff -MaxBytes 65536 -FileDoPath $fExe
+            if ($res.ok) {
+                if (-not [string]::IsNullOrWhiteSpace($res.logPath)) {
+                    $State.sessionLogPath = [string]$res.logPath
+                }
+                $chunk = [string]$res.text
+                if ($res.nextOffset -ge $hOff) {
+                    $State.hostOffset = [long]$res.nextOffset
+                }
+                elseif ($res.totalSize -gt 0 -and $res.totalSize -lt $hOff) {
+                    $State.hostOffset = [long]$res.nextOffset
+                }
+            }
+            else {
+                if (-not ($State.ContainsKey('sessionLogPath') -and $State.sessionLogPath)) {
+                    $hostInfo = Resolve-PqFollowerHostInfo -State $State
+                    if ($null -ne $hostInfo -and $hostInfo.sessionLogPath) {
+                        $State.sessionLogPath = $hostInfo.sessionLogPath
+                    }
+                }
+                $sLog = if ($State.ContainsKey('sessionLogPath')) { [string]$State.sessionLogPath } else { '' }
+                if (-not $sLog) { return @() }
+                $fb = Read-PqSessionLogFallback -Path $sLog -Offset $hOff
+                $chunk = [string]$fb.text
+                $State.hostOffset = [long]$fb.nextOffset
+            }
+            $carry = if ($State.ContainsKey('hostCarry')) { [string]$State.hostCarry } else { '' }
+            $text = $carry + $chunk
+            if ($text.Length -gt 0) {
+                $parts = $text -split "`n"
+                $State.hostCarry = [string]$parts[$parts.Count - 1]
+                for ($i = 0; $i -lt $parts.Count - 1; $i++) {
+                    if ($parts[$i].Trim()) {
+                        Format-PqSessionHostRecord -Line $parts[$i] -State $State -Mode $mode -Out $out
+                    }
+                }
+            }
+            Flush-PqFollowerDelta -State $State -Out $Out -Mode $mode
+            $State.steps++
+        }
+        elseif ($State.kind -ceq 'log') {
             $lp = [string]$State.logPath
             if (-not $lp -or -not [IO.File]::Exists($lp)) { return @() } # native-guard: polled live tail
             if ($lp -cne $State.path) { $State.path = $lp; $State.offset = [long]0; $State.carry = '' }

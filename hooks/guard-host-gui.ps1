@@ -3,7 +3,8 @@ guard-host-gui.ps1 - PreToolUse hook (Claude Code Bash, Muse Code powershell via
 and Antigravity), shipped by the sza plugin.
 
 Refuses running GUI `--selftest` / `-SelfTest` commands or WPF/WinForms/SelfTest* test harnesses directly
-on the owner's host desktop outside `windows-stage.ps1` (CANONR-0666).
+on the owner's host desktop outside `windows-stage.ps1` (CANONR-0666), and a change of this PC's power state
+without the owner's word (CANONR-1430).
 
 Canon home: TESTING_AND_QA.md section 4 ("A Windows visual check runs on the stage machine, not on the
 owner's desktop") and skills/windows-stage/SKILL.md.
@@ -16,6 +17,11 @@ What it refuses:
   3. Running a scratch `.ps1` script under `temp/` (or any `*selftest*.ps1` script) whose body loads
      WPF/WinForms or invokes `SelfTest*` / `--selftest` / `-SelfTest`. Only `pwsh`/`powershell` or a direct
      path call runs it; a path named as an argument of another command (cp, rm, python) is allowed.
+  4. Shutdown, restart, sleep, hibernation, sign-out or screen-off of THIS PC: `filedo power` without `--host`,
+     `shutdown`, `Restart-Computer`, `Stop-Computer`, `SetSuspendState`, `nircmd`, and the `device` verbs of CyrFlip
+     and the Share Manager. A hook cannot know what the owner said, so the command carries it: it passes with
+     `# owner-word: <what the owner wrote>` at its end. Another computer (`--host`, `/m`, `-ComputerName`, ssh,
+     windows-host.ps1), `status`, `cancel`, `screen-on`, `wake` and `shutdown /a` pass. Canon: OWN_PROGRAMS_FIRST.md section 8.
 
 What it allows (load-bearing):
   - A console self-test: python running a readable .py file that names no GUI toolkit (CANONR-0722).
@@ -26,7 +32,7 @@ What it allows (load-bearing):
     window toolkit and starts no window program (CANONR-0806).
   - Heredoc bodies (stripped before scanning), and PowerShell literal here-string bodies of a command that
     only writes files and starts nothing (CANONR-0806).
-  - Explicit escape hatches: `SZA_HOOKS_OFF=1` or `SZA_ALLOW_HOST_GUI=1`.
+  - Explicit escape hatches: `SZA_HOOKS_OFF=1`, or `SZA_ALLOW_HOST_GUI=1` for items 1 to 3.
 
 Contract:
   exit 2 = block the tool call (reason on stderr)
@@ -35,7 +41,8 @@ Fail-open on any parse or IO error so a malformed payload never breaks the shell
 
 Exit codes (DEVELOPMENT.md section 15, reachable-exit-code contract):
   0  allow - not a host GUI selftest/harness, delegated to windows-stage, or payload unreadable.
-  2  block - host GUI selftest or WPF/WinForms harness outside windows-stage.ps1.
+  2  block - host GUI selftest or WPF/WinForms harness outside windows-stage.ps1, or a power change of this PC
+     without the owner's word.
 #>
 
 $script:isAgy = $false
@@ -47,7 +54,7 @@ function Allow {
 function Deny([string]$msg) { [Console]::Error.WriteLine($msg); exit 2 }
 
 if ($env:SZA_HOOKS_OFF -in @('1', 'true', 'TRUE')) { Allow }
-if ($env:SZA_ALLOW_HOST_GUI -in @('1', 'true', 'TRUE')) { Allow }
+$guiAllowed = $env:SZA_ALLOW_HOST_GUI -in @('1', 'true', 'TRUE')
 
 $fdCli = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/lib/filedo-cli.ps1'
 $script:HasFileDoCli = [IO.File]::Exists($fdCli) # native-guard: probes for the library before it is loaded
@@ -275,6 +282,44 @@ function Test-ConsolePowerShellSelfTest([string]$segment, [string]$dir) {
     catch { return $false }
 }
 
+# True when the call changes the power state of this PC. $Called: a call operator stands before the text, so a quoted
+# name is a program and not a string.
+function Test-HostPowerCall([string]$text, [bool]$called) {
+    $m = [regex]::Match($text.Trim(), '(?s)^(?:(["''])(?<q>[^"'']+)\1|(?<u>[^\s"'']+))(?<rest>.*)$')
+    if (-not $m.Success -or ($m.Groups['q'].Success -and -not $called)) { return $false }
+    $name = ($m.Groups['q'].Value + $m.Groups['u'].Value) -replace '^.*[\\/]', '' -replace '(?i)\.exe$', ''
+    $rest = $m.Groups['rest'].Value
+    switch -Regex ($name) {
+        '^(?:restart|stop)-computer$' { return ($rest -notmatch '(?i)\s-(?:Comp\w*|Cn|WhatIf)\b') }
+        '^shutdown$' { return ($rest -match '(?i)\s["'']?[/-](?:r|s|p|g|sg|h|hybrid|o|l)\b' -and $rest -notmatch '(?i)[\s"''][/-]m\b') }
+        '^rundll32$' { return ($rest -match '(?i)\bSetSuspendState\b') }
+        '^nircmdc?$' { return ($rest -match '(?i)^\s+(?:monitor\s+(?:async_)?(?:off|low)|standby|hibernate|exitwin)\b') }
+        '^(?:cyrflip|fastmediasortercompanion|fastmediasorter_lite)$' {
+            return ($rest -match '(?i)^\s+device\s+(?:sleep|hibernate|restart|shutdown|screen-off)\b')
+        }
+        '^filedo$' {
+            if ($rest -match '(?i)^\s+power\b(?:\s+\S+)*?\s+(?:shutdown|restart|sleep|hibernate|screen-off)(?=\s|$)') {
+                return ($rest -notmatch '(?i)\s--?host[=\s]+["'']?(?!local\b)\S')
+            }
+            if ($rest -match '(?s)\s--\s+(?<inner>.+)$') { return (Test-HostPowerCall $Matches['inner'] $true) }
+            return $false
+        }
+        '^(?:start-process|saps)$' { return (Test-HostPowerCall ($rest -replace '(?i)^\s+(?:-FilePath\s+)?', '') $true) }
+        '^(?:pwsh|powershell|cmd)$' {
+            # A script path before the switch makes -Command that script's own parameter (windows-host.ps1 run -Command).
+            if ($rest -notmatch '(?is)^(?:\s+(?!-f(?:i|il|ile)?(?:\s|$))(?!\S*\.ps1\b)\S+)*?\s+[/-](?:c|k|command)\s+(?<inner>.+)$') { return $false }
+            foreach ($part in ($Matches['inner'].Trim().Trim('"', "'") -split '\r?\n|;|&&|\|\|?')) {
+                $part = $part.Trim()
+                if ($part -and (Test-HostPowerCall ($part -replace '^&\s*', '') $part.StartsWith('&'))) { return $true }
+            }
+            return $false
+        }
+    }
+    return $false
+}
+
+$ownerWord = $cmd -match '(?im)#\s*owner-word:\s*(?!<)\S[^\r\n]{2,}'
+
 $stageAdvice = 'Run it on the stage pool (STAGING/STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
 
 $segments = @(Split-CommandSegments $scanned)
@@ -339,6 +384,12 @@ for ($segIdx = 0; $segIdx -lt $segments.Count; $segIdx++) {
         $i++
     }
     if ($i -ge $tokens.Count) { continue }
+
+    # Check 4: the power state of this PC, on the owner's word only.
+    if (-not $ownerWord -and (Test-HostPowerCall ($tokens[$i..($tokens.Count - 1)] -join ' ') $hadCallPrefix)) {
+        Deny("Blocked by sza guard-host-gui (canon OWN_PROGRAMS_FIRST.md section 8): this changes the power state of the owner's PC, which needs the owner's word. If the owner asked for it in this session, end the command with their words, for example: filedo power restart --yes --json # owner-word: <what the owner wrote>. For another computer: FileDO MCP power(action, host, yes) or 'filedo power <action> --host <name> --yes --json' under its device lease.")
+    }
+    if ($guiAllowed) { continue }
 
     $rawHead = $tokens[$i]
     $isQuotedVarHead = ($rawHead -match '^"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)"$')

@@ -65,12 +65,13 @@ function New-Call([string] $Tool, [hashtable] $ToolInput, [string] $Cwd) {
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('muse-plugin-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $saved = @{}
-foreach ($name in 'SZA_HOOKS_OFF', 'MUSE_PLUGIN_ROOT', 'SZA_MEMORY_ROOT', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_USER_ENV_FILE') {
+foreach ($name in 'SZA_HOOKS_OFF', 'MUSE_PLUGIN_ROOT', 'SZA_MEMORY_ROOT', 'SZA_OWN_PROGRAMS_GUARD', 'SZA_NO_OWN_PROGRAMS_GUARD', 'SZA_USER_ENV_FILE', 'SZA_AGENT_MESSAGES_DIR', 'SZA_NO_AGENT_MESSAGES_HOOK', 'FILEDO_STATE_DIR', 'SZA_AGENT_ID', 'SZA_AGENT_NAME', 'SZA_PROJECT_KEY', 'SZA_PROJECT_NAME', 'SZA_PASS_TICKET', 'SZA_TICKET_ID', 'CLAUDE_CODE_SESSION_ID') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
-# An absent stand-in keeps the machine's User-scope guard switches out of every case.
+# An absent stand-in keeps the machine's User-scope guard switches and live agent-messages store out of every case.
 $env:SZA_USER_ENV_FILE = Join-Path $scratch 'no-user-scope.json'
+$env:FILEDO_STATE_DIR = Join-Path $scratch 'no-filedo-state'
 
 try {
     # An adopting repository with a rules file just under the hard limit.
@@ -200,10 +201,139 @@ try {
     }
     Run-Case '8 manifest wiring' {
         $hooks = @((Get-Content -LiteralPath (Join-Path $repo '.muse-plugin\plugin.json') -Raw | ConvertFrom-Json).capabilities.hooks)
-        Assert-That ((@($hooks.event) -join ',') -eq 'SessionStart,SessionStart,UserPromptSubmit,PreToolUse') "events: $(@($hooks.event) -join ',')"
+        Assert-That ((@($hooks.event) -join ',') -eq 'SessionStart,SessionStart,UserPromptSubmit,PreToolUse,Stop') "events: $(@($hooks.event) -join ',')"
         $scripts = @($hooks | ForEach-Object { $_.command[-1] })
         Assert-That (@($scripts | Sort-Object -Unique).Count -eq $hooks.Count) "Muse refuses a script shared by two hooks: $($scripts -join ',')"
         Assert-That (@($hooks | Where-Object { $_.PSObject.Properties.Name -contains 'matcher' }).Count -eq 0) 'Muse refuses a matcher'
+    }
+    Run-Case '9 muse-tool-call AGENT-MESSAGES in-process delivery' {
+        $msgRepo = Join-Path $scratch 'msg-repo'
+        New-Item -ItemType Directory -Path (Join-Path $msgRepo 'PLAN') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $msgRepo '.sza-canon.json'), '{ "overlay": [], "canon": { "model": "reference" } }')
+        [IO.File]::WriteAllText((Join-Path $msgRepo '.sza-profile.json'), (@{ version = '1'; projectName = 'demo-proj'; envPrefix = 'SZA'; paths = @{ specsDir = 'PLAN' } } | ConvertTo-Json -Depth 4))
+        [IO.File]::WriteAllText((Join-Path $msgRepo 'PLAN\DEMO-0001_demo.md'), '# DEMO-0001')
+        [IO.File]::WriteAllText((Join-Path $msgRepo 'CLAUDE.md'), ('x' * 39990) + 'END')
+
+        function New-TestStore([string]$Tag) {
+            $dir = Join-Path $scratch "store-$Tag"
+            New-Item -ItemType Directory -Path (Join-Path $dir 'messages'), (Join-Path $dir 'acks') -Force | Out-Null
+            return $dir
+        }
+        function Write-TestMsg([string]$Store, [string]$Id, [string]$Kind, [string]$TargetType, [string]$TargetValue, [string]$Text, [DateTime]$AtUtc, [string]$ExpIso = '') {
+            $stamp = $AtUtc.ToUniversalTime().ToString('yyyyMMddTHHmmssfff', [Globalization.CultureInfo]::InvariantCulture) + 'Z'
+            $safe = ($TargetValue.Trim() -replace '[^A-Za-z0-9\-]', '-' -replace '-{2,}', '-').Trim('-')
+            $body = [ordered]@{
+                schema    = 1
+                id        = $Id
+                at        = $AtUtc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+                kind      = $Kind
+                target    = [ordered]@{ type = $TargetType; value = $TargetValue }
+                sender    = [ordered]@{ id = 'agent-alpha'; name = 'amber-falcon'; program = 'claude-code'; project = 'sample-a'; ticket = 'DEMO-0001' }
+                authority = 'agent'
+                text      = $Text
+            }
+            if ($ExpIso) { $body['expiresAt'] = $ExpIso }
+            [IO.File]::WriteAllText((Join-Path $Store "messages\${stamp}_${Kind}_${TargetType}_${safe}_${Id}.json"), ($body | ConvertTo-Json -Depth 5 -Compress), [Text.UTF8Encoding]::new($false))
+        }
+
+        $now = [DateTime]::UtcNow
+        $env:SZA_AGENT_ID = 'agent-muse'
+        $env:SZA_AGENT_NAME = 'nick-muse'
+        $env:SZA_PROJECT_KEY = 'demo-proj'
+        $env:SZA_PASS_TICKET = 'DEMO-0001'
+        try {
+            # stop refuses edit_file, write_file, powershell, mcp__filedo__write_text; allows clean-stop actions.
+            $stopDir = New-TestStore 'muse-stop'
+            Write-TestMsg $stopDir 'msg-m-stop' 'stop' 'agent' 'agent-muse' 'Stop Muse edits.' $now.AddMinutes(-1)
+            $env:SZA_AGENT_MESSAGES_DIR = $stopDir
+            foreach ($call in @(
+                (New-Call 'edit_file' @{ path = 'src\app.ps1'; find = 'a'; replace = 'b' } $msgRepo),
+                (New-Call 'write_file' @{ path = 'src\new.ps1'; content = 'x' } $msgRepo),
+                (New-Call 'powershell' @{ command = 'git status' } $msgRepo),
+                (New-Call 'mcp__filedo__write_text' @{ path = 'a.txt'; content = 'x' } $msgRepo)
+            )) {
+                $r = Invoke-Hook $adapter $call
+                Assert-That ($r.code -eq 2 -and $r.err -match 'msg-m-stop' -and $r.err -match 'amber-falcon' -and $r.err -match 'info only') "stop should refuse: code=$($r.code) err=$($r.err)"
+            }
+            foreach ($clean in @(
+                (New-Call 'edit_file' @{ path = 'PLAN\DEMO-0001_demo.md'; find = '#'; replace = '##' } $msgRepo),
+                (New-Call 'powershell' @{ command = 'filedo agents confirm --id msg-m-stop' } $msgRepo),
+                (New-Call 'mcp__filedo__agents' @{ action = 'read' } $msgRepo)
+            )) {
+                $r = Invoke-Hook $adapter $clean
+                Assert-That ($r.code -eq 0 -and -not $r.err) "clean-stop should pass: code=$($r.code) err=$($r.err)"
+            }
+
+            # SZA_NO_AGENT_MESSAGES_HOOK=1 silences stop while still enforcing guard-rules-budget.
+            $env:SZA_NO_AGENT_MESSAGES_HOOK = '1'
+            try {
+                $rOff = Invoke-Hook $adapter (New-Call 'edit_file' @{ path = 'CLAUDE.md'; find = 'END'; replace = 'y' * 100 } $msgRepo)
+                Assert-That ($rOff.code -eq 2 -and $rOff.err -match 'sza rules budget' -and $rOff.err -notmatch 'msg-m-stop') "no-hook budget: code=$($rOff.code) err=$($rOff.err)"
+            }
+            finally { $env:SZA_NO_AGENT_MESSAGES_HOOK = $null }
+
+            # pause active refuses, expired allows.
+            $pAct = New-TestStore 'muse-p-act'
+            Write-TestMsg $pAct 'msg-m-pact' 'pause' 'project' 'demo-proj' 'Pause now.' $now.AddMinutes(-5) ($now.AddMinutes(30).ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture))
+            $env:SZA_AGENT_MESSAGES_DIR = $pAct
+            $rp1 = Invoke-Hook $adapter (New-Call 'edit_file' @{ path = 'src\app.ps1'; find = 'a'; replace = 'b' } $msgRepo)
+            Assert-That ($rp1.code -eq 2 -and $rp1.err -match 'msg-m-pact') "active pause: $($rp1.code) $($rp1.err)"
+
+            $pExp = New-TestStore 'muse-p-exp'
+            Write-TestMsg $pExp 'msg-m-pexp' 'pause' 'project' 'demo-proj' 'Pause done.' $now.AddHours(-2) ($now.AddMinutes(-1).ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture))
+            $env:SZA_AGENT_MESSAGES_DIR = $pExp
+            $rp2 = Invoke-Hook $adapter (New-Call 'edit_file' @{ path = 'src\app.ps1'; find = 'a'; replace = 'b' } $msgRepo)
+            Assert-That ($rp2.code -eq 0 -and -not $rp2.out -and -not $rp2.err) "expired pause: $($rp2.code) $($rp2.out) $($rp2.err)"
+
+            # info shown once and merges cleanly with nudge-own-programs Copy-Item output.
+            $infoDir = New-TestStore 'muse-info'
+            Write-TestMsg $infoDir 'msg-m-info' 'info' 'agent' 'agent-muse' 'FYI updated.' $now.AddMinutes(-1)
+            $env:SZA_AGENT_MESSAGES_DIR = $infoDir
+            $ri1 = Invoke-Hook $adapter (New-Call 'powershell' @{ command = 'Copy-Item a b -Recurse' } $msgRepo)
+            $parsed = $ri1.out | ConvertFrom-Json
+            $ctx = [string]$parsed.hookSpecificOutput.additionalContext
+            Assert-That ($ri1.code -eq 0 -and $ctx -match 'msg-m-info' -and $ctx -match '(?i)filedo') "merged info: $($ri1.out)"
+            $ri2 = Invoke-Hook $adapter (New-Call 'edit_file' @{ path = 'src\app.ps1'; find = 'a'; replace = 'b' } $msgRepo)
+            Assert-That ($ri2.code -eq 0 -and -not $ri2.out) "info repeat: $($ri2.out)"
+        }
+        finally {
+            foreach ($k in 'SZA_AGENT_MESSAGES_DIR', 'SZA_NO_AGENT_MESSAGES_HOOK', 'SZA_AGENT_ID', 'SZA_AGENT_NAME', 'SZA_PROJECT_KEY', 'SZA_PASS_TICKET') {
+                [Environment]::SetEnvironmentVariable($k, $null)
+            }
+        }
+    }
+    Run-Case '10 Muse Stop hook delivers unread once without loop' {
+        $stopHook = Join-Path $repo 'hooks\on-stop-agent-messages.ps1'
+        $stopDir = Join-Path $scratch 'store-muse-stop-ev'
+        New-Item -ItemType Directory -Path (Join-Path $stopDir 'messages'), (Join-Path $stopDir 'acks') -Force | Out-Null
+        $now = [DateTime]::UtcNow
+        $stamp = $now.AddMinutes(-1).ToUniversalTime().ToString('yyyyMMddTHHmmssfff', [Globalization.CultureInfo]::InvariantCulture) + 'Z'
+        $body = [ordered]@{
+            schema = 1; id = 'msg-m-stop-ev'; at = $now.AddMinutes(-1).ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+            kind = 'attention'; target = [ordered]@{ type = 'agent'; value = 'agent-muse-stop' }
+            sender = [ordered]@{ id = 'agent-alpha'; name = 'amber-falcon'; program = 'claude-code'; project = 'sample-a'; ticket = 'DEMO-0001' }
+            authority = 'agent'; text = 'Check before ending.'
+        } | ConvertTo-Json -Depth 5 -Compress
+        [IO.File]::WriteAllText((Join-Path $stopDir "messages\${stamp}_attention_agent_agent-muse-stop_msg-m-stop-ev.json"), $body, [Text.UTF8Encoding]::new($false))
+        $payload = @{ hook_event_name = 'Stop'; cwd = $project } | ConvertTo-Json -Compress
+        $env:SZA_AGENT_ID = 'agent-muse-stop'
+        $env:SZA_AGENT_MESSAGES_DIR = $stopDir
+        try {
+            $env:SZA_NO_AGENT_MESSAGES_HOOK = '1'
+            $rOff = Invoke-Hook $stopHook $payload
+            Assert-That ($rOff.code -eq 0 -and -not $rOff.out) "no-hook stop: $($rOff.code) $($rOff.out)"
+            $env:SZA_NO_AGENT_MESSAGES_HOOK = $null
+            $r1 = Invoke-Hook $stopHook $payload
+            $p1 = $r1.out | ConvertFrom-Json
+            Assert-That ($r1.code -eq 0 -and $p1.decision -eq 'block' -and $p1.reason -match 'msg-m-stop-ev') "stop block: $($r1.code) $($r1.out)"
+            $r2 = Invoke-Hook $stopHook $payload
+            Assert-That ($r2.code -eq 0 -and -not $r2.out) "stop repeat: $($r2.code) $($r2.out)"
+        }
+        finally {
+            foreach ($k in 'SZA_AGENT_MESSAGES_DIR', 'SZA_NO_AGENT_MESSAGES_HOOK', 'SZA_AGENT_ID') {
+                [Environment]::SetEnvironmentVariable($k, $null)
+            }
+        }
     }
 }
 finally {

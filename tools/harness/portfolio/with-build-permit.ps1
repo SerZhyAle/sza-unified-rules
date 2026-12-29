@@ -220,11 +220,20 @@ function Request-PqBuildPermitOnce {
         [Parameter(Mandatory)][int]$Cap
     )
     $tokenFile = Get-PqPath -Kind resourceToken -Token 'build' -Repo $RepoKey -Id $TicketId
+    $hostBuildHolders = @()
+    if ((Test-PqResourcesFileDoSupported) -and (Test-PqFileDoLeaseDirMatches)) {
+        try {
+            $resSnap = Get-SzaFileDoSessionResources
+            $hostBuildHolders = @(Get-PqFileDoSlotHolders -Snapshot $resSnap -SlotName 'build')
+        }
+        catch { $hostBuildHolders = @() }
+    }
+    $permitSessionId = ([string]$env:SZA_AGENT_ID).Trim()
     return (Invoke-PqStateLock {
             $stale = [Collections.Generic.List[string]]::new()
             $h = Get-PqResourceHeld -Token 'build' -ClearStale
             foreach ($s in @($h.stale)) { $stale.Add("build/$s") }
-            $heldNow = @($h.live).Count
+            $heldNow = Get-PqUnifiedResourceHeldCount -Token 'build' -LiveTokens @($h.live) -HostHolders $hostBuildHolders
             $sameTicket = @($h.live | Where-Object {
                     (Get-PqValue $_ 'repo') -ceq $RepoKey -and (Get-PqValue $_ 'id') -ceq $TicketId
                 })
@@ -257,10 +266,11 @@ function Request-PqBuildPermitOnce {
                 pass      = $PassId
                 at        = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
             }
+            if ($permitSessionId) { $obj.sessionId = $permitSessionId }
             $tmp = "$tokenFile.$PID.tmp"
             Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Replace
             Move-SzaFileDoReplace -Source $tmp -Destination $tokenFile
-            $heldAfter = @((Get-PqResourceHeld -Token 'build').live).Count
+            $heldAfter = Get-PqUnifiedResourceHeldCount -Token 'build' -LiveTokens @((Get-PqResourceHeld -Token 'build').live) -HostHolders $hostBuildHolders
             return @{
                 state     = 'acquired'
                 tokenFile = $tokenFile

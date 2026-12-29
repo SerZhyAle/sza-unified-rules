@@ -8,11 +8,12 @@ A step they cannot do is done natively at once, and the shortcoming becomes a ti
 
 1. **Owner's program first.** Prefer the installed release CLI of the owner's product over system commands,
    window automation or one-off scripts. Never run an in-development build for routine work in other projects.
-   - **FileDO** for files, disks, archives, backups, disk index, history, and system/administrator facts.
+   - **FileDO** for files, disks, archives, backups, disk index, history, system/administrator facts, and the power
+     state of a computer (shut down, restart, sleep, hibernate, screen off, wake; §8 recipe 3).
    - **CyrFlip** for the screen, windows and pictures (pictures and video of them, reading and pressing controls,
      typing, picture work), keyboard layout and text conversion, and the Windows settings it has verbs for: volume,
-     brightness, temporary desktop look, keep-awake, power. A setting it has no verb for (registry, services,
-     firewall, default apps, scheduled tasks) is changed natively and is a shortcoming (§4).
+     brightness, temporary desktop look, keep-awake, screen lock. A setting it has no verb for (registry, services,
+     firewall, default apps) is changed natively and is a shortcoming (§4); scheduled tasks are FileDO's (§2).
    - **The exchange server** for every link between the owner's devices: Fast Media Sorter Share Manager for
      devices, schedules, files and clipboard; the agent client for commands on a remote device. Not a cloud drive,
      mail or a messenger. Test tooling (`adb`, the stage machine's ssh), development work on the owner's Windows
@@ -39,8 +40,10 @@ A step they cannot do is done natively at once, and the shortcoming becomes a ti
 Short enough to read at session start. Grows as approved wishes ship.
 
 Every FileDO operation accepts `--json` for one machine-readable answer line (verdict, exit code, reason, numbers;
-never prompts). Run `filedo commands --json` (`families[].operations`) to see which operations the installed build
-provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-letter path is a drive for `list`,
+never prompts). This table holds the everyday steps, not all of them: before a native command or a script for a step
+that is not here, run `filedo commands --compact` once - every command of the installed build with its options, one line
+each - then `filedo <command> --help`. MCP also has `checksum`, `file_info`, `replace_text`, `copy_batch`, `move_batch` (many
+pairs, exact paths) and `background_run` (reads a call made with `background: true`). Traps: never run bare `filedo` (opens the FileDO window); a bare one-letter path is a drive for `list`,
 `sizes`, `hash`, `text-info` and `wait` (`a` -> `A:\`), but a folder for `copy` and `compare` (write `.\a`).
 
 | Step | Command | How to read the answer |
@@ -48,12 +51,12 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Copy a folder or file (including locked files) | `filedo copy <src> <dst> [replace] --json` | Exit 0 copied, 2 `KEPT` (without `replace`, differing files are never overwritten; `replace` moves overwritten versions to the Recycle Bin); copies a locked file via volume shadow copy (`shadowRead`, `CLI-EVENT-STREAM` 0.26 item AA) instead of an elevated shell; `--json` prints one result line |
 | Strict folder or file comparison | `filedo compare <a> <b> --strict --by-hash --json` | Folders or single files; exit 0 identical, 1 differs, 2 could not verify; `--json` leaves no `compare_report_*.log` file |
 | Checksums | `filedo hash <path> [--algo sha1\|md5] [--expect <hex> \| --write <file> \| --check <file>] --json` | Read-only SHA-256/SHA-1/MD5; exit 0 match or written, 1 differs (unlike `rehash`, never modifies files) |
-| Disk index: file listing and folder sizes | `filedo list <dir> [--name <glob>] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] [--exclude-hidden] [--links] --json`; `filedo sizes <dir> [--depth <N>] --json` | Service index (`CLI-EVENT-STREAM` 0.23 item V) or direct walk when stopped (`APP-COMMANDS` 0.13 item AM); replaces `du`, `Get-ChildItem -Recurse`, `dir /s`, `find -name` (§3) |
+| Disk index: file listing and folder sizes | MCP `list(path, name["src/**/*.{ts,tsx}"], gitignore?, type?, newer?, sort?, limit?)` (instead of Glob), `sizes`; `filedo list <dir> [--name <glob>] [--gitignore] [--newer <dur>] [--min-size <size>] [--sort size] [--limit <N>] [--exclude-hidden] [--links] --json`; `filedo sizes <dir> [--depth <N>] --json` | Service index (`CLI-EVENT-STREAM` 0.23 item V) or direct walk when stopped (`APP-COMMANDS` 0.13 item AM); replaces `du`, `Get-ChildItem -Recurse`, `dir /s`, `find -name` (§3) |
 | History of processes, load and folders | `filedo query past processes\|load\|folders [--last <time>] [--from <time>] [--to <time>] [--name <exe>] [--text <part>] [--path <folder>] [--limit <n>] --json` | Recorded by the FileDO service (debts: `filedo:FILEDO-1054`, `filedo:FILEDO-1129`); nothing native stopped |
 | Administrator questions (unelevated) | `filedo query events --log <name> [--source <name>] [--level <levels>] [--id <numbers>] [--last <time>] [--from <time>] [--to <time>] [--limit <n>] --json`; `filedo holders <file\|folder> [--max-files <N>] --json`; `filedo query processes [--name <exe>] [--pid <N>] [--details] --json` | Ordinary shell via FileDO service, replacing elevation (`APP-COMMANDS` 0.13 item AM; §3 exclusions stay refused) |
 | Delete, move and undo | `filedo delete <target>.. --yes --json`; `filedo move <src>.. <dst> [--replace] [--exact] --yes --json`; `filedo undo [list \| <runId>] --json` | Moves to Windows Recycle Bin and returns `runId` for `filedo undo <runId>` |
-| Read or append in a zip | `filedo archive list <zip> --json`; `filedo archive extract <zip> --entry <path> (--out <file>\|--text\|--base64) [--no-undo] --json`; `filedo archive add <zip> <file>.. [--create] --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
-| Search text (instead of Grep, `rg`, `grep`, `Select-String`) | MCP `find_text(paths, pattern[], regex?, before?, after?, context?, multiline?, name?, exclude?, exclude-line?, files-only?, max-matches?, max-line-chars?, compact?)`; `filedo find-text <path>.. --pattern <text> [--regex] .. [--compact] --json` | Start with `compact: true` and `max-line-chars: 200`: each file once, hits as `line:column: text`. .NET regex. Searches git-ignored folders too: name build folders in `exclude` |
+| Read or append in a zip | MCP `read_archive(path, entry[])`; `filedo archive list\|test <zip> --json`; `filedo archive extract <zip> --entry <path> (--out <file>\|--text\|--base64) [--no-undo] --json`; `filedo archive add <zip> <file>.. [--create] --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
+| Search text (instead of Grep, `rg`, `grep`, `Select-String`) | MCP `find_text(paths, pattern[], regex?, ignore-case?, multiline?, context?, before?, after?, name?, type?, gitignore?, exclude?, exclude-line?, files-only?, count?, only-matching?, max-matches?, offset?, max-line-chars?, compact?)`; `filedo find-text <path>.. --pattern <text>` takes the same options with `--` | Start with `compact: true` and `max-line-chars: 200`: each file once, hits as `line:column: text`. .NET regex. Git-ignored folders are searched too unless `gitignore: true`. `type` takes ripgrep names (`ts`, `py`, `ps1`, `md`); `count` gives numbers per file. Page by page: `offset: 0` with `max-matches` first, then the next `offset`; without `offset` a capped answer has no fixed order |
 | Read part of a text (instead of `cat`, `sed -n`, `cut`, `grep -v`, `Get-Content`) | MCP `read_text(files=[{path, lines?}], head?, tail?, include-line?, exclude-line?, regex?, max-line-chars?, compact?)`; `filedo read-text` takes the same options | Many files or ranges in one call; the built-in `Read` stays for pictures, PDF and before `Edit` |
 | Read, write or replace text | `filedo read-text <file>.. [--keep-eol] [--base64] [--only text\|lines] --json`; `filedo write-text <file> (--text <s>\|--stdin) [--replace\|--append] [--encoding <n>] [--bom] --json`; `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json> \| --insert-after\|--insert-before\|--append \| --delete-lines <from>-<to> \| --plan <file\|->) [--expect <N\|all>] [--dry-run] --json` | Keeps encoding, BOM, EOLs; atomic writes, count/shrink/binary guards |
 | Encoding and line endings | `filedo text-info <path>.. [--only-mixed] [--only-issues] --json` | Read-only report of encoding, BOM, line endings, mixed EOLs and broken characters |
@@ -62,8 +65,14 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Stop or watch a process | `filedo process stop --pid <N> --name <exe> [--tree] [--force] [--dry-run] --json`; `filedo process watch (--pid <N>\|--name <exe>) [--tree] [--max-working-set <size>] [--max-handles <N>] [--duration <dur>] --json` | `process stop` exits 12 if protected or another user; `process watch` exits 0 within budget, 1 budget broken |
 | Structured data (JSON/JSONL/XML/INI) | `filedo data validate\|get\|query\|append\|patch <file> .. --json` | Replaces `jq`, `ConvertFrom-Json`/`ConvertTo-Json` file scripts and `Add-Content` to JSONL; supports `--where`, `--sort`, `--retry-locked`, `--dry-run` |
 | Exists, unblock, links, info, prune | `filedo exists <path>.. [--resolve] --json`; `filedo unblock <file\|mask>.. [--dry-run] --json`; `filedo link <new> <target> [--symlink\|--junction] --json`; `filedo <target> info [--hash] [--text] --json`; `filedo prune <folder> [--older <dur>] [--keep-newest <N>] [--apply] --json` | Replaces `Test-Path`, `Resolve-Path`, `Unblock-File`, `mklink`, `Get-AuthenticodeSignature` and `find -mtime -delete`; `prune` previews unless `--apply` |
-| System, process, OS, VM and registry | `filedo query system\|cpu\|memory\|processes\|drives\|devices\|path\|env\|apps\|registry\|services\|tasks\|vm --json`; `filedo vm start\|stop\|save\|restart\|resume <guest> [--wait <dur>] --json` | Live Windows facts (`cpu` ~1.2 s; `query registry` reads keys/values and skips raw hives, `filedo:FILEDO-1442`; `vm` exits 12 if switch off) |
-| Network, ports, DNS and downloads | `filedo query ports\|adapters\|dns .. --json`; `filedo probe <host:port>.. --json`; `filedo fetch check\|get <url> [<dst>] [--sha256 <hex>] --json` | Replaces `netstat`/`Get-NetTCPConnection`, `ipconfig`/`Get-NetAdapter`, `nslookup`/`Resolve-DnsName`, `Test-NetConnection` and file downloads; exit 15 on network failure |
+| Dates, attributes, folders | `filedo touch <path>.. [--date <date>\|--from <file>] [--create] [--recurse] --json`; `filedo attrib <path>.. +r\|-r\|+h\|-h [--recurse] --json`; `filedo mkdir <path>.. --json` | Replaces `touch`, `.LastWriteTime =`, `attrib`; `filedo undo <runId>` puts the old values back |
+| Mirror, verified move, parts, duplicates | `filedo mirror <src> <dst> [--no-prune] --yes --json`; `filedo offload <src> <dst> --yes --json`; `filedo split <file> [<folder>] --size <size> --json`; `filedo combine <first part> --json`; `filedo <folder> cd --json` | `mirror` replaces `robocopy /MIR` (extra files go to the Recycle Bin, an empty source is refused); `offload` recycles the source only after SHA-256 read-back; `cd` only reports duplicates |
+| Scheduled tasks | `filedo task show <name> --json`; `filedo task register <name> (--daily <HH:mm> [--days <day>,..]\|--logon) [--replace] [--dry-run] --json -- <program> [args..]`; `filedo task remove <name> --yes --json` | Replaces `schtasks` and `Register-ScheduledTask`; undoable; the list is `query tasks` |
+| USB and drive check | `filedo eject <drive> [--retry-locked <dur>] --json`; `filedo checkup <drive> [quick\|full] --json` | `eject` names the programs that hold the drive; `checkup` writes test files and answers one verdict |
+| Many files or steps in one call | `filedo select <root> [<list filters>] --then <action> [args..] --json`; `filedo chain --step <cmd> [--as <name>] .. [--atomic] --json` | One process start instead of a loop; `--atomic` rolls back the reversible steps on a failure |
+| System, process, OS, VM and registry | `filedo query system\|cpu\|memory\|processes\|drives\|devices\|firmware\|path\|env\|apps\|certificates\|registry\|services\|tasks\|vm --json`; `filedo vm start\|stop\|save\|restart\|resume <guest> [--wait <dur>] --json` | Live Windows facts (`cpu` ~1.2 s; `query registry` reads keys/values and skips raw hives, `filedo:FILEDO-1442`; `vm` exits 12 if switch off) |
+| Shut down, restart, sleep, hibernate, screen, wake a computer | MCP `power(action, delay?, force?, reopen-apps?, wake-after?, mac?, yes?, host?)`; `filedo power status\|shutdown\|restart\|sleep\|hibernate\|screen-off\|screen-on\|wake\|cancel [--host <name>] [--delay <dur>] [--yes] --json` | Replaces `shutdown`, `Restart-Computer`, `Stop-Computer`. Exit 0 accepted, not finished; 10 `needs-confirmation`; 12 `switch-off` (the owner's switch), `users-signed-in` (only `force` goes on), `shutdown-pending` (`cancel` first). This PC only on the owner's word (§8 recipe 3) |
+| Network, ports, DNS and downloads | `filedo query ports\|adapters\|dns\|neighbors .. --json`; `filedo ping <host> --json`; `filedo probe <host:port>.. --json`; `filedo fetch check\|get <url> [<dst>] [--sha256 <hex>] --json` | Replaces `netstat`/`Get-NetTCPConnection`, `ipconfig`/`Get-NetAdapter`, `nslookup`/`Resolve-DnsName`, `Test-NetConnection` and file downloads; exit 15 on network failure |
 | File locks, folder watch and log tail | `filedo lock acquire\|status\|release <file> --json`; `filedo watch <dir> [--recursive] [--jsonl] --json`; `filedo tail <file> [--contains <text>] [--jsonl] --json` | Replaces lock files, `FileSystemWatcher`, `Get-Content -Wait`, `tail -f` |
 | Capability probe and installed copies | `filedo can <command> [<option>..] --json`; `filedo copies --json` | Replaces `--help` probing and `where.exe filedo`; `can` exits 0 yes, 1 no, any other exit: read `commands --json` (`APP-COMMANDS` 0.14 item AN) |
 | A file's Git commits | `filedo query git [--limit <N>] --json -- <file>` | Recent local Git commits affecting one file, following renames (keep `--json` before `--`) |
@@ -78,10 +87,10 @@ provides. Traps: never run bare `filedo` (opens the FileDO window); a bare one-l
 | Press, fill and type in a window | `CyrFlip.exe control press\|choose\|tick\|set-text\|wait ..`; `input keys\|text\|click\|scroll\|drag ..` | `control` acts through UI Automation without moving the mouse; `input` sends real keys and clicks |
 | Video of a window or region | `CyrFlip.exe record window\|region --seconds <n> ..` (`record start\|stop\|status`) | Silent MP4 or GIF |
 | Picture work | `CyrFlip.exe picture compare\|info\|crop\|shrink\|sheet\|find-text\|annotate` | Reads or writes picture files |
-| Windows settings | `CyrFlip.exe device volume-get\|volume-set\|brightness-set\|keep-awake`, `screen list\|look\|restore`, `cursor restore` | `screen look` is temporary (1-240 min); `device lock\|sleep\|restart\|shutdown` are power actions (§1) |
+| Windows settings | `CyrFlip.exe device volume-get\|volume-set\|brightness-set\|keep-awake`, `screen list\|look\|restore`, `cursor restore` | `screen look` is temporary (1-240 min); `device lock` only on the owner's word (§1); sleep, restart and shutdown are `filedo power` |
 | Send to another device | `FastMediaSorterCompanion.exe exchange devices`, `file send --device <name> --file <path> [--wait]`, `clipboard send\|get` | Same pipe rule as the other Share Manager rows; sending needs the owner's switch |
 | Remote devices | `fms-agent status\|devices\|commands [<device>]\|run <device> "<verb>" --args <json> [--out <file>] --json` (`node <agent-client>/cli.js ..`) | Works once enrolled with the owner's pairing code; also an MCP server (§5); recipes in §8 |
-| Remote Windows files (SSH) | `filedo` MCP `host` / `from-host` / `to-host`; `filedo copy --to-host\|--from-host <name> <src> <dst> [replace] --json` | Stdio over system `ssh` (key sign-in, no listening port); synced by `windows-host.ps1 sync-settings`; `readOnly` enforced; MCP mutations lease-checked (§8) |
+| Remote Windows files (SSH) | `filedo` MCP `host` / `from-host` / `to-host`; `filedo copy --to-host\|--from-host <name> <src> <dst> [replace] --json` | Stdio over system `ssh` (key sign-in, no listening port); synced by `windows-host.ps1 sync-settings`; `readOnly` enforced; MCP mutations and `power` lease-checked (§8) |
 | Android files, logs and packages | `filedo copy --host adb:<serial> <src> <dst> [replace] --json`; `filedo android log --host adb:<serial> [--app <pkg>] [--limit <N>] --json`; `filedo android packages --host adb:<serial> [--name <text>\|--install <apk>] --json` | MCP `android_log`, `android_packages`, `copy(host="adb:<serial>")`; single-host only; shared-storage writes and `install -r` only; `android-device.ps1` falls back to `adb` (§8) |
 
 To see every registered product's commands and operation families across the portfolio, run
@@ -132,6 +141,28 @@ step with FileDO when the answer is equal (or natively when unequal, §3); never
   never `-AwaitApproval` unless crossing a safety/opt-in boundary or major scope.
 - Record it in the shared gap list `~/.claude/memory/own-programs-gaps.md`, one table per program: step, count,
   fallback used, ticket/status.
+- **No shell to run `spec-draft.ps1`:** file the ticket as a packet through the FileDO MCP function `write_text`
+  (`create-parents: true`, `mode: create`). Write one file, `C:\GD\SZA\ticket-inbox\new\<packetId>\manifest.json`:
+
+  ```json
+  {
+    "schemaVersion": 2,
+    "payloadKind": "TICKET",
+    "packetId": "<the folder name, [A-Za-z0-9_-], up to 64>",
+    "createdAtEpochMs": 1798507690000,
+    "senderDeviceName": "<agent> on <computer>",
+    "fileNames": [],
+    "totalSizeBytes": 0,
+    "ttlSeconds": 604800,
+    "files": [],
+    "project": "<registry key: filedo, cyrflip, fms-lite, canon ..>",
+    "text": "<what was observed, what is wanted, how to check>"
+  }
+  ```
+
+  Then `wait` for `done\<packetId>\result.json`, which names the ticket; `failed\<packetId>\reason.json` names the
+  refusal. A packet that names its `project` is also run once by the drain, so a request that needs the owner's
+  decision first must say so in its text. Format: `tools/harness/portfolio/docs/INBOX-PACKET.md`.
 - **CyrFlip "Wished command" column:** the CyrFlip table carries an extra column `Wished command`
   (`Step | Count | Fallback used | Wished command | Ticket / status`). Every fallback for a screen, window, input,
   picture or settings step names the command the agent would have used; this column is the standing agent survey
@@ -145,8 +176,15 @@ The rule travels as one canonical block in `templates/agent-rules.md`, installed
 Code, Codex, Gemini/Antigravity, ZCode, Vibe, Copilot (CLI and VS Code) and Cline by
 `tools/install-agent-rules.ps1` (`-Check` reports any missing or drifted agent).
 
-Because every agent has a shell, the CLI commands in §2 work with zero provider lock-in. Providers that
-support MCP can additionally connect `filedo` (`filedo mcp`, stdio tool server with `--json` parity,
+In a shell the CLI commands in §2 work with zero provider lock-in. A session can also have no working shell (the
+tool is absent, denied, or refused by a broken hook): the MCP functions then carry the work alone, and the agent
+goes on with them at once instead of stopping. **When `run_script` is among them, leases, code locks and ticket status
+go through it**: `run_script(action, args?)` starts one script of the list the owner approved, and `data.exitCode` is
+the script's verdict. Renew and release a lease with the `-Handoff <path>` it printed, because the MCP server
+may have no session id. The hooks judge the script as in a shell (`hooks/guard-filedo-mcp-script.ps1`). Without
+the function, or with no action for the step, a lock, a lease, a ticket status, a build and a check stay undone and
+are named in the report; the list and its switch are the owner's (§1 item 3). Providers that
+support MCP can connect `filedo` (`filedo mcp`, stdio tool server with `--json` parity,
 `APP-COMMANDS` 0.13 item AL; no listening port, same gates and redaction) and the enrolled agent-client as stdio MCP
 servers. When `filedo` MCP tools are available in the session, use them first, then the `filedo` CLI (`--json`),
 then the native tool (with a one-line fallback reason per §1 item 2):
@@ -264,7 +302,7 @@ the command set; what exists today:
 - **Agent client** (`fms-agent`, or its MCP server): `run <device> "<verb>" --args <json> [--out <file>]` asks a verb
   of the remote copy under the grants the owner set there; `devices` shows who is reachable and what is allowed.
 
-Two recipes:
+Three recipes:
 
 1. **Fetch a file (a program log) from `SZAMEDIA`.** `fms-agent devices --json`, then
    `fms-agent run SZAMEDIA "device exec" --args '{"command":"FastMediaSorterCompanion.exe file send --device <this PC> --file <path> --wait --json"}' --json`
@@ -273,6 +311,26 @@ Two recipes:
    grant on that PC; its answer is cut at 65,536 bytes (`truncated: true`).
 2. **Share a folder (`mp3`) on `SZAMEDIA` for all devices.** `fms-agent run SZAMEDIA "share add" --args '{"folder":"D:\\mp3"}' --json`;
    the PC asks its person once (remote confirm `device`), then `share list` there shows it published.
+3. **Restart a computer and go on** (`filedo power`, MCP `power`; the exchange `device restart|sleep|..` verbs serve a
+   phone, or a PC reachable only through the exchange).
+   1. Claim the device lease, then `power(action="status", host=X)`: `switchOn`, `sleep`, `hibernate`, `wakeTimers`.
+      Exit 2 "does not support function" means an older FileDO there: update it, or use
+      `windows-host.ps1 run -AllowRestart` with that reason.
+   2. `power(action="restart", host=X, yes=true)`. Over SSH anyone at the screen is another session: `users-signed-in`
+      changes nothing. Add `force=true` only on a machine you hold the lease of and whose open programs are yours -
+      unsaved work there is lost. Without `force` a program with unsaved work can hold the restart, and then only the
+      person at the screen ends it. `power(action="cancel", host=X)` stops it while it still waits.
+   3. Wait for it to go, then to return: `filedo wait --host X --absent --timeout 3m --json`, then
+      `filedo wait --host X --timeout 10m --json`. An answer that never stopped is the old session: compare the uptime
+      in `windows-host.ps1 check -Name X`. A dropped connection is never retried by FileDO.
+   - **Never** shut down, restart, put to sleep, hibernate or blank the owner's PC, or a computer a person is using
+     (`HW11`), without the owner's word. On this PC the hooks refuse it; when the owner asked, run the shell form with
+     their words at its end: `filedo power restart --yes --json # owner-word: <what the owner wrote>`.
+   - Before `sleep` or `hibernate` of a remote computer name the way back: `wake-after`, or `wake` with its adapter
+     address (`filedo query adapters` there), tried once. Otherwise somebody has to walk to it. `wake` gets no answer
+     from the other side: prove it with `wait`.
+   - `switch-off` is the owner's switch (§1 item 3): report it, never turn it on. `reopen-apps` signs the last user in
+     again and reopens programs only when Windows is set to do so.
 
 Errors and missing verbs follow §4, with two more destinations: a gap in a shared wire shape or verb set
 (`APP-COMMANDS`, `REMOTE-CONTROL`, `DEVICE-EXCHANGE`) is also a contract proposal through the catalog, and a refusal

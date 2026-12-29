@@ -11,7 +11,9 @@
 
     The portfolio queue launches it as the `mistral` agent record: `pwsh -File vibe-acp-pass.ps1 -Prompt {prompt}
     -Model {model} -Thinking {effort}`, with the repository as the working directory. Its stdout is the pass log, which
-    the record's limitDetector pattern is matched against.
+    the record's limitDetector pattern is matched against. Retained as the rollback/direct-launch client while
+    `mistral` keeps `sessionHost.enabled: false` by default and live post-reset verification (filedo:FILEDO-1934)
+    remains pending.
 
     Exit code: 0 the turn ended; 3 the provider answered with a usage or billing limit (402, 429, "Vibe budget
     exhausted"); 4 no message from the agent for -IdleMinutes; 5 hard wall-clock limit -MaxMinutes reached; 1 any other failure.
@@ -85,6 +87,12 @@ $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.Re
 $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.WorkingDirectory = $cwd
 $utf8 = [Text.UTF8Encoding]::new($false)
 $psi.StandardInputEncoding = $utf8; $psi.StandardOutputEncoding = $utf8; $psi.StandardErrorEncoding = $utf8
+if (-not $psi.Environment.ContainsKey('SZA_AGENT_RUNTIME') -or [string]::IsNullOrWhiteSpace($psi.Environment['SZA_AGENT_RUNTIME'])) {
+    $psi.Environment['SZA_AGENT_RUNTIME'] = 'mistral-vibe'
+}
+if ((-not $psi.Environment.ContainsKey('SZA_AGENT_MODEL') -or [string]::IsNullOrWhiteSpace($psi.Environment['SZA_AGENT_MODEL'])) -and $Model -and $Model -cne 'default') {
+    $psi.Environment['SZA_AGENT_MODEL'] = $Model
+}
 $proc = [Diagnostics.Process]::Start($psi)
 $stderrTask = $proc.StandardError.ReadToEndAsync()
 $proc.StandardInput.NewLine = "`n"
@@ -92,7 +100,6 @@ $proc.StandardInput.NewLine = "`n"
 $script:nextId = 0
 $script:pending = $null
 $script:agentText = [Text.StringBuilder]::new()
-$script:limitText = ''
 $script:startedUtc = [DateTime]::UtcNow
 $script:sessionId = ''
 $script:activeModel = $Model

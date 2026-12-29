@@ -74,6 +74,7 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" run -Base
 - **The stage goes to sleep when its lease ends** - after a `run` or `setup` without `-Hold`, and at `release` - because an
   awake one holds this PC's memory. It wakes with its session in place, in about 20 seconds. For several calls in a row
   pass `-Hold` on each and end with `release`. `up` leaves it awake: for SSH work use `up -Hold`, then `release`.
+- `up`, `setup` and `release` restart and sleep the stage themselves; `filedo power` has no place there (no FileDO on it).
 - A GUI program has no exit code unless the command starts it with `Start-Process -Wait -PassThru`.
 
 ## Step 3 - Look

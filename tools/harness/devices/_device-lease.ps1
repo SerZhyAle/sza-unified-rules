@@ -45,6 +45,11 @@
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 . (Get-SzaHarnessScript 'locks/agent-lock.ps1')
 . (Get-SzaHarnessScript 'portfolio/lib/paths.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoSessionResources')) {
+    $szaSessionLib = Get-SzaHarnessScript 'lib/filedo-session.ps1'
+    if ([IO.File]::Exists($szaSessionLib)) { . $szaSessionLib } # native-guard: load-time check for optional session helper
+}
+$script:DeviceFileDoSupportCache = $null
 
 $script:DeviceLeaseIdPattern = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$'
 $script:DeviceHolderPattern = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'
@@ -78,11 +83,76 @@ function Get-DeviceEmulatorCap {
     return 1
 }
 
+function Get-DeviceFileDoResourcesSnapshot {
+    param([string]$FileDoPath = '')
+    try {
+        if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoSessionResources') -or -not (Test-Path -LiteralPath 'Function:\Test-SzaFileDoSessionResourcesSupported')) {
+            return $null
+        }
+        if ([Environment]::GetEnvironmentVariable('FILEDO_CLI_DISABLE') -eq '1') { return $null }
+        $resolved = Resolve-SzaFileDoSessionExe -FileDoPath $FileDoPath
+        if (-not $resolved.ok) { return $null }
+        $exe = [string]$resolved.exe
+        if (-not $exe.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) {
+            $cfgPath = ''
+            $stateDir = [string][Environment]::GetEnvironmentVariable('FILEDO_STATE_DIR')
+            if (-not [string]::IsNullOrWhiteSpace($stateDir)) {
+                $cand = Join-Path $stateDir 'cli-settings.json'
+                if ([IO.File]::Exists($cand)) { $cfgPath = $cand } # native-guard: fast config check
+            }
+            if (-not $cfgPath -and $env:LOCALAPPDATA) {
+                $cand = Join-Path $env:LOCALAPPDATA 'FileDO\cli-settings.json'
+                if ([IO.File]::Exists($cand)) { $cfgPath = $cand } # native-guard: fast config check
+            }
+            if ($cfgPath) {
+                $cfg = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $cfgPath) -DateKind String
+                $devices = Get-PqValue $cfg 'devices' $null
+                if ($null -ne $devices) {
+                    $configuredDir = ([string](Get-PqValue $devices 'leasesDir' '')).Trim()
+                    if ($configuredDir) {
+                        $expectedDir = [IO.Path]::GetFullPath((Get-DeviceLeaseDir)).TrimEnd('\', '/')
+                        $actualDir = [IO.Path]::GetFullPath($configuredDir).TrimEnd('\', '/')
+                        if (-not $actualDir.Equals($expectedDir, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+                    }
+                }
+            }
+        }
+        $ticks = 0L
+        try { $ticks = [IO.File]::GetLastWriteTimeUtc($exe).Ticks } catch { $ticks = 0L }
+        $disableFlag = [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_DISABLE')
+        $cacheKey = "$exe|$ticks|$disableFlag"
+        $supported = $false
+        if ($null -ne $script:DeviceFileDoSupportCache -and [string]$script:DeviceFileDoSupportCache.key -ceq $cacheKey) {
+            $supported = [bool]$script:DeviceFileDoSupportCache.supported
+        }
+        else {
+            $probe = Test-SzaFileDoSessionResourcesSupported -FileDoPath $exe
+            $supported = [bool]($probe.ok -and $probe.supported)
+            $script:DeviceFileDoSupportCache = [pscustomobject]@{ key = $cacheKey; supported = $supported }
+        }
+        if (-not $supported) { return $null }
+        $snap = Get-SzaFileDoSessionResources -FileDoPath $exe
+        if ($null -ne $snap -and $snap.ok) { return $snap }
+    }
+    catch { }
+    return $null
+}
+
 # Free physical memory in GB, or $null when it cannot be read. SZA_DEVICE_FREE_MEMORY_GB is the test seam.
 function Get-DeviceFreeMemoryGb {
+    param([AllowNull()]$ResourcesSnapshot = $null)
     try {
         $injected = [string]$env:SZA_DEVICE_FREE_MEMORY_GB
         if ($injected) { return [double]::Parse($injected, [Globalization.CultureInfo]::InvariantCulture) }
+        if ($null -ne $ResourcesSnapshot -and [bool](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'ok' $false)) {
+            $mem = Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'memory' $null
+            if ($null -ne $mem -and ([string](Get-SzaSessionProp -Object $mem -Name 'status' '')).Trim() -ceq 'ok') {
+                $availMb = ConvertTo-SzaOptionalLong (Get-SzaSessionPropAny -Object $mem -Names @('availableMb', 'availableMB'))
+                if ($null -ne $availMb -and $availMb -ge 0) {
+                    return ([double]$availMb / 1024.0)
+                }
+            }
+        }
         Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
         return [double]([Microsoft.VisualBasic.Devices.ComputerInfo]::new().AvailablePhysicalMemory / 1GB)
     }
@@ -91,7 +161,7 @@ function Get-DeviceFreeMemoryGb {
 
 # TASK-FLOW 0.91 section 66 item C: one emulator is always allowed; a second only when the registry cap permits two and
 # free memory reaches resources.emulatorSecondMinFreeGb (default 12) at this claim.
-function Get-DeviceEmulatorBootCap([int]$RegistryCap) {
+function Get-DeviceEmulatorBootCap([int]$RegistryCap, [AllowNull()]$ResourcesSnapshot = $null) {
     if ($RegistryCap -lt 2) { return $RegistryCap }
     $minGb = 12.0
     try {
@@ -100,7 +170,7 @@ function Get-DeviceEmulatorBootCap([int]$RegistryCap) {
         if ($null -ne $raw -and [double]$raw -gt 0) { $minGb = [double]$raw }
     }
     catch { }
-    $freeGb = Get-DeviceFreeMemoryGb
+    $freeGb = Get-DeviceFreeMemoryGb -ResourcesSnapshot $ResourcesSnapshot
     if ($null -ne $freeGb -and $freeGb -ge $minGb) { return 2 }
     return 1
 }
@@ -121,17 +191,124 @@ function Format-DeviceLeaseSummary($Lease, [string]$CallerSessionId = '') {
     return ("session {0} of {1} on {2}{3}, {4}, reason '{5}'" -f $session, $project, $Lease.host, $who, $when, $Lease.reason)
 }
 
-function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder) {
+function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [AllowNull()]$ResourcesSnapshot = $null) {
     $cap = Get-DeviceEmulatorCap
-    $others = @(Get-DeviceLeases -Holder $Holder | Where-Object { -not $_.mine -and $_.liveness -ne 'foreign-stale' -and (Test-DeviceEmulatorLeaseKey ([string]$_.id)) })
+    $others = [Collections.Generic.List[object]]::new()
+    $seenLeaseIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $coveredSessions = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($SessionId) { [void]$coveredSessions.Add($SessionId) }
+
+    foreach ($l in @(Get-DeviceLeases -Holder $Holder | Where-Object { -not $_.mine -and $_.liveness -ne 'foreign-stale' -and (Test-DeviceEmulatorLeaseKey ([string]$_.id)) })) {
+        $lid = [string]$l.id
+        if ($seenLeaseIds.Add($lid)) { $others.Add($l) }
+        $lsid = ([string]$l.sessionId).Trim()
+        if ($lsid) { [void]$coveredSessions.Add($lsid) }
+    }
+
+    if ($null -ne $ResourcesSnapshot -and [bool](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'ok' $false)) {
+        $devStatus = ([string](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'devicesStatus' '')).Trim()
+        $leasesStatus = ([string](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'leasesStatus' '')).Trim()
+        if ($devStatus -ceq 'ok' -and $leasesStatus -ceq 'ok') {
+            $hasUnknownUse = $false
+            foreach ($dev in @(Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'devices' @())) {
+                if ($null -ne $dev -and ([string](Get-SzaSessionProp -Object $dev -Name 'use' '')).Trim() -ceq 'unknown') {
+                    $hasUnknownUse = $true
+                    break
+                }
+            }
+            if (-not $hasUnknownUse) {
+                $nowUtc = [DateTimeOffset]::UtcNow
+                foreach ($dev in @(Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'devices' @())) {
+                    if ($null -eq $dev) { continue }
+                    $use = ([string](Get-SzaSessionProp -Object $dev -Name 'use' '')).Trim()
+                    $lObj = Get-SzaSessionProp -Object $dev -Name 'lease' $null
+                    if ($use -cne 'in-use' -and ($null -eq $lObj -or $use -ceq 'free')) { continue }
+                    $lid = ([string](Get-SzaSessionProp -Object $lObj -Name 'id' '')).Trim()
+                    if (-not $lid) { $lid = ([string](Get-SzaSessionProp -Object $dev -Name 'leaseKey' '')).Trim() }
+                    if (-not $lid) {
+                        $avd = ([string](Get-SzaSessionProp -Object $dev -Name 'avd' '')).Trim()
+                        if ($avd) { $lid = "avd:$avd" }
+                    }
+                    if (-not $lid) { $lid = ([string](Get-SzaSessionProp -Object $dev -Name 'serial' '')).Trim() }
+                    if (-not $lid -or -not (Test-DeviceEmulatorLeaseKey $lid)) { continue }
+                    $lsid = ([string](Get-SzaSessionProp -Object $lObj -Name 'sessionId' '')).Trim()
+                    $lHolder = ([string](Get-SzaSessionProp -Object $lObj -Name 'holder' '')).Trim()
+                    if ($lsid -eq $SessionId -and $lHolder -eq $Holder) { continue }
+                    $ownerAlive = ([string](Get-SzaSessionProp -Object $lObj -Name 'ownerProcessAlive' '')).Trim()
+                    $lastActAgeRaw = ConvertTo-SzaOptionalLong (Get-SzaSessionProp -Object $lObj -Name 'lastActivityAgeSeconds')
+                    if ($null -ne $lastActAgeRaw) {
+                        if ($ownerAlive -ceq 'no' -and $lastActAgeRaw -gt 600) { continue }
+                        if ($lastActAgeRaw -gt 2700) { continue }
+                    }
+                    if ($lsid) { [void]$coveredSessions.Add($lsid) }
+                    if ($seenLeaseIds.Add($lid)) {
+                        $lastSeenMin = if ($null -ne $lastActAgeRaw) { [Math]::Round([Math]::Max(0.0, ([double]$lastActAgeRaw / 60.0)), 1) } else { $null }
+                        $others.Add([pscustomobject]@{
+                            id              = $lid
+                            sessionId       = $lsid
+                            project         = [string](Get-SzaSessionProp -Object $lObj -Name 'project' '')
+                            host            = [string](Get-SzaSessionProp -Object $lObj -Name 'host' '')
+                            holder          = $lHolder
+                            reason          = [string](Get-SzaSessionProp -Object $lObj -Name 'reason' '')
+                            lastSeenMinutes = $lastSeenMin
+                            liveness        = 'foreign-live'
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    $otherLiveTokensCount = 0
+    $tokenDir = Join-Path (Get-PqRoot) 'resources\emulator'
+    if ([IO.Directory]::Exists($tokenDir)) { # native-guard: check inside claim mutex
+        foreach ($tf in @(Get-SzaFileDoChildFiles -Path $tokenDir -Filter '*.json' -IncludeHidden | ForEach-Object FullName)) {
+            $tok = Read-DeviceLease $tf
+            if ($null -eq $tok) { continue }
+            $tp = 0
+            try { $tp = [int](Get-PqValue $tok 'pid' 0) } catch { $tp = 0 }
+            if ($tp -le 0 -or @(Get-SzaFileDoProcesses -ProcessId $tp).Count -eq 0) { continue }
+            $tsid = ([string](Get-PqValue $tok 'sessionId' '')).Trim()
+            if ($tsid -and $tsid -ceq $SessionId) { continue }
+            if ($tsid) { [void]$coveredSessions.Add($tsid) }
+            $otherLiveTokensCount++
+        }
+    }
+
+    $extraHostEmuCount = 0
+    if ($null -ne $ResourcesSnapshot -and [bool](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'ok' $false)) {
+        if (([string](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'slotsStatus' '')).Trim() -ceq 'ok') {
+            foreach ($slotEntry in @(Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'slots' @())) {
+                if ($null -eq $slotEntry) { continue }
+                if (([string](Get-SzaSessionProp -Object $slotEntry -Name 'name' '')).Trim() -cne 'emulator') { continue }
+                foreach ($h in @(Get-SzaSessionProp -Object $slotEntry -Name 'holders' @())) {
+                    if ($null -eq $h) { continue }
+                    $hsid = ([string](Get-SzaSessionProp -Object $h -Name 'sessionId' '')).Trim()
+                    if (-not $hsid) { $hsid = ([string](Get-SzaSessionProp -Object $h -Name 'id' '')).Trim() }
+                    if ($hsid) {
+                        if ($coveredSessions.Contains($hsid)) { continue }
+                        [void]$coveredSessions.Add($hsid)
+                    }
+                    $extraHostEmuCount++
+                }
+            }
+        }
+    }
+
+    $heldCount = [Math]::Max($others.Count, $otherLiveTokensCount) + $extraHostEmuCount
     # Memory is read only when a second emulator is asked for.
-    if ($others.Count -gt 0) { $cap = Get-DeviceEmulatorBootCap $cap }
-    if ($others.Count -lt $cap) { return $null }
-    $summary = ($others | ForEach-Object { "$($_.id) ($(Format-DeviceLeaseSummary $_ $SessionId))" }) -join '; '
+    if ($heldCount -gt 0) { $cap = Get-DeviceEmulatorBootCap $cap $ResourcesSnapshot }
+    if ($heldCount -lt $cap) { return $null }
+    $summary = if ($others.Count -gt 0) {
+        ($others | ForEach-Object { "$($_.id) ($(Format-DeviceLeaseSummary $_ $SessionId))" }) -join '; '
+    }
+    else {
+        "$heldCount live emulator slot(s) held"
+    }
     return [pscustomobject]@{
         cap     = $cap
-        held    = $others.Count
-        others  = $others
+        held    = $heldCount
+        others  = @($others)
         summary = $summary
     }
 }
@@ -554,6 +731,9 @@ function Invoke-DeviceLease {
         'Claim' {
             if ($ids.Count -eq 0) { return (New-DeviceLeaseResult 1 'no-id' 'device-lease: -Id or -NodeMap/-Node is required for Claim.' $null) }
             $isRobot = ([string]$env:SZA_TICKET_SOURCE -ieq 'robot')
+            $wantsEmulator = @($ids | Where-Object { Test-DeviceEmulatorLeaseKey $_ }).Count -gt 0
+            # Read FileDO resources BEFORE entering the global claim mutex.
+            $filedoResSnap = if ($isRobot -and $wantsEmulator) { Get-DeviceFileDoResourcesSnapshot } else { $null }
             return (Invoke-DeviceLeaseClaimMutex {
                     [void](Invoke-DeviceLeaseSweep)
                     $project = Get-DeviceLeaseProject
@@ -561,7 +741,7 @@ function Invoke-DeviceLease {
                     if ($Any) {
                         foreach ($key in $ids) {
                             if ($isRobot -and (Test-DeviceEmulatorLeaseKey $key) -and -not (Test-DeviceLeaseAlreadyMine $key $sessionId $Holder)) {
-                                $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder
+                                $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap
                                 if ($null -ne $block) {
                                     $lost.Add(@{ id = $key; slotBlock = $block; holder = $null })
                                     continue
@@ -580,7 +760,7 @@ function Invoke-DeviceLease {
                         $took = [Collections.Generic.List[string]]::new()
                         foreach ($key in $ids) {
                             if ($isRobot -and (Test-DeviceEmulatorLeaseKey $key) -and -not (Test-DeviceLeaseAlreadyMine $key $sessionId $Holder)) {
-                                $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder
+                                $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap
                                 if ($null -ne $block) {
                                     $lost.Add(@{ id = $key; slotBlock = $block; holder = $null })
                                     break
@@ -601,15 +781,15 @@ function Invoke-DeviceLease {
                     $first = $lost[0]
                     if ($first.ContainsKey('slotBlock') -and $null -ne $first.slotBlock) {
                         $block = $first.slotBlock
-                        $firstOther = $block.others[0]
+                        $firstOther = if (@($block.others).Count -gt 0) { $block.others[0] } else { $null }
                         $text = "device-lease: emulator slot full ($($block.held)/$($block.cap) in use by $($block.summary)). Wait for a slot or defer the device stage."
                         return (New-DeviceLeaseResult 3 'emulator-slot' $text ([pscustomobject]@{
                                     outcome      = 'emulator-slot'
                                     id           = $first.id
                                     ids          = @($lost | ForEach-Object { $_.id })
-                                    heldBy       = [string]$firstOther.sessionId
-                                    project      = [string]$firstOther.project
-                                    heldByHolder = [string]$firstOther.holder
+                                    heldBy       = $(if ($null -ne $firstOther) { [string]$firstOther.sessionId } else { '' })
+                                    project      = $(if ($null -ne $firstOther) { [string]$firstOther.project } else { '' })
+                                    heldByHolder = $(if ($null -ne $firstOther) { [string]$firstOther.holder } else { '' })
                                     heldCount    = $block.held
                                     cap          = $block.cap
                                     slotHolders  = @($block.others | ForEach-Object { [string]$_.id })

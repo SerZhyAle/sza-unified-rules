@@ -45,7 +45,8 @@ $failures = 0
 $cases = 0
 
 foreach ($f in @('guard-bash.ps1', 'guard-host-gui.ps1', 'guard-fire-and-forget.ps1', 'guard-uncapped-read.ps1',
-                 'guard-domain-scope.ps1', 'guard-rules-budget.ps1', 'nudge-own-programs.ps1', 'on-user-prompt.ps1', 'session-start.ps1')) {
+                 'guard-domain-scope.ps1', 'guard-rules-budget.ps1', 'nudge-own-programs.ps1', 'on-user-prompt.ps1', 'session-start.ps1',
+                 'guard-agent-messages.ps1', 'on-stop-agent-messages.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $hooksDir $f))) {
         Write-Error "smoke-hooks: $f is missing - cannot verify" -ErrorAction Continue
         exit 2
@@ -571,6 +572,70 @@ finally {
     $env:PATH = $prevPath
     $env:SZA_USER_ENV_FILE = $prevUserEnvFile
     Remove-SmokePath $guardSmokeRoot
+}
+
+Write-Host '--- guard-agent-messages & on-stop-agent-messages (AGENT-MESSAGES 0.1) ---'
+$amSmokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-am-smoke-' + [guid]::NewGuid().ToString('N'))
+$amSavedEnv = @{}
+foreach ($n in @('SZA_AGENT_MESSAGES_DIR', 'SZA_AGENT_ID', 'SZA_PROJECT_KEY', 'SZA_PASS_TICKET', 'SZA_HOOKS_OFF', 'SZA_NO_AGENT_MESSAGES_HOOK', 'FILEDO_STATE_DIR')) {
+    $amSavedEnv[$n] = [Environment]::GetEnvironmentVariable($n)
+}
+try {
+    $amSmokeRepo = Join-Path $amSmokeRoot 'repo'
+    $amSmokeStore = Join-Path $amSmokeRoot 'store'
+    foreach ($d in @($amSmokeRepo, (Join-Path $amSmokeStore 'messages'), (Join-Path $amSmokeStore 'acks'))) { Ensure-SmokeDir $d }
+    Write-SmokeUtf8 (Join-Path $amSmokeRepo '.sza-profile.json') '{"version":"1","projectName":"smoke-proj","envPrefix":"SZA"}'
+
+    $env:SZA_AGENT_MESSAGES_DIR = $amSmokeStore
+    $env:SZA_AGENT_ID = 'smoke-agent-1'
+    $env:SZA_PROJECT_KEY = 'smoke-proj'
+    $env:SZA_PASS_TICKET = 'SMK-0001'
+    $env:SZA_HOOKS_OFF = $null
+    $env:SZA_NO_AGENT_MESSAGES_HOOK = $null
+    $env:FILEDO_STATE_DIR = $null
+
+    $amEditPayload = (@{ tool_name = 'Edit'; cwd = $amSmokeRepo; tool_input = @{ file_path = (Join-Path $amSmokeRepo 'a.txt'); old_string = 'a'; new_string = 'b' } } | ConvertTo-Json -Compress)
+    $amCleanPayload = (@{ tool_name = 'Bash'; cwd = $amSmokeRepo; tool_input = @{ command = 'filedo agents read --json' } } | ConvertTo-Json -Compress)
+    $amStopPayload = (@{ cwd = $amSmokeRepo } | ConvertTo-Json -Compress)
+
+    Invoke-Case 'am: empty store allows silently'           'guard-agent-messages.ps1'   $amEditPayload  0 -MustBeSilent
+
+    $amNow = [DateTime]::UtcNow
+    $amStamp = $amNow.ToString('yyyyMMddTHHmmssfff') + 'Z'
+    $amAt = $amNow.AddMinutes(-1).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+
+    $amStopBody = (@{ schema = 1; id = 'smk-stop-1'; at = $amAt; kind = 'stop'; target = @{ type = 'project'; value = 'smoke-proj' }; sender = @{ id = 'sender-1'; name = 'beacon' }; authority = 'agent'; text = 'Stop editing.' } | ConvertTo-Json -Depth 5 -Compress)
+    $amStopFile = Join-Path (Join-Path $amSmokeStore 'messages') "${amStamp}_stop_project_smoke-proj_smk-stop-1.json"
+    Write-SmokeUtf8 $amStopFile $amStopBody
+    Invoke-Case 'am: active stop refuses Edit (exit 2)'     'guard-agent-messages.ps1'   $amEditPayload  2 -MustContain 'REFUSED'
+    Invoke-Case 'am: stop allows clean-stop agents read'    'guard-agent-messages.ps1'   $amCleanPayload 0 -MustBeSilent
+    $env:SZA_NO_AGENT_MESSAGES_HOOK = '1'
+    Invoke-Case 'am: SZA_NO_AGENT_MESSAGES_HOOK silences'   'guard-agent-messages.ps1'   $amEditPayload  0 -MustBeSilent
+    $env:SZA_NO_AGENT_MESSAGES_HOOK = $null
+    Remove-SmokePath $amStopFile
+
+    $amInfoBody = (@{ schema = 1; id = 'smk-info-1'; at = $amAt; kind = 'info'; target = @{ type = 'agent'; value = 'smoke-agent-1' }; sender = @{ id = 'sender-1'; name = 'beacon' }; authority = 'agent'; text = 'Heads up.' } | ConvertTo-Json -Depth 5 -Compress)
+    $amInfoFile = Join-Path (Join-Path $amSmokeStore 'messages') "${amStamp}_info_agent_smoke-agent-1_smk-info-1.json"
+    Write-SmokeUtf8 $amInfoFile $amInfoBody
+    Invoke-Case 'am: info emits once with notice'           'guard-agent-messages.ps1'   $amEditPayload  0 -MustContain 'sza agent messages'
+    Invoke-Case 'am: info second call is silent'            'guard-agent-messages.ps1'   $amEditPayload  0 -MustBeSilent
+    Remove-SmokePath $amInfoFile
+
+    $amAttnBody = (@{ schema = 1; id = 'smk-attn-1'; at = $amAt; kind = 'attention'; target = @{ type = 'ticket'; value = 'SMK-0001' }; sender = @{ id = 'sender-1'; name = 'beacon' }; authority = 'agent'; text = 'Check log.' } | ConvertTo-Json -Depth 5 -Compress)
+    $amAttnFile = Join-Path (Join-Path $amSmokeStore 'messages') "${amStamp}_attention_ticket_SMK-0001_smk-attn-1.json"
+    Write-SmokeUtf8 $amAttnFile $amAttnBody
+    Invoke-Case 'am: stop hook blocks once on unread'       'on-stop-agent-messages.ps1' $amStopPayload  0 -MustContain '"decision":"block"'
+    Invoke-Case 'am: stop hook second call is silent'       'on-stop-agent-messages.ps1' $amStopPayload  0 -MustBeSilent
+
+    Invoke-Case 'am: guard malformed JSON fails open'       'guard-agent-messages.ps1'   '{not json'     0 -MustBeSilent
+    Invoke-Case 'am: stop malformed JSON fails open'        'on-stop-agent-messages.ps1' '{not json'     0 -MustBeSilent
+}
+finally {
+    foreach ($n in $amSavedEnv.Keys) {
+        if ($null -eq $amSavedEnv[$n]) { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+        else { [Environment]::SetEnvironmentVariable($n, $amSavedEnv[$n]) }
+    }
+    Remove-SmokePath $amSmokeRoot
 }
 
 Write-Host ''

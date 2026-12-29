@@ -55,6 +55,10 @@
 
 . (Join-Path $PSScriptRoot '..\..\lib\function-check.ps1')
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
+if (-not (Test-SzaFunction Get-SzaFileDoSessions)) {
+    $szaSessionLib = Join-Path $PSScriptRoot '..\..\lib\filedo-session.ps1'
+    if ([IO.File]::Exists($szaSessionLib)) { . $szaSessionLib } # native-guard: load-time check for optional session helper
+}
 $script:PqFastFailureSeconds = 120
 
 # One reading of the `**Complexity:**` line (rule 51), with the answer named. The level is the contract's
@@ -265,7 +269,7 @@ function Test-PqAgentHeld($Hold, $Agent) {
     # Rule 48: one probe pass decides. Past the poll, a live pass of the agent on another worker is that probe, and the
     # agent stays held for every other worker until it ends (it clears the hold or writes it again).
     $name = [string](Get-PqValue $Hold 'agent' (Get-PqValue $Agent 'name' ''))
-    return ($name -and (Get-PqAgentLiveCount $name) -gt 0)
+    return ($name -and (Invoke-PqAgentLiveCount -Name $name -AgentRecord $Agent) -gt 0)
 }
 
 # True when the hold is a poll hold (until $null) whose limitPollMinutes have run out: the next pass is its probe.
@@ -408,17 +412,215 @@ function Remove-PqAgentHoldAfterPass {
     return $true
 }
 
-# Live passes of one agent, from the other workers' state files (this worker is between passes when it asks).
-function Get-PqAgentLiveCount([Parameter(Mandatory)][string]$Name) {
-    $runDir = Join-Path (Get-PqRoot) 'run'
-    if (-not [IO.Directory]::Exists($runDir)) { return 0 } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
-    $n = 0
-    foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
-        $s = Read-PqState $wf
-        if ((Get-PqValue $s 'pid' 0) -eq $PID) { continue }
-        if ((Get-PqValue $s 'agent') -ceq $Name -and (Get-PqValue $s 'ticket') -and (Test-PqStateOwner $s)) { $n++ }
+function Get-PqAgentSessionHostProfile($AgentRecord) {
+    if ($null -eq $AgentRecord) { return '' }
+    $sh = Get-PqValue $AgentRecord 'sessionHost' $null
+    if ($null -eq $sh -or $sh -is [string] -or $sh -is [ValueType] -or $sh -is [array]) { return '' }
+    return ([string](Get-PqValue $sh 'profile' '')).Trim()
+}
+
+function Get-PqAgentSessionHostFileDoPath($AgentRecord) {
+    if ($null -eq $AgentRecord) { return '' }
+    $sh = Get-PqValue $AgentRecord 'sessionHost' $null
+    if ($null -eq $sh -or $sh -is [string] -or $sh -is [ValueType] -or $sh -is [array]) { return '' }
+    return ([string](Get-PqValue $sh 'filedoPath' '')).Trim()
+}
+
+function Resolve-PqAgentRecordByName {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()]$AgentRecord = $null,
+        [AllowNull()]$Registry = $null
+    )
+    if ($null -ne $AgentRecord) { return $AgentRecord }
+    if ($null -ne $Registry) {
+        foreach ($a in @(Get-PqValue $Registry 'agents' @())) {
+            if ($null -ne $a -and [string](Get-PqValue $a 'name' '') -ceq $Name) { return $a }
+        }
     }
-    return $n
+    try {
+        $regPath = Get-PqPath -Kind registry
+        if ([IO.File]::Exists($regPath)) { # native-guard: polled fallback when caller did not pass AgentRecord/Registry
+            $doc = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $regPath) -DateKind String
+            foreach ($a in @(Get-PqValue $doc 'agents' @())) {
+                if ($null -ne $a -and [string](Get-PqValue $a 'name' '') -ceq $Name) { return $a }
+            }
+        }
+    }
+    catch { }
+    return $null
+}
+
+function Test-PqHostSessionLive($Session) {
+    if ($null -eq $Session) { return $false }
+    $id = ([string](Get-PqValue $Session 'id' '')).Trim()
+    if (-not $id) { return $false }
+    $st = ([string](Get-PqValue $Session 'state' '')).Trim().ToLowerInvariant()
+    if ($st -cin @('ended', 'failed', 'stopped', 'cancelled', 'canceled')) { return $false }
+    return $true
+}
+
+function Test-PqHostSessionMatchesTicket($Session, [string]$TicketId) {
+    if ($null -eq $Session -or [string]::IsNullOrWhiteSpace($TicketId)) { return $false }
+    $title = ([string](Get-PqValue $Session 'title' '')).Trim()
+    if (-not $title) { return $false }
+    return ($title -ceq $TicketId) -or $title.StartsWith("$TicketId ", [StringComparison]::Ordinal)
+}
+
+function Get-PqLiveHostSessions {
+    param([string]$FileDoPath = '')
+    if (-not (Test-SzaFunction Get-SzaFileDoSessions)) { return @() }
+    try {
+        $res = Get-SzaFileDoSessions -FileDoPath $FileDoPath
+        if ($null -eq $res -or -not $res.ok) { return @() }
+        return @(@($res.sessions) | Where-Object { Test-PqHostSessionLive $_ })
+    }
+    catch { return @() }
+}
+
+# Single-source live pass counts per agent: live run/worker-*.json entries (host-backed and direct)
+# unioned and deduplicated by sessionId (plus startup-window ticket-prefix match) against live FileDO
+# host sessions for each agent's sessionHost.profile.
+function Get-PqUnifiedAgentLiveCounts {
+    param(
+        [AllowNull()]$Registry = $null,
+        [AllowNull()]$HostSessions = $null,
+        [switch]$IncludeSelf,
+        [string]$SingleAgentName = '',
+        [AllowNull()]$SingleAgentRecord = $null
+    )
+    $counts = [hashtable]::new([StringComparer]::Ordinal)
+    $allWorkerSessionIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $unmatchedTicketsByAgent = [hashtable]::new([StringComparer]::Ordinal)
+    $runDir = Join-Path (Get-PqRoot) 'run'
+    if ([IO.Directory]::Exists($runDir)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+        foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
+            $s = Read-PqState $wf
+            if ($null -eq $s) { continue }
+            if (-not $IncludeSelf -and (Get-PqValue $s 'pid' 0) -eq $PID) { continue }
+            if (-not (Test-PqStateOwner $s)) { continue }
+            $ag = [string](Get-PqValue $s 'agent' '')
+            $tk = [string](Get-PqValue $s 'ticket' '')
+            if (-not $ag -or -not $tk) { continue }
+            $counts[$ag] = if ($counts.ContainsKey($ag)) { [int]$counts[$ag] + 1 } else { 1 }
+            $sid = ([string](Get-PqValue $s 'sessionId' '')).Trim()
+            if ($sid) {
+                [void]$allWorkerSessionIds.Add($sid)
+            }
+            else {
+                if (-not $unmatchedTicketsByAgent.ContainsKey($ag)) {
+                    $unmatchedTicketsByAgent[$ag] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                }
+                [void]$unmatchedTicketsByAgent[$ag].Add($tk)
+            }
+        }
+    }
+
+    $targetRecords = [ordered]@{}
+    if ($SingleAgentName) {
+        $rec = Resolve-PqAgentRecordByName -Name $SingleAgentName -AgentRecord $SingleAgentRecord -Registry $Registry
+        if ($null -ne $rec) { $targetRecords[$SingleAgentName] = $rec }
+    }
+    elseif ($null -ne $Registry) {
+        foreach ($a in @(Get-PqValue $Registry 'agents' @())) {
+            if ($null -eq $a) { continue }
+            $an = [string](Get-PqValue $a 'name' '')
+            if ($an) { $targetRecords[$an] = $a }
+        }
+    }
+
+    $profileAgents = [Collections.Generic.List[object]]::new()
+    foreach ($agName in $targetRecords.Keys) {
+        $rec = $targetRecords[$agName]
+        $prof = Get-PqAgentSessionHostProfile $rec
+        if ($prof) {
+            $profileAgents.Add([pscustomobject]@{
+                agent      = [string]$agName
+                profile    = $prof
+                filedoPath = (Get-PqAgentSessionHostFileDoPath $rec)
+            })
+        }
+    }
+    if ($profileAgents.Count -eq 0) { return $counts }
+
+    $hasCallerSessions = $PSBoundParameters.ContainsKey('HostSessions') -and ($null -ne $HostSessions)
+    $sessionsByPath = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    $sharedSessions = if ($hasCallerSessions) { @(@($HostSessions) | Where-Object { Test-PqHostSessionLive $_ }) } else { $null }
+
+    foreach ($pa in $profileAgents) {
+        $hsList = if ($hasCallerSessions) {
+            $sharedSessions
+        }
+        else {
+            $pKey = [string]$pa.filedoPath
+            if (-not $sessionsByPath.ContainsKey($pKey)) {
+                $sessionsByPath[$pKey] = @(Get-PqLiveHostSessions -FileDoPath $pKey)
+            }
+            $sessionsByPath[$pKey]
+        }
+        foreach ($hs in @($hsList)) {
+            if (-not (Test-PqHostSessionLive $hs)) { continue }
+            $hsProfile = ([string](Get-PqValue $hs 'profile' '')).Trim()
+            if ($hsProfile -cne $pa.profile) { continue }
+            $hsId = ([string](Get-PqValue $hs 'id' '')).Trim()
+            if (-not $hsId -or $allWorkerSessionIds.Contains($hsId)) { continue }
+            $matchedTicket = ''
+            if ($unmatchedTicketsByAgent.ContainsKey($pa.agent)) {
+                foreach ($candTk in @($unmatchedTicketsByAgent[$pa.agent])) {
+                    if (Test-PqHostSessionMatchesTicket $hs $candTk) {
+                        $matchedTicket = $candTk
+                        break
+                    }
+                }
+            }
+            [void]$allWorkerSessionIds.Add($hsId)
+            if ($matchedTicket) {
+                [void]$unmatchedTicketsByAgent[$pa.agent].Remove($matchedTicket)
+                continue
+            }
+            $counts[$pa.agent] = if ($counts.ContainsKey($pa.agent)) { [int]$counts[$pa.agent] + 1 } else { 1 }
+        }
+    }
+    return $counts
+}
+
+# Calls Get-PqAgentLiveCount while remaining compatible with 1-parameter test mocks.
+function Invoke-PqAgentLiveCount {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()]$AgentRecord = $null,
+        [AllowNull()]$Registry = $null,
+        [AllowNull()]$HostSessions = $null,
+        [switch]$IncludeSelf
+    )
+    $cmd = Get-Command -Name Get-PqAgentLiveCount -CommandType Function -ErrorAction Ignore
+    if ($null -ne $cmd -and $cmd.Parameters.ContainsKey('HostSessions')) {
+        $splat = @{ Name = $Name }
+        if ($null -ne $AgentRecord) { $splat.AgentRecord = $AgentRecord }
+        if ($null -ne $Registry) { $splat.Registry = $Registry }
+        if ($PSBoundParameters.ContainsKey('HostSessions') -and $null -ne $HostSessions) { $splat.HostSessions = $HostSessions }
+        if ($IncludeSelf) { $splat.IncludeSelf = $true }
+        return [int](Get-PqAgentLiveCount @splat)
+    }
+    return [int](Get-PqAgentLiveCount $Name)
+}
+
+# Live passes of one agent, unioned and deduplicated against live FileDO host sessions for its sessionHost.profile.
+function Get-PqAgentLiveCount {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()]$AgentRecord = $null,
+        [AllowNull()]$Registry = $null,
+        [AllowNull()]$HostSessions = $null,
+        [switch]$IncludeSelf
+    )
+    $splat = @{ SingleAgentName = $Name; SingleAgentRecord = $AgentRecord; Registry = $Registry; IncludeSelf = [bool]$IncludeSelf }
+    if ($PSBoundParameters.ContainsKey('HostSessions') -and $null -ne $HostSessions) {
+        $splat.HostSessions = $HostSessions
+    }
+    $map = Get-PqUnifiedAgentLiveCounts @splat
+    if ($map.ContainsKey($Name)) { return [int]$map[$Name] }
+    return 0
 }
 
 # The `why` vocabulary of `agent.fallback` (EVENTS.md). Select-PqAgent also records an agent the owner's
@@ -546,6 +748,17 @@ function Select-PqAgent {
     $busy = [Collections.Generic.List[string]]::new()
     # TASK-FLOW 0.75 section 51: the routes that are tripped or waiting for their probe.
     $breaker = Get-PqBreakerState -Registry $Registry -Root (Get-PqRoot)
+    $hostSessionsByPath = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    $getCachedHostSessions = {
+        param($Rec)
+        $prof = Get-PqAgentSessionHostProfile $Rec
+        if (-not $prof) { return $null }
+        $pKey = Get-PqAgentSessionHostFileDoPath $Rec
+        if (-not $hostSessionsByPath.ContainsKey($pKey)) {
+            $hostSessionsByPath[$pKey] = @(Get-PqLiveHostSessions -FileDoPath $pKey)
+        }
+        return ,$hostSessionsByPath[$pKey]
+    }
     foreach ($name in @($Registry.agentOrder)) {
         $a = $byName[[string]$name]
         if ($null -eq $a) { continue }
@@ -573,7 +786,8 @@ function Select-PqAgent {
         if ($null -ne $tripped) {
             if ($tripped.held) { $fallbacks.Add(@{ from = $name; why = 'routeBreaker'; model = $routeModel; until = $tripped.until.ToString('o') }); continue }
             # One probe at a time: while a pass of this agent runs, the probe is not handed out.
-            if ((Get-PqAgentLiveCount $name) -ge 1) { $fallbacks.Add(@{ from = $name; why = 'routeBreaker'; model = $routeModel }); continue }
+            $hsBreaker = & $getCachedHostSessions $a
+            if ((Invoke-PqAgentLiveCount -Name $name -AgentRecord $a -Registry $Registry -HostSessions $hsBreaker) -ge 1) { $fallbacks.Add(@{ from = $name; why = 'routeBreaker'; model = $routeModel }); continue }
             $routeProbe = $true
         }
         if ($busy.Count -gt 0 -and -not (Get-PqAgentSpillover $a)) {
@@ -584,7 +798,8 @@ function Select-PqAgent {
         $prompt = Get-PqAgentPrompt -Agent $a -RepoPath $RepoPath
         if (-not $prompt.ok) { $fallbacks.Add(@{ from = $name; why = $prompt.why }); continue }
         $max = [int](Get-PqValue $a 'maxParallel' 1)
-        if ((Get-PqAgentLiveCount $name) -ge $max) { $fallbacks.Add(@{ from = $name; why = 'maxParallel' }); $busy.Add([string]$name); continue }
+        $hsCap = & $getCachedHostSessions $a
+        if ((Invoke-PqAgentLiveCount -Name $name -AgentRecord $a -Registry $Registry -HostSessions $hsCap) -ge $max) { $fallbacks.Add(@{ from = $name; why = 'maxParallel' }); $busy.Add([string]$name); continue }
         return @{ agent = [string]$name; record = $a; template = $prompt.template; fallbacks = $fallbacks; route = $route; score = $score; grade = $score; routeProbe = $routeProbe }
     }
     return @{ agent = $null; record = $null; template = $null; fallbacks = $fallbacks; route = $null; score = $score; grade = $score }
@@ -596,20 +811,15 @@ function Get-PqLiveProviderSnapshot {
     param(
         [Parameter(Mandatory)]$Registry,
         [string[]]$Skip = @(),
-        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow,
+        [AllowNull()]$HostSessions = $null
     )
-    $liveCounts = [hashtable]::new([StringComparer]::Ordinal)
-    $runDir = Join-Path (Get-PqRoot) 'run'
-    if ([IO.Directory]::Exists($runDir)) { # native-guard: loop or polled path, the wrapper costs about 21 ms a call
-        foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
-            $s = Read-PqState $wf
-            if ($null -eq $s -or [int](Get-PqValue $s 'pid' 0) -eq $PID) { continue }
-            $ag = [string](Get-PqValue $s 'agent' '')
-            if ($ag -and (Get-PqValue $s 'ticket') -and (Test-PqStateOwner $s)) {
-                $liveCounts[$ag] = if ($liveCounts.ContainsKey($ag)) { [int]$liveCounts[$ag] + 1 } else { 1 }
-            }
-        }
+    $countArgs = @{ Registry = $Registry }
+    if ($PSBoundParameters.ContainsKey('HostSessions') -and $null -ne $HostSessions) {
+        $countArgs.HostSessions = $HostSessions
     }
+    $liveCounts = Get-PqUnifiedAgentLiveCounts @countArgs
+    $runDir = Join-Path (Get-PqRoot) 'run'
     $breaker = Get-PqBreakerState -Registry $Registry -Root (Get-PqRoot) -Now $Now.LocalDateTime
     $weeklyCache = Read-PqWeeklyCache (Join-Path $runDir 'claude-weekly.json')
     $skipSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -934,18 +1144,41 @@ function Get-PqClaudeParallel($Pick, [string]$Status = '', [bool]$Flagged = $fal
 function Get-PqClaudePassArgs($Pick, [string]$Status = '', [bool]$Flagged = $false, [switch]$CrossAudit) {
     $route = if ($null -ne $Pick) { $Pick.route } else { $null }
     $parallel = Get-PqClaudeParallel $Pick $Status $Flagged
+    $sh = if ($null -ne $Pick) { Get-PqValue $Pick.record 'sessionHost' } else { $null }
+    $hasSh = Test-PqObjectValue $sh
     if ($parallel -and ($null -eq $route -or (-not $route.model -and -not $route.effort))) {
         $args_ = @('-ModelPolicy', 'shape', '-Parallel', $parallel)
+        if ($hasSh) {
+            $rec = [ordered]@{ name = 'claude'; sessionHost = $sh }
+            $args_ += @('-AgentJson', (ConvertTo-Json -InputObject $rec -Compress -Depth 8))
+        }
         if ($Pick.template) { $args_ += @('-PromptTemplate', [string]$Pick.template) }
         return [string[]]$args_
     }
-    if ($null -eq $route -or (-not $route.model -and -not $route.effort)) { return [string[]]@() }
-    if (-not $CrossAudit -and $Status -and $script:PqClaudeShapeStatuses -ccontains $Status) { return [string[]]@() }
+    if ($null -eq $route -or (-not $route.model -and -not $route.effort)) {
+        if ($hasSh) {
+            $rec = [ordered]@{ name = 'claude'; sessionHost = $sh }
+            $args_ = @('-AgentJson', (ConvertTo-Json -InputObject $rec -Compress -Depth 8))
+            if ($Pick.template) { $args_ += @('-PromptTemplate', [string]$Pick.template) }
+            return [string[]]$args_
+        }
+        return [string[]]@()
+    }
+    if (-not $CrossAudit -and $Status -and $script:PqClaudeShapeStatuses -ccontains $Status) {
+        if ($hasSh) {
+            $rec = [ordered]@{ name = 'claude'; sessionHost = $sh }
+            return [string[]]@('-AgentJson', (ConvertTo-Json -InputObject $rec -Compress -Depth 8))
+        }
+        return [string[]]@()
+    }
     $args_ = @()
     if ($parallel) { $args_ += @('-Parallel', $parallel) }
-    if ($route.effort) {
-        $rec = [ordered]@{ name = 'claude'; effort = [string]$route.effort }
-        $args_ += @('-AgentJson', (ConvertTo-Json -InputObject $rec -Compress))
+    if ($route.effort -or $hasSh) {
+        $rec = [ordered]@{ name = 'claude' }
+        if ($route.effort) { $rec.effort = [string]$route.effort }
+        if ($hasSh) { $rec.sessionHost = $sh }
+        $depth = if ($hasSh) { 8 } else { 2 }
+        $args_ += @('-AgentJson', (ConvertTo-Json -InputObject $rec -Compress -Depth $depth))
     }
     if ($route.model) { $args_ += @('-ModelPolicy', 'fixed', '-Model', [string]$route.model) }
     else { $args_ += @('-ModelPolicy', 'shape') }
@@ -965,8 +1198,12 @@ function Get-PqAgentPassArgs($Pick, [string]$Status = '', [switch]$CrossAudit) {
     if (Test-PqHasKey $a 'headlessMatch') { $rec.headlessMatch = [string]$a.headlessMatch }
     $pattern = [string](Get-PqValue (Get-PqValue $a 'limitDetector') 'pattern' '')
     if ($pattern) { $rec.limitPattern = $pattern }
+    $resetOffset = [string](Get-PqValue (Get-PqValue $a 'limitDetector') 'resetOffset' '')
+    if ($resetOffset) { $rec.limitResetOffset = $resetOffset }
     $env_ = Get-PqValue $a 'env'
     if ($null -ne $env_) { $rec.env = $env_ }
+    $sessionHost = Get-PqValue $a 'sessionHost'
+    if (Test-PqObjectValue $sessionHost) { $rec.sessionHost = $sessionHost }
     $args_ = @('-AgentJson', (ConvertTo-Json -InputObject $rec -Compress -Depth 8), '-ModelPolicy', 'fixed', '-Model', $launch.model)
     if ($pattern) { $args_ += '-Quiet' }
     if ($Pick.template) { $args_ += @('-PromptTemplate', [string]$Pick.template) }
@@ -1044,7 +1281,7 @@ function Get-PqNoAgentHold {
         $why = [string]$fb.why
         if ($why -cin @('aboveCeiling', 'levelNotAllowed', 'noPipelineForm')) {
             $max = [int](Get-PqValue $a 'maxParallel' 1)
-            if ((Get-PqAgentLiveCount $name) -lt $max) { $anyFreeForOther = $true }
+            if ((Invoke-PqAgentLiveCount -Name $name -AgentRecord $a -Registry $Registry) -lt $max) { $anyFreeForOther = $true }
             else { $hasShortWait = $true }
         }
         elseif ($why -cin @('maxParallel', 'spilloverRefused', 'claudeMode')) {
@@ -1180,7 +1417,7 @@ function ConvertFrom-PqLimitTextSource {
     # message ends it, so within one form the LAST match counts, never the first. Across forms the order stands
     # as it was - ISO time, dated time, clock time, span - and the span form reads its last match too.
     # A time that names its own zone (`2026-12-19T04:13:19Z`, `+08:00`) is read in that zone, whatever -Offset says.
-    $isoAll = [regex]::Matches($Text, '(?i)reset(?:s)?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)(?:(?:\.\d+)?(Z\b|\s?UTC\b|[+-]\d{2}:?\d{2}\b))?')
+    $isoAll = [regex]::Matches($Text, '(?i)reset(?:s)?\s+(?:(?:at|on)\s+)?(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2}(?::\d{2})?)(?:(?:\.\d+)?(Z\b|\s?UTC\b|[+-]\d{2}:?\d{2}\b))?')
     # `You will regain access on 2026-12-01 at 00:00 UTC.` (a workspace's monthly spend limit): a clock time in UTC.
     $regainAll = [regex]::Matches($Text, '(?i)regain access on\s+(\d{4}-\d{2}-\d{2})\s+at\s+(\d{1,2}:\d{2})(?::\d{2})?\s*UTC')
     if ($regainAll.Count -gt 0) {
@@ -1192,7 +1429,9 @@ function ConvertFrom-PqLimitTextSource {
     }
     elseif ($isoAll.Count -gt 0) {
         $m = $isoAll[$isoAll.Count - 1]
-        $stamp = "$($m.Groups[1].Value)T$($m.Groups[2].Value)"
+        $timeStr = $m.Groups[2].Value
+        if ($timeStr -match '^\d:') { $timeStr = '0' + $timeStr }
+        $stamp = "$($m.Groups[1].Value)T$timeStr"
         $parsed = [datetime]::MinValue
         if ([datetime]::TryParse($stamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
             $named = $m.Groups[3].Value.Trim()
@@ -1489,12 +1728,40 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
     $rec = $null
     switch ($Id) {
         'anthropic' {
+            # Optional FileDO managed session host template (TASK-FLOW 0.97 section 72 / 0.98 section 73).
+            # Stays disabled (sessionHost.enabled: false) by default until the owner enables sessions in cli-settings.json.
+            # Expected cli-settings.json claude-stream-json profile shape (zero hardcoded machine paths in this record):
+            # ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are intentionally omitted from claude-pq envAllow so subscription
+            # passes never spend API credits or switch endpoints.
+            #   "sessions": {
+            #     "enabled": true,
+            #     "profiles": {
+            #       "claude-pq": {
+            #         "program": "<path-to-claude.exe>",
+            #         "args": ["--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"],
+            #         "protocol": "claude-stream-json",
+            #         "model": "sonnet",
+            #         "envAllow": ["SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL", "SZA_QUEUE_INSTANCE",
+            #           "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE", "SZA_PASS_COMPILE_LOCK",
+            #           "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP", "SZA_HARNESS_ROOT",
+            #           "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+            #           "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+            #           "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+            #           "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+            #           "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+            #           "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+            #           "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+            #       }
+            #     }
+            #   }
             $rec = [ordered]@{
                 name = 'claude'; command = 'claude'
                 argsTemplate = @('-p', '{prompt}', '--permission-mode', '{permissionMode}', '--model', '{model}', '--effort', '{effort}')
                 headlessMatch = '(?i)\bclaude(\.exe)?\s.*(-p|--print)\b'; promptForm = 'slash'
                 modelByComplexity = [ordered]@{ light = 'haiku'; medium = 'sonnet'; hard = 'opus' }
                 maxParallel = 5; contractFile = 'CLAUDE.md'
+                halt = 'sessionInterrupt'
+                sessionHost = [ordered]@{ enabled = $false; profile = 'claude-pq'; graceSeconds = 60 }
                 limitDetector = [ordered]@{ kind = 'transcript'; status = 'proven' }
             }
         }
@@ -1511,12 +1778,38 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
             # workspace's monthly spend limit was reached - `API Error: 400 You have reached your specified workspace API usage
             # limits. You will regain access on 2026-12-01 at 00:00 UTC.` (exit 1, a transcript record that is an API error
             # message with status 400, not 429; Get-LimitSignal reads it through this pattern and times it from the text).
+            # Optional FileDO managed session host template (TASK-FLOW 0.97 section 72 / 0.98 section 73).
+            # Stays disabled (sessionHost.enabled: false) by default until the owner enables sessions in cli-settings.json.
+            # Expected cli-settings.json claude-stream-json profile shape (zero hardcoded machine paths in this record):
+            #   "sessions": {
+            #     "enabled": true,
+            #     "profiles": {
+            #       "claude-api-pq": {
+            #         "program": "<path-to-claude.exe>",
+            #         "args": ["--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"],
+            #         "protocol": "claude-stream-json",
+            #         "model": "sonnet",
+            #         "envAllow": ["ANTHROPIC_API_KEY", "SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL",
+            #           "SZA_QUEUE_INSTANCE", "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE",
+            #           "SZA_PASS_COMPILE_LOCK", "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP",
+            #           "SZA_HARNESS_ROOT", "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+            #           "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+            #           "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+            #           "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+            #           "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+            #           "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+            #           "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+            #       }
+            #     }
+            #   }
             $rec = [ordered]@{
                 name = 'claude-api'; command = 'claude'
                 argsTemplate = @('-p', '{prompt}', '--permission-mode', '{permissionMode}', '--model', '{model}', '--effort', '{effort}')
                 headlessMatch = '(?i)\bclaude(\.exe)?\s.*(-p|--print)\b'; promptForm = 'slash'
                 env = [ordered]@{ ANTHROPIC_API_KEY = '%ANTHROPIC_CREDITS_API_KEY%' }
                 model = 'sonnet'; effort = 'high'; maxParallel = 2; contractFile = 'CLAUDE.md'
+                halt = 'sessionInterrupt'
+                sessionHost = [ordered]@{ enabled = $false; profile = 'claude-api-pq'; graceSeconds = 60 }
                 limitPollMinutes = 360
                 limitDetector = [ordered]@{ kind = 'transcript'; pattern = '(?i)credit balance (is )?too low|insufficient (credit|balance)|reached your specified workspace API usage limits?'; status = 'unproven' }
                 routes = @(
@@ -1530,11 +1823,38 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
             }
         }
         'openai' {
+            # Optional FileDO managed session host template (TASK-FLOW 0.97 section 72).
+            # Stays disabled (sessionHost.enabled: false) by default until the owner upgrades filedo.exe
+            # and sets sessions.enabled: true in cli-settings.json.
+            # Expected cli-settings.json profile shape (zero hardcoded machine paths in this record):
+            #   "sessions": {
+            #     "enabled": true,
+            #     "profiles": {
+            #       "codex-pq": {
+            #         "program": "<path-to-node.exe>",
+            #         "args": ["<path-to-@openai/codex/bin/codex.js>", "app-server"],
+            #         "protocol": "codex-app-server",
+            #         "model": "gpt-6.2-sol",
+            #         "envAllow": ["SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL", "SZA_QUEUE_INSTANCE",
+            #           "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE", "SZA_PASS_COMPILE_LOCK",
+            #           "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP", "SZA_HARNESS_ROOT",
+            #           "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+            #           "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+            #           "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+            #           "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+            #           "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+            #           "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+            #           "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+            #       }
+            #     }
+            #   }
             $rec = [ordered]@{
                 name = 'codex'; command = $cli.command
                 argsTemplate = @($cli.prefix) + @('exec', '--model', '{model}', '--config', 'model_reasoning_effort="{effort}"', '--dangerously-bypass-approvals-and-sandbox', '{prompt}')
                 headlessMatch = '(?i)codex\.js"?\s.*\bexec\b'; promptForm = 'file'
                 model = 'gpt-6.2-sol'; effort = 'medium'; maxParallel = 1; contractFile = 'AGENTS.md'
+                halt = 'sessionInterrupt'
+                sessionHost = [ordered]@{ enabled = $false; profile = 'codex-pq'; graceSeconds = 60 }
                 # Verified against 43 real Codex limit logs across registered repositories on 2026-12-07 (TASK-FLOW 0.61).
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)usage limit|rate limit|quota'; status = 'proven' }
             }
@@ -1568,18 +1888,88 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                     [ordered]@{ max = 100; model = 'gemini-pro-orchestrator' }
                 )
             }
+            # Optional FileDO managed session host template (TASK-FLOW 0.97 section 72 / 0.98 section 73).
+            # Stays disabled (sessionHost.enabled: false) by default per provider so either pool can switch back
+            # to direct launch independently until the owner enables sessions.enabled: true in cli-settings.json.
+            # Expected cli-settings.json acp-stdio profile shapes (zero hardcoded machine paths in this record):
+            #   "sessions": {
+            #     "enabled": true,
+            #     "profiles": {
+            #       "gemini-pq": {
+            #         "program": "<path-to-agy.exe>",
+            #         "args": ["acp", "--stdio", "--dangerously-skip-permissions"],
+            #         "protocol": "acp-stdio",
+            #         "model": "gemini-4-neon-high",
+            #         "envAllow": ["SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL", "SZA_QUEUE_INSTANCE",
+            #           "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE", "SZA_PASS_COMPILE_LOCK",
+            #           "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP", "SZA_HARNESS_ROOT",
+            #           "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+            #           "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+            #           "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+            #           "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+            #           "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+            #           "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+            #           "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+            #       },
+            #       "gemini-claude-pq": {
+            #         "program": "<path-to-agy.exe>",
+            #         "args": ["acp", "--stdio", "--dangerously-skip-permissions"],
+            #         "protocol": "acp-stdio",
+            #         "model": "claude-sonnet-5-5-high",
+            #         "envAllow": ["SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL", "SZA_QUEUE_INSTANCE",
+            #           "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE", "SZA_PASS_COMPILE_LOCK",
+            #           "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP", "SZA_HARNESS_ROOT",
+            #           "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+            #           "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+            #           "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+            #           "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+            #           "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+            #           "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+            #           "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+            #       }
+            #     }
+            #   }
+            $shProfile = if ($isClaudePool) { 'gemini-claude-pq' } else { 'gemini-pq' }
             $rec = [ordered]@{
                 name = $recName; command = $cli.command
                 # The model slug carries the effort (agy models).
                 argsTemplate = @($cli.prefix) + @('--model', '{model}', '--dangerously-skip-permissions', '--print', '{prompt}')
                 headlessMatch = '(?i)agy(\.exe)?"?\s.*(-p|--print|--prompt)\b'; promptForm = 'file'
                 model = $model; effort = 'default'; maxParallel = 2; contractFile = 'AGENTS.md'
+                halt = 'sessionInterrupt'
+                sessionHost = [ordered]@{ enabled = $false; profile = $shProfile; graceSeconds = 60 }
                 # Seen on 2026-10-29 and 2026-11-28: "Individual quota reached. .. Resets in 57h10m24s." (RESOURCE_EXHAUSTED, exit 3).
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)quota reached|resource_exhausted|usage limit|rate limit|credits? (are )?(exhausted|exceeded)'; status = 'proven' }
                 routes = $routes
             }
         }
         'zai' {
+            # Optional FileDO managed session host template (TASK-FLOW 0.97 section 72 / 0.98 section 73).
+            # Stays disabled (sessionHost.enabled: false) by default until the owner enables sessions in cli-settings.json.
+            # Expected cli-settings.json claude-stream-json profile shape (zero hardcoded machine paths in this record):
+            #   "sessions": {
+            #     "enabled": true,
+            #     "profiles": {
+            #       "zai-pq": {
+            #         "program": "<path-to-claude.exe>",
+            #         "args": ["--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"],
+            #         "protocol": "claude-stream-json",
+            #         "model": "glm-5.3",
+            #         "envAllow": ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "API_TIMEOUT_MS",
+            #           "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            #           "SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL", "SZA_QUEUE_INSTANCE",
+            #           "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE", "SZA_PASS_COMPILE_LOCK",
+            #           "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP", "SZA_HARNESS_ROOT",
+            #           "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+            #           "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+            #           "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+            #           "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+            #           "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+            #           "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+            #           "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+            #       }
+            #     }
+            #   }
             $rec = [ordered]@{
                 name = 'zai'; command = 'claude'
                 # --effort reaches GLM as its reasoning depth: glm-5.3 and glm-5.3-flash both accepted low and max through
@@ -1599,6 +1989,8 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                     ANTHROPIC_DEFAULT_OPUS_MODEL = 'glm-5.3'; ANTHROPIC_DEFAULT_SONNET_MODEL = 'glm-5.3'; ANTHROPIC_DEFAULT_HAIKU_MODEL = 'glm-5.3-flash'
                 }
                 model = 'glm-5.3'; effort = 'high'; maxParallel = 2; contractFile = 'CLAUDE.md'
+                halt = 'sessionInterrupt'
+                sessionHost = [ordered]@{ enabled = $false; profile = 'zai-pq'; graceSeconds = 60 }
                 # Seen on 2026-11-10 (a real pass, exit 0, 197 s): "API Error: Request rejected (429) · [1308][Usage limit reached
                 # for 5 hour. Your limit will reset at 2026-11-11 00:34:51]". The clock is China time, UTC+8.
                 limitDetector = [ordered]@{ kind = 'transcript'; pattern = '(?i)usage limit reached|limit (will )?reset|limit exhausted|rate limit reached|insufficient balance|no resource package|package has expired'; status = 'proven'; resetOffset = '+08:00' }
@@ -1608,25 +2000,55 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
             # {harnessRoot} is resolved by the runner at launch, so the record survives a plugin update. The model is the
             # option value of Vibe's own list (`glm-5-3` is zai-glm-5-3, GLM-5.3 hosted by Mistral); thinking is low or high.
             # The script prints a `[vibe] LIMIT reached:` line when the provider answers 402/429 ("Vibe budget exhausted",
-            # seen in ~/.vibe/logs/vibe.log on 2026-09-12 and 2026-09-23); no reset time is given, so a hold is polled.
+            # seen in ~/.vibe/logs/vibe.log on 2026-09-12 and 2026-09-23); ACP errors also emit billing_vibe_budget_exhausted.
+            # Optional FileDO managed session host template (TASK-FLOW 0.97 section 72 / 0.98 section 73).
+            # Stays disabled (sessionHost.enabled: false) by default pending the live post-reset check tracked by
+            # filedo:FILEDO-1934 (concurrent session/prompt and session/cancel during active tool_call). Flipping
+            # sessionHost.enabled back to false switches immediately to the retained vibe-acp-pass.ps1 client.
+            # Expected cli-settings.json acp-stdio profile shape (zero hardcoded machine paths in this record):
+            #   "sessions": {
+            #     "enabled": true,
+            #     "profiles": {
+            #       "mistral-pq": {
+            #         "program": "<path-to-vibe-acp.exe>",
+            #         "args": [],
+            #         "protocol": "acp-stdio",
+            #         "model": "glm-5-3",
+            #         "envAllow": ["SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL", "SZA_QUEUE_INSTANCE",
+            #           "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE", "SZA_PASS_COMPILE_LOCK",
+            #           "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP", "SZA_HARNESS_ROOT",
+            #           "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+            #           "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+            #           "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+            #           "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+            #           "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+            #           "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+            #           "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+            #       }
+            #     }
+            #   }
             $rec = [ordered]@{
                 name = 'mistral'; command = $cli.command
                 argsTemplate = @('-NoProfile', '-File', '{harnessRoot}\portfolio\vibe-acp-pass.ps1', '-Model', '{model}', '-Thinking', '{effort}', '-Prompt', '{prompt}')
                 headlessMatch = '(?i)vibe-acp-pass\.ps1'; promptForm = 'file'
                 model = 'glm-5-3'; effort = 'high'; maxParallel = 2; contractFile = 'AGENTS.md'
-                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[vibe\] limit reached'; status = 'unproven' }
+                halt = 'sessionInterrupt'
+                sessionHost = [ordered]@{ enabled = $false; profile = 'mistral-pq'; graceSeconds = 60 }
+                limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[vibe\] limit reached|billing_vibe_budget_exhausted|budget exhausted|monthly included vibe usage is used up|model_billing_denied'; status = 'unproven' }
                 routes = @([ordered]@{ max = 59 })
             }
         }
         'meta' {
             # The script prints a `[muse] LIMIT reached:` line when the run ends on an allowance or rate limit. The wording
             # of a spent allowance has not been seen on a real pass, so the detector is unproven. The ceiling is 59, a
-            # `medium` ticket: heavier work goes to the next provider.
+            # `medium` ticket: heavier work goes to the next provider. Stays direct-only (still counted in unified slots)
+            # because no FileDO structured session adapter exists for the versioned muse-exec-pass.ps1 wrapper.
             $rec = [ordered]@{
                 name = 'muse'; command = $cli.command
                 argsTemplate = @('-NoProfile', '-File', '{harnessRoot}\portfolio\muse-exec-pass.ps1', '-Model', '{model}', '-Effort', '{effort}', '-Prompt', '{prompt}')
                 headlessMatch = '(?i)muse-exec-pass\.ps1'; promptForm = 'file'
                 model = 'muse-spark-1.3'; effort = 'high'; maxParallel = 1; contractFile = 'AGENTS.md'; costTier = 'subscription'
+                sessionHost = [ordered]@{ enabled = $false; reason = 'muse-exec-pass.ps1 versioned installer wrapper; no FileDO structured adapter' }
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)\[muse\] limit reached'; status = 'unproven' }
                 routes = @(
                     [ordered]@{ max = 29; effort = 'medium' }
@@ -1640,13 +2062,15 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
             # one-minute burst limit, which OpenCode retries by itself. Held, not failed, on: the spent allowance ("It resets
             # in 5d 3h"), the sign-in that Google expires every 7 days, a plan that is not eligible (the pilot ends on
             # 2027-01-09 unless Google extends it) and a model the signed-out program does not list. The bracketed spaces keep
-            # the pattern from matching its own source line in a pass log.
+            # the pattern from matching its own source line in a pass log. Stays direct-only (still counted in unified slots)
+            # because no FileDO structured session adapter exists for opencode run --standalone.
             $rec = [ordered]@{
                 name = 'gemini-plan'; command = $cli.command
                 argsTemplate = @('run', '--standalone', '--archived', '--auto', '--title', 'pq-pass', '--model', 'google-ai-plan/{model}#{effort}', '{prompt}')
                 headlessMatch = '(?i)opencode(\.exe)?"?\s.*\brun\b'; promptForm = 'file'
                 env = [ordered]@{ OPENCODE_DISABLE_AUTOUPDATE = '1' }
                 model = 'gemini-4-neon'; effort = 'high'; maxParallel = 1; contractFile = 'AGENTS.md'; costTier = 'subscription'
+                sessionHost = [ordered]@{ enabled = $false; reason = 'opencode run --standalone; no FileDO structured adapter' }
                 limitPollMinutes = 360
                 limitDetector = [ordered]@{ kind = 'exitText'; pattern = '(?i)reached[ ]your[ ]monthly[\w -]{0,40}allowance|sign-in[ ]expired[.][ ]Run|sign[ ]in[ ]again[ ]to[ ]keep[ ]using|doesn''t[ ]have[ ]an[ ]eligible[ ]Google|Model[ ]unavailable:[ ]google-ai-plan/'; status = 'unproven' }
                 routes = @(
@@ -1714,7 +2138,7 @@ function Get-PqProviderStatus {
                 orderPosition = ([array]::IndexOf($order, $m) + 1)
                 costTier = $(if ($null -ne $mRec) { [string](Get-PqValue $mRec 'costTier' '') } else { '' })
                 maxParallel = $(if ($null -ne $mRec) { [int](Get-PqValue $mRec 'maxParallel' 1) } else { 0 })
-                liveWorkers = [int](Get-PqAgentLiveCount $m)
+                liveWorkers = [int](Invoke-PqAgentLiveCount -Name $m -AgentRecord $mRec -Registry $Registry)
                 stopped = ($mStopLevel -ne '')
                 stopLevel = $mStopLevel
                 held = [bool]$mHeld

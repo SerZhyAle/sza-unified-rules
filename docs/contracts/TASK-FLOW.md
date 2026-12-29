@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.96, draft |
+| Version | 0.98, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -172,6 +172,22 @@
   (reader auto-flush). Fast suites: `tools/tests/pq-async-queue-sync-e2e.tests.ps1`, `pq-dirty-spool`,
   `pq-sync-flusher`, `pq-writers-async-mode`, `pq-readers-auto-flush`. Release suites that assert inline projection
   (`block-links`, `lease-queue-visibility`, `catalog-lock-order`, `portfolio-queue`) pin `SZA_SYNC_MODE=sync`.
+- 0.98 (2026-12-29, CANONR-1452, section 73 and EVENTS.md section 34): optional `sessionHost.reason`
+  (making `sessionHost.profile` optional when `enabled: false` and `reason` is non-empty), optional
+  `resources.minFreeMemoryMb` (non-negative integer, default `0`), fail-closed memory-floor worker wait
+  (`dispatch.skip` `why: "memoryFloor"`, `resource.wait` `resource: "memory"`, `wait.enter` `why.memoryFloor`),
+  and single-source slot accounting rule across `maxParallel`, `build`, and `emulator`. Implemented across split
+  children `CANONR-1452` (contract, pointer, `registry.ps1`, `filedo-session.ps1`, `_session-host-pass.ps1`,
+  `loop.ps1`, `pq-filedo-resources-memory-floor.tests.ps1`), `CANONR-1453`, `CANONR-1454`, `CANONR-1455`, and
+  `CANONR-1456`.
+- 0.97 (2026-12-29, CANONR-1441, section 72 and EVENTS.md section 33): optional agent record object
+  `sessionHost` (`enabled`, `profile`, `graceSeconds` 5-300 default 60, `filedoPath`), `halt: "sessionInterrupt"`,
+  `pass.halt` `signal: "sessionInterrupt"`, optional `launchBackend`/`fallbackReason` on `pass.launch` and
+  `runs.jsonl`, optional `sessionId`/`sessionLogPath`/`launchBackend`/`filedoExe` on `run/worker-<k>.json` and
+  `active-child.<instance>.json`, `pq message`, and optional event `pass.message`. Implemented across split children
+  `CANONR-1441` (contract, registry validation, pass-arg forwarding, `pass.message` registration, portable
+  `filedo-session.ps1` client and readiness probe, `pq-filedo-session-client.tests.ps1`), `CANONR-1442`,
+  `CANONR-1443`, `CANONR-1444`, and `CANONR-1445`.
 - 0.96 (2026-12-28, CANONR-1391, section 71 and EVENTS.md section 32): CANONR-1392 covers the
   `robotFiling` registry, `intake.robotThrottle` registration and `pq report` queue flow. CANONR-1393
   covers filing limits and exemptions. CANONR-1394 covers ledger validation and operator guidance.

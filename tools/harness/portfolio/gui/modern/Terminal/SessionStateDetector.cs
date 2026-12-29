@@ -150,6 +150,33 @@ namespace PQShell.Modern.Terminal
             DateTimeOffset? lastInputUtc,
             DateTimeOffset transitionedAtUtc,
             long transitionSequence)
+            : this(
+                sessionId,
+                badgeState,
+                lifecycleState,
+                exitCode,
+                reason,
+                promptSnippet,
+                lastOutputUtc,
+                lastInputUtc,
+                transitionedAtUtc,
+                transitionSequence,
+                isAuthoritative: false)
+        {
+        }
+
+        public SessionDetectedState(
+            string sessionId,
+            TerminalBadgeState badgeState,
+            TerminalSessionState lifecycleState,
+            int? exitCode,
+            string reason,
+            string? promptSnippet,
+            DateTimeOffset? lastOutputUtc,
+            DateTimeOffset? lastInputUtc,
+            DateTimeOffset transitionedAtUtc,
+            long transitionSequence,
+            bool isAuthoritative)
         {
             SessionId = sessionId;
             BadgeState = badgeState;
@@ -161,6 +188,7 @@ namespace PQShell.Modern.Terminal
             LastInputUtc = lastInputUtc;
             TransitionedAtUtc = transitionedAtUtc;
             TransitionSequence = transitionSequence;
+            IsAuthoritative = isAuthoritative;
             Badge = TerminalBadgeCatalog.GetDescriptor(badgeState);
         }
 
@@ -174,6 +202,7 @@ namespace PQShell.Modern.Terminal
         public DateTimeOffset? LastInputUtc { get; }
         public DateTimeOffset TransitionedAtUtc { get; }
         public long TransitionSequence { get; }
+        public bool IsAuthoritative { get; }
         public TerminalBadgeDescriptor Badge { get; }
     }
 
@@ -307,6 +336,7 @@ namespace PQShell.Modern.Terminal
             public long TransitionSequence;
             public string? PendingQuiescentReason;
             public string? PendingQuiescentSnippet;
+            public bool IsAuthoritative;
 
             public SessionEntry(string sessionId, DateTimeOffset nowUtc)
             {
@@ -326,7 +356,8 @@ namespace PQShell.Modern.Terminal
                     LastOutputUtc,
                     LastInputUtc,
                     TransitionedAtUtc,
-                    TransitionSequence);
+                    TransitionSequence,
+                    IsAuthoritative);
             }
         }
 
@@ -544,6 +575,64 @@ namespace PQShell.Modern.Terminal
             return false;
         }
 
+        /// <summary>
+        /// Applies an authoritative badge and lifecycle state reported by an external session host
+        /// (such as FileDO). Marks the session authoritative so output/input prompt heuristics and
+        /// quiescence checks never override it.
+        /// </summary>
+        public void ApplyAuthoritativeState(
+            string sessionId,
+            TerminalBadgeState badgeState,
+            TerminalSessionState lifecycleState,
+            int? exitCode = null,
+            string? reason = null,
+            string? promptSnippet = null,
+            DateTimeOffset? utcNow = null)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId))
+            {
+                return;
+            }
+
+            DateTimeOffset now = utcNow ?? _clock();
+            SessionBadgeStateChangedEventArgs? changed = null;
+
+            lock (_syncRoot)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                SessionEntry entry = GetOrCreateEntryLocked(sessionId, now);
+                entry.IsAuthoritative = true;
+                entry.LifecycleState = lifecycleState;
+                if (exitCode.HasValue)
+                {
+                    entry.ExitCode = exitCode;
+                }
+                else if (!IsTerminalLifecycle(lifecycleState))
+                {
+                    entry.ExitCode = null;
+                }
+
+                entry.PendingQuiescentReason = null;
+                entry.PendingQuiescentSnippet = null;
+                entry.Tail.Clear();
+
+                string effectiveReason = string.IsNullOrWhiteSpace(reason)
+                    ? $"host-{badgeState.ToString().ToLowerInvariant()}"
+                    : reason.Trim();
+                string? effectiveSnippet = badgeState == TerminalBadgeState.WaitingForInput && !string.IsNullOrWhiteSpace(promptSnippet)
+                    ? TrimSnippet(promptSnippet)
+                    : null;
+
+                changed = SetBadgeStateLocked(entry, badgeState, effectiveReason, effectiveSnippet, now);
+            }
+
+            RaiseStateChanged(changed);
+        }
+
         public void ObserveOutput(string sessionId, string text, DateTimeOffset? utcNow = null)
         {
             if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrEmpty(text))
@@ -574,6 +663,10 @@ namespace PQShell.Modern.Terminal
                 }
 
                 entry.LastOutputUtc = now;
+                if (entry.IsAuthoritative)
+                {
+                    return;
+                }
 
                 if (entry.BadgeState == TerminalBadgeState.WaitingForInput)
                 {
@@ -650,6 +743,11 @@ namespace PQShell.Modern.Terminal
                 entry.PendingQuiescentReason = null;
                 entry.PendingQuiescentSnippet = null;
 
+                if (entry.IsAuthoritative)
+                {
+                    return;
+                }
+
                 if (!IsTerminalLifecycle(entry.LifecycleState) && entry.BadgeState == TerminalBadgeState.WaitingForInput)
                 {
                     changed = SetBadgeStateLocked(entry, TerminalBadgeState.Working, "input-received", null, now);
@@ -681,6 +779,29 @@ namespace PQShell.Modern.Terminal
                 }
 
                 SessionEntry entry = GetOrCreateEntryLocked(sessionId, now);
+                if (entry.IsAuthoritative)
+                {
+                    if (!IsTerminalLifecycle(lifecycleState))
+                    {
+                        entry.LifecycleState = lifecycleState;
+                        if (exitCode.HasValue)
+                        {
+                            entry.ExitCode = exitCode;
+                        }
+                        return;
+                    }
+
+                    // Preserve an authoritative Failed state from being downgraded to Exited(0).
+                    if (entry.LifecycleState == TerminalSessionState.Failed && lifecycleState == TerminalSessionState.Exited)
+                    {
+                        if (exitCode.HasValue)
+                        {
+                            entry.ExitCode = exitCode;
+                        }
+                        return;
+                    }
+                }
+
                 entry.LifecycleState = lifecycleState;
                 if (exitCode.HasValue)
                 {
@@ -749,7 +870,8 @@ namespace PQShell.Modern.Terminal
 
                 foreach (SessionEntry entry in _entries.Values)
                 {
-                    if (IsTerminalLifecycle(entry.LifecycleState)
+                    if (entry.IsAuthoritative
+                        || IsTerminalLifecycle(entry.LifecycleState)
                         || entry.BadgeState != TerminalBadgeState.Working
                         || string.IsNullOrEmpty(entry.PendingQuiescentReason)
                         || !entry.LastOutputUtc.HasValue)
@@ -851,6 +973,19 @@ namespace PQShell.Modern.Terminal
             }
 
             string id = snapshot.Metadata.SessionId;
+            if (snapshot.Metadata.IsHostBacked)
+            {
+                // Mark authoritative before replaying scrollback chunks so historical prompts do not raise false alerts.
+                lock (_syncRoot)
+                {
+                    if (!_disposed)
+                    {
+                        SessionEntry entry = GetOrCreateEntryLocked(id, snapshot.SnapshotAtUtc);
+                        entry.IsAuthoritative = true;
+                    }
+                }
+            }
+
             ObserveLifecycleState(id, snapshot.State, snapshot.ExitCode, snapshot.SnapshotAtUtc);
             IReadOnlyList<TerminalMirrorChunk> recent = snapshot.RecentChunks;
             for (int i = 0; i < recent.Count; i++)

@@ -27,10 +27,10 @@ name, so a repo may keep its inventory wherever it documents hooks.
 | --- | --- | --- | --- | --- |
 | [`session-start.ps1`](session-start.ps1) | `SessionStart` | injects | the hard invariants and the matching type memory, in an adopting repo only; plus a restart line when a newer plugin version is installed in the cache; under Muse Code also the global memory index. Claude Code runs it twice (`-Part Invariants`, `-Part TypeMemory`), each output under 9,000 characters | [INVARIANTS.md](../rules/INVARIANTS.md) |
 | [`muse-global-memory.ps1`](muse-global-memory.ps1) | `SessionStart` (Muse Code) | injects | the global memory index, in every repository - what the `@` import of the user's `CLAUDE.md` gives a Claude Code session; cut at a line under the host's output ceiling | [tools/memory/README.md](../tools/memory/README.md) |
-| [`muse-tool-call.ps1`](muse-tool-call.ps1) | `PreToolUse` (Muse Code, every tool) | refuses, warns | hands a Muse edit, write or PowerShell call to `guard-rules-budget`, `guard-host-gui`, or `nudge-own-programs` in the shape they read; registered in [`.muse-plugin/plugin.json`](../.muse-plugin/plugin.json), never in `hooks.json` | the three rows below |
-| [`agy-hook.cjs`](agy-hook.cjs) | `PreToolUse`, `PreInvocation` (Antigravity) | refuses, injects | the dispatcher the Antigravity plugin's `hooks.json` runs through its `hooks` link: pre-filters a call and hands it to `guard-fire-and-forget`, `nudge-own-programs`, `guard-host-gui`, `guard-domain-scope`, `guard-rules-budget`, `guard-uncapped-read` or `guard-filedo-mcp-lease` (first deny wins, budget notice survives), and injects matching area rules; never in `hooks.json` here | the rows below |
+| [`muse-tool-call.ps1`](muse-tool-call.ps1) | `PreToolUse` (Muse Code, every tool) | refuses, warns | runs `hooks/lib/agent-messages.ps1` in-process first for `AGENT-MESSAGES` 0.1 (`stop`/`pause` refusal with clean-stop allowlist, once-shown `info`/`attention`), then hands a Muse edit, write or PowerShell call to `guard-rules-budget`, `guard-host-gui`, or `nudge-own-programs`, and a FileDO `run_script` call to `guard-filedo-mcp-script`, in the shape they read (merging any `additionalContext`); registered in [`.muse-plugin/plugin.json`](../.muse-plugin/plugin.json), never in `hooks.json` | the three rows below |
+| [`agy-hook.cjs`](agy-hook.cjs) | `PreToolUse`, `PreInvocation`, `Stop` (Antigravity) | refuses, injects | the dispatcher the Antigravity plugin's `hooks.json` (templated at [`templates/agy-hooks.json`](../templates/agy-hooks.json), installed and checked by `tools/install-agy-hooks.ps1`) runs through its `hooks` link: runs a pure-Node `<messagesDir>/messages/` filename prefilter before delegating matching calls to `guard-agent-messages` (`pretool`) or `on-stop-agent-messages` (`preinvocation`, `stop`), chains tool guards (`guard-fire-and-forget`, `nudge-own-programs`, `guard-host-gui`, `guard-domain-scope`, `guard-rules-budget`, `guard-uncapped-read`, `guard-filedo-mcp-lease`, `guard-filedo-mcp-script`; first deny wins, notices and `overwrite` merge), and injects matching area rules; never in `hooks.json` here | the rows below |
 | [`guard-bash.ps1`](guard-bash.ps1) | `PreToolUse` (Bash) | refuses | five things that cannot work in Bash on Windows, one argument that corrupts silently, and a heredoc in a command over 7000 characters or with an unquoted body over 15 lines; a `find` with a relative or in-repository start path passes without `-maxdepth` | [GITHUB_INTERACTION.md](../rules/GITHUB_INTERACTION.md) section 6 |
-| [`guard-host-gui.ps1`](guard-host-gui.ps1) | `PreToolUse` (Bash, PowerShell) | refuses | running GUI `--selftest` / `-SelfTest` or WPF/WinForms/SelfTest* test harnesses (including scratch `.ps1` scripts under `temp/`) directly on the host desktop outside `windows-stage.ps1`; a python `.py` or PowerShell `.ps1` self-test whose source names no GUI toolkit (and, for `.ps1`, starts no window program) passes, as does a flag inside a literal here-string that is only written to a file | [TESTING_AND_QA.md](../rules/TESTING_AND_QA.md) section 4 |
+| [`guard-host-gui.ps1`](guard-host-gui.ps1) | `PreToolUse` (Bash, PowerShell) | refuses | running GUI `--selftest` / `-SelfTest` or WPF/WinForms/SelfTest* test harnesses (including scratch `.ps1` scripts under `temp/`) directly on the host desktop outside `windows-stage.ps1`; a python `.py` or PowerShell `.ps1` self-test whose source names no GUI toolkit (and, for `.ps1`, starts no window program) passes, as does a flag inside a literal here-string that is only written to a file; also refuses a shutdown, restart, sleep, hibernation, sign-out or screen-off of this PC (`filedo power` without `--host`, `shutdown`, `Restart-Computer` and the like) unless the command ends with `# owner-word: <what the owner wrote>` | [TESTING_AND_QA.md](../rules/TESTING_AND_QA.md) section 4 |
 | [`guard-fire-and-forget.ps1`](guard-fire-and-forget.ps1) | `PreToolUse` (Bash) | refuses | backgrounding a gate, a closure facade or a catalog mutator | [AI_USAGE.md](../rules/AI_USAGE.md) section 1 |
 | [`prefilter-own-programs.sh`](prefilter-own-programs.sh) | `PreToolUse` (Bash, PowerShell) | refuses, warns | a bash shim in front of `nudge-own-programs.ps1`: holds the `case` pattern and starts the hook only on a match, so every other call passes without a PowerShell process. The pattern is a script file because as an inline command in `hooks.json` it was too long to pass on Windows, and every Bash and PowerShell call was refused; `smoke-prefilters.ps1` fails any registered command over 2000 characters | [AI_USAGE.md](../rules/AI_USAGE.md) section 3 |
 | [`nudge-own-programs.ps1`](nudge-own-programs.ps1) | `PreToolUse` (Bash, PowerShell), behind [`prefilter-own-programs.sh`](prefilter-own-programs.sh) | refuses, warns | reminds on FileDO/CyrFlip/exchange families; in guard mode (default off; `.sza-profile.json` `ownProgramsGuard: true` or `SZA_OWN_PROGRAMS_GUARD=1`), refuses guarded FileDO families with matching `--depth`/`--type` flags (`find -name`/`-iname` without `-not`/`!`/`-o`/`-prune`/`-newer`/`-size`/`-path`/`-maxdepth 0`/`-mindepth`/non-`fd` `-type`/multi-root, `Get-ChildItem`/`gci` `-Recurse`, `-Filter`, or unfiltered size sums excluding `-Depth`/`-Exclude`/non-recursive `-Include`/multi-path/wildcard path, `du`, `dir /s` excluding `/a` switches other than `/a`, `/ad`, `/a-d`, `Get-WinEvent`, `Get-EventLog`, `wevtutil qe`, process details, a plain one-folder `ls`/`gci`, a read-replace-write script that writes back only literal replacements); a family or `guardRule` with `guardStage: "pilot"` refuses only when the nearest `.sza-profile.json` also sets `ownProgramsGuardPilot: true` and stays a reminder elsewhere; passes on exclusions, absent `filedo`, fallback signal, or off switch (`SZA_HOOKS_OFF=1`, `SZA_OWN_PROGRAMS_GUARD=0`, `SZA_NO_OWN_PROGRAMS_GUARD=1`) | [OWN_PROGRAMS_FIRST.md](../rules/OWN_PROGRAMS_FIRST.md) section 6 |
@@ -39,8 +39,12 @@ name, so a repo may keep its inventory wherever it documents hooks.
 | [`prefilter-docs.sh`](prefilter-docs.sh) | `PreToolUse` (Edit, Write, Bash, PowerShell) | refuses | a bash shim in front of `guard-docs.ps1`: starts it only when the payload names an entry of the project's `publishedDocs` block, so every other call passes without a PowerShell process | [AI_USAGE.md](../rules/AI_USAGE.md) section 3 |
 | [`guard-docs.ps1`](guard-docs.ps1) | `PreToolUse` (Edit, Write, Bash, PowerShell), behind [`prefilter-docs.sh`](prefilter-docs.sh) | refuses | refuses a change to published documentation, or a run of its picture scripts, before release preparation reaches `window-freeze`; only in a repository that names `publishedDocs` in its profile | `TASK-FLOW` section 57 item E |
 | [`guard-domain-scope.ps1`](guard-domain-scope.ps1) | `PreToolUse` (Edit, Write) | refuses | when `SZA_PASS_ALLOWED_DOMAINS` is non-empty, refuses edits outside the pass's allowed code domains (or shared-excluded paths without `Code`) using `Get-SzaPathScopeVerdict`, and appends a `domain-drift.jsonl` marker when `SZA_PASS_TICKET` is set; inert in ordinary sessions (bash pre-filter skips `pwsh`) | `TASK-FLOW` section 64 item E |
-| [`guard-filedo-mcp-lease.ps1`](guard-filedo-mcp-lease.ps1) | `PreToolUse` (`mcp__filedo__*` mutating tools; `call_mcp_tool` via `agy-hook.cjs`) | refuses | refuses mutating remote `filedo` MCP calls (`host`, `to-host`, and `from-host` for `move`/`move_batch`; skips read-only tools, local calls, `dry-run: true`, `undo` without `run-id`, and `android_packages` without `install`) when another live session or `owner-hold` holds the target resolved from `stage.json` (`leaseKey`) or `adb:<serial>` in `<portfolio root>\devices`, naming the holder and `device-lease.ps1`; read-only check with no sweep or heartbeat write, fails open on errors, respects `SZA_HOOKS_OFF=1` | [TESTING_AND_QA.md](../rules/TESTING_AND_QA.md) section 4 |
+| [`guard-filedo-mcp-lease.ps1`](guard-filedo-mcp-lease.ps1) | `PreToolUse` (`mcp__filedo__*` mutating tools; `call_mcp_tool` via `agy-hook.cjs`) | refuses | refuses mutating remote `filedo` MCP calls (`host`, `to-host`, and `from-host` for `move`/`move_batch`; `power` with `host` except `status` and `wake`; skips read-only tools, local calls, `dry-run: true`, `undo` without `run-id`, and `android_packages` without `install`) when another live session or `owner-hold` holds the target resolved from `stage.json` (`leaseKey`) or `adb:<serial>` in `<portfolio root>\devices`, naming the holder and `device-lease.ps1`; read-only check with no sweep or heartbeat write, fails open on errors, respects `SZA_HOOKS_OFF=1`; a `power` call without `host` that changes this PC is refused and sent to the shell form with the owner's word | [TESTING_AND_QA.md](../rules/TESTING_AND_QA.md) section 4 |
+| [`guard-filedo-mcp-script.ps1`](guard-filedo-mcp-script.ps1) | `PreToolUse` (`mcp__filedo__run_script`; `call_mcp_tool` via `agy-hook.cjs`; Muse Code via `muse-tool-call.ps1`) | refuses | `run_script` names an action, not a command: reads the approved entry (`HKLM\Software\FileDO\McpScripts\<action>`, read only), rebuilds the command FileDO starts and gives it to `guard-fire-and-forget` (with `background: true`), `guard-host-gui` and `guard-docs`; has no rule of its own; passes when the switch is off or the action is not listed, because FileDO refuses those | [OWN_PROGRAMS_FIRST.md](../rules/OWN_PROGRAMS_FIRST.md) section 5 |
 | [`guard-rules-budget.ps1`](guard-rules-budget.ps1) | `PreToolUse` (Edit, Write) | refuses, warns | refuses growth of a rules file past its hard limit; warns over the budget of a rules file or a memory index | [AI_USAGE.md](../rules/AI_USAGE.md) sections 4 and 5 |
+| [`prefilter-agent-messages.sh`](prefilter-agent-messages.sh) | `PreToolUse` (all tools), `Stop` | refuses, warns | pure-bash shim in front of `guard-agent-messages.ps1` (`pretool`) and `on-stop-agent-messages.ps1` (`stop`): exits `0` without spawning `pwsh` on escape hatches (`SZA_HOOKS_OFF`, `SZA_NO_AGENT_MESSAGES_HOOK`), missing/unconfigured `<messagesDir>`, or non-matching `<messagesDir>/messages` filenames; fails open (`exit 0`, propagating only `exit 2` in `pretool` mode) | `AGENT-MESSAGES` 0.1 |
+| [`guard-agent-messages.ps1`](guard-agent-messages.ps1) | `PreToolUse` (all tools), behind [`prefilter-agent-messages.sh`](prefilter-agent-messages.sh) | refuses, warns | delivers `AGENT-MESSAGES` 0.1 signals via `hooks/lib/agent-messages.ps1`: shows `info`/`attention` once with sender and non-authority notice, refuses ordinary actions on active `stop`/`pause` (exit `2` for Claude/Muse; deny JSON for Antigravity; `hookSpecificOutput.permissionDecision="deny"` JSON with exit `0` under `-Codex`) while allowing clean-stop actions (read/confirm messages, release locks/leases, update ticket status, edit active ticket spec), writes atomic per-receiver `delivered` acks, and fails open | `AGENT-MESSAGES` 0.1 |
+| [`on-stop-agent-messages.ps1`](on-stop-agent-messages.ps1) | `Stop`, behind [`prefilter-agent-messages.sh`](prefilter-agent-messages.sh) | refuses | delivers unread active `AGENT-MESSAGES` 0.1 signals once before turn end (`{"decision":"block","reason":"..."}`, always `exit 0`, silence = allow, atomic `delivered` ack prevents bounce-looping, fails open) | `AGENT-MESSAGES` 0.1 |
 | [`on-user-prompt.ps1`](on-user-prompt.ps1) | `UserPromptSubmit` | warns, nudges | context size past the band; a micro-task reaching for the full pipeline | [AI_USAGE.md](../rules/AI_USAGE.md) sections 3 and 5 |
 
 Why the inventory is a rule and not tidiness: **a hook is invisible by construction.** It fires inside a
@@ -97,13 +101,14 @@ is "here is context you did not ask for", which none of the other six describes.
   session requiring one fresh action before it stands down. Trivial mechanically, worth naming because it
   is how a gate becomes "once per session" rather than "always" or "never" - and because the pair breaks
   silently if one half moves. Always `exit 0`: a session start is never worth blocking.
-- **Refusing a turn** is the one shape that guards neither a call nor a prompt. On the `Stop` event, while
-  a marker armed by this session says an autonomous loop is running, it refuses to let the agent finish
-  and says what to do instead. Everything else in this file answers "may this call proceed"; this answers
-  "may you consider yourself done" - the one decision an agent otherwise makes entirely alone. The canon
-  **does not ship one**, because the live instance is paired with a specific autonomous-loop command and
-  is project surface; the contract is recorded here because a contracts section that claims to describe
-  the shapes a hook can take must actually describe them:
+- **Refusing a turn** is the one shape that guards neither a call nor a prompt. On the `Stop` event, a hook
+  may refuse to let the agent finish and say what to do instead. Everything else in this file answers
+  "may this call proceed"; this answers "may you consider yourself done" - the one decision an agent
+  otherwise makes entirely alone. The canon now ships [`on-stop-agent-messages.ps1`](on-stop-agent-messages.ps1)
+  (behind [`prefilter-agent-messages.sh`](prefilter-agent-messages.sh)) on `Stop` to deliver unread
+  `AGENT-MESSAGES` 0.1 signals once before turn end (always `exit 0`, silence means allow, atomic `delivered`
+  ack prevents bounce-looping, fails open). Autonomous-loop `Stop` hooks remain project surface (paired with
+  a specific autonomous-loop command) and follow the contract recorded here:
   - **exit 0 always**; the verdict travels in stdout JSON. A session must never fail to end because a
     hook errored.
   - **Silence means allow.** Every allow-path writes nothing at all.
@@ -183,8 +188,9 @@ A hook wired to a frequent tool must **pre-filter in the harness's own shell fir
 three `PreToolUse` registrations sit behind a `case` test in bash and spawn `pwsh` only on a payload that
 could possibly trip them - on the reference corpus that skipped ~89% of the spawns and changed no verdict.
 **The pre-filter may only skip calls the real check would have allowed**; the scripts stay authoritative.
-`guard-agent-model` has no
-pre-filter: a spawn is rare and costs far more than one interpreter start.
+`guard-agent-model` and
+`guard-filedo-mcp-script` have no pre-filter: a spawn or a script start is rare and costs far more than one
+interpreter start.
 `guard-fire-and-forget` is the cheapest of them by construction: its pre-filter tests for the literal
 `"run_in_background":true` field, so it never spawns on an ordinary foreground call, which is nearly all
 of them. It stays a separate registration because that pre-filter fires on a disjoint payload.
@@ -210,8 +216,28 @@ Muse Code cannot run `hooks.json`: its Windows host does not run a command throu
 - a hook's stdout above 16384 bytes is discarded whole, so the global memory index has a hook of its own and
   `session-start.ps1` names the type memory folder instead of quoting it when the output would pass the ceiling;
 - the installed hooks run only after the owner approves them: `muse plugins approve sza`. A changed script keeps
-  its approval; a hook an update **adds** waits for a new one;
+  its approval; a hook an update **adds** (including `agent-messages-stop` on `Stop` -> `hooks/on-stop-agent-messages.ps1`) waits for a new one;
 - `session.jsonl` records no `UserPromptSubmit` run: judge that hook by what reached the model.
+
+## Codex
+
+Codex (`codex-cli 0.171.0`, `hooks: stable: true`) reads `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`)
+rather than the Claude plugin manifest. [`templates/codex-hooks.json`](../templates/codex-hooks.json) is
+rendered and merged non-destructively by `tools/install-codex-hooks.ps1` (preserving unrelated user events
+and entries; never editing `config.toml`):
+
+- on Windows, Codex wraps hook commands in `pwsh -NoProfile -Command "<command>"`, which collapses an
+  external child's exit code `2` so it does **not** block `PreToolUse` (verified live on `codex-cli 0.171.0`,
+  2026-12-29). The template therefore uses `commandWindows` to run `& '<hooksDir>/guard-agent-messages.ps1' -Codex`
+  inside Codex's already-spawned `pwsh`, emitting `hookSpecificOutput.permissionDecision = "deny"` JSON with
+  exit `0` (verified to block tool execution before launch);
+- `Stop` invokes `on-stop-agent-messages.ps1`, emitting `{"decision":"block","reason":"..."}` with exit `0`
+  once per unread message (idempotent `delivered` ack prevents bounce-looping);
+- newly installed or modified hooks are skipped until trusted interactively via `/hooks` in Codex (or
+  `--dangerously-bypass-hook-trust` for headless automation; project-local `.codex/hooks.json` also requires
+  project trust);
+- when Codex hooks are untrusted or disabled, the `filedo:FILEDO-1914` MCP answer-note remains the fallback
+  coordination channel.
 
 ## Testing them
 
@@ -238,13 +264,14 @@ the live registration.
 
 ```powershell
 $env:SZA_HOOKS_OFF = '1'          # every hook in this folder steps aside
+$env:SZA_NO_AGENT_MESSAGES_HOOK = '1' # skip AGENT-MESSAGES 0.1 delivery hooks while keeping other guards active
 $env:SZA_NO_CONTEXT_WARN = '1'    # keep the rung nudge, drop the context warning
 $env:SZA_NO_RUNG_NUDGE = '1'      # keep the context warning, drop the rung nudge
 $env:SZA_NO_OWN_PROGRAMS_NUDGE = '1'  # silence the FileDO / CyrFlip own-programs reminder (keeps an active guard)
 $env:SZA_OWN_PROGRAMS_GUARD = '1'     # enable guard mode globally ('0'/'off'/'false' turns it off everywhere, over .sza-profile.json)
 $env:SZA_NO_OWN_PROGRAMS_GUARD = '1'  # disable guard mode everywhere (wins over .sza-profile.json and SZA_OWN_PROGRAMS_GUARD=1)
 $env:SZA_OWN_PROGRAMS_FALLBACK = 'refused'  # no-command|refused|not-running (or add '# filedo: <reason>' to the command)
-$env:SZA_ALLOW_HOST_GUI = '1'         # allow a host GUI selftest/harness check (owner's explicit word only)
+$env:SZA_ALLOW_HOST_GUI = '1'         # allow a host GUI selftest/harness check (owner's explicit word only; not the power check)
 ```
 
 A program that is already running keeps its old environment, and so does every agent it starts. Only the two

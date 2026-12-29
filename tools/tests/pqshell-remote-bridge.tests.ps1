@@ -3200,8 +3200,28 @@ try {
         $wOff29 = $adapter29.MirrorWaitingState($geminiId29, $false, 'input-resumed')
         $sListWaitOff29 = (& $send29 'sessions list' @{ project = 'alpha' }).Data | ConvertFrom-Json
         $gemOff29 = @($sListWaitOff29.sessions | Where-Object { $_.id -ceq $geminiId29 })[0]
+        $hbReq29 = [PQShell.Modern.Terminal.TerminalSessionStartRequest]::new()
+        $hbReq29.SessionId = 'host-sess-29'
+        $hbReq29.ProjectKey = 'alpha'
+        $hbReq29.SessionType = [PQShell.Modern.Terminal.TerminalSessionType]::Worker
+        $hbReq29.Title = 'Host Worker 29'
+        $hbReq29.IsHostBacked = $true
+        $hbReq29.HostSessionId = 'fd-host-29'
+        $hbReq29.Profile = 'codex-pq'
+        $hbReq29.Model = 'gpt-test'
+        $hbReq29.StartedBy = 'pq-r1'
+        $null = $mgr29.CreateAndStartSession($hbReq29)
+        $sListHb29 = (& $send29 'sessions list' @{ project = 'alpha' }).Data | ConvertFrom-Json
+        $hbRow29 = @($sListHb29.sessions | Where-Object { $_.id -ceq 'host-sess-29' })[0]
+        $null = $adapter29.MirrorWaitingState('host-sess-29', $true, 'host-waiting-input', 'running')
+        $sListHbWait29 = (& $send29 'sessions list' @{ project = 'alpha' }).Data | ConvertFrom-Json
+        $hbWaitRow29 = @($sListHbWait29.sessions | Where-Object { $_.id -ceq 'host-sess-29' })[0]
+        $null = $adapter29.MirrorWaitingState('host-sess-29', $false, 'host-working', 'running')
         $waitOk29 = ($wOn29 -and $sListWaitOn29.waitingCount -eq 1 -and $gemOn29.waiting -eq $true -and
-            $wOff29 -and $sListWaitOff29.waitingCount -eq 0 -and $gemOff29.waiting -eq $false)
+            $wOff29 -and $sListWaitOff29.waitingCount -eq 0 -and $gemOff29.waiting -eq $false -and
+            $null -ne $hbRow29 -and $hbRow29.hostBacked -eq $true -and $hbRow29.hostSessionId -ceq 'fd-host-29' -and
+            $hbRow29.profile -ceq 'codex-pq' -and $hbRow29.model -ceq 'gpt-test' -and $hbRow29.state -ceq 'running' -and
+            $hbRow29.waiting -eq $false -and $null -ne $hbWaitRow29 -and $hbWaitRow29.waiting -eq $true)
 
         # 5) skills list & scripts list discovery + forbidden exclusion
         $skList29 = (& $send29 'skills list' @{ project = 'alpha' }).Data | ConvertFrom-Json

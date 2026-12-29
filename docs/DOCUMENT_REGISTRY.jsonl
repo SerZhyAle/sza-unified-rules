@@ -10,10 +10,12 @@
 {"path": "docs/DOCUMENTATION.md", "topic": "Documentation maintenance", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/README.md", "topic": "docs", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/ABOUT-PAGE.md", "topic": "ABOUT-PAGE - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "docs/contracts/AGENT-MESSAGES.md", "topic": "AGENT-MESSAGES - pointer", "area": "docs", "update_triggers": ["Changes to AGENT-MESSAGES contract adoption, agent-chat-store.ps1, AgentChatMonitorService, or agent message delivery hooks"], "role": "source"}
 {"path": "docs/contracts/APP-COMMANDS.md", "topic": "APP-COMMANDS - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/CHECK-VERDICT.md", "topic": "CHECK-VERDICT - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/DEPENDENCY-LIBRARY.md", "topic": "DEPENDENCY-LIBRARY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/DEVICE-EXCHANGE.md", "topic": "DEVICE-EXCHANGE - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "docs/contracts/DEVICE-LEASE.md", "topic": "DEVICE-LEASE - pointer", "area": "docs", "update_triggers": ["Changes to DEVICE-LEASE contract adoption, _device-lease.ps1, device-lease.ps1, or FileDO lease delegation"], "role": "source"}
 {"path": "docs/contracts/DOC-EXTERNAL-QUALITY.md", "topic": "DOC-EXTERNAL-QUALITY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/DOC-INTERNAL-QUALITY.md", "topic": "DOC-INTERNAL-QUALITY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/HARNESS-PROFILE.md", "topic": "HARNESS-PROFILE - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

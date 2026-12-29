@@ -173,6 +173,9 @@ try {
     $terminalCoreRels = @(
         'Terminal\ConPtyNative.cs',
         'Terminal\ConPtyProcess.cs',
+        'Terminal\FileDoSessionHostClient.cs',
+        'Terminal\FileDoSessionHost.cs',
+        'Terminal\FileDoSessionSyncCoordinator.cs',
         'Terminal\TerminalCell.cs',
         'Terminal\TerminalScreenBuffer.cs',
         'Terminal\VtAnsiParser.cs',

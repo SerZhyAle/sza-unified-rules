@@ -67,7 +67,7 @@ Ordered by cost of violation. The pointer after each line is the doc that expand
 - **Own programs first (FileDO).** Prefer `filedo` MCP tools, then `filedo` CLI (`--json`), over native
   Windows commands for files, disks and system facts; when a command is absent, refuses or is stopped, fall
   back with a one-line reason. `Bash`, `Grep`, `Glob` are off on purpose: use `find_text`,
-  `read_text`, `list` with `compact` and `max-line-chars`. ([OWN_PROGRAMS_FIRST](OWN_PROGRAMS_FIRST.md) §2)
+  `read_text`, `list` with `compact`. Other steps: see `filedo commands --compact`. ([OWN_PROGRAMS_FIRST](OWN_PROGRAMS_FIRST.md) §2)
 
 These sit here rather than in the list because they cost nothing irreversible - they cost every session a
 turn and the owner's attention, and a reference doc never reaches the session to stop it.

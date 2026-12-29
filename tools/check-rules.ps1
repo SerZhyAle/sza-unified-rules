@@ -16,6 +16,8 @@ Checks (core docs = rules/*.md; contrib/ and contrib/history/ get link-check onl
      a skill by its repository path. A tree without that file is not judged, and the verdict says so.
   8. .muse-plugin/plugin.json lists exactly the skills on disk, names only hook scripts that exist, and carries the
      name and version of .claude-plugin/plugin.json. A tree without it is not judged, and the verdict says so.
+ 10. templates/agy-hooks.json PreToolUse matcher covers every tool name handled by hooks/agy-hook.cjs and every
+     referenced hook script exists. A tree without them is not judged, and the verdict says so.
 
 Exit codes: 0 = clean; 1 = violations found; 2 = internal error.
 Usage: pwsh -File tools/check-rules.ps1
@@ -218,6 +220,21 @@ function Test-MusePlugin {
     for ($i = 0; $i -lt $named.Count; $i++) {
         if (-not $namedIsFile[$i]) { "hook '$($named[$i].id)' names the missing script $($named[$i].arg)" }
     }
+}
+
+# The Antigravity hooks template is kept in step with hooks/agy-hook.cjs so a new tool route cannot be silently
+# skipped by the external ~/.gemini/config/plugins/sza/hooks.json matcher. Emits one string per problem.
+function Test-AgyHooksTemplate {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+    $lib = Join-Path $RepoRoot 'tools/lib/agy-hooks.ps1'
+    if (-not (Get-Command Test-SzaAgyHooksConfig -CommandType Function -ErrorAction SilentlyContinue)) {
+        if (-not (Test-SzaFileDoPath -Path $lib -PathType Leaf)) { return "missing helper $lib" }
+        . $lib
+    }
+    return @(Test-SzaAgyHooksConfig `
+        -HooksJsonPath (Join-Path $RepoRoot 'templates/agy-hooks.json') `
+        -DispatcherPath (Join-Path $RepoRoot 'hooks/agy-hook.cjs') `
+        -RepoRoot $RepoRoot)
 }
 
 # The type memory part, measured over this user's real memory with a stamp that matches every type at once: no
@@ -451,12 +468,21 @@ try {
         $museNote = 'Muse manifest in step'
     }
 
+    # Check 10: the Antigravity hooks template covers every pretool tool name handled by hooks/agy-hook.cjs.
+    $agyNote = 'no Antigravity hooks check (templates/agy-hooks.json, hooks/agy-hook.cjs, or tools/lib/agy-hooks.ps1 absent)'
+    if ((Test-SzaFileDoPath -Path (Join-Path $repoRoot 'templates/agy-hooks.json') -PathType Leaf) -and
+        (Test-SzaFileDoPath -Path (Join-Path $repoRoot 'hooks/agy-hook.cjs') -PathType Leaf) -and
+        (Test-SzaFileDoPath -Path (Join-Path $repoRoot 'tools/lib/agy-hooks.ps1') -PathType Leaf)) {
+        foreach ($problem in @(Test-AgyHooksTemplate -RepoRoot $repoRoot)) { $violations.Add("templates/agy-hooks.json: $problem") }
+        $agyNote = 'Antigravity hooks template in step'
+    }
+
     if ($violations.Count -gt 0) {
         $violations | ForEach-Object { Write-Host "FAIL $_" }
         Write-Error "check-rules: $($violations.Count) violation(s)" -ErrorAction Continue
         exit 1
     }
-    Write-Host "check-rules: OK ($($coreDocs.Count) core docs, $($contribDocs.Count) contrib docs, $($historyDocs.Count) history docs, $($skillDocs.Count) skills; SessionStart $sessionStartBytes/$maxSessionStartBytes UTF-8 bytes; $($invariantsSize.chars) + $typeMemoryChars characters per hook; $budgetNote; $museNote)"
+    Write-Host "check-rules: OK ($($coreDocs.Count) core docs, $($contribDocs.Count) contrib docs, $($historyDocs.Count) history docs, $($skillDocs.Count) skills; SessionStart $sessionStartBytes/$maxSessionStartBytes UTF-8 bytes; $($invariantsSize.chars) + $typeMemoryChars characters per hook; $budgetNote; $museNote; $agyNote)"
     exit 0
 }
 catch {

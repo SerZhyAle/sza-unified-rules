@@ -210,12 +210,30 @@ function Test-PqShouldYieldSlot {
         [string]$SelfWaitSince = '',
         [bool]$AlreadyYielded = $false,
         [int]$LiveCount = -1,
-        $Waiters = $null
+        $Waiters = $null,
+        [AllowNull()]$AgentRecord = $null,
+        [AllowNull()]$Registry = $null,
+        [AllowNull()]$HostSessions = $null
     )
     if ($AlreadyYielded) {
         return @{ yield = $false; senior = $null; seniorCount = 0; freeSlots = 0; reason = 'alreadyYielded' }
     }
-    $live = if ($LiveCount -ge 0) { $LiveCount } else { Get-PqAgentLiveCount $Agent }
+    $live = if ($LiveCount -ge 0) {
+        $LiveCount
+    }
+    else {
+        $cmd = Get-Command -Name Get-PqAgentLiveCount -CommandType Function -ErrorAction Ignore
+        if ($null -ne $cmd -and $cmd.Parameters.ContainsKey('AgentRecord') -and ($null -ne $AgentRecord -or $null -ne $Registry -or $null -ne $HostSessions)) {
+            $splat = @{ Name = $Agent }
+            if ($null -ne $AgentRecord) { $splat.AgentRecord = $AgentRecord }
+            if ($null -ne $Registry) { $splat.Registry = $Registry }
+            if ($null -ne $HostSessions) { $splat.HostSessions = $HostSessions }
+            Get-PqAgentLiveCount @splat
+        }
+        else {
+            Get-PqAgentLiveCount $Agent
+        }
+    }
     $freeSlots = $AgentMax - $live
     if ($freeSlots -le 0) {
         return @{ yield = $false; senior = $null; seniorCount = 0; freeSlots = $freeSlots; reason = 'noFreeSlot' }
@@ -241,7 +259,10 @@ function Invoke-PqSlotYieldWait {
         [int]$AgentMax = 1,
         [int]$MaxSeconds = $script:PqSlotYieldMaxSeconds,
         [scriptblock]$StopCheck = $null,
-        [scriptblock]$WaiterCheck = $null
+        [scriptblock]$WaiterCheck = $null,
+        [AllowNull()]$AgentRecord = $null,
+        [AllowNull()]$Registry = $null,
+        [AllowNull()]$HostSessions = $null
     )
     $maxMs = if ($script:PqSlotYieldMaxMsOverride -gt 0) { [long]$script:PqSlotYieldMaxMsOverride } else { [long]$MaxSeconds * 1000 }
     $stepMs = if ($script:PqSlotYieldStepMsOverride -gt 0) { [int]$script:PqSlotYieldStepMsOverride } else { 1000 }
@@ -262,7 +283,18 @@ function Invoke-PqSlotYieldWait {
             [bool](& $WaiterCheck)
         }
         else {
-            (@(Get-PqProviderWaiters -Agent $Agent | Where-Object { [int]$_.slot -eq $SeniorSlot }).Count -gt 0) -and ((Get-PqAgentLiveCount $Agent) -lt $AgentMax)
+            $cmd = Get-Command -Name Get-PqAgentLiveCount -CommandType Function -ErrorAction Ignore
+            $liveNow = if ($null -ne $cmd -and $cmd.Parameters.ContainsKey('AgentRecord') -and ($null -ne $AgentRecord -or $null -ne $Registry -or $null -ne $HostSessions)) {
+                $splat = @{ Name = $Agent }
+                if ($null -ne $AgentRecord) { $splat.AgentRecord = $AgentRecord }
+                if ($null -ne $Registry) { $splat.Registry = $Registry }
+                if ($null -ne $HostSessions) { $splat.HostSessions = $HostSessions }
+                Get-PqAgentLiveCount @splat
+            }
+            else {
+                Get-PqAgentLiveCount $Agent
+            }
+            (@(Get-PqProviderWaiters -Agent $Agent | Where-Object { [int]$_.slot -eq $SeniorSlot }).Count -gt 0) -and ($liveNow -lt $AgentMax)
         }
         if (-not $stillWaitingAndFree) {
             return @{ ended = 'taken'; elapsedSeconds = [Math]::Round($sw.Elapsed.TotalSeconds, 2) }

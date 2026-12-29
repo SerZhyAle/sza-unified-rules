@@ -1,7 +1,7 @@
 {
   "$comment": "Size budget of every rules/*.md and skills/*/SKILL.md in bytes without CR, judged by tools/check-rules.ps1. Growth needs an equal deletion in the same edit, or the line raised with the date and the reason.",
   "budgets": [
-    {"file":"AI_USAGE.md","bytes":38285,"date":"2026-12-20","reason":"owner order 2026-12-20: take optimal researched reversible options silently, no filler alternatives or routine engineering choices parked in BlockQuestions"},
+    {"file":"AI_USAGE.md","bytes":38847,"date":"2026-12-29","reason":"CANONR-1449: document AGENT-MESSAGES 0.1 delivery rules (non-authority, fail-open) and known limits"},
     {"file":"AUTHOR.md","bytes":6476,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"CHANNEL_MATRIX.md","bytes":22942,"date":"2026-12-22","reason":"CANONR-0539: versionCode order is read per bundle family (PACKAGE-VERSIONING rule 4)"},
     {"file":"CONTRACTS.md","bytes":18894,"date":"2026-12-14","reason":"CANONR-0452: local gitignored dev/contracts pointers in public repos (REPO-LAYOUT 0.13)"},
@@ -11,7 +11,7 @@
     {"file":"INVARIANTS.md","bytes":7100,"date":"2026-12-29","reason":"owner order 2026-12-29: Bash/Grep/Glob are off, FileDO search and read functions replace them; prior: CANONR-0852: Working stance bullet Own programs first (FileDO)"},
     {"file":"LOCALIZATION.md","bytes":5667,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"NEW_PROJECT_CHECKLIST.md","bytes":9161,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
-    {"file":"OWN_PROGRAMS_FIRST.md","bytes":32600,"date":"2026-12-29","reason":"owner order 2026-12-29: text search and partial reads are FileDO's (find_text, read_text, compact answers); prior: CANONR-1363: sections 2 and 8 cover FileDO MCP/CLI remote Windows hosts and Android ops; prior: owner order 2026-12-27 windows-host.ps1, CANONR-1211, CANONR-0864, CANONR-0859"},
+    {"file":"OWN_PROGRAMS_FIRST.md","bytes":39444,"date":"2026-12-29","reason":"CANONR-1430: filedo power row and the restart recipe; CANONR-1429: leases, locks and status through run_script when no shell works; prior: CANONR-1427, owner order 2026-12-29: every FileDO capability is visible to agents (search options, path globs, dates, mirror, split, tasks, eject, select/chain), and work goes on without a shell; prior: owner order 2026-12-29: text search and partial reads are FileDO's (find_text, read_text, compact answers); prior: CANONR-1363: sections 2 and 8 cover FileDO MCP/CLI remote Windows hosts and Android ops; prior: owner order 2026-12-27 windows-host.ps1, CANONR-1211, CANONR-0864, CANONR-0859"},
     {"file":"PLATFORM_OVERLAYS.md","bytes":32199,"date":"2026-12-22","reason":"CANONR-0539: versionCode order is per bundle family, the older-Android bundle sits below the phone family"},
     {"file":"PROMOTION.md","bytes":31753,"date":"2026-12-22","reason":"CANONR-0683: Hsoub I/O venue row (no generated text) and removal from auto-reply authority; prior CANONR-0665 storefront search-card lead and hero Slot 1 screenshot rules"},
     {"file":"README.md","bytes":15209,"date":"2026-12-27","reason":"CANONR-1311: add SHARED_LIBRARIES.md row to the document index"},
@@ -28,7 +28,7 @@
     {"file":"skills/adopt-canon/SKILL.md","bytes":24666,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/agent-cost/SKILL.md","bytes":14038,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/android-device/SKILL.md","bytes":5595,"date":"2026-12-27","reason":"CANONR-1363: prefer FileDO MCP/CLI for Android files, logs and packages alongside android-device.ps1; prior: CANONR-1269 boot verb"},
-    {"file":"skills/app-commands/SKILL.md","bytes":8607,"date":"2026-12-27","reason":"CANONR-1363: prefer FileDO MCP/CLI for remote Windows file steps and windows-host.ps1 sync-settings; prior: owner order 2026-12-27 windows-host.ps1, APP-COMMANDS 0.14"},
+    {"file":"skills/app-commands/SKILL.md","bytes":8889,"date":"2026-12-29","reason":"CANONR-1430: filedo power for restarting, sleeping and waking a computer; prior: CANONR-1363: prefer FileDO MCP/CLI for remote Windows file steps and windows-host.ps1 sync-settings; prior: owner order 2026-12-27 windows-host.ps1, APP-COMMANDS 0.14"},
     {"file":"skills/caveman/SKILL.md","bytes":4707,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/consolidate/SKILL.md","bytes":3864,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/contract-sync/SKILL.md","bytes":15965,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
@@ -49,6 +49,6 @@
     {"file":"skills/sq/SKILL.md","bytes":614,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/store-publish/SKILL.md","bytes":24613,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/task-flow-init/SKILL.md","bytes":12336,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
-    {"file":"skills/windows-stage/SKILL.md","bytes":7382,"date":"2026-12-23","reason":"owner order 2026-12-23: a released emulator is shut down and a stage VM sleeps, to free the PC memory"}
+    {"file":"skills/windows-stage/SKILL.md","bytes":7458,"date":"2026-12-29","reason":"CANONR-1430: why filedo power is not used on the stage; prior: owner order 2026-12-23: a released emulator is shut down and a stage VM sleeps, to free the PC memory"}
   ]
 }

@@ -75,6 +75,9 @@ namespace PQShell.Modern.Terminal
         private readonly object _feedLock = new object();
         private long _lastFedSequence;
         private string _lastObservedTitle;
+        private IFileDoManagedHost? _subscribedManagedHost;
+        private FileDoMessageDeliveryFeedback? _lastMessageDelivery;
+        private string _lastDeliveryFeedback = string.Empty;
         private bool _disposed;
 
         public SessionTabBinding(
@@ -97,7 +100,10 @@ namespace PQShell.Modern.Terminal
             // then de-duplicate strictly by sequence number under _feedLock.
             Session.OutputChunkReceived += OnSessionOutputChunkReceived;
             Session.Resized += OnSessionResized;
+            Session.MetadataChanged += OnSessionMetadataChanged;
+            Session.StateChanged += OnSessionStateChanged;
             ScreenBuffer.Changed += OnScreenBufferChanged;
+            EnsureManagedHostSubscribed();
 
             TerminalSessionSnapshot snapshot = Session.GetSnapshot();
             lock (_feedLock)
@@ -119,6 +125,37 @@ namespace PQShell.Modern.Terminal
         public string ProjectKey => Session.Metadata.ProjectKey;
         public TerminalSessionType SessionType => Session.Metadata.SessionType;
         public string SessionTypeLabel => DeckSessionTypeLabels.GetLabel(Session.Metadata.SessionType);
+        public bool IsHostBacked => Session.IsHostBacked;
+        public string HostSessionId => Session.Metadata.HostSessionId;
+        public string HostProfile => Session.Metadata.Profile;
+        public string HostModel => Session.Metadata.Model;
+        public string StartedBy => Session.Metadata.StartedBy;
+        public string HostBadgeCue => FormatHostBadgeCue(Session.Metadata);
+        public FileDoMessageDeliveryFeedback? LastMessageDelivery
+        {
+            get { lock (_feedLock) { return _lastMessageDelivery; } }
+        }
+        public string LastDeliveryFeedback
+        {
+            get { lock (_feedLock) { return _lastDeliveryFeedback; } }
+        }
+
+        public static string FormatHostBadgeCue(TerminalSessionMetadata? metadata)
+        {
+            if (metadata == null || !metadata.IsHostBacked)
+            {
+                return string.Empty;
+            }
+
+            string profile = (metadata.Profile ?? string.Empty).Trim();
+            if (profile.Length == 0)
+            {
+                return "HOST";
+            }
+
+            string cue = "HOST:" + profile;
+            return cue.Length <= 18 ? cue : cue.Substring(0, 16) + "..";
+        }
 
         public string DisplayTitle
         {
@@ -138,6 +175,8 @@ namespace PQShell.Modern.Terminal
         public int DockOrder { get; internal set; }
 
         public event EventHandler<string>? TitleChanged;
+        public event EventHandler<TerminalSessionMetadata>? MetadataChanged;
+        public event EventHandler<FileDoMessageDeliveryFeedback>? HostMessageDelivered;
 
         public void Dispose()
         {
@@ -148,7 +187,103 @@ namespace PQShell.Modern.Terminal
             _disposed = true;
             Session.OutputChunkReceived -= OnSessionOutputChunkReceived;
             Session.Resized -= OnSessionResized;
+            Session.MetadataChanged -= OnSessionMetadataChanged;
+            Session.StateChanged -= OnSessionStateChanged;
             ScreenBuffer.Changed -= OnScreenBufferChanged;
+
+            IFileDoManagedHost? managedHost;
+            lock (_feedLock)
+            {
+                managedHost = _subscribedManagedHost;
+                _subscribedManagedHost = null;
+            }
+            if (managedHost != null)
+            {
+                managedHost.MessageDelivered -= OnManagedHostMessageDelivered;
+            }
+        }
+
+        private void EnsureManagedHostSubscribed()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (Session.ManagedHost is not IFileDoManagedHost managed)
+            {
+                return;
+            }
+
+            IFileDoManagedHost? previous = null;
+            FileDoMessageDeliveryFeedback? initialDelivery = null;
+            lock (_feedLock)
+            {
+                if (_disposed || ReferenceEquals(_subscribedManagedHost, managed))
+                {
+                    return;
+                }
+                previous = _subscribedManagedHost;
+                _subscribedManagedHost = managed;
+                initialDelivery = managed.LastMessageDelivery;
+                if (initialDelivery != null)
+                {
+                    _lastMessageDelivery = initialDelivery;
+                    _lastDeliveryFeedback = TerminalVoiceReplyController.FormatDeliveryFeedback(
+                        initialDelivery.Ok,
+                        initialDelivery.DeliveryMode,
+                        initialDelivery.Reason,
+                        initialDelivery.Error);
+                }
+            }
+
+            if (previous != null)
+            {
+                previous.MessageDelivered -= OnManagedHostMessageDelivered;
+            }
+            managed.MessageDelivered += OnManagedHostMessageDelivered;
+        }
+
+        private void OnSessionStateChanged(object? sender, TerminalMirrorStateEvent e)
+        {
+            _ = e;
+            EnsureManagedHostSubscribed();
+        }
+
+        private void OnSessionMetadataChanged(object? sender, TerminalSessionMetadata metadata)
+        {
+            if (_disposed || metadata == null)
+            {
+                return;
+            }
+
+            EnsureManagedHostSubscribed();
+            string current = DisplayTitle;
+            if (!string.Equals(current, _lastObservedTitle, StringComparison.Ordinal))
+            {
+                _lastObservedTitle = current;
+                TitleChanged?.Invoke(this, current);
+            }
+            MetadataChanged?.Invoke(this, metadata);
+        }
+
+        private void OnManagedHostMessageDelivered(object? sender, FileDoMessageDeliveryFeedback feedback)
+        {
+            if (_disposed || feedback == null)
+            {
+                return;
+            }
+
+            lock (_feedLock)
+            {
+                _lastMessageDelivery = feedback;
+                _lastDeliveryFeedback = TerminalVoiceReplyController.FormatDeliveryFeedback(
+                    feedback.Ok,
+                    feedback.DeliveryMode,
+                    feedback.Reason,
+                    feedback.Error);
+            }
+            HostMessageDelivered?.Invoke(this, feedback);
         }
 
         private void OnSessionOutputChunkReceived(object? sender, TerminalMirrorChunk chunk)
@@ -293,6 +428,10 @@ namespace PQShell.Modern.Terminal
                     || binding.ProjectKey.Contains(needle, StringComparison.OrdinalIgnoreCase)
                     || binding.SessionTypeLabel.Contains(needle, StringComparison.OrdinalIgnoreCase)
                     || binding.Session.Metadata.Command.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                    || binding.Session.Metadata.Profile.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                    || binding.Session.Metadata.Model.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                    || binding.Session.Metadata.HostSessionId.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                    || binding.Session.Metadata.StartedBy.Contains(needle, StringComparison.OrdinalIgnoreCase)
                     || binding.SessionId.Contains(needle, StringComparison.OrdinalIgnoreCase);
                 if (!hit)
                 {
@@ -903,6 +1042,7 @@ namespace PQShell.Modern.Terminal
             }
 
             binding.TitleChanged -= OnBindingTitleChanged;
+            binding.MetadataChanged -= OnBindingMetadataChanged;
             binding.Session.DetachUi(_deckViewId);
             if (floating != null)
             {
@@ -968,6 +1108,7 @@ namespace PQShell.Modern.Terminal
             foreach (SessionTabBinding binding in toDispose)
             {
                 binding.TitleChanged -= OnBindingTitleChanged;
+                binding.MetadataChanged -= OnBindingMetadataChanged;
                 binding.Dispose();
             }
         }
@@ -992,6 +1133,7 @@ namespace PQShell.Modern.Terminal
                     _nextDockOrder++);
                 _bindings[session.SessionId] = binding;
                 binding.TitleChanged += OnBindingTitleChanged;
+                binding.MetadataChanged += OnBindingMetadataChanged;
             }
 
             session.AttachUi(_deckViewId);
@@ -1047,6 +1189,7 @@ namespace PQShell.Modern.Terminal
             }
 
             removed.TitleChanged -= OnBindingTitleChanged;
+            removed.MetadataChanged -= OnBindingMetadataChanged;
             removed.Session.DetachUi(_deckViewId);
             if (floating != null)
             {
@@ -1060,6 +1203,11 @@ namespace PQShell.Modern.Terminal
         }
 
         private void OnBindingTitleChanged(object? sender, string title)
+        {
+            DeckChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void OnBindingMetadataChanged(object? sender, TerminalSessionMetadata metadata)
         {
             DeckChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -1111,6 +1259,13 @@ namespace PQShell.Modern.Terminal
 
                 SearchBar = new TerminalSearchBar(palette, Viewport);
                 VoiceReplyBar = new TerminalVoiceReplyBar(palette, binding.Session, voiceProvider);
+                VoiceReplyBar.SetHostBackedMode(binding.IsHostBacked);
+                if (binding.LastMessageDelivery != null)
+                {
+                    FileDoMessageDeliveryFeedback fb = binding.LastMessageDelivery;
+                    VoiceReplyBar.ReportDeliveryFeedback(fb.Ok, fb.DeliveryMode, fb.Reason, fb.Error);
+                }
+                binding.HostMessageDelivered += OnHostMessageDelivered;
 
                 DockPanel.SetDock(SearchBar, Dock.Top);
                 DockPanel.SetDock(VoiceReplyBar, Dock.Bottom);
@@ -1125,6 +1280,11 @@ namespace PQShell.Modern.Terminal
             public TerminalVoiceReplyBar VoiceReplyBar { get; }
             public TerminalLinkDetector LinkDetector { get; }
 
+            private void OnHostMessageDelivered(object? sender, FileDoMessageDeliveryFeedback fb)
+            {
+                VoiceReplyBar.ReportDeliveryFeedback(fb.Ok, fb.DeliveryMode, fb.Reason, fb.Error);
+            }
+
             private void OnViewportLinkClickRequested(object? sender, TerminalLinkClickEventArgs e)
             {
                 _referenceContext.WorkingDirectory = Binding.Session.Metadata.WorkingDirectory;
@@ -1133,6 +1293,7 @@ namespace PQShell.Modern.Terminal
 
             public void Dispose()
             {
+                Binding.HostMessageDelivered -= OnHostMessageDelivered;
                 Viewport.Controller.LinkClickRequested -= OnViewportLinkClickRequested;
                 VoiceReplyBar.Dispose();
                 SearchBar.Dispose();
@@ -2007,7 +2168,10 @@ namespace PQShell.Modern.Terminal
                     TerminalBadgeDescriptor badgeDesc = TerminalBadgeCatalog.GetDescriptor(badgeState);
                     string? customBadge = badgeProvider?.Invoke(tab);
                     string badgeTag = !string.IsNullOrWhiteSpace(customBadge) ? customBadge : badgeDesc.ShortTag;
-                    string caption = $"[{badgeTag}] {tab.DisplayTitle}";
+                    string hostCue = tab.HostBadgeCue;
+                    string caption = string.IsNullOrEmpty(hostCue)
+                        ? $"[{badgeTag}] {tab.DisplayTitle}"
+                        : $"[{badgeTag} {hostCue}] {tab.DisplayTitle}";
                     if (tab.IsFloating)
                     {
                         caption += " (floating)";

@@ -74,6 +74,7 @@ namespace PQShell.Modern.RemoteBridge
         public bool AllowRawShellRemote { get; set; } = false;
         public TimeSpan GracefulStopTimeout { get; set; } = TimeSpan.FromSeconds(3);
         public Func<DateTimeOffset>? Clock { get; set; }
+        public Func<TerminalSessionStartRequest, CancellationToken, Task<TerminalSession>>? SessionLauncherAsync { get; set; }
     }
 
     public sealed class SessionSkillRemoteHookAdapter : IDisposable
@@ -149,6 +150,8 @@ namespace PQShell.Modern.RemoteBridge
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, TrackedRunnerSession> _trackedRuns =
             new Dictionary<string, TrackedRunnerSession>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TerminalSession> _metadataTrackedSessions =
+            new Dictionary<string, TerminalSession>(StringComparer.Ordinal);
         private int _disposed;
 
         public SessionSkillRemoteHookAdapter(
@@ -176,6 +179,14 @@ namespace PQShell.Modern.RemoteBridge
                 }
             }
 
+            IReadOnlyList<TerminalSession> existing = _sessionManager.GetAllSessions();
+            for (int i = 0; i < existing.Count; i++)
+            {
+                TrackSessionMetadata(existing[i]);
+            }
+
+            _sessionManager.SessionAdded += OnSessionAdded;
+            _sessionManager.SessionRemoved += OnSessionRemoved;
             _sessionManager.SessionStateChanged += OnSessionStateChanged;
         }
 
@@ -263,8 +274,13 @@ namespace PQShell.Modern.RemoteBridge
                     Command = command,
                     EnvironmentVariables = env,
                     EnableUtf8Environment = true,
+                    Profile = runtime,
+                    Prompt = prompt,
+                    StartedBy = sessionType == TerminalSessionType.Worker ? "pq-remote" : "remote",
                 };
-                session = _sessionManager.CreateAndStartSession(startReq);
+                session = _options.SessionLauncherAsync != null
+                    ? await _options.SessionLauncherAsync(startReq, ct).ConfigureAwait(false)
+                    : _sessionManager.CreateAndStartSession(startReq);
             }
             catch (Exception ex)
             {
@@ -291,13 +307,15 @@ namespace PQShell.Modern.RemoteBridge
                 sessionType = snap.Metadata.SessionType.ToString().ToLowerInvariant(),
                 state = snap.State.ToString().ToLowerInvariant(),
                 waiting = false,
+                hostBacked = session.IsHostBacked,
+                hostSessionId = session.Metadata.HostSessionId,
                 latestSequence = snap.LatestSequence,
                 updatedAtUtc = snap.SnapshotAtUtc,
             };
             return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(payload, RemoteJson.Options));
         }
 
-        public Task<RemoteHookExecutionResult> SendSessionInputAsync(
+        public async Task<RemoteHookExecutionResult> SendSessionInputAsync(
             string sessionId,
             string text,
             string key,
@@ -305,21 +323,20 @@ namespace PQShell.Modern.RemoteBridge
             CancellationToken ct = default)
         {
             _ = args;
-            _ = ct;
             string id = (sessionId ?? "").Trim();
             if (id.Length == 0)
             {
-                return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "missing-arg-session"));
+                return RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "missing-arg-session");
             }
 
-            if (!_sessionManager.TryGetSession(id, out TerminalSession? session) || session == null)
+            if (!TryResolveSession(id, out TerminalSession? session) || session == null)
             {
-                return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.Busy, "target-missing"));
+                return RemoteHookExecutionResult.Refuse(RemoteOutcome.Busy, "target-missing");
             }
 
             if (!session.IsAlive)
             {
-                return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.Refused, "session-not-running"));
+                return RemoteHookExecutionResult.Refuse(RemoteOutcome.Refused, "session-not-running");
             }
 
             string normalizedKey = "";
@@ -329,14 +346,95 @@ namespace PQShell.Modern.RemoteBridge
                 if (!RemoteSessionLabPolicy.TryNormalizeSessionKey(key, out normalizedKey) ||
                     !RemoteSessionLabPolicy.TryTranslateSessionKeyToVt(normalizedKey, out vtSequence))
                 {
-                    return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "invalid-session-key"));
+                    return RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "invalid-session-key");
                 }
             }
 
             string safeText = text ?? "";
             if (safeText.Length == 0 && vtSequence.Length == 0)
             {
-                return Task.FromResult(RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "input-required"));
+                return RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "input-required");
+            }
+
+            if (session.IsHostBacked && session.ManagedHost is IExternalControllableTerminalHost)
+            {
+                int hostBytes = 0;
+                if (safeText.Length > 0)
+                {
+                    ExternalHostMessageDeliveryResult? delivery = await session
+                        .SendHostMessageAsync(safeText, "remote", ct)
+                        .ConfigureAwait(false);
+                    if (delivery == null || !delivery.Ok)
+                    {
+                        string failReason = !string.IsNullOrWhiteSpace(delivery?.Reason)
+                            ? delivery!.Reason
+                            : "delivery-failed";
+                        return RemoteHookExecutionResult.Refuse(RemoteOutcome.Failed, failReason);
+                    }
+
+                    hostBytes += Encoding.UTF8.GetByteCount(safeText);
+                    if (string.Equals(vtSequence, "\u0003", StringComparison.Ordinal))
+                    {
+                        _ = await session.InterruptHostAsync("remote", ct).ConfigureAwait(false);
+                        hostBytes += 1;
+                    }
+
+                    var hostMsgPayload = new
+                    {
+                        sent = true,
+                        session = session.SessionId,
+                        hostBacked = true,
+                        hostSessionId = session.Metadata.HostSessionId,
+                        key = normalizedKey,
+                        hasText = true,
+                        bytes = hostBytes,
+                        deliveryMode = delivery.DeliveryMode,
+                        state = delivery.SessionState,
+                        reason = delivery.Reason,
+                    };
+                    return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(hostMsgPayload, RemoteJson.Options));
+                }
+
+                if (string.Equals(vtSequence, "\u0003", StringComparison.Ordinal))
+                {
+                    ExternalHostInterruptResult? intRes = await session
+                        .InterruptHostAsync("remote", ct)
+                        .ConfigureAwait(false);
+                    if (intRes == null || !intRes.Ok)
+                    {
+                        string failReason = !string.IsNullOrWhiteSpace(intRes?.Reason)
+                            ? intRes!.Reason
+                            : "interrupt-failed";
+                        return RemoteHookExecutionResult.Refuse(RemoteOutcome.Failed, failReason);
+                    }
+
+                    var hostIntPayload = new
+                    {
+                        sent = true,
+                        session = session.SessionId,
+                        hostBacked = true,
+                        hostSessionId = session.Metadata.HostSessionId,
+                        key = normalizedKey,
+                        hasText = false,
+                        bytes = 1,
+                        supported = intRes.Supported,
+                        state = intRes.SessionState,
+                    };
+                    return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(hostIntPayload, RemoteJson.Options));
+                }
+
+                session.WriteInput(vtSequence, "remote");
+                var hostKeyPayload = new
+                {
+                    sent = true,
+                    session = session.SessionId,
+                    hostBacked = true,
+                    hostSessionId = session.Metadata.HostSessionId,
+                    key = normalizedKey,
+                    hasText = false,
+                    bytes = Encoding.UTF8.GetByteCount(vtSequence),
+                };
+                return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(hostKeyPayload, RemoteJson.Options));
             }
 
             int totalBytes = 0;
@@ -359,7 +457,7 @@ namespace PQShell.Modern.RemoteBridge
                 hasText = safeText.Length > 0,
                 bytes = totalBytes,
             };
-            return Task.FromResult(RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(payload, RemoteJson.Options)));
+            return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(payload, RemoteJson.Options));
         }
 
         public async Task<RemoteHookExecutionResult> StopSessionAsync(
@@ -382,13 +480,55 @@ namespace PQShell.Modern.RemoteBridge
                 return RemoteHookExecutionResult.Refuse(RemoteOutcome.BadArgument, "invalid-stop-mode");
             }
 
-            if (!_sessionManager.TryGetSession(id, out TerminalSession? session) || session == null)
+            if (!TryResolveSession(id, out TerminalSession? session) || session == null)
             {
                 return RemoteHookExecutionResult.Refuse(RemoteOutcome.Busy, "target-missing");
             }
 
             if (string.Equals(normalizedMode, "interrupt", StringComparison.Ordinal))
             {
+                if (session.IsHostBacked && session.ManagedHost is IExternalControllableTerminalHost)
+                {
+                    if (!session.IsAlive)
+                    {
+                        var deadIntPayload = new
+                        {
+                            stopped = false,
+                            session = session.SessionId,
+                            hostBacked = true,
+                            hostSessionId = session.Metadata.HostSessionId,
+                            mode = "interrupt",
+                            signal = "host-interrupt",
+                            state = session.State.ToString().ToLowerInvariant(),
+                        };
+                        return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(deadIntPayload, RemoteJson.Options));
+                    }
+
+                    ExternalHostInterruptResult? intRes = await session
+                        .InterruptHostAsync("remote", ct)
+                        .ConfigureAwait(false);
+                    if (intRes == null || !intRes.Ok)
+                    {
+                        string failReason = !string.IsNullOrWhiteSpace(intRes?.Reason)
+                            ? intRes!.Reason
+                            : "interrupt-failed";
+                        return RemoteHookExecutionResult.Refuse(RemoteOutcome.Failed, failReason);
+                    }
+
+                    var hostIntPayload = new
+                    {
+                        stopped = true,
+                        session = session.SessionId,
+                        hostBacked = true,
+                        hostSessionId = session.Metadata.HostSessionId,
+                        mode = "interrupt",
+                        signal = "host-interrupt",
+                        supported = intRes.Supported,
+                        state = intRes.SessionState,
+                    };
+                    return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(hostIntPayload, RemoteJson.Options));
+                }
+
                 if (session.IsAlive)
                 {
                     session.WriteInput("\u0003", "remote");
@@ -420,6 +560,8 @@ namespace PQShell.Modern.RemoteBridge
             {
                 stopped = stoppedGracefully,
                 session = session.SessionId,
+                hostBacked = session.IsHostBacked,
+                hostSessionId = session.Metadata.HostSessionId,
                 mode = "graceful",
                 state = session.State.ToString().ToLowerInvariant(),
                 exitCode = session.ExitCode,
@@ -427,7 +569,12 @@ namespace PQShell.Modern.RemoteBridge
             return RemoteHookExecutionResult.Ok(JsonSerializer.Serialize(gracefulPayload, RemoteJson.Options));
         }
 
-        public bool MirrorWaitingState(string sessionId, bool isWaiting, string? reason = null)
+        public bool MirrorWaitingState(
+            string sessionId,
+            bool isWaiting,
+            string? reason = null,
+            string? state = null,
+            int? exitCode = null)
         {
             if (Volatile.Read(ref _disposed) != 0 || string.IsNullOrWhiteSpace(sessionId))
             {
@@ -446,7 +593,11 @@ namespace PQShell.Modern.RemoteBridge
                 }
             }
 
-            bool updated = _terminalMirror.UpdateSessionMetadata(trimmedId, waiting: isWaiting);
+            bool updated = _terminalMirror.UpdateSessionMetadata(
+                trimmedId,
+                waiting: isWaiting,
+                state: state,
+                exitCode: exitCode);
             if (!updated)
             {
                 return false;
@@ -469,15 +620,17 @@ namespace PQShell.Modern.RemoteBridge
                         : (rawReason.Length > 0 ? "output-resumed: " + rawReason : "output-resumed");
                 }
 
-                string stateText = current != null && current.State.Length > 0 ? current.State : "running";
+                string stateText = !string.IsNullOrWhiteSpace(state)
+                    ? state.Trim().ToLowerInvariant()
+                    : (current != null && current.State.Length > 0 ? current.State : "running");
                 var payload = new
                 {
                     sessionId = trimmedId,
                     sequence = current != null ? current.LatestSequence : 0L,
-                    previousState = stateText,
+                    previousState = current != null && current.State.Length > 0 ? current.State : stateText,
                     state = stateText,
                     waiting = isWaiting,
-                    exitCode = current?.ExitCode,
+                    exitCode = exitCode ?? current?.ExitCode,
                     reason = wireReason,
                 };
                 _streamHub.Publish(
@@ -851,11 +1004,100 @@ namespace PQShell.Modern.RemoteBridge
             {
                 return;
             }
+            _sessionManager.SessionAdded -= OnSessionAdded;
+            _sessionManager.SessionRemoved -= OnSessionRemoved;
             _sessionManager.SessionStateChanged -= OnSessionStateChanged;
+
+            List<TerminalSession> trackedSessions;
             lock (_gate)
             {
                 _trackedRuns.Clear();
+                trackedSessions = new List<TerminalSession>(_metadataTrackedSessions.Values);
+                _metadataTrackedSessions.Clear();
             }
+
+            for (int i = 0; i < trackedSessions.Count; i++)
+            {
+                trackedSessions[i].MetadataChanged -= OnTrackedSessionMetadataChanged;
+            }
+        }
+
+        private bool TryResolveSession(string id, out TerminalSession? session)
+        {
+            if (_sessionManager.TryGetSession(id, out session) && session != null)
+            {
+                return true;
+            }
+
+            return _sessionManager.TryGetSessionByHostId(id, out session) && session != null;
+        }
+
+        private void TrackSessionMetadata(TerminalSession session)
+        {
+            if (session == null)
+            {
+                return;
+            }
+
+            bool added = false;
+            lock (_gate)
+            {
+                if (Volatile.Read(ref _disposed) == 0 && !_metadataTrackedSessions.ContainsKey(session.SessionId))
+                {
+                    _metadataTrackedSessions[session.SessionId] = session;
+                    added = true;
+                }
+            }
+
+            if (added)
+            {
+                session.MetadataChanged += OnTrackedSessionMetadataChanged;
+                PushSessionMetadataToMirror(session.Metadata);
+            }
+        }
+
+        private void OnSessionAdded(object? sender, TerminalSession session)
+        {
+            TrackSessionMetadata(session);
+        }
+
+        private void OnSessionRemoved(object? sender, string sessionId)
+        {
+            TerminalSession? removed = null;
+            lock (_gate)
+            {
+                if (_metadataTrackedSessions.TryGetValue(sessionId, out removed))
+                {
+                    _metadataTrackedSessions.Remove(sessionId);
+                }
+            }
+
+            if (removed != null)
+            {
+                removed.MetadataChanged -= OnTrackedSessionMetadataChanged;
+            }
+        }
+
+        private void OnTrackedSessionMetadataChanged(object? sender, TerminalSessionMetadata metadata)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || metadata == null)
+            {
+                return;
+            }
+
+            PushSessionMetadataToMirror(metadata);
+        }
+
+        private void PushSessionMetadataToMirror(TerminalSessionMetadata metadata)
+        {
+            _ = _terminalMirror.UpdateSessionMetadata(
+                metadata.SessionId,
+                hostBacked: metadata.IsHostBacked,
+                hostSessionId: metadata.HostSessionId,
+                profile: metadata.Profile,
+                model: metadata.Model,
+                startedBy: metadata.StartedBy,
+                title: metadata.Title);
         }
 
         private void RegisterAndPublishRunStart(

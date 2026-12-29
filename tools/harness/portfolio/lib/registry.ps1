@@ -327,6 +327,10 @@ function Test-PqRegistry {
                     if (-not (Test-PqIntValue $v) -or $v -lt 1) { & $add 'ResourceCapInvalid' "resources.$n" "resources.$n '$v' is not a positive integer" }
                 }
             }
+            if (Test-PqHasKey $res 'minFreeMemoryMb') {
+                $v = $res.minFreeMemoryMb
+                if (-not (Test-PqIntValue $v) -or $v -lt 0) { & $add 'ResourceCapInvalid' 'resources.minFreeMemoryMb' "resources.minFreeMemoryMb '$v' is not a non-negative integer" }
+            }
             if (Test-PqHasKey $res 'device') { & $add 'ResourceDeviceNotAllowed' 'resources.device' 'hardware is not a shared token: resources.device is refused' }
         }
     }
@@ -419,7 +423,54 @@ function Test-PqRegistry {
             }
             if (Test-PqHasKey $a 'halt') {
                 $v = $a.halt
-                if ($v -isnot [string] -or $v -cnotin @('ctrlBreak', 'closeMain', 'none')) { & $add 'AgentHaltInvalid' "$w.halt" "halt '$v' is not ctrlBreak, closeMain or none" }
+                if ($v -isnot [string] -or $v -cnotin @('ctrlBreak', 'closeMain', 'sessionInterrupt', 'none')) { & $add 'AgentHaltInvalid' "$w.halt" "halt '$v' is not ctrlBreak, closeMain, sessionInterrupt or none" }
+            }
+            # TASK-FLOW 0.97 section 72 item A / 0.98 section 73 item A: optional sessionHost object for FileDO managed session host.
+            if (Test-PqHasKey $a 'sessionHost') {
+                $sh = $a.sessionHost
+                if (-not (Test-PqObjectValue $sh)) {
+                    & $add 'AgentSessionHostInvalid' "$w.sessionHost" 'sessionHost must be an object'
+                }
+                else {
+                    $enabledIsFalse = $false
+                    if (-not (Test-PqHasKey $sh 'enabled') -or $sh.enabled -isnot [bool]) {
+                        & $add 'AgentSessionHostInvalid' "$w.sessionHost.enabled" 'sessionHost.enabled is required and must be a boolean'
+                    }
+                    else {
+                        $enabledIsFalse = ($sh.enabled -eq $false)
+                    }
+                    $hasValidReason = $false
+                    if (Test-PqHasKey $sh 'reason') {
+                        $rsn = Get-PqValue $sh 'reason'
+                        if ($rsn -isnot [string] -or [string]::IsNullOrWhiteSpace($rsn)) {
+                            & $add 'AgentSessionHostInvalid' "$w.sessionHost.reason" 'sessionHost.reason must be a non-empty string'
+                        }
+                        else {
+                            $hasValidReason = $true
+                        }
+                    }
+                    if (Test-PqHasKey $sh 'profile') {
+                        $prof = Get-PqValue $sh 'profile'
+                        if ($prof -isnot [string] -or [string]::IsNullOrWhiteSpace($prof)) {
+                            & $add 'AgentSessionHostInvalid' "$w.sessionHost.profile" 'sessionHost.profile must be a non-empty string'
+                        }
+                    }
+                    elseif (-not ($enabledIsFalse -and $hasValidReason)) {
+                        & $add 'AgentSessionHostInvalid' "$w.sessionHost.profile" 'sessionHost.profile is required and must be a non-empty string unless enabled is false and reason is set'
+                    }
+                    if (Test-PqHasKey $sh 'graceSeconds') {
+                        $gs = $sh.graceSeconds
+                        if (-not (Test-PqIntValue $gs) -or $gs -lt 5 -or $gs -gt 300) {
+                            & $add 'AgentSessionHostInvalid' "$w.sessionHost.graceSeconds" "sessionHost.graceSeconds '$gs' is not an integer 5-300"
+                        }
+                    }
+                    if (Test-PqHasKey $sh 'filedoPath') {
+                        $fp = $sh.filedoPath
+                        if ($fp -isnot [string] -or [string]::IsNullOrWhiteSpace($fp)) {
+                            & $add 'AgentSessionHostInvalid' "$w.sessionHost.filedoPath" 'sessionHost.filedoPath must be a non-empty string'
+                        }
+                    }
+                }
             }
             if (Test-PqHasKey $a 'limitPollMinutes') {
                 $v = $a.limitPollMinutes
@@ -757,10 +808,11 @@ function Get-PqRegistryWithDefaults($Document) {
     Add-PqDefault $r 'fill' 'depth'
     Add-PqDefault $r 'queueOrder' 'rank'
     Add-PqDefault $r 'occupiedMinutes' 10
-    if (-not (Test-PqHasKey $r 'resources')) { Add-PqDefault $r 'resources' ([pscustomobject][ordered]@{ build = 3; emulator = 1 }) }
+    if (-not (Test-PqHasKey $r 'resources')) { Add-PqDefault $r 'resources' ([pscustomobject][ordered]@{ build = 3; emulator = 1; minFreeMemoryMb = 0 }) }
     else {
         Add-PqDefault $r.resources 'build' 3
         Add-PqDefault $r.resources 'emulator' 1
+        Add-PqDefault $r.resources 'minFreeMemoryMb' 0
     }
     if (-not (Test-PqHasKey $r 'console')) { Add-PqDefault $r 'console' (New-PqConsoleDefault) }
     if (-not (Test-PqHasKey $r 'crossModelAudit')) { Add-PqDefault $r 'crossModelAudit' (New-PqCrossAuditDefault) }
@@ -783,6 +835,12 @@ function Get-PqRegistryWithDefaults($Document) {
         Add-PqDefault $r 'agents' @($claude)
     }
     if (-not (Test-PqHasKey $r 'agentOrder')) { Add-PqDefault $r 'agentOrder' @(@($r.agents) | ForEach-Object { $_.name }) }
+    foreach ($agent in @(Get-PqValue $r 'agents' @())) {
+        if (-not (Test-PqObjectValue $agent)) { continue }
+        if ((Test-PqHasKey $agent 'sessionHost') -and (Test-PqObjectValue $agent.sessionHost)) {
+            Add-PqDefault $agent.sessionHost 'graceSeconds' 60
+        }
+    }
     # TASK-FLOW 0.71 item C (CANONR-0565): a registry without gradeScale holds the old scale. The in-memory
     # copy converts it; the document itself is never changed, so a writer that does not set gradeScale never
     # writes converted values into the registry.

@@ -91,6 +91,9 @@ $legacyVbproj = Join-Path $guiRoot 'src\PQShell.vbproj'
 
 $conPtyNativePath = Join-Path $terminalRoot 'ConPtyNative.cs'
 $conPtyProcessPath = Join-Path $terminalRoot 'ConPtyProcess.cs'
+$fileDoClientPath = Join-Path $terminalRoot 'FileDoSessionHostClient.cs'
+$fileDoHostPath = Join-Path $terminalRoot 'FileDoSessionHost.cs'
+$fileDoSyncPath = Join-Path $terminalRoot 'FileDoSessionSyncCoordinator.cs'
 $terminalSessionPath = Join-Path $terminalRoot 'TerminalSession.cs'
 $terminalManagerPath = Join-Path $terminalRoot 'TerminalSessionManager.cs'
 $terminalCellPath = Join-Path $terminalRoot 'TerminalCell.cs'
@@ -552,6 +555,9 @@ namespace PQShell.Modern.Terminal.Tests
 try {
     Assert-That (Test-Path -LiteralPath $conPtyNativePath -PathType Leaf) 'Missing ConPtyNative.cs'
     Assert-That (Test-Path -LiteralPath $conPtyProcessPath -PathType Leaf) 'Missing ConPtyProcess.cs'
+    Assert-That (Test-Path -LiteralPath $fileDoClientPath -PathType Leaf) 'Missing FileDoSessionHostClient.cs'
+    Assert-That (Test-Path -LiteralPath $fileDoHostPath -PathType Leaf) 'Missing FileDoSessionHost.cs'
+    Assert-That (Test-Path -LiteralPath $fileDoSyncPath -PathType Leaf) 'Missing FileDoSessionSyncCoordinator.cs'
     Assert-That (Test-Path -LiteralPath $terminalSessionPath -PathType Leaf) 'Missing TerminalSession.cs'
     Assert-That (Test-Path -LiteralPath $terminalManagerPath -PathType Leaf) 'Missing TerminalSessionManager.cs'
     Assert-That (Test-Path -LiteralPath $terminalCellPath -PathType Leaf) 'Missing TerminalCell.cs'
@@ -622,6 +628,9 @@ try {
         $feSupport.BridgeSourcePath,
         $conPtyNativePath,
         $conPtyProcessPath,
+        $fileDoClientPath,
+        $fileDoHostPath,
+        $fileDoSyncPath,
         $terminalSessionPath,
         $terminalManagerPath,
         $terminalCellPath,
@@ -655,6 +664,9 @@ try {
     $allTerminalFiles = @(
         $conPtyNativePath,
         $conPtyProcessPath,
+        $fileDoClientPath,
+        $fileDoHostPath,
+        $fileDoSyncPath,
         $terminalSessionPath,
         $terminalManagerPath,
         $terminalCellPath,

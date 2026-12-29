@@ -10,9 +10,20 @@ const os = require('os');
 const { spawnSync } = require('child_process');
 
 const mode = process.argv[2] || '';
-const hooksOff = ['1', 'true', 'TRUE'].includes(process.env.SZA_HOOKS_OFF || '');
+function isTruthyFlag(val) {
+  return ['1', 'true', 'on', 'yes'].includes(String(val || '').trim().toLowerCase());
+}
+const hooksOff = isTruthyFlag(process.env.SZA_HOOKS_OFF);
+function agentMessagesOff() {
+  return hooksOff || isTruthyFlag(process.env.SZA_NO_AGENT_MESSAGES_HOOK);
+}
 
 function allowPreTool() {
+  process.stdout.write('{"decision":"allow"}\n');
+  process.exit(0);
+}
+
+function allowStop() {
   process.stdout.write('{"decision":"allow"}\n');
   process.exit(0);
 }
@@ -238,47 +249,301 @@ function ownProgramsGuardOff() {
 }
 
 // Same trigger strings as the guard-host-gui pre-filter in hooks.json.
-const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1/i;
+const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1|shutdown|(?:restart|stop)-computer|SetSuspendState|nircmd|\bpower\s|\bdevice\s/i;
+
+const AGENT_MSG_FILENAME_RX = /^\d{8}T\d{9}Z_(stop|pause|attention|info)_(agent|project|ticket)_([A-Za-z0-9\-]+)_([A-Za-z0-9\-]+)\.json$/;
+
+function normalizeAgentKey(val) {
+  if (val == null) return '';
+  const trimmed = String(val).trim();
+  if (!trimmed) return '';
+  const safe = trimmed.replace(/[^A-Za-z0-9\-]/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
+  return safe || 'unknown';
+}
+
+function toEnvNameList(val) {
+  if (val == null) return [];
+  if (typeof val === 'string') {
+    const t = val.trim();
+    return t ? [t] : [];
+  }
+  if (Array.isArray(val)) {
+    const out = [];
+    for (const item of val) {
+      if (item == null) continue;
+      const t = String(item).trim();
+      if (t) out.push(t);
+    }
+    return out;
+  }
+  const single = String(val).trim();
+  return single ? [single] : [];
+}
+
+function firstEnvValue(names) {
+  for (const name of names) {
+    if (!name) continue;
+    const v = process.env[name];
+    if (v != null) {
+      const t = String(v).trim();
+      if (t) return t;
+    }
+  }
+  return '';
+}
+
+function readAgentMessagesConfig() {
+  let messagesDir = '';
+  let idEnv = [];
+  let projectEnv = [];
+  let ticketEnv = [];
+
+  let settingsPath = '';
+  const stateDir = String(process.env.FILEDO_STATE_DIR || '').trim();
+  if (stateDir) {
+    settingsPath = path.join(stateDir, 'cli-settings.json');
+  } else {
+    const localApp = String(process.env.LOCALAPPDATA || '').trim();
+    if (localApp) {
+      settingsPath = path.join(localApp, 'FileDO', 'state', 'cli-settings.json');
+    }
+  }
+
+  if (settingsPath) {
+    try {
+      const rawCfg = fs.readFileSync(settingsPath, 'utf8').replace(/^\uFEFF/, '');
+      if (rawCfg.trim()) {
+        const doc = JSON.parse(rawCfg);
+        const agents = doc && doc.agents;
+        if (agents && typeof agents === 'object') {
+          if (typeof agents.messagesDir === 'string' && agents.messagesDir.trim()) {
+            messagesDir = agents.messagesDir.trim();
+          }
+          idEnv = toEnvNameList(agents.idEnv);
+          projectEnv = toEnvNameList(agents.projectEnv);
+          ticketEnv = toEnvNameList(agents.ticketEnv);
+        }
+      }
+    } catch {}
+  }
+
+  const overrideDir = String(process.env.SZA_AGENT_MESSAGES_DIR || '').trim();
+  if (overrideDir) messagesDir = overrideDir;
+
+  return {
+    configured: Boolean(messagesDir),
+    messagesDir,
+    idEnv,
+    projectEnv,
+    ticketEnv
+  };
+}
+
+function findProfileInfo(startDir) {
+  let repoRoot = '';
+  let projectName = '';
+  let envPrefix = 'SZA';
+
+  let dir = String(startDir || '').trim();
+  if (dir) {
+    try {
+      const st = fs.statSync(dir);
+      if (!st.isDirectory()) dir = path.dirname(dir);
+      dir = path.resolve(dir);
+    } catch {
+      dir = path.dirname(path.resolve(dir));
+    }
+  }
+
+  if (dir) {
+    let cur = dir;
+    while (cur) {
+      const profilePath = path.join(cur, '.sza-profile.json');
+      if (fs.existsSync(profilePath)) {
+        repoRoot = cur;
+        try {
+          const rawProfile = fs.readFileSync(profilePath, 'utf8').replace(/^\uFEFF/, '');
+          const cfg = JSON.parse(rawProfile);
+          if (cfg && typeof cfg.projectName === 'string' && cfg.projectName.trim()) {
+            projectName = cfg.projectName.trim();
+          }
+          if (cfg && typeof cfg.envPrefix === 'string' && cfg.envPrefix.trim()) {
+            envPrefix = cfg.envPrefix.trim();
+          }
+        } catch {}
+        break;
+      }
+      const parent = path.dirname(cur);
+      if (!parent || parent === cur) break;
+      cur = parent;
+    }
+
+    if (!repoRoot) {
+      cur = dir;
+      while (cur) {
+        if (fs.existsSync(path.join(cur, '.sza-canon.json')) || fs.existsSync(path.join(cur, '.git'))) {
+          repoRoot = cur;
+          break;
+        }
+        const parent = path.dirname(cur);
+        if (!parent || parent === cur) break;
+        cur = parent;
+      }
+    }
+  }
+
+  return { repoRoot, projectName, envPrefix };
+}
+
+function resolveEffectiveCwd(payload, args) {
+  if (payload && payload.cwd && String(payload.cwd).trim()) return String(payload.cwd).trim();
+  if (args && args.Cwd && String(args.Cwd).trim()) return String(args.Cwd).trim();
+  if (args && args.Path && String(args.Path).trim()) {
+    try { return path.dirname(String(args.Path).trim()); } catch {}
+  }
+  if (payload && Array.isArray(payload.workspacePaths) && payload.workspacePaths.length > 0 && String(payload.workspacePaths[0]).trim()) {
+    return String(payload.workspacePaths[0]).trim();
+  }
+  const envDir = firstEnvValue(['SZA_PROJECT_ROOT', 'CLAUDE_PROJECT_DIR']);
+  if (envDir) return envDir;
+  try { return process.cwd(); } catch { return ''; }
+}
+
+function buildAgentMessagesInput(payload, args, rawInput) {
+  const effectiveCwd = (payload && payload.cwd)
+    || (args && args.Cwd)
+    || (payload && Array.isArray(payload.workspacePaths) && payload.workspacePaths[0])
+    || '';
+  const effectiveConvId = (payload && (payload.conversation_id || payload.conversationId)) || '';
+  const needCwd = Boolean((!payload || !payload.cwd) && effectiveCwd);
+  const needConv = Boolean((!payload || !payload.conversation_id) && effectiveConvId);
+  if (!needCwd && !needConv) return rawInput;
+  const next = { ...payload };
+  if (needCwd) next.cwd = String(effectiveCwd);
+  if (needConv) next.conversation_id = String(effectiveConvId);
+  return JSON.stringify(next);
+}
+
+// Fast pure-Node AGENT-MESSAGES filename prefilter: never opens any JSON message body.
+function hasMatchingAgentMessage(payload, args) {
+  try {
+    if (agentMessagesOff()) return false;
+    const cfg = readAgentMessagesConfig();
+    if (!cfg.configured) return false;
+    let entries;
+    try {
+      entries = fs.readdirSync(path.join(cfg.messagesDir, 'messages'));
+    } catch {
+      return false;
+    }
+    const candidates = [];
+    for (const fileName of entries) {
+      if (!fileName.endsWith('.json') || fileName.includes('.tmp-')) continue;
+      const m = AGENT_MSG_FILENAME_RX.exec(fileName);
+      if (m) candidates.push({ targetType: m[2], targetKey: m[3] });
+    }
+    if (candidates.length === 0) return false;
+
+    const profile = findProfileInfo(resolveEffectiveCwd(payload, args));
+    const prefix = profile.envPrefix || 'SZA';
+
+    const idCandidates = [...cfg.idEnv, 'SZA_AGENT_ID'];
+    if (prefix && prefix.toUpperCase() !== 'SZA') idCandidates.push(`${prefix}_AGENT_ID`);
+    idCandidates.push('CLAUDE_CODE_SESSION_ID');
+    let agentId = firstEnvValue(idCandidates);
+    if (!agentId && payload) {
+      const sid = payload.session_id || payload.conversation_id || payload.conversationId || '';
+      if (sid) agentId = String(sid).trim();
+    }
+
+    const projCandidates = [...cfg.projectEnv, 'SZA_PROJECT_KEY', 'SZA_PROJECT_NAME'];
+    if (prefix && prefix.toUpperCase() !== 'SZA') {
+      projCandidates.push(`${prefix}_PROJECT_KEY`, `${prefix}_PROJECT_NAME`);
+    }
+    let project = firstEnvValue(projCandidates);
+    if (!project && profile.projectName) project = profile.projectName;
+    if (!project && profile.repoRoot) {
+      try { project = path.basename(profile.repoRoot.replace(/[\\/]+$/, '')); } catch {}
+    }
+
+    const tickCandidates = [...cfg.ticketEnv, 'SZA_PASS_TICKET', 'SZA_TICKET_ID'];
+    if (prefix && prefix.toUpperCase() !== 'SZA') {
+      tickCandidates.push(`${prefix}_PASS_TICKET`, `${prefix}_TICKET_ID`);
+    }
+    const ticket = firstEnvValue(tickCandidates);
+
+    const agentKey = normalizeAgentKey(agentId).toLowerCase();
+    const projectKey = normalizeAgentKey(project).toLowerCase();
+    const ticketKey = normalizeAgentKey(ticket).toLowerCase();
+
+    for (const cand of candidates) {
+      const normKey = normalizeAgentKey(cand.targetKey).toLowerCase();
+      if (cand.targetType === 'agent') {
+        if (!agentKey) return true;
+        if (normKey === agentKey) return true;
+      } else if (cand.targetType === 'project') {
+        if (projectKey && normKey === projectKey) return true;
+      } else if (cand.targetType === 'ticket') {
+        if (ticketKey && normKey === ticketKey) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 // Runs a chain of guards sharing one 9 s deadline inside the 10 s hook timeout.
-// First deny wins; otherwise the first allow verdict that carries a reason survives.
-function runGuardChain(scripts, input) {
+// First deny wins (retaining any prior allow notice); allow reasons and overwrite objects merge.
+function runGuardChain(entries, defaultInput) {
   const deadline = Date.now() + 9000;
-  let allowed = '';
-  for (const script of scripts) {
+  const reasons = [];
+  let mergedOverwrite = null;
+  let lastAllow = null;
+  for (const entry of entries) {
+    const script = typeof entry === 'string' ? entry : entry.script;
+    const input = typeof entry === 'string' ? defaultInput : (entry.input != null ? entry.input : defaultInput);
     const left = deadline - Date.now();
     if (left < 500) break;
     const out = runHook(script, input, left);
     let verdict = null;
     try { verdict = JSON.parse(out); } catch { continue; }
+    if (!verdict || typeof verdict !== 'object') continue;
     if (verdict.decision === 'deny') {
-      process.stdout.write(out + '\n');
+      if (reasons.length > 0) {
+        const denyReason = verdict.reason ? `${verdict.reason} | ${reasons.join(' | ')}` : reasons.join(' | ');
+        process.stdout.write(JSON.stringify({ ...verdict, reason: denyReason }) + '\n');
+      } else {
+        process.stdout.write(out + '\n');
+      }
       process.exit(0);
     }
-    if (verdict.reason && !allowed) allowed = out;
+    lastAllow = verdict;
+    if (verdict.reason) reasons.push(String(verdict.reason));
+    if (verdict.overwrite && typeof verdict.overwrite === 'object' && !Array.isArray(verdict.overwrite)) {
+      mergedOverwrite = { ...(mergedOverwrite || {}), ...verdict.overwrite };
+    }
   }
-  if (allowed) {
-    process.stdout.write(allowed + '\n');
+  if (reasons.length > 0 || mergedOverwrite) {
+    const combined = { ...(lastAllow || {}), decision: 'allow' };
+    if (reasons.length > 0) combined.reason = reasons.join('\n');
+    if (mergedOverwrite) combined.overwrite = mergedOverwrite;
+    process.stdout.write(JSON.stringify(combined) + '\n');
     process.exit(0);
   }
   allowPreTool();
 }
 
-// Runs the guards a command needs; the first deny wins. All of them share one deadline inside the 10 s
-// hook timeout.
-function guardCommand(payload, args, rawInput) {
+function collectCommandGuards(args) {
   const cmd = args.CommandLine ? String(args.CommandLine) : '';
   const scripts = [];
   if (args.IsDaemon === true) scripts.push('guard-fire-and-forget.ps1');
   if (!ownProgramsGuardOff() && mayBeGuarded(cmd)) scripts.push('nudge-own-programs.ps1');
   if (hostGuiPattern.test(cmd)) scripts.push('guard-host-gui.ps1');
-  if (scripts.length === 0) allowPreTool();
-
-  const input = !payload.cwd && args.Cwd ? JSON.stringify({ ...payload, cwd: args.Cwd }) : rawInput;
-  runGuardChain(scripts, input);
+  return scripts;
 }
 
-function guardFileEdit(args, rawInput) {
+function collectFileEditGuards(args) {
   const p = args.Path ? String(args.Path) : '';
   const base = path.basename(p);
   const scripts = [];
@@ -288,8 +553,7 @@ function guardFileEdit(args, rawInput) {
   if (['CLAUDE.md', 'AGENTS.md', 'GEMINI.md', 'MEMORY.md'].includes(base)) {
     scripts.push('guard-rules-budget.ps1');
   }
-  if (scripts.length === 0) allowPreTool();
-  runGuardChain(scripts, rawInput);
+  return scripts;
 }
 
 const filedoMutatingHostFields = {
@@ -298,6 +562,7 @@ const filedoMutatingHostFields = {
   delete: ['host'],
   undo: ['host'],
   android_packages: ['host'],
+  power: ['host'],
   copy: ['host', 'to-host'],
   copy_batch: ['host', 'to-host'],
   move: ['host', 'to-host', 'from-host'],
@@ -317,6 +582,13 @@ function hasRemoteFileDoMutation(args) {
   if (!toolArgs || typeof toolArgs !== 'object' || Array.isArray(toolArgs)) return false;
   if (toolArgs['dry-run'] === true) return false;
   if (tool === 'android_packages' && !String(toolArgs.install || '').trim()) return false;
+  if (tool === 'power') {
+    const action = String(toolArgs.action || '').trim().toLowerCase();
+    if (action === 'status' || action === 'wake') return false;
+    const host = String(toolArgs.host || '').trim().toLowerCase();
+    // Without a host it is this PC: the guard refuses these actions without the owner's word.
+    if (!host || host === 'local') return ['shutdown', 'restart', 'sleep', 'hibernate', 'screen-off'].includes(action);
+  }
   if (tool === 'undo') {
     const rid = toolArgs['run-id'];
     if (rid == null || String(rid).trim() === '' || !(Number(rid) > 0)) return false;
@@ -336,11 +608,13 @@ try {
   raw = fs.readFileSync(0, 'utf8');
 } catch {
   if (mode === 'pretool') allowPreTool();
+  if (mode === 'stop') allowStop();
   emptyPreInv();
 }
 
 if (hooksOff || !raw.trim()) {
   if (mode === 'pretool') allowPreTool();
+  if (mode === 'stop') allowStop();
   emptyPreInv();
 }
 
@@ -349,6 +623,7 @@ try {
   payload = JSON.parse(raw);
 } catch {
   if (mode === 'pretool') allowPreTool();
+  if (mode === 'stop') allowStop();
   emptyPreInv();
 }
 
@@ -357,41 +632,46 @@ if (mode === 'pretool') {
   const name = tc && tc.name ? String(tc.name) : '';
   const args = (tc && tc.args) || {};
   const artifactDir = payload.artifactDirectoryPath || '';
+  const chain = [];
+
+  if (hasMatchingAgentMessage(payload, args)) {
+    chain.push({
+      script: 'guard-agent-messages.ps1',
+      input: buildAgentMessagesInput(payload, args, raw)
+    });
+  }
 
   if (name === 'read_file' || name === 'edit_file' || name === 'write_file') {
     queueMatchingAreaRules(args.Path, artifactDir);
   }
 
   if (name === 'run_command') {
-    guardCommand(payload, args, raw);
-  }
-
-  if (name === 'edit_file' || name === 'write_file') {
-    guardFileEdit(args, raw);
-  }
-
-  if (name === 'call_mcp_tool') {
-    if (!hasRemoteFileDoMutation(args)) allowPreTool();
-    delegatePwsh('guard-filedo-mcp-lease.ps1', raw, '{"decision":"allow"}');
-  }
-
-  if (name === 'read_file') {
-    if (args.StartLine != null || args.EndLine != null || args.ByteOffset != null) {
-      allowPreTool();
+    const cmdInput = !payload.cwd && args.Cwd ? JSON.stringify({ ...payload, cwd: args.Cwd }) : raw;
+    for (const s of collectCommandGuards(args)) {
+      chain.push({ script: s, input: cmdInput });
     }
-    const p = args.Path ? String(args.Path) : '';
-    if (!p) allowPreTool();
-    const ext = path.extname(p).toLowerCase();
-    if (['.pdf', '.ipynb', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'].includes(ext)) {
-      allowPreTool();
+  } else if (name === 'edit_file' || name === 'write_file') {
+    for (const s of collectFileEditGuards(args)) {
+      chain.push({ script: s, input: raw });
     }
-    if (!countLinesExceeded(p, 500)) {
-      allowPreTool();
+  } else if (name === 'call_mcp_tool') {
+    if (String(args.ServerName || '').trim().toLowerCase() === 'filedo' && String(args.ToolName || '').trim() === 'run_script') {
+      chain.push({ script: 'guard-filedo-mcp-script.ps1', input: raw });
+    } else if (hasRemoteFileDoMutation(args)) {
+      chain.push({ script: 'guard-filedo-mcp-lease.ps1', input: raw });
     }
-    delegatePwsh('guard-uncapped-read.ps1', raw, '{"decision":"allow"}');
+  } else if (name === 'read_file') {
+    if (args.StartLine == null && args.EndLine == null && args.ByteOffset == null) {
+      const p = args.Path ? String(args.Path) : '';
+      const ext = p ? path.extname(p).toLowerCase() : '';
+      if (p && !['.pdf', '.ipynb', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'].includes(ext) && countLinesExceeded(p, 500)) {
+        chain.push({ script: 'guard-uncapped-read.ps1', input: raw });
+      }
+    }
   }
 
-  allowPreTool();
+  if (chain.length === 0) allowPreTool();
+  runGuardChain(chain, raw);
 }
 
 if (mode === 'preinvocation') {
@@ -477,6 +757,21 @@ if (mode === 'preinvocation') {
         }
       }
     }
+    if (hasMatchingAgentMessage(payload, null)) {
+      const out = runHook('on-stop-agent-messages.ps1', buildAgentMessagesInput(payload, null, raw), 9000);
+      if (out) {
+        try {
+          const parsed = JSON.parse(out);
+          if (parsed && parsed.decision === 'block' && parsed.reason) {
+            injectSteps.push({
+              systemMessage: {
+                systemMessage: String(parsed.reason)
+              }
+            });
+          }
+        } catch {}
+      }
+    }
   } catch {}
 
   if (injectSteps.length > 0) {
@@ -484,6 +779,22 @@ if (mode === 'preinvocation') {
     process.exit(0);
   }
   emptyPreInv();
+}
+
+if (mode === 'stop') {
+  try {
+    if (payload.terminationReason === 'USER_CANCELED') allowStop();
+    if (!hasMatchingAgentMessage(payload, null)) allowStop();
+    const out = runHook('on-stop-agent-messages.ps1', buildAgentMessagesInput(payload, null, raw), 9000);
+    if (out) {
+      const parsed = JSON.parse(out);
+      if (parsed && parsed.decision === 'block' && parsed.reason) {
+        process.stdout.write(JSON.stringify({ decision: 'continue', reason: String(parsed.reason) }) + '\n');
+        process.exit(0);
+      }
+    }
+  } catch {}
+  allowStop();
 }
 
 emptyPreInv();

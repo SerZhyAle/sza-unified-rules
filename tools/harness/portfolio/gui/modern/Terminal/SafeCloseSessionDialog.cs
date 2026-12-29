@@ -20,7 +20,9 @@ namespace PQShell.Modern.Terminal
         Cancel = 0,
         KeepRunningInBackground = 1,
         StopGracefully = 2,
-        Terminate = 3
+        Terminate = 3,
+        DetachFromHost = 4,
+        StopHostSession = 5
     }
 
     /// <summary>
@@ -144,6 +146,8 @@ namespace PQShell.Modern.Terminal
         public const string StopGracefullyId = "stop-gracefully";
         public const string TerminateId = "terminate";
         public const string CancelId = "cancel";
+        public const string DetachHostId = "detach-host";
+        public const string StopHostSessionId = "stop-host-session";
 
         public static readonly TimeSpan DefaultGracefulStopTimeout = TimeSpan.FromSeconds(4);
 
@@ -171,6 +175,28 @@ namespace PQShell.Modern.Terminal
                 CancelId,
                 "Cancel",
                 "Leave the tab or window open.",
+                isCancel: true)
+        };
+
+        public static readonly IReadOnlyList<SafeCloseChoiceSpec> HostSessionChoices = new[]
+        {
+            new SafeCloseChoiceSpec(
+                SafeCloseAction.DetachFromHost,
+                DetachHostId,
+                "Detach (leave running in FileDO host)",
+                "Close this tab while keeping the session running in the FileDO host.",
+                isDefault: true),
+            new SafeCloseChoiceSpec(
+                SafeCloseAction.StopHostSession,
+                StopHostSessionId,
+                "Stop this session",
+                "Stop only this session in the FileDO host.",
+                isDestructive: true),
+            new SafeCloseChoiceSpec(
+                SafeCloseAction.Cancel,
+                CancelId,
+                "Cancel",
+                "Leave the tab open.",
                 isCancel: true)
         };
 
@@ -208,6 +234,77 @@ namespace PQShell.Modern.Terminal
             return running;
         }
 
+        public IReadOnlyList<TerminalSession> GetRunningLocalSessionsForDeck(SessionDeckController deck)
+        {
+            if (deck == null)
+            {
+                return Array.Empty<TerminalSession>();
+            }
+
+            IReadOnlyList<SessionTabBinding> tabs = deck.GetAllTabs();
+            var running = new List<TerminalSession>();
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                TerminalSession s = tabs[i].Session;
+                if (s.IsAlive && !s.IsHostBacked)
+                {
+                    running.Add(s);
+                }
+            }
+            return running;
+        }
+
+        public IReadOnlyList<TerminalSession> GetRunningHostSessionsForDeck(SessionDeckController deck)
+        {
+            if (deck == null)
+            {
+                return Array.Empty<TerminalSession>();
+            }
+
+            IReadOnlyList<SessionTabBinding> tabs = deck.GetAllTabs();
+            var running = new List<TerminalSession>();
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                TerminalSession s = tabs[i].Session;
+                if (s.IsAlive && s.IsHostBacked)
+                {
+                    running.Add(s);
+                }
+            }
+            return running;
+        }
+
+        public int DetachHostSessionsForWindowClose(SessionDeckController deck)
+        {
+            if (deck == null)
+            {
+                return 0;
+            }
+
+            IReadOnlyList<TerminalSession> hostRunning = GetRunningHostSessionsForDeck(deck);
+            if (hostRunning.Count == 0)
+            {
+                return 0;
+            }
+
+            IReadOnlyList<TerminalSession> localRunning = GetRunningLocalSessionsForDeck(deck);
+            if (localRunning.Count == 0)
+            {
+                deck.DetachAllDeckViews();
+                return hostRunning.Count;
+            }
+
+            int detached = 0;
+            for (int i = 0; i < hostRunning.Count; i++)
+            {
+                if (deck.DetachTabToBackground(hostRunning[i].SessionId))
+                {
+                    detached++;
+                }
+            }
+            return detached;
+        }
+
         public bool RequiresConfirmationForTab(SessionDeckController deck, string sessionId)
         {
             return GetRunningSessionsForTab(deck, sessionId).Count > 0;
@@ -215,7 +312,7 @@ namespace PQShell.Modern.Terminal
 
         public bool RequiresConfirmationForDeck(SessionDeckController deck)
         {
-            return GetRunningSessionsForDeck(deck).Count > 0;
+            return GetRunningLocalSessionsForDeck(deck).Count > 0;
         }
 
         public SafeClosePromptRequest BuildPromptRequest(
@@ -225,6 +322,48 @@ namespace PQShell.Modern.Terminal
             if (runningSessions == null)
             {
                 throw new ArgumentNullException(nameof(runningSessions));
+            }
+
+            if ((targetKind == SafeCloseTargetKind.SingleTab || targetKind == SafeCloseTargetKind.FloatingWindow)
+                && runningSessions.Count == 1
+                && runningSessions[0].IsHostBacked)
+            {
+                TerminalSession hostSession = runningSessions[0];
+                string hostTitle = targetKind == SafeCloseTargetKind.FloatingWindow
+                    ? "Detach or stop floating FileDO host session?"
+                    : "Detach or stop FileDO host session?";
+                string hostMessage = $"'{hostSession.Metadata.Title}' is running in the FileDO session host.";
+                var hostDetail = new StringBuilder();
+                hostDetail.Append("- ");
+                hostDetail.Append(hostSession.Metadata.Title);
+                if (!string.IsNullOrWhiteSpace(hostSession.Metadata.ProjectKey))
+                {
+                    hostDetail.Append(" (");
+                    hostDetail.Append(hostSession.Metadata.ProjectKey);
+                    hostDetail.Append(')');
+                }
+                if (!string.IsNullOrWhiteSpace(hostSession.Metadata.HostSessionId))
+                {
+                    hostDetail.AppendLine();
+                    hostDetail.Append("Host session: ");
+                    hostDetail.Append(hostSession.Metadata.HostSessionId);
+                }
+                if (!string.IsNullOrWhiteSpace(hostSession.Metadata.Profile))
+                {
+                    hostDetail.AppendLine();
+                    hostDetail.Append("Profile: ");
+                    hostDetail.Append(hostSession.Metadata.Profile);
+                }
+                hostDetail.AppendLine();
+                hostDetail.Append("Detach keeps the session running for reattach on restart. Stop ends only this session.");
+
+                return new SafeClosePromptRequest(
+                    targetKind,
+                    runningSessions,
+                    hostTitle,
+                    hostMessage,
+                    hostDetail.ToString(),
+                    HostSessionChoices);
             }
 
             int count = runningSessions.Count;
@@ -317,7 +456,7 @@ namespace PQShell.Modern.Terminal
             }
 
             TerminalSession session = running[0];
-            if (chosen == SafeCloseAction.KeepRunningInBackground)
+            if (chosen == SafeCloseAction.DetachFromHost || chosen == SafeCloseAction.KeepRunningInBackground)
             {
                 bool detached = deck.DetachTabToBackground(session.SessionId);
                 return new SafeCloseExecutionResult(
@@ -331,7 +470,7 @@ namespace PQShell.Modern.Terminal
                     stillRunningSessionIds: new[] { session.SessionId });
             }
 
-            if (chosen == SafeCloseAction.StopGracefully)
+            if (chosen == SafeCloseAction.StopHostSession || chosen == SafeCloseAction.StopGracefully)
             {
                 TimeSpan timeout = gracefulStopTimeout ?? DefaultGracefulStopTimeout;
                 bool stopped = await session.StopGracefullyAsync(timeout, forceOnGracefulTimeout, cancellationToken)
@@ -411,20 +550,67 @@ namespace PQShell.Modern.Terminal
                     stillRunningSessionIds: Array.Empty<string>());
             }
 
-            // Fail closed when running sessions exist without an interactive presenter.
-            if (presenter == null)
+            var localRunning = new List<TerminalSession>();
+            var hostRunning = new List<TerminalSession>();
+            for (int i = 0; i < running.Count; i++)
             {
-                return BuildCancelResult(running.Count);
+                if (running[i].IsHostBacked)
+                {
+                    hostRunning.Add(running[i]);
+                }
+                else
+                {
+                    localRunning.Add(running[i]);
+                }
             }
 
-            SafeClosePromptRequest request = BuildPromptRequest(SafeCloseTargetKind.DeckWindow, running);
+            if (localRunning.Count == 0 && hostRunning.Count > 0)
+            {
+                deck.DetachAllDeckViews();
+                var hostIds = new string[hostRunning.Count];
+                for (int i = 0; i < hostRunning.Count; i++)
+                {
+                    hostIds[i] = hostRunning[i].SessionId;
+                }
+                return new SafeCloseExecutionResult(
+                    requiresPrompt: false,
+                    SafeCloseAction.DetachFromHost,
+                    allowCloseUi: true,
+                    affectedSessionCount: hostRunning.Count,
+                    detachedCount: hostRunning.Count,
+                    stoppedGracefullyCount: 0,
+                    terminatedCount: 0,
+                    stillRunningSessionIds: hostIds);
+            }
+
+            // Fail closed when running local sessions exist without an interactive presenter.
+            if (presenter == null)
+            {
+                return BuildCancelResult(localRunning.Count);
+            }
+
+            SafeClosePromptRequest request = BuildPromptRequest(SafeCloseTargetKind.DeckWindow, localRunning);
+            if (hostRunning.Count > 0)
+            {
+                string extra = hostRunning.Count == 1
+                    ? $"{Environment.NewLine}1 FileDO host session will detach and stay running."
+                    : $"{Environment.NewLine}{hostRunning.Count} FileDO host sessions will detach and stay running.";
+                request = new SafeClosePromptRequest(
+                    request.TargetKind,
+                    request.RunningSessions,
+                    request.Title,
+                    request.Message,
+                    request.Detail + extra,
+                    request.Choices);
+            }
+
             SafeCloseAction chosen = await presenter.ShowPromptAsync(request, cancellationToken).ConfigureAwait(false);
             if (chosen == SafeCloseAction.Cancel)
             {
-                return BuildCancelResult(running.Count);
+                return BuildCancelResult(localRunning.Count);
             }
 
-            if (chosen == SafeCloseAction.KeepRunningInBackground)
+            if (chosen == SafeCloseAction.KeepRunningInBackground || chosen == SafeCloseAction.DetachFromHost)
             {
                 deck.DetachAllDeckViews();
                 var aliveIds = new string[running.Count];
@@ -446,19 +632,20 @@ namespace PQShell.Modern.Terminal
             if (chosen == SafeCloseAction.StopGracefully)
             {
                 TimeSpan timeout = gracefulStopTimeout ?? DefaultGracefulStopTimeout;
-                var tasks = new Task<bool>[running.Count];
-                for (int i = 0; i < running.Count; i++)
+                var tasks = new Task<bool>[localRunning.Count];
+                for (int i = 0; i < localRunning.Count; i++)
                 {
-                    tasks[i] = running[i].StopGracefullyAsync(timeout, forceOnGracefulTimeout, cancellationToken);
+                    tasks[i] = localRunning[i].StopGracefullyAsync(timeout, forceOnGracefulTimeout, cancellationToken);
                 }
                 bool[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
 
                 int stoppedCount = 0;
                 int terminatedCount = 0;
+                int detachedCount = 0;
                 var stillRunning = new List<string>();
-                for (int i = 0; i < running.Count; i++)
+                for (int i = 0; i < localRunning.Count; i++)
                 {
-                    TerminalSession s = running[i];
+                    TerminalSession s = localRunning[i];
                     if (!s.IsAlive)
                     {
                         if (results[i])
@@ -477,24 +664,14 @@ namespace PQShell.Modern.Terminal
                     }
                 }
 
-                return new SafeCloseExecutionResult(
-                    requiresPrompt: true,
-                    chosen,
-                    allowCloseUi: true,
-                    affectedSessionCount: running.Count,
-                    detachedCount: 0,
-                    stoppedGracefullyCount: stoppedCount,
-                    terminatedCount: terminatedCount,
-                    stillRunningSessionIds: stillRunning);
-            }
-
-            if (chosen == SafeCloseAction.Terminate)
-            {
-                for (int i = 0; i < running.Count; i++)
+                for (int i = 0; i < hostRunning.Count; i++)
                 {
-                    TerminalSession s = running[i];
-                    s.Terminate(1, "user-terminated");
-                    _ = deck.SessionManager.RemoveSession(s.SessionId, terminateIfRunning: true);
+                    TerminalSession h = hostRunning[i];
+                    if (deck.DetachTabToBackground(h.SessionId))
+                    {
+                        detachedCount++;
+                    }
+                    stillRunning.Add(h.SessionId);
                 }
 
                 return new SafeCloseExecutionResult(
@@ -502,13 +679,45 @@ namespace PQShell.Modern.Terminal
                     chosen,
                     allowCloseUi: true,
                     affectedSessionCount: running.Count,
-                    detachedCount: 0,
-                    stoppedGracefullyCount: 0,
-                    terminatedCount: running.Count,
-                    stillRunningSessionIds: Array.Empty<string>());
+                    detachedCount: detachedCount,
+                    stoppedGracefullyCount: stoppedCount,
+                    terminatedCount: terminatedCount,
+                    stillRunningSessionIds: stillRunning);
             }
 
-            return BuildCancelResult(running.Count);
+            if (chosen == SafeCloseAction.Terminate)
+            {
+                for (int i = 0; i < localRunning.Count; i++)
+                {
+                    TerminalSession s = localRunning[i];
+                    s.Terminate(1, "user-terminated");
+                    _ = deck.SessionManager.RemoveSession(s.SessionId, terminateIfRunning: true);
+                }
+
+                int detachedCount = 0;
+                var stillRunning = new List<string>(hostRunning.Count);
+                for (int i = 0; i < hostRunning.Count; i++)
+                {
+                    TerminalSession h = hostRunning[i];
+                    if (deck.DetachTabToBackground(h.SessionId))
+                    {
+                        detachedCount++;
+                    }
+                    stillRunning.Add(h.SessionId);
+                }
+
+                return new SafeCloseExecutionResult(
+                    requiresPrompt: true,
+                    chosen,
+                    allowCloseUi: true,
+                    affectedSessionCount: running.Count,
+                    detachedCount: detachedCount,
+                    stoppedGracefullyCount: 0,
+                    terminatedCount: localRunning.Count,
+                    stillRunningSessionIds: stillRunning);
+            }
+
+            return BuildCancelResult(localRunning.Count);
         }
 
         private static SafeCloseExecutionResult BuildCancelResult(int affectedCount)
@@ -552,7 +761,9 @@ namespace PQShell.Modern.Terminal
                 AnswerRole role = choice.Action switch
                 {
                     SafeCloseAction.KeepRunningInBackground => AnswerRole.Affirmative,
+                    SafeCloseAction.DetachFromHost => AnswerRole.Affirmative,
                     SafeCloseAction.StopGracefully => AnswerRole.Other,
+                    SafeCloseAction.StopHostSession => AnswerRole.Destructive,
                     SafeCloseAction.Terminate => AnswerRole.Destructive,
                     SafeCloseAction.Cancel => AnswerRole.Cancel,
                     _ => AnswerRole.Cancel
@@ -560,7 +771,9 @@ namespace PQShell.Modern.Terminal
                 string glyph = choice.Action switch
                 {
                     SafeCloseAction.KeepRunningInBackground => "action.hold",
+                    SafeCloseAction.DetachFromHost => "action.hold",
                     SafeCloseAction.StopGracefully => "action.stop",
+                    SafeCloseAction.StopHostSession => "action.stop",
                     SafeCloseAction.Terminate => "action.delete",
                     SafeCloseAction.Cancel => "nav.close",
                     _ => "nav.close"
@@ -593,7 +806,9 @@ namespace PQShell.Modern.Terminal
             return outcome.AnswerId switch
             {
                 SafeCloseSessionCoordinator.KeepBackgroundId => SafeCloseAction.KeepRunningInBackground,
+                SafeCloseSessionCoordinator.DetachHostId => SafeCloseAction.DetachFromHost,
                 SafeCloseSessionCoordinator.StopGracefullyId => SafeCloseAction.StopGracefully,
+                SafeCloseSessionCoordinator.StopHostSessionId => SafeCloseAction.StopHostSession,
                 SafeCloseSessionCoordinator.TerminateId => SafeCloseAction.Terminate,
                 SafeCloseSessionCoordinator.CancelId => SafeCloseAction.Cancel,
                 _ => SafeCloseAction.Cancel

@@ -439,7 +439,9 @@ function Get-FamilySampleCommand([string]$famId, [string]$head, [string]$source)
         'gc'                 { return 'gc a.log -Wait' }
         'cat'                { return 'cat a.log -Wait' }
         'ffmpeg'             { return 'ffmpeg -f gdigrab -i desktop out.mp4' }
-        'nircmd'             { return 'nircmd setsysvolume 32768' }
+        'nircmd'             { if ($famId -eq 'power') { return 'nircmd standby' } return 'nircmd setsysvolume 32768' }
+        'shutdown'           { return 'shutdown /r /t 0' }
+        'rundll32'           { return 'rundll32 powrprof.dll,SetSuspendState 0,1,0' }
         'invoke-command'     { return 'invoke-command -ComputerName SZAMEDIA { 1 }' }
         'icm'                { return 'icm -ComputerName SZAMEDIA { 1 }' }
         'copy-item'          { if ($famId -eq 'exchange_schedule') { return 'copy-item -FromSession $s a.log .' } return 'copy-item a b' }
@@ -534,6 +536,10 @@ Assert-Case 'temp generic script (backslash)' $guiPat (Json 'pwsh -NoProfile -Fi
 Assert-Case 'PresentationFramework load'      $guiPat (Json 'pwsh -Command "Add-Type -AssemblyName PresentationFramework"') 'match'
 Assert-Case 'System.Windows.Forms load'       $guiPat (Json 'pwsh -Command "Add-Type -AssemblyName System.Windows.Forms"') 'match'
 Assert-Case 'SelfTestSettings invocation'     $guiPat (Json 'pwsh -Command "[SelfTestSettings]::Run()"') 'match'
+Assert-Case 'filedo power restart'            $guiPat (Json 'filedo power restart --yes --json') 'match'
+Assert-Case 'shutdown.exe'                    $guiPat (Json 'C:\Windows\System32\shutdown.exe /r /t 0') 'match'
+Assert-Case 'Restart-Computer'                $guiPat (Json 'Restart-Computer -Force') 'match'
+Assert-Case 'CyrFlip device sleep'            $guiPat (Json 'CyrFlip.exe device sleep') 'match'
 
 # The PowerShell tool has its own matcher: the same guard must be registered there too (CANONR-0668).
 $psGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'PowerShell' })
@@ -601,7 +607,7 @@ foreach ($rt in @('list', 'exists', 'file_info', 'read_text', 'find_text', 'chec
     if ("mcp__filedo__$rt" -notmatch $mcpMatcher) { Write-Host ("PASS  {0,-52} skipped" -f "mcp matcher skips read-only: $rt") }
     else { Write-Host ("FAIL  {0,-52} matcher unexpectedly caught read-only tool" -f "mcp matcher skips read-only: $rt"); $script:failures++ }
 }
-foreach ($mt in @('copy', 'copy_batch', 'move', 'move_batch', 'delete', 'write_text', 'replace_text', 'undo', 'android_packages')) {
+foreach ($mt in @('copy', 'copy_batch', 'move', 'move_batch', 'delete', 'write_text', 'replace_text', 'undo', 'android_packages', 'power')) {
     $script:cases++
     if ("mcp__filedo__$mt" -match $mcpMatcher) { Write-Host ("PASS  {0,-52} matched" -f "mcp matcher catches mutating: $mt") }
     else { Write-Host ("FAIL  {0,-52} matcher missed mutating tool" -f "mcp matcher catches mutating: $mt"); $script:failures++ }
@@ -616,6 +622,9 @@ $mcpCases = @(
     @{ id = 'ap_inst';    label = 'mcp remote android_packages install';   expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__android_packages'; tool_input = @{ host = 'adb:SER1'; install = 'a.apk' } } | ConvertTo-Json -Compress) }
     @{ id = 'undo_list';  label = 'mcp remote undo list skipped';          expect = '0:';        json = (@{ tool_name = 'mcp__filedo__undo'; tool_input = @{ host = 'BOX1' } } | ConvertTo-Json -Compress) }
     @{ id = 'undo_run';   label = 'mcp remote undo run-id reaches';        expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__undo'; tool_input = @{ host = 'BOX1'; 'run-id' = 7 } } | ConvertTo-Json -Compress) }
+    @{ id = 'pw_local';   label = 'mcp local power restart reaches';       expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__power'; tool_input = @{ action = 'restart' } } | ConvertTo-Json -Compress) }
+    @{ id = 'pw_host';    label = 'mcp remote power restart reaches';      expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__power'; tool_input = @{ action = 'restart'; host = 'BOX1' } } | ConvertTo-Json -Compress) }
+    @{ id = 'pw_status';  label = 'mcp remote power status skipped';       expect = '0:';        json = (@{ tool_name = 'mcp__filedo__power'; tool_input = @{ action = 'status'; host = 'BOX1' } } | ConvertTo-Json -Compress) }
     @{ id = 'mv_batch';   label = 'mcp move_batch from-host reaches';      expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__move_batch'; tool_input = @{ 'from-host' = 'BOX1'; items = @(@{ src = 'C:/a'; dst = 'C:/b' }) } } | ConvertTo-Json -Compress -Depth 5) }
     @{ id = 'cpb_from';   label = 'mcp copy_batch from-host only skipped'; expect = '0:';        json = (@{ tool_name = 'mcp__filedo__copy_batch'; tool_input = @{ 'from-host' = 'BOX1'; items = @(@{ src = 'C:/a'; dst = 'C:/b' }) } } | ConvertTo-Json -Compress -Depth 5) }
     @{ id = 'cpb_host';   label = 'mcp copy_batch host reaches';           expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__copy_batch'; tool_input = @{ host = 'BOX1'; items = @(@{ src = 'C:/a'; dst = 'C:/b' }) } } | ConvertTo-Json -Compress -Depth 5) }
@@ -640,6 +649,159 @@ try {
     }
 }
 finally { Remove-PrefilterPath $mcpTmp }
+
+# ------------------------------------------------------- AGENT-MESSAGES pre-filter (PreToolUse all-tools & Stop)
+
+$amPreGroup = @($registered.hooks.PreToolUse | Where-Object {
+    @($_.hooks | Where-Object { $_.command -like '*prefilter-agent-messages.sh*pretool*' }).Count -gt 0
+})
+$amStopGroup = @($registered.hooks.Stop | Where-Object {
+    @($_.hooks | Where-Object { $_.command -like '*prefilter-agent-messages.sh*stop*' }).Count -gt 0
+})
+$cases++
+if ($amPreGroup.Count -ge 1 -and (-not $amPreGroup[0].PSObject.Properties['matcher'] -or [string]::IsNullOrWhiteSpace([string]$amPreGroup[0].matcher))) {
+    Write-Host 'PASS  agent-messages registered on PreToolUse (all tools) match'
+}
+else {
+    Write-Host 'FAIL  agent-messages PreToolUse match-all registration missing or has matcher'
+    $failures++
+}
+$cases++
+if ($amStopGroup.Count -ge 1) {
+    Write-Host 'PASS  agent-messages registered on Stop                      match'
+}
+else {
+    Write-Host 'FAIL  agent-messages Stop registration missing'
+    $failures++
+}
+
+$amRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-am-pf-' + [guid]::NewGuid().ToString('N'))
+try {
+    $amRepo = Join-Path $amRoot 'repo'
+    $amEmpty = Join-Path $amRoot 'empty-store'
+    $amMissing = Join-Path $amRoot 'missing-store'
+    $amUnconfState = Join-Path $amRoot 'unconf-state'
+    $amConfState = Join-Path $amRoot 'conf-state'
+    $amOtherProj = Join-Path $amRoot 'other-proj-store'
+    $amOtherAgent = Join-Path $amRoot 'other-agent-store'
+    $amOtherTicket = Join-Path $amRoot 'other-ticket-store'
+    $amStopStore = Join-Path $amRoot 'stop-store'
+    $amPauseStore = Join-Path $amRoot 'pause-store'
+    $amInfoStore = Join-Path $amRoot 'info-store'
+    $amAttnStore = Join-Path $amRoot 'attn-store'
+
+    foreach ($d in @(
+        $amRepo,
+        (Join-Path $amEmpty 'messages'),
+        $amUnconfState,
+        $amConfState,
+        (Join-Path $amOtherProj 'messages'),
+        (Join-Path $amOtherAgent 'messages'),
+        (Join-Path $amOtherTicket 'messages'),
+        (Join-Path $amStopStore 'messages'),
+        (Join-Path $amPauseStore 'messages'),
+        (Join-Path $amInfoStore 'messages'),
+        (Join-Path $amAttnStore 'messages')
+    )) { [void][System.IO.Directory]::CreateDirectory($d) }
+
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText((Join-Path $amRepo '.sza-profile.json'), '{"version":"1","projectName":"demo-proj","envPrefix":"SZA"}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amUnconfState 'cli-settings.json'), '{"agents":{}}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amConfState 'cli-settings.json'), (@{ agents = @{ messagesDir = $amAttnStore } } | ConvertTo-Json -Compress), $utf8NoBom)
+
+    $amStamp = '20261229T080000000Z'
+    [System.IO.File]::WriteAllText((Join-Path $amOtherProj 'messages' "${amStamp}_stop_project_other-proj_m1.json"), '{}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amOtherAgent 'messages' "${amStamp}_stop_agent_agent-beta_m2.json"), '{}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amOtherTicket 'messages' "${amStamp}_stop_ticket_DEMO-9999_m3.json"), '{}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amStopStore 'messages' "${amStamp}_stop_project_demo-proj_m4.json"), '{}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amPauseStore 'messages' "${amStamp}_pause_agent_agent-alpha_m5.json"), '{}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amInfoStore 'messages' "${amStamp}_info_ticket_DEMO-0001_m6.json"), '{}', $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amAttnStore 'messages' "${amStamp}_attention_project_demo-proj_m7.json"), '{}', $utf8NoBom)
+
+    $amSh = (Join-Path $hooksDir 'prefilter-agent-messages.sh').Replace('\', '/')
+    $amRootBash = $amRoot.Replace('\', '/')
+    $amPayload = (@{ tool_name = 'Edit'; cwd = $amRepo; tool_input = @{ file_path = (Join-Path $amRepo 'a.txt') } } | ConvertTo-Json -Compress)
+    $amPayloadSq = $amPayload.Replace("'", "'\''")
+
+    $amLines = @(
+        "cd '$amRootBash'"
+        "PAYLOAD='$amPayloadSq'"
+        'stub_ok() { echo "STARTED $1"; return 0; }'
+        'stub_deny() { echo "DENIED $1"; return 2; }'
+        'stub_err() { return 1; }'
+        "run_am() {"
+        "  local id=`"`$1`" mode=`"`$2`" stub=`"`$3`" dir=`"`$4`" st=`"`$5`" extra=`"`$6`""
+        "  local out rc"
+        "  out=`$( ("
+        "    unset SZA_AGENT_MESSAGES_DIR FILEDO_STATE_DIR LOCALAPPDATA SZA_HOOKS_OFF SZA_NO_AGENT_MESSAGES_HOOK SZA_AGENT_ID SZA_PROJECT_KEY SZA_PROJECT_NAME SZA_PASS_TICKET SZA_TICKET_ID CLAUDE_CODE_SESSION_ID SZA_PROJECT_ROOT CLAUDE_PROJECT_DIR"
+        "    export SZA_AGENT_MESSAGES_PWSH=`"`$stub`""
+        "    export SZA_AGENT_ID='agent-alpha'"
+        "    export SZA_PASS_TICKET='DEMO-0001'"
+        "    if [ -n `"`$dir`" ]; then export SZA_AGENT_MESSAGES_DIR=`"`$dir`"; fi"
+        "    if [ -n `"`$st`" ]; then export FILEDO_STATE_DIR=`"`$st`"; fi"
+        "    if [ -n `"`$extra`" ]; then eval `"`$extra`"; fi"
+        "    source '$amSh' `"`$mode`" <<< `"`$PAYLOAD`""
+        "  ) 2>&1 )"
+        "  rc=`$?"
+        "  echo `"`${id}:`${rc}:`${out}`""
+        "}"
+        "run_am unconf      pretool stub_ok   ''                                '$($amUnconfState.Replace('\', '/'))' ''"
+        "run_am missing     pretool stub_ok   '$($amMissing.Replace('\', '/'))' '' ''"
+        "run_am empty       pretool stub_ok   '$($amEmpty.Replace('\', '/'))'   '' ''"
+        "run_am other_proj  pretool stub_ok   '$($amOtherProj.Replace('\', '/'))' '' ''"
+        "run_am other_agent pretool stub_ok   '$($amOtherAgent.Replace('\', '/'))' '' ''"
+        "run_am other_tick  pretool stub_ok   '$($amOtherTicket.Replace('\', '/'))' '' ''"
+        "run_am hooks_off   pretool stub_ok   '$($amStopStore.Replace('\', '/'))' '' 'export SZA_HOOKS_OFF=1'"
+        "run_am no_am_hook  pretool stub_ok   '$($amStopStore.Replace('\', '/'))' '' 'export SZA_NO_AGENT_MESSAGES_HOOK=1'"
+        "run_am stop_empty  stop    stub_ok   '$($amEmpty.Replace('\', '/'))'   '' ''"
+        "run_am hit_stop    pretool stub_ok   '$($amStopStore.Replace('\', '/'))' '' ''"
+        "run_am hit_pause   pretool stub_ok   '$($amPauseStore.Replace('\', '/'))' '' ''"
+        "run_am hit_info    pretool stub_ok   '$($amInfoStore.Replace('\', '/'))' '' ''"
+        "run_am hit_attn    pretool stub_ok   ''                                '$($amConfState.Replace('\', '/'))' ''"
+        "run_am hit_stop_ev stop    stub_ok   '$($amInfoStore.Replace('\', '/'))' '' ''"
+        "run_am deny_prop   pretool stub_deny '$($amStopStore.Replace('\', '/'))' '' ''"
+        "run_am err_open    pretool stub_err  '$($amStopStore.Replace('\', '/'))' '' ''"
+        "run_am stop_open   stop    stub_deny '$($amInfoStore.Replace('\', '/'))' '' ''"
+        "out=`$( (unset SZA_AGENT_MESSAGES_DIR FILEDO_STATE_DIR LOCALAPPDATA SZA_HOOKS_OFF SZA_NO_AGENT_MESSAGES_HOOK SZA_PROJECT_KEY SZA_PROJECT_NAME SZA_PASS_TICKET SZA_TICKET_ID CLAUDE_CODE_SESSION_ID SZA_PROJECT_ROOT CLAUDE_PROJECT_DIR; export SZA_AGENT_MESSAGES_PWSH='echo STARTED' SZA_AGENT_ID='agent-alpha' SZA_AGENT_MESSAGES_DIR='$($amStopStore.Replace('\', '/'))'; printf '%s' `"`$PAYLOAD`" | bash '$amSh' pretool) 2>&1 ); rc=`$?; echo `"standalone:`${rc}:`${out}`""
+    )
+    $amExpect = @(
+        @{ id = 'unconf';      label = 'am: unconfigured store skips';              expect = '0:' }
+        @{ id = 'missing';     label = 'am: missing store skips';                   expect = '0:' }
+        @{ id = 'empty';       label = 'am: empty store skips';                     expect = '0:' }
+        @{ id = 'other_proj';  label = 'am: non-matching project skips';            expect = '0:' }
+        @{ id = 'other_agent'; label = 'am: non-matching agent skips';              expect = '0:' }
+        @{ id = 'other_tick';  label = 'am: non-matching ticket skips';             expect = '0:' }
+        @{ id = 'hooks_off';   label = 'am: SZA_HOOKS_OFF=1 skips';                 expect = '0:' }
+        @{ id = 'no_am_hook';  label = 'am: SZA_NO_AGENT_MESSAGES_HOOK=1 skips';    expect = '0:' }
+        @{ id = 'stop_empty';  label = 'am: stop mode empty store skips';           expect = '0:' }
+        @{ id = 'hit_stop';    label = 'am: matching stop reaches pretool';         expect = '0:STARTED pretool' }
+        @{ id = 'hit_pause';   label = 'am: matching pause reaches pretool';        expect = '0:STARTED pretool' }
+        @{ id = 'hit_info';    label = 'am: matching info reaches pretool';         expect = '0:STARTED pretool' }
+        @{ id = 'hit_attn';    label = 'am: attention via cli-settings reaches';    expect = '0:STARTED pretool' }
+        @{ id = 'hit_stop_ev'; label = 'am: matching info reaches stop mode';       expect = '0:STARTED stop' }
+        @{ id = 'deny_prop';   label = 'am: pretool propagates exit 2 refusal';     expect = '2:DENIED pretool' }
+        @{ id = 'err_open';    label = 'am: pretool fails open on exit 1';          expect = '0:' }
+        @{ id = 'stop_open';   label = 'am: stop mode fails open on stub exit 2';   expect = '0:DENIED stop' }
+        @{ id = 'standalone';  label = 'am: standalone bash invocation reaches';    expect = '0:STARTED pretool' }
+    )
+    Write-Host '--- prefilter-agent-messages.sh (PreToolUse all-tools & Stop) ---'
+    $amTmp = Join-Path $amRoot 'run.sh'
+    [System.IO.File]::WriteAllText($amTmp, (($amLines -join "`n") + "`n"), $utf8NoBom)
+    $amOut = @(& $bash $amTmp 2>&1)
+    $amMap = @{}
+    foreach ($ln in $amOut) {
+        if ([string]$ln -match '^([a-z_]+):(\d+):(.*)$') { $amMap[$Matches[1]] = "$($Matches[2]):$($Matches[3])" }
+    }
+    foreach ($e in $amExpect) {
+        $script:cases++
+        $actual = if ($amMap.ContainsKey($e.id)) { $amMap[$e.id] } else { 'missing' }
+        if ($actual -eq $e.expect) { Write-Host ("PASS  {0,-52} {1}" -f $e.label, $actual) }
+        else { Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $e.label, $e.expect, $actual); $script:failures++ }
+    }
+}
+finally {
+    if ([System.IO.Directory]::Exists($amRoot)) { [System.IO.Directory]::Delete($amRoot, $true) }
+}
 
 Invoke-PendingCases
 Write-Host ''

@@ -369,6 +369,7 @@ namespace PQShell.Modern.Terminal
             }
             if (!_deckControl.SafeCloseCoordinator.RequiresConfirmationForDeck(_deckController))
             {
+                _ = _deckControl.SafeCloseCoordinator.DetachHostSessionsForWindowClose(_deckController);
                 return;
             }
             e.Cancel = true;

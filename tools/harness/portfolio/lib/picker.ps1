@@ -40,12 +40,13 @@ function Get-PqHarnessRoot([string]$HarnessRoot) {
 # only leases that are not "mine"), so it offers the ticket the agent is on. The owner's desktop shortcut carries none
 # of them, an agent's shell carries all. Credentials and provider settings (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_*,
 # CLAUDE_CODE_GIT_BASH_PATH, ANTHROPIC_*) are not session state and stay.
-$script:PqAgentSessionEnvPattern = '^(CLAUDECODE|CLAUDE_PID|CLAUDE_AGENT_SDK_[A-Z0-9_]+|CLAUDE_CODE_(SESSION_[A-Z0-9_]+|CHILD_SESSION|ENTRYPOINT|MESSAGING_[A-Z0-9_]+|SSE_PORT|ENABLE_SDK_FILE_CHECKPOINTING|ENABLE_TASKS|EMIT_STARTUP_TIMING|QUESTION_PREVIEW_FORMAT|IDE_[A-Z0-9_]+))$'
+$script:PqAgentPrefixEnvPattern = '^[A-Z0-9]+_(AGENT_ID|AGENT_RUNTIME|AGENT_MODEL|QUEUE_INSTANCE)$'
+$script:PqAgentSessionEnvPattern = '^(CLAUDECODE|CLAUDE_PID|CLAUDE_AGENT_SDK_[A-Z0-9_]+|CLAUDE_CODE_(SESSION_[A-Z0-9_]+|CHILD_SESSION|ENTRYPOINT|MESSAGING_[A-Z0-9_]+|SSE_PORT|ENABLE_SDK_FILE_CHECKPOINTING|ENABLE_TASKS|EMIT_STARTUP_TIMING|QUESTION_PREVIEW_FORMAT|IDE_[A-Z0-9_]+)|ANTIGRAVITY_[A-Z0-9_]+|MUSE_PLUGIN_ROOT|GEMINI_CLI|COPILOT_[A-Z0-9_]+|CODEX_(?!HOME$)[A-Z0-9_]+)$'
 
 function Remove-PqAgentSessionEnv {
     param([Parameter(Mandatory)]$Environment)
     foreach ($name in @($Environment.Keys)) {
-        if ($name -cmatch '^[A-Z0-9]+_AGENT_ID$' -or $name -match $script:PqAgentSessionEnvPattern) { [void]$Environment.Remove($name) }
+        if ($name -cmatch $script:PqAgentPrefixEnvPattern -or $name -match $script:PqAgentSessionEnvPattern) { [void]$Environment.Remove($name) }
     }
 }
 
@@ -422,7 +423,7 @@ function Invoke-PqPreflightInProcess {
     }
     foreach ($name in $envBefore.Keys) {
         $nStr = [string]$name
-        if ($nStr -cmatch '^[A-Z0-9]+_AGENT_ID$' -or $nStr -match $script:PqAgentSessionEnvPattern) {
+        if ($nStr -cmatch $script:PqAgentPrefixEnvPattern -or $nStr -match $script:PqAgentSessionEnvPattern) {
             $changed[$nStr] = $envBefore[$name]
         }
     }

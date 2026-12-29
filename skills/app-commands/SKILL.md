@@ -1,6 +1,6 @@
 ---
 name: app-commands
-description: 'Discover and run a product CLI, or work on another of the owner''s computers. Triggers: «какие команды есть у программы», «достань файл с SZAMEDIA», «расшарь папку», «зайди на W25», «выполни на HW11».'
+description: 'Find and run a product CLI, or work on another of the owner''s computers. Triggers: «какие команды есть у программы», «достань файл с SZAMEDIA», «расшарь папку», «зайди на W25», «выполни на HW11», «перезагрузи SZAMEDIA».'
 ---
 
 # Use a product's commands
@@ -94,6 +94,8 @@ pwsh -NoProfile -File "$sza/tools/harness/devices/windows-host.ps1" push -Name W
 
 Read the `note` that `list` prints before a change; `check` answers who is reachable. A multi-line script goes as
 `-File`. `-NoLease` is for a step that only reads. Exit 1 is the command's own failure, 2 not done, 3 busy with another session.
+**Restart, shut down, sleep, hibernate, wake or blank a computer:** `filedo power` or MCP `power` with `host`, never
+`shutdown /r` ([OWN_PROGRAMS_FIRST.md](../../rules/OWN_PROGRAMS_FIRST.md) §8 recipe 3: lease, `status`, act, wait for the return).
 A window or a screenshot is [windows-stage](../windows-stage/SKILL.md), never one of these computers' desktops.
 
 ## Execute

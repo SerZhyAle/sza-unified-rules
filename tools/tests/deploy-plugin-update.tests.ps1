@@ -30,6 +30,12 @@ $ErrorActionPreference = 'Stop'
 
 $deploy = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\deploy.ps1'))
 
+# Functions lifted out of deploy.ps1 by its syntax tree call Test-SzaFileDoPath; keep the suite in-process with no child process.
+function Test-SzaFileDoPath {
+    param([string]$Path, [string]$PathType = 'Any')
+    Test-Path -LiteralPath $Path -PathType $PathType
+}
+
 $run = 0; $passed = 0; $failed = 0
 function Assert-That([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
 function Run-Case([string] $Name, [scriptblock] $Body) {

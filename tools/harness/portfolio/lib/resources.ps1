@@ -52,7 +52,12 @@
 if (-not (Test-SzaFunction Get-SzaFileDoTextLines)) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
+if (-not (Test-SzaFunction Get-SzaFileDoSessionResources)) {
+    $szaSessionLib = Join-Path $PSScriptRoot '..\..\lib\filedo-session.ps1'
+    if ([IO.File]::Exists($szaSessionLib)) { . $szaSessionLib } # native-guard: load-time check for optional session helper
+}
 $script:PqVerifyLevels = @('edit', 'build', 'emulator', 'device', 'stage')
+$script:PqResourcesSupportCache = $null
 
 function Test-PqTicketIsRelease {
     param($Ticket, [string[]]$HeaderLines = @())
@@ -190,31 +195,267 @@ function Get-PqDeviceLeaseDir { return (Join-Path (Get-PqRoot) 'devices') }
 
 function Test-PqEmulatorLeaseKey([string]$Id) { return ($Id -cmatch '^(avd:|emulator-)') }
 
+function Test-PqResourcesFileDoSupported {
+    param([string]$FileDoPath = '')
+    if (-not (Test-SzaFunction Get-SzaFileDoSessionResources) -or -not (Test-SzaFunction Test-SzaFileDoSessionResourcesSupported)) {
+        return $false
+    }
+    if (Test-SzaFunction Test-PqFileDoSessionResourcesSupported) {
+        return [bool](Test-PqFileDoSessionResourcesSupported -FileDoPath $FileDoPath)
+    }
+    $resolved = Resolve-SzaFileDoSessionExe -FileDoPath $FileDoPath
+    if (-not $resolved.ok) { return $false }
+    $exe = [string]$resolved.exe
+    $ticks = 0L
+    try { $ticks = [IO.File]::GetLastWriteTimeUtc($exe).Ticks } catch { $ticks = 0L }
+    $disableFlag = [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_DISABLE')
+    $cacheKey = "$exe|$ticks|$disableFlag"
+    if ($null -ne $script:PqResourcesSupportCache -and [string]$script:PqResourcesSupportCache.key -ceq $cacheKey) {
+        return [bool]$script:PqResourcesSupportCache.supported
+    }
+    $probe = Test-SzaFileDoSessionResourcesSupported -FileDoPath $exe
+    $supported = [bool]($probe.ok -and $probe.supported)
+    $script:PqResourcesSupportCache = [pscustomobject]@{ key = $cacheKey; supported = $supported }
+    return $supported
+}
+
+function Test-PqFileDoLeaseDirMatches {
+    param([string]$FileDoPath = '')
+    try {
+        $effectiveExe = if (-not [string]::IsNullOrWhiteSpace($FileDoPath)) { $FileDoPath } else { [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_EXE') }
+        if ($effectiveExe -and $effectiveExe.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        $cfgPath = ''
+        $stateDir = [string][Environment]::GetEnvironmentVariable('FILEDO_STATE_DIR')
+        if (-not [string]::IsNullOrWhiteSpace($stateDir)) {
+            $cand = Join-Path $stateDir 'cli-settings.json'
+            if ([IO.File]::Exists($cand)) { $cfgPath = $cand } # native-guard: fast config check
+        }
+        if (-not $cfgPath -and $env:LOCALAPPDATA) {
+            $cand = Join-Path $env:LOCALAPPDATA 'FileDO\cli-settings.json'
+            if ([IO.File]::Exists($cand)) { $cfgPath = $cand } # native-guard: fast config check
+        }
+        if (-not $cfgPath) { return $true }
+        $cfg = ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $cfgPath) -DateKind String
+        $devices = Get-PqValue $cfg 'devices' $null
+        if ($null -eq $devices) { return $true }
+        $configuredDir = ([string](Get-PqValue $devices 'leasesDir' '')).Trim()
+        if (-not $configuredDir) { return $true }
+        $expectedDir = [IO.Path]::GetFullPath((Get-PqDeviceLeaseDir)).TrimEnd('\', '/')
+        $actualDir = [IO.Path]::GetFullPath($configuredDir).TrimEnd('\', '/')
+        return $actualDir.Equals($expectedDir, [StringComparison]::OrdinalIgnoreCase)
+    }
+    catch { return $true }
+}
+
+function ConvertFrom-PqFileDoResourceLeases {
+    param(
+        [AllowNull()]$Snapshot,
+        [switch]$EmulatorOnly
+    )
+    if ($null -eq $Snapshot) { return @{ ok = $false; why = 'filedo-unknown'; leases = @(); source = 'filedo' } }
+    $snapOk = [bool](Get-SzaSessionProp -Object $Snapshot -Name 'ok' $false)
+    $devStatus = ([string](Get-SzaSessionProp -Object $Snapshot -Name 'devicesStatus' '')).Trim()
+    $leasesStatus = ([string](Get-SzaSessionProp -Object $Snapshot -Name 'leasesStatus' '')).Trim()
+    if (-not $snapOk -or $devStatus -cne 'ok' -or $leasesStatus -cne 'ok') {
+        return @{ ok = $false; why = 'filedo-unknown'; leases = @(); source = 'filedo' }
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $out = [Collections.Generic.List[object]]::new()
+    $nowUtc = [DateTimeOffset]::UtcNow
+    foreach ($dev in @(Get-SzaSessionProp -Object $Snapshot -Name 'devices' @())) {
+        if ($null -eq $dev) { continue }
+        $use = ([string](Get-SzaSessionProp -Object $dev -Name 'use' '')).Trim()
+        if ($use -ceq 'unknown') {
+            return @{ ok = $false; why = 'device-use-unknown'; leases = @(); source = 'filedo' }
+        }
+        $leaseObj = Get-SzaSessionProp -Object $dev -Name 'lease' $null
+        if ($use -cne 'in-use' -and ($null -eq $leaseObj -or $use -ceq 'free')) { continue }
+
+        $leaseId = ([string](Get-SzaSessionProp -Object $leaseObj -Name 'id' '')).Trim()
+        if (-not $leaseId) { $leaseId = ([string](Get-SzaSessionProp -Object $dev -Name 'leaseKey' '')).Trim() }
+        if (-not $leaseId) { $leaseId = ([string](Get-SzaSessionProp -Object $dev -Name 'id' '')).Trim() }
+        if (-not $leaseId) {
+            $avd = ([string](Get-SzaSessionProp -Object $dev -Name 'avd' '')).Trim()
+            if ($avd) { $leaseId = "avd:$avd" }
+        }
+        if (-not $leaseId) { $leaseId = ([string](Get-SzaSessionProp -Object $dev -Name 'serial' '')).Trim() }
+        if (-not $leaseId) { $leaseId = ([string](Get-SzaSessionProp -Object $dev -Name 'name' '')).Trim() }
+        if (-not $leaseId) { continue }
+
+        $ownerAlive = ([string](Get-SzaSessionProp -Object $leaseObj -Name 'ownerProcessAlive' '')).Trim()
+        $lastActAgeRaw = ConvertTo-SzaOptionalLong (Get-SzaSessionProp -Object $leaseObj -Name 'lastActivityAgeSeconds')
+        if ($null -ne $lastActAgeRaw) {
+            if ($ownerAlive -ceq 'no' -and $lastActAgeRaw -gt 600) { continue }
+            if ($lastActAgeRaw -gt 2700) { continue }
+        }
+        if (-not $seen.Add($leaseId)) { continue }
+
+        $ageMin = $null
+        $claimedRaw = [string](Get-SzaSessionProp -Object $leaseObj -Name 'claimedAt' '')
+        if ($claimedRaw) {
+            $claimedDt = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($claimedRaw, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$claimedDt)) {
+                $ageMin = [Math]::Round([Math]::Max(0.0, ($nowUtc - $claimedDt.ToUniversalTime()).TotalMinutes), 1)
+            }
+        }
+        $lastSeenMin = $null
+        if ($null -ne $lastActAgeRaw) {
+            $lastSeenMin = [Math]::Round([Math]::Max(0.0, ([double]$lastActAgeRaw / 60.0)), 1)
+        }
+        else {
+            $lsRaw = [string](Get-SzaSessionProp -Object $leaseObj -Name 'lastSeenAt' '')
+            if ($lsRaw) {
+                $lsDt = [DateTimeOffset]::MinValue
+                if ([DateTimeOffset]::TryParse($lsRaw, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$lsDt)) {
+                    $lastSeenMin = [Math]::Round([Math]::Max(0.0, ($nowUtc - $lsDt.ToUniversalTime()).TotalMinutes), 1)
+                }
+            }
+        }
+
+        $pidRaw = ConvertTo-SzaOptionalLong (Get-SzaSessionProp -Object $leaseObj -Name 'pid')
+        $out.Add([pscustomobject]@{
+            id              = $leaseId
+            project         = [string](Get-SzaSessionProp -Object $leaseObj -Name 'project' '')
+            sessionId       = [string](Get-SzaSessionProp -Object $leaseObj -Name 'sessionId' '')
+            holder          = [string](Get-SzaSessionProp -Object $leaseObj -Name 'holder' '')
+            host            = [string](Get-SzaSessionProp -Object $leaseObj -Name 'host' '')
+            pid             = $(if ($null -ne $pidRaw) { [int]$pidRaw } else { 0 })
+            reason          = [string](Get-SzaSessionProp -Object $leaseObj -Name 'reason' '')
+            ageMinutes      = $ageMin
+            lastSeenMinutes = $lastSeenMin
+            liveness        = 'foreign-live'
+            source          = 'filedo'
+        })
+    }
+    $live = @($out)
+    if ($EmulatorOnly) { $live = @($live | Where-Object { Test-PqEmulatorLeaseKey ([string]$_.id) }) }
+    return @{ ok = $true; why = $null; leases = $live; source = 'filedo' }
+}
+
+function Get-PqFileDoSlotHolders {
+    param(
+        [AllowNull()]$Snapshot,
+        [Parameter(Mandatory)][string]$SlotName
+    )
+    if ($null -eq $Snapshot) { return @() }
+    if (-not [bool](Get-SzaSessionProp -Object $Snapshot -Name 'ok' $false)) { return @() }
+    if (([string](Get-SzaSessionProp -Object $Snapshot -Name 'slotsStatus' '')).Trim() -cne 'ok') { return @() }
+    foreach ($slotEntry in @(Get-SzaSessionProp -Object $Snapshot -Name 'slots' @())) {
+        if ($null -eq $slotEntry) { continue }
+        if (([string](Get-SzaSessionProp -Object $slotEntry -Name 'name' '')).Trim() -ceq $SlotName) {
+            return @(Get-SzaSessionProp -Object $slotEntry -Name 'holders' @())
+        }
+    }
+    return @()
+}
+
+# Counts live resource tokens, leases (for emulator/stage), and FileDO host slot holders
+# deduplicated by sessionId (including live worker-*.json sessionId lookup for matching repo/id tokens).
+function Get-PqUnifiedResourceHeldCount {
+    param(
+        [Parameter(Mandatory)][string]$Token,
+        $LiveTokens = @(),
+        $LeaseRecords = @(),
+        $HostHolders = @()
+    )
+    $tokensList = @($LiveTokens | Where-Object { $null -ne $_ })
+    $leasesList = @($LeaseRecords | Where-Object { $null -ne $_ })
+    $holdersList = @($HostHolders | Where-Object { $null -ne $_ })
+
+    $coveredSessionIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $tokenTicketKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($tok in $tokensList) {
+        $sid = ([string](Get-PqValue $tok 'sessionId' '')).Trim()
+        if ($sid) { [void]$coveredSessionIds.Add($sid) }
+        $tRepo = ([string](Get-PqValue $tok 'repo' '')).Trim()
+        $tId = ([string](Get-PqValue $tok 'id' '')).Trim()
+        if ($tRepo -and $tId) { [void]$tokenTicketKeys.Add("${tRepo}:${tId}") }
+    }
+    foreach ($lr in $leasesList) {
+        $lsid = ([string](Get-PqValue $lr 'sessionId' '')).Trim()
+        if ($lsid) { [void]$coveredSessionIds.Add($lsid) }
+    }
+    if ($tokenTicketKeys.Count -gt 0 -and $holdersList.Count -gt 0) {
+        $runDir = Join-Path (Get-PqRoot) 'run'
+        if ([IO.Directory]::Exists($runDir)) { # native-guard: fast scan only when both tokens and host holders exist
+            foreach ($wf in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object FullName)) {
+                $ws = Read-PqState $wf
+                if ($null -eq $ws -or -not (Test-PqStateOwner $ws)) { continue }
+                $wRepo = ([string](Get-PqValue $ws 'repository' '')).Trim()
+                $wTk = ([string](Get-PqValue $ws 'ticket' '')).Trim()
+                if ($wRepo -and $wTk -and $tokenTicketKeys.Contains("${wRepo}:${wTk}")) {
+                    $wsid = ([string](Get-PqValue $ws 'sessionId' '')).Trim()
+                    if ($wsid) { [void]$coveredSessionIds.Add($wsid) }
+                }
+            }
+        }
+    }
+
+    $base = if ($Token -ceq 'emulator' -or $Token -ceq 'stage') {
+        [Math]::Max($tokensList.Count, $leasesList.Count)
+    }
+    else {
+        $tokensList.Count
+    }
+
+    $extraHostCount = 0
+    foreach ($h in $holdersList) {
+        $hsid = ([string](Get-SzaSessionProp -Object $h -Name 'sessionId' '')).Trim()
+        if (-not $hsid) { $hsid = ([string](Get-SzaSessionProp -Object $h -Name 'id' '')).Trim() }
+        if ($hsid) {
+            if ($coveredSessionIds.Contains($hsid)) { continue }
+            [void]$coveredSessionIds.Add($hsid)
+        }
+        $extraHostCount++
+    }
+    return ($base + $extraHostCount)
+}
+
 function Get-PqDeviceLeases {
-    param([switch]$EmulatorOnly, [int]$TimeoutSeconds = 20)
+    param(
+        [switch]$EmulatorOnly,
+        [int]$TimeoutSeconds = 20,
+        [AllowNull()]$ResourcesSnapshot = $null,
+        [string]$FileDoPath = ''
+    )
+    # Step A: prefer FileDO session resources snapshot when ok (never fall back silently from an explicit ok snapshot).
+    try {
+        if ($null -ne $ResourcesSnapshot) {
+            $conv = ConvertFrom-PqFileDoResourceLeases -Snapshot $ResourcesSnapshot -EmulatorOnly:$EmulatorOnly
+            if ($conv.ok) { return $conv }
+        }
+        elseif ($TimeoutSeconds -gt 0 -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath) -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath)) {
+            $snap = Get-SzaFileDoSessionResources -FileDoPath $FileDoPath
+            $conv = ConvertFrom-PqFileDoResourceLeases -Snapshot $snap -EmulatorOnly:$EmulatorOnly
+            if ($conv.ok) { return $conv }
+        }
+    }
+    catch { }
+
+    # Step B: fallback to local device-lease.ps1 Status -Json.
     try {
         $dir = Get-PqDeviceLeaseDir
         if (-not [IO.Directory]::Exists($dir) -or @(Get-SzaFileDoChildFiles -Path $dir -Filter '*.json' -IncludeHidden).Count -eq 0) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
-            return @{ ok = $true; why = $null; leases = @() }
+            return @{ ok = $true; why = $null; leases = @(); source = 'device-lease' }
         }
         $tool = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\devices\device-lease.ps1'))
-        if (-not [IO.File]::Exists($tool)) { return @{ ok = $false; why = 'tool-missing'; leases = @() } } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        if (-not [IO.File]::Exists($tool)) { return @{ ok = $false; why = 'tool-missing'; leases = @(); source = 'device-lease' } } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
         # The picker's child runner starts the tool with the agent session variables removed (rule 29), so the reader never
         # speaks as the session that started the dispatcher and never refreshes that session's own leases by reading.
         # By both function and state (CANONR-0442, CANONR-0574): picker.ps1 keeps $script: state in the script scope
         # that loads it and its functions only in the loading scope.
         if (-not (Test-SzaFunction Invoke-PqRepoChild) -or $null -eq (Get-Variable -Name PqAgentSessionEnvPattern -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'picker.ps1') }
         $child = Invoke-PqRepoChild -RepoPath (Get-PqHarnessRoot '') -Script $tool -Arguments @('-Verb', 'Status', '-Json') -TimeoutSeconds $TimeoutSeconds
-        if ($child.timedOut) { return @{ ok = $false; why = 'timeout'; leases = @() } }
-        if ($child.code -ne 0) { return @{ ok = $false; why = "exit-$($child.code)"; leases = @() } }
+        if ($child.timedOut) { return @{ ok = $false; why = 'timeout'; leases = @(); source = 'device-lease' } }
+        if ($child.code -ne 0) { return @{ ok = $false; why = "exit-$($child.code)"; leases = @(); source = 'device-lease' } }
         $parsed = ConvertFrom-PqLastJsonLine ([string]$child.stdout) -Array
-        if (-not $parsed.ok) { return @{ ok = $false; why = 'unreadable'; leases = @() } }
+        if (-not $parsed.ok) { return @{ ok = $false; why = 'unreadable'; leases = @(); source = 'device-lease' } }
         # 'foreign-stale' is a lease whose session went quiet; anything the tool could not judge is kept, as the tool keeps it.
         $live = @(@($parsed.value) | Where-Object { $null -ne $_ -and [string]$_.liveness -cne 'foreign-stale' })
         if ($EmulatorOnly) { $live = @($live | Where-Object { Test-PqEmulatorLeaseKey ([string]$_.id) }) }
-        return @{ ok = $true; why = $null; leases = $live }
+        return @{ ok = $true; why = $null; leases = $live; source = 'device-lease' }
     }
-    catch { return @{ ok = $false; why = 'error'; leases = @() } }
+    catch { return @{ ok = $false; why = 'error'; leases = @(); source = 'device-lease' } }
 }
 
 function Get-PqStageKeys {
@@ -253,7 +494,9 @@ function Get-PqResourceHeld {
 function Get-PqLiveResourceSnapshot {
     param(
         [Parameter(Mandatory)]$Registry,
-        [int]$TimeoutSeconds = 10
+        [int]$TimeoutSeconds = 10,
+        [AllowNull()]$ResourcesSnapshot = $null,
+        [string]$FileDoPath = ''
     )
     $res = Get-PqValue $Registry 'resources'
     $buildCap = [int](Get-PqValue $res 'build' 3)
@@ -261,51 +504,63 @@ function Get-PqLiveResourceSnapshot {
     $stageKeys = @(Get-PqStageKeys)
     $stageCap = $stageKeys.Count
 
-    $tokenCounts = [ordered]@{ build = 0; emulator = 0; stage = 0 }
+    $liveTokens = [ordered]@{ build = @(); emulator = @(); stage = @() }
     foreach ($t in @('build', 'emulator', 'stage')) {
         $h = Get-PqResourceHeld -Token $t
-        $aliveCount = 0
+        $aliveList = [Collections.Generic.List[object]]::new()
         foreach ($s in @($h.live)) {
             if ($null -ne $s -and (Test-PqProcessAlive ([int](Get-PqValue $s 'pid' 0)) (Get-PqValue $s 'procStart'))) {
-                $aliveCount++
+                $aliveList.Add($s)
             }
         }
-        $tokenCounts[$t] = $aliveCount
+        $liveTokens[$t] = @($aliveList)
     }
 
-    $leaseRead = @{ ok = $true; why = $null; leases = @() }
+    $resSnap = $ResourcesSnapshot
+    if ($null -eq $resSnap -and $TimeoutSeconds -gt 0 -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath) -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath)) {
+        try { $resSnap = Get-SzaFileDoSessionResources -FileDoPath $FileDoPath } catch { $resSnap = $null }
+    }
+
+    $leaseRead = @{ ok = $true; why = $null; leases = @(); source = 'device-lease' }
     $leaseDir = Get-PqDeviceLeaseDir
     $hasLeaseFiles = [IO.Directory]::Exists($leaseDir) -and @(Get-SzaFileDoChildFiles -Path $leaseDir -Filter '*.json' -IncludeHidden).Count -gt 0 # native-guard: loop or polled path, the wrapper costs about 21 ms per call
-    if ($hasLeaseFiles) {
+    if ($null -ne $resSnap -or $hasLeaseFiles) {
         try {
-            $leaseRead = Get-PqDeviceLeases -TimeoutSeconds $TimeoutSeconds
+            $leaseRead = Get-PqDeviceLeases -TimeoutSeconds $TimeoutSeconds -ResourcesSnapshot $resSnap -FileDoPath $FileDoPath
         }
         catch {
-            $leaseRead = @{ ok = $false; why = 'error'; leases = @() }
+            $leaseRead = @{ ok = $false; why = 'error'; leases = @(); source = 'device-lease' }
         }
     }
     $leasesOk = [bool](Get-PqValue $leaseRead 'ok' $false)
     $leasesWhy = Get-PqValue $leaseRead 'why' $null
-    $allLeaseIds = @(@(Get-PqValue $leaseRead 'leases' @()) | Where-Object { $null -ne $_ } | ForEach-Object { [string](Get-PqValue $_ 'id' '') } | Where-Object { $_ })
-    $emulatorLeases = @($allLeaseIds | Where-Object { Test-PqEmulatorLeaseKey $_ })
-    $stageLeases = @($allLeaseIds | Where-Object { $stageKeys -contains $_ })
+    $leasesSource = [string](Get-PqValue $leaseRead 'source' 'device-lease')
+    $allLeases = @(@(Get-PqValue $leaseRead 'leases' @()) | Where-Object { $null -ne $_ })
+    $emulatorLeaseRecords = @($allLeases | Where-Object { Test-PqEmulatorLeaseKey ([string](Get-PqValue $_ 'id' '')) })
+    $stageLeaseRecords = @($allLeases | Where-Object { $stageKeys -contains ([string](Get-PqValue $_ 'id' '')) })
+    $emulatorLeases = @($emulatorLeaseRecords | ForEach-Object { [string](Get-PqValue $_ 'id' '') } | Where-Object { $_ })
+    $stageLeases = @($stageLeaseRecords | ForEach-Object { [string](Get-PqValue $_ 'id' '') } | Where-Object { $_ })
 
-    $buildHeld = [int]$tokenCounts['build']
-    $emuHeld = [Math]::Max([int]$tokenCounts['emulator'], $emulatorLeases.Count)
-    $stageHeld = [Math]::Max([int]$tokenCounts['stage'], $stageLeases.Count)
+    $buildHolders = @(Get-PqFileDoSlotHolders -Snapshot $resSnap -SlotName 'build')
+    $emuHolders = @(Get-PqFileDoSlotHolders -Snapshot $resSnap -SlotName 'emulator')
+
+    $buildHeld = Get-PqUnifiedResourceHeldCount -Token 'build' -LiveTokens $liveTokens['build'] -HostHolders $buildHolders
+    $emuHeld = Get-PqUnifiedResourceHeldCount -Token 'emulator' -LiveTokens $liveTokens['emulator'] -LeaseRecords $emulatorLeaseRecords -HostHolders $emuHolders
+    $stageHeld = Get-PqUnifiedResourceHeldCount -Token 'stage' -LiveTokens $liveTokens['stage'] -LeaseRecords $stageLeaseRecords
 
     return @{
         at = [DateTimeOffset]::UtcNow
         tokens = [ordered]@{
-            build    = @{ held = $buildHeld; cap = $buildCap; tokenCount = [int]$tokenCounts['build']; leaseCount = 0 }
-            emulator = @{ held = $emuHeld; cap = $emuCap; tokenCount = [int]$tokenCounts['emulator']; leaseCount = $emulatorLeases.Count }
-            stage    = @{ held = $stageHeld; cap = $stageCap; tokenCount = [int]$tokenCounts['stage']; leaseCount = $stageLeases.Count }
+            build    = @{ held = $buildHeld; cap = $buildCap; tokenCount = @($liveTokens['build']).Count; leaseCount = 0 }
+            emulator = @{ held = $emuHeld; cap = $emuCap; tokenCount = @($liveTokens['emulator']).Count; leaseCount = $emulatorLeases.Count }
+            stage    = @{ held = $stageHeld; cap = $stageCap; tokenCount = @($liveTokens['stage']).Count; leaseCount = $stageLeases.Count }
         }
         stageKeys = $stageKeys
         emulatorLeases = $emulatorLeases
         stageLeases = $stageLeases
         leasesOk = $leasesOk
         leasesWhy = $leasesWhy
+        leasesSource = $leasesSource
     }
 }
 
@@ -335,28 +590,40 @@ function Test-PqResourceAvailable {
 function Request-PqResources {
     param(
         [Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoKey, [Parameter(Mandatory)][string]$TicketId,
-        [Parameter(Mandatory)][string]$Verify, [string]$PassId = ''
+        [Parameter(Mandatory)][string]$Verify, [string]$PassId = '', [string]$SessionId = '',
+        [AllowNull()]$ResourcesSnapshot = $null, [string]$FileDoPath = ''
     )
     $tokens = @(Get-PqVerifyTokens $Verify)
     if ($tokens.Count -eq 0) { return @{ ok = $true; held = @(); why = $null; resource = $null; heldCount = 0; cap = 0; stale = @() } }
     $res = Get-PqValue $Registry 'resources'
-    # 0.41 section 19: read before the state transaction, never inside it (a child process under the lock would hold every
-    # other worker), and only for an `emulator` request. A lease that cannot be read is no lease.
+    # Read FileDO resources / device leases before the state transaction, never inside it (a child process under the lock
+    # would hold every other worker). A lease that cannot be read is no lease.
+    $resSnap = $ResourcesSnapshot
+    if ($null -eq $resSnap -and (Test-PqResourcesFileDoSupported -FileDoPath $FileDoPath) -and (Test-PqFileDoLeaseDirMatches -FileDoPath $FileDoPath)) {
+        try { $resSnap = Get-SzaFileDoSessionResources -FileDoPath $FileDoPath } catch { $resSnap = $null }
+    }
     $leaseRead = @{ ok = $true; why = $null; leases = @() }
     if ($tokens -ccontains 'emulator') {
-        try { $leaseRead = Get-PqDeviceLeases -EmulatorOnly } catch { $leaseRead = @{ ok = $false; why = 'error'; leases = @() } }
+        try { $leaseRead = Get-PqDeviceLeases -EmulatorOnly -ResourcesSnapshot $resSnap -FileDoPath $FileDoPath } catch { $leaseRead = @{ ok = $false; why = 'error'; leases = @() } }
     }
-    $leaseKeys = @(@($leaseRead.leases) | ForEach-Object { [string]$_.id })
+    $emuLeaseRecords = @(@($leaseRead.leases) | Where-Object { $null -ne $_ })
+    $leaseKeys = @($emuLeaseRecords | ForEach-Object { [string]$_.id })
     $stageKeys = @()
-    $stageLeased = @()
+    $stageLeaseRecords = @()
     if ($tokens -ccontains 'stage') {
         $stageKeys = @(Get-PqStageKeys)
-        try { $stageRead = Get-PqDeviceLeases } catch { $stageRead = @{ leases = @() } }
-        $stageLeased = @(@($stageRead.leases) | ForEach-Object { [string]$_.id } | Where-Object { $stageKeys -contains $_ })
+        try { $stageRead = Get-PqDeviceLeases -ResourcesSnapshot $resSnap -FileDoPath $FileDoPath } catch { $stageRead = @{ leases = @() } }
+        $stageLeaseRecords = @(@($stageRead.leases) | Where-Object { $null -ne $_ -and $stageKeys -contains ([string]$_.id) })
+    }
+    $hostHoldersByToken = @{
+        build    = @(Get-PqFileDoSlotHolders -Snapshot $resSnap -SlotName 'build')
+        emulator = @(Get-PqFileDoSlotHolders -Snapshot $resSnap -SlotName 'emulator')
+        stage    = @()
     }
     $resourceRepo = $RepoKey
     $resourceId = $TicketId
     $resourcePass = $PassId
+    $resourceSessionId = if (-not [string]::IsNullOrWhiteSpace($SessionId)) { $SessionId.Trim() } else { ([string]$env:SZA_AGENT_ID).Trim() }
     $startedAt = (Get-SzaFileDoProcessStart -ProcessId $PID).Utc.ToString('o')
     return (Invoke-PqStateLock {
             $stale = [Collections.Generic.List[string]]::new()
@@ -365,10 +632,8 @@ function Request-PqResources {
                 $cap = if ($t -ceq 'stage') { $stageKeys.Count } else { [int](Get-PqValue $res $t $(if ($t -ceq 'build') { 3 } else { 1 })) }
                 $h = Get-PqResourceHeld -Token $t -ClearStale
                 foreach ($s in @($h.stale)) { $stale.Add("$t/$s") }
-                # The larger of the token files and the live emulator leases: a robot's own lease and its own token are one emulator.
-                $heldNow = @($h.live).Count
-                if ($t -ceq 'emulator' -and $leaseKeys.Count -gt $heldNow) { $heldNow = $leaseKeys.Count }
-                if ($t -ceq 'stage' -and $stageLeased.Count -gt $heldNow) { $heldNow = $stageLeased.Count }
+                $tLeases = if ($t -ceq 'emulator') { $emuLeaseRecords } elseif ($t -ceq 'stage') { $stageLeaseRecords } else { @() }
+                $heldNow = Get-PqUnifiedResourceHeldCount -Token $t -LiveTokens @($h.live) -LeaseRecords $tLeases -HostHolders @($hostHoldersByToken[$t])
                 $counts[$t] = @{ held = $heldNow; cap = $cap }
                 $sameTicket = @($h.live | Where-Object { (Get-PqValue $_ 'repo') -ceq $resourceRepo -and (Get-PqValue $_ 'id') -ceq $resourceId })
                 $mine = @($sameTicket | Where-Object { [int](Get-PqValue $_ 'pid' 0) -eq $PID -and (Get-PqValue $_ 'pass') -ceq $resourcePass }).Count
@@ -387,15 +652,15 @@ function Request-PqResources {
                     token = $t; repo = $resourceRepo; id = $resourceId; pid = $PID; procStart = $startedAt; pass = $resourcePass
                     at = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
                 }
+                if ($resourceSessionId) { $obj.sessionId = $resourceSessionId }
                 $tmp = "$file.$PID.tmp"
                 Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Replace
                 Move-SzaFileDoReplace -Source $tmp -Destination $file
             }
             foreach ($t in $tokens) {
-                $afterTake = @((Get-PqResourceHeld -Token $t).live).Count
-                if ($t -ceq 'emulator' -and $leaseKeys.Count -gt $afterTake) { $afterTake = $leaseKeys.Count }
-                if ($t -ceq 'stage' -and $stageLeased.Count -gt $afterTake) { $afterTake = $stageLeased.Count }
-                $counts[$t].held = $afterTake
+                $tLeases = if ($t -ceq 'emulator') { $emuLeaseRecords } elseif ($t -ceq 'stage') { $stageLeaseRecords } else { @() }
+                $afterLive = @((Get-PqResourceHeld -Token $t).live)
+                $counts[$t].held = Get-PqUnifiedResourceHeldCount -Token $t -LiveTokens $afterLive -LeaseRecords $tLeases -HostHolders @($hostHoldersByToken[$t])
             }
             $first = $tokens[-1]
             return @{ ok = $true; held = $tokens; why = $null; resource = $first; heldCount = $counts[$first].held; cap = $counts[$first].cap; stale = @($stale); counts = $counts; leases = $leaseKeys }
@@ -414,14 +679,28 @@ function Get-PqResourceEventData($Request, [string]$Token, [string]$Verify, [str
 }
 
 function Remove-PqResources {
-    param([Parameter(Mandatory)][string]$RepoKey, [Parameter(Mandatory)][string]$TicketId)
+    param(
+        [Parameter(Mandatory)][string]$RepoKey,
+        [Parameter(Mandatory)][string]$TicketId,
+        [string]$PassId = '',
+        [int]$OwnerPid = 0,
+        [switch]$Force
+    )
     return (Invoke-PqStateLock {
         $released = [Collections.Generic.List[string]]::new()
         try {
+            $targetPid = if ($OwnerPid -gt 0) { $OwnerPid } else { $PID }
             foreach ($t in @('build', 'emulator', 'stage')) {
                 $file = Get-PqPath -Kind resourceToken -Token $t -Repo $RepoKey -Id $TicketId
                 $state = Read-PqState $file
-                if ($null -ne $state -and [int](Get-PqValue $state 'pid' 0) -eq $PID -and (Test-PqProcessAlive $PID (Get-PqValue $state 'procStart'))) {
+                if ($null -eq $state) { continue }
+                $tokPid = [int](Get-PqValue $state 'pid' 0)
+                $tokProcStart = Get-PqValue $state 'procStart'
+                $tokPass = [string](Get-PqValue $state 'pass' '')
+                $isMine = ($tokPid -eq $targetPid) -and (Test-PqProcessAlive $targetPid $tokProcStart)
+                $isSamePass = (-not [string]::IsNullOrWhiteSpace($PassId)) -and ($tokPass -ceq $PassId)
+                $isDeadOwner = ($tokPid -gt 0) -and (-not (Test-PqProcessAlive $tokPid $tokProcStart))
+                if ($Force -or $isMine -or $isSamePass -or $isDeadOwner) {
                     Remove-SzaFileDoItem -Path $file -Permanent -NoUndo -IgnoreErrors
                     $released.Add($t)
                 }

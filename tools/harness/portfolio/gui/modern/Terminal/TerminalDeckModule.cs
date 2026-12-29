@@ -2,10 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using PQShell.Modern.State;
 using PQShell.Modern.Surfaces;
 #if !PQSHELL_TERMINAL_CORE_ONLY
-using System.Threading.Tasks;
 using PQShell.Modern.Host;
 using PQShell.Modern.Modules;
 using PQShell.Modern.Voice;
@@ -70,6 +70,8 @@ namespace PQShell.Modern.Terminal
         private readonly ExternalTerminalLauncher _externalLauncher;
         private readonly WorkerDeckLaunchPolicy _workerLaunchPolicy;
         private readonly TerminalVoiceReplyController _voiceReplyController;
+        private readonly IFileDoSessionHostClient _fileDoHostClient;
+        private readonly FileDoSessionSyncCoordinator _fileDoSyncCoordinator;
         private int _activeMirrorCount;
         private bool _disposed;
 
@@ -83,7 +85,11 @@ namespace PQShell.Modern.Terminal
             ISessionAlertNotificationSink? notificationSink = null,
             ISessionFocusNavigator? focusNavigator = null,
             Func<DateTimeOffset>? clock = null,
-            IVoiceInputProvider? voiceInputProvider = null)
+            IVoiceInputProvider? voiceInputProvider = null,
+            IFileDoSessionHostClient? fileDoHostClient = null,
+            FileDoSessionSyncOptions? fileDoSyncOptions = null,
+            bool autoStartFileDoSync = false,
+            FileDoHostLaunchOptions? fileDoLaunchOptions = null)
         {
             TerminalDeckSettingsSnapshot settings = initialSettings ?? new TerminalDeckSettingsSnapshot();
             int scrollback = ModernUiStateStore.NormalizeTerminalScrollbackLines(settings.TerminalScrollbackLines);
@@ -131,22 +137,39 @@ namespace PQShell.Modern.Terminal
                 maxScrollbackLines: scrollback);
 
             _externalLauncher = externalLauncher ?? new ExternalTerminalLauncher();
+            _voiceReplyController = new TerminalVoiceReplyController(session: null, provider: voiceInputProvider);
+            _fileDoHostClient = fileDoHostClient ?? new FileDoSessionHostClient();
+            _fileDoSyncCoordinator = new FileDoSessionSyncCoordinator(
+                _fileDoHostClient,
+                _sessionManager,
+                _stateDetector,
+                fileDoSyncOptions,
+                clock);
+            _fileDoSyncCoordinator.MessageDelivered += OnHostMessageDelivered;
+
             _workerLaunchPolicy = new WorkerDeckLaunchPolicy(
                 _sessionManager,
                 _externalLauncher,
                 readHostWorkersInDeck,
-                writeHostWorkersInDeck);
+                writeHostWorkersInDeck,
+                _fileDoHostClient,
+                fileDoLaunchOptions,
+                _fileDoSyncCoordinator.RegisterLaunchedHostSession);
             if (writeHostWorkersInDeck == null)
             {
                 _workerLaunchPolicy.SetHostWorkersInDeck(settings.HostWorkersInDeck);
             }
-
-            _voiceReplyController = new TerminalVoiceReplyController(session: null, provider: voiceInputProvider);
+            _workerLaunchPolicy.HostLaunchFallback += OnWorkerHostLaunchFallback;
 
             _deckController.ActiveSessionChanged += OnDeckActiveSessionChanged;
             if (!string.IsNullOrWhiteSpace(_deckController.ActiveSessionId))
             {
                 SyncSurfaceAdapterToActiveSession(_deckController.ActiveSessionId);
+            }
+
+            if (autoStartFileDoSync)
+            {
+                _fileDoSyncCoordinator.Start();
             }
         }
 
@@ -161,6 +184,15 @@ namespace PQShell.Modern.Terminal
         public WorkerDeckLaunchPolicy WorkerLaunchPolicy => _workerLaunchPolicy;
         public TerminalVoiceReplyController VoiceReplyController => _voiceReplyController;
         public IVoiceInputProvider? VoiceInputProvider => _voiceReplyController.Provider;
+        public IFileDoSessionHostClient FileDoHostClient => _fileDoHostClient;
+        public FileDoSessionSyncCoordinator FileDoSyncCoordinator => _fileDoSyncCoordinator;
+        public FileDoHostLaunchOptions FileDoLaunchOptions => _workerLaunchPolicy.FileDoLaunchOptions;
+
+        public bool IsFileDoHostLaunchEnabled
+        {
+            get => _workerLaunchPolicy.FileDoHostLaunchEnabled;
+            set => _workerLaunchPolicy.FileDoHostLaunchEnabled = value;
+        }
 
         public int ActiveMirrorCount
         {
@@ -169,6 +201,15 @@ namespace PQShell.Modern.Terminal
 
         public event EventHandler<int>? MirrorCountChanged;
         public event EventHandler<IVoiceInputProvider?>? VoiceInputProviderChanged;
+        public event EventHandler<FileDoMessageDeliveryFeedback>? HostMessageDelivered;
+        public event EventHandler<TerminalSessionLaunchFallbackEventArgs>? HostLaunchFallback;
+
+        public Task<FileDoSessionSyncResult> SyncHostSessionsOnceAsync(
+            bool force = false,
+            CancellationToken cancellationToken = default)
+        {
+            return _fileDoSyncCoordinator.SyncOnceAsync(force, cancellationToken);
+        }
 
         public void RegisterVoiceInputProvider(IVoiceInputProvider? provider)
         {
@@ -227,6 +268,18 @@ namespace PQShell.Modern.Terminal
             return _workerLaunchPolicy.LaunchWorker(request);
         }
 
+        public TerminalSessionLaunchResult LaunchSession(TerminalSessionStartRequest request)
+        {
+            return _workerLaunchPolicy.LaunchSession(request);
+        }
+
+        public Task<TerminalSessionLaunchResult> LaunchSessionAsync(
+            TerminalSessionStartRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            return _workerLaunchPolicy.LaunchSessionAsync(request, cancellationToken);
+        }
+
         public ExternalTerminalLaunchResult PopOutActiveSessionToExternalTerminal()
         {
             string? activeId = _deckController.ActiveSessionId;
@@ -246,6 +299,9 @@ namespace PQShell.Modern.Terminal
             _disposed = true;
 
             _deckController.ActiveSessionChanged -= OnDeckActiveSessionChanged;
+            _workerLaunchPolicy.HostLaunchFallback -= OnWorkerHostLaunchFallback;
+            _fileDoSyncCoordinator.MessageDelivered -= OnHostMessageDelivered;
+            _fileDoSyncCoordinator.Dispose();
             _voiceReplyController.Dispose();
             _surfaceAdapter.Dispose();
             _alertService.Dispose();
@@ -255,6 +311,32 @@ namespace PQShell.Modern.Terminal
             {
                 _sessionManager.Dispose();
             }
+        }
+
+        private void OnWorkerHostLaunchFallback(object? sender, TerminalSessionLaunchFallbackEventArgs e)
+        {
+            HostLaunchFallback?.Invoke(this, e);
+        }
+
+        private void OnHostMessageDelivered(object? sender, FileDoMessageDeliveryFeedback feedback)
+        {
+            if (feedback == null)
+            {
+                return;
+            }
+
+            TerminalSession? active = _voiceReplyController.AttachedSession;
+            if (active != null && active.IsHostBacked &&
+                string.Equals(active.Metadata.HostSessionId, feedback.HostSessionId, StringComparison.Ordinal))
+            {
+                _voiceReplyController.ReportDeliveryFeedback(
+                    feedback.Ok,
+                    feedback.DeliveryMode,
+                    feedback.Reason,
+                    feedback.Error);
+            }
+
+            HostMessageDelivered?.Invoke(this, feedback);
         }
 
         private void OnDeckActiveSessionChanged(object? sender, string? sessionId)
@@ -268,18 +350,37 @@ namespace PQShell.Modern.Terminal
             {
                 _surfaceAdapter.DetachSession();
                 _voiceReplyController.AttachSession(null);
+                _voiceReplyController.SetHostBackedMode(false);
+                _voiceReplyController.ClearDeliveryFeedback();
                 return;
             }
 
+            TerminalSession? resolvedSession = null;
             if (_deckController.TryGetBinding(sessionId, out SessionTabBinding? binding) && binding != null)
             {
                 _surfaceAdapter.AttachSession(binding.SessionId, binding.DisplayTitle);
-                _voiceReplyController.AttachSession(binding.Session);
+                resolvedSession = binding.Session;
             }
             else if (_sessionManager.TryGetSession(sessionId, out TerminalSession? session) && session != null)
             {
                 _surfaceAdapter.AttachSession(session);
-                _voiceReplyController.AttachSession(session);
+                resolvedSession = session;
+            }
+
+            _voiceReplyController.AttachSession(resolvedSession);
+            _voiceReplyController.SetHostBackedMode(resolvedSession?.IsHostBacked ?? false);
+            FileDoMessageDeliveryFeedback? lastDelivery = (resolvedSession?.ManagedHost as IFileDoManagedHost)?.LastMessageDelivery;
+            if (lastDelivery != null)
+            {
+                _voiceReplyController.ReportDeliveryFeedback(
+                    lastDelivery.Ok,
+                    lastDelivery.DeliveryMode,
+                    lastDelivery.Reason,
+                    lastDelivery.Error);
+            }
+            else
+            {
+                _voiceReplyController.ClearDeliveryFeedback();
             }
         }
 
@@ -349,7 +450,10 @@ namespace PQShell.Modern.Terminal
             PqKitHost host,
             TerminalSessionManager? sessionManager = null,
             ExternalTerminalLauncher? externalLauncher = null,
-            IVoiceInputProvider? voiceInputProvider = null)
+            IVoiceInputProvider? voiceInputProvider = null,
+            IFileDoSessionHostClient? fileDoHostClient = null,
+            FileDoSessionSyncOptions? fileDoSyncOptions = null,
+            FileDoHostLaunchOptions? fileDoLaunchOptions = null)
         {
             _descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             _host = host ?? throw new ArgumentNullException(nameof(host));
@@ -380,7 +484,11 @@ namespace PQShell.Modern.Terminal
                 initialSettings: initialSettings,
                 readHostWorkersInDeck: () => _host.HostWorkersInDeck,
                 writeHostWorkersInDeck: enabled => _host.SetHostWorkersInDeck(enabled, persist: true),
-                voiceInputProvider: effectiveVoice);
+                voiceInputProvider: effectiveVoice,
+                fileDoHostClient: fileDoHostClient,
+                fileDoSyncOptions: fileDoSyncOptions,
+                autoStartFileDoSync: true,
+                fileDoLaunchOptions: fileDoLaunchOptions);
 
             _palette = new TerminalThemePalette(_host);
             _deckWindow = new SessionDeckWindow(
@@ -413,11 +521,17 @@ namespace PQShell.Modern.Terminal
         public TerminalDeckRuntime Runtime => _runtime;
         public TerminalSessionManager SessionManager => _runtime.SessionManager;
         public SessionDeckController DeckController => _runtime.DeckController;
+        public FileDoSessionSyncCoordinator FileDoSyncCoordinator => _runtime.FileDoSyncCoordinator;
         public ITerminalSurfaceHost SurfaceAdapter => _runtime.SurfaceAdapter;
         public WorkerDeckLaunchPolicy WorkerLaunchPolicy => _runtime.WorkerLaunchPolicy;
         public TerminalVoiceReplyController VoiceReplyController => _runtime.VoiceReplyController;
         public IVoiceInputProvider? VoiceInputProvider => _runtime.VoiceInputProvider;
         public SessionDeckWindow DeckWindow => _deckWindow;
+
+        public void SetProjectKeyResolver(Func<string, string?>? resolver)
+        {
+            _runtime.FileDoSyncCoordinator.ProjectKeyResolver = resolver;
+        }
         public ITerminalReferenceRouter ReferenceRouter
         {
             get => _deckWindow.DeckControl.ReferenceRouter;
@@ -486,6 +600,18 @@ namespace PQShell.Modern.Terminal
         public WorkerDeckLaunchResult LaunchWorker(WorkerDeckLaunchRequest request)
         {
             return _runtime.LaunchWorker(request);
+        }
+
+        public TerminalSessionLaunchResult LaunchSession(TerminalSessionStartRequest request)
+        {
+            return _runtime.LaunchSession(request);
+        }
+
+        public Task<TerminalSessionLaunchResult> LaunchSessionAsync(
+            TerminalSessionStartRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            return _runtime.LaunchSessionAsync(request, cancellationToken);
         }
 
         public void Dispose()

@@ -103,8 +103,8 @@
     pq stop [-Level drain|pass|halt|kill] [-Kill] [-Cancel] [-Worker <n>] [-Repo <key>] [-Agent <name>] [-Ticket <key:id>]
                                                    stop; the level is pass by default (the passes in flight end, then
                                                    the worker stops), drain lets a pass-in-flight ticket go on while it
-                                                   moves, halt and kill end the pass at once (every agent record says
-                                                   halt none, so halt is a kill that is recorded as a halt); -Kill is
+                                                   moves, halt sends a polite sessionInterrupt with grace for host-backed
+                                                   passes (or ends at once when halt is none), kill ends the pass at once; -Kill is
                                                    -Level kill; -Cancel removes a pending stop file for the target (or
                                                    every worker). Without a target every worker stops; with one, only that
                                                    worker, repository (it also stays on hold), agent or ticket. Exit 0
@@ -133,8 +133,11 @@
                                                    a Play probe writes nothing (RELEASE-LEDGER rule 12); then the table above. Exit 1 when a
                                                    project's probe failed
     pq tail [<repo:id>] [-Worker <n>] [-Last <n>]   follow what the agent of a running pass is doing, read from the
-                                                   transcript it writes (Claude passes; another agent writes none
-                                                   until the pass ends); Ctrl+C leaves, it ends by itself with the pass
+                                                   FileDO session host when host-backed, else from the provider
+                                                   transcript or stdout log; Ctrl+C leaves, it ends by itself with the pass
+    pq message [<repo:id>] [-Worker <n>] -Text <msg> [-Sender <id>] [-Json]
+                                                   send a message into a running FileDO session host pass; refuses
+                                                   with a non-zero exit if no pass matches or it runs directly
     pq log [-Last <n>] [-Repo <key>] [-Ev <name>] [-Json]  recent events across all writers (default 40)
     pq report [-Days <n>] [-Json]                   the last n days (7): passes, outcomes, splits by agent, model,
                                                    complexity and repository (only where n is at least 5), waiting,
@@ -221,6 +224,8 @@ param(
     [string]$After,
     [string]$Phase,
     [string]$Note,
+    [string]$Text,
+    [string]$Sender,
     [switch]$Raw,
     [switch]$Help
 )
@@ -256,6 +261,7 @@ $script:PqClaudeModeProbeEnabled = $true
 . (Join-Path $lib 'safety-net.ps1')
 . (Join-Path $lib 'waiting.ps1')
 . (Join-Path $lib 'console.ps1')
+if (-not (Test-Path -LiteralPath 'Function:\Send-SzaFileDoSessionMessage')) { . (Join-Path $PSScriptRoot '..\lib\filedo-session.ps1') }
 . (Join-Path $lib 'analysis.ps1')
 . (Join-Path $lib 'releases.ps1')
 . (Join-Path $PSScriptRoot '..\spec_catalog\_release-prep.ps1')
@@ -1319,21 +1325,25 @@ function Invoke-PqStop {
         at = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         reason = 'owner'
     }
-    $stopped = [Collections.Generic.List[string]]::new()
+    $stoppedWorkers = [Collections.Generic.List[object]]::new()
     Invoke-PqStateLock {
         Set-SzaFileDoTextAtomic -Path $file -Content ($stopObj | ConvertTo-Json) -Bom
     }
     foreach ($w in $workers) {
         if (-not $w.key) { continue }
         $hit = switch ($kind) { 'all' { $true } 'worker' { $w.slot -eq $Worker } 'repo' { $w.repository -ceq $Repo } 'agent' { $w.agent -ceq $Agent } 'ticket' { $w.key -ceq $Ticket } }
-        if ($hit) { $stopped.Add($w.key) }
+        if ($hit) { $stoppedWorkers.Add($w) }
     }
     Write-PqOwnerAction 'stop'
     "stop requested ($level) for $label"
-    foreach ($p in $stopped) {
+    foreach ($sw in $stoppedWorkers) {
+        $p = $sw.key
         switch ($level) {
             'kill' { "  killing the pass on $p" }
-            'halt' { "  halting the pass on $p (no polite interrupt exists for the agent, so it is ended at once)" }
+            'halt' {
+                $swAgentRec = if ($null -ne $registry) { @(@($registry.agents) | Where-Object { [string]$_.name -ceq [string]$sw.agent }) | Select-Object -First 1 } else { $null }
+                Get-PqStopHaltLine -PassKey $p -AgentRecord $swAgentRec
+            }
             'drain' { "  the pass on $p ends, and its ticket goes on while it moves" }
             default { "  finishing the pass on $p" }
         }
@@ -1354,7 +1364,121 @@ function Invoke-PqResume {
     return 0
 }
 
-# Follows what the agent of a running pass is doing across all providers (claude, zai, codex, agy, muse, mistral).
+function Resolve-PqWorkerSessionInfo {
+    param([Parameter(Mandatory)]$WorkerObj, $Registry = $null)
+    $sid = [string](Get-PqValue $WorkerObj 'sessionId' '')
+    $sLog = [string](Get-PqValue $WorkerObj 'sessionLogPath' '')
+    $lb = [string](Get-PqValue $WorkerObj 'launchBackend' '')
+    $fb = [string](Get-PqValue $WorkerObj 'fallbackReason' '')
+    $fExe = [string](Get-PqValue $WorkerObj 'filedoExe' '')
+    if ((-not $sid -or -not $lb) -and $null -ne $Registry -and $WorkerObj.repository -and [int]$WorkerObj.slot -gt 0) {
+        $repoRec = @($Registry.repos | Where-Object { [string]$_.key -ceq [string]$WorkerObj.repository }) | Select-Object -First 1
+        if ($null -ne $repoRec -and (Test-SzaFunction Read-PqActiveChildInfo)) {
+            $ac = Read-PqActiveChildInfo -RepoPath ([string]$repoRec.path) -Instance "pq$($WorkerObj.slot)" -TicketId ([string]$WorkerObj.ticket)
+            if ($null -ne $ac) {
+                if (-not $sid) { $sid = $ac.sessionId }
+                if (-not $sLog) { $sLog = $ac.sessionLogPath }
+                if (-not $lb) { $lb = $ac.launchBackend }
+                if (-not $fb) { $fb = $ac.fallbackReason }
+                if (-not $fExe) { $fExe = $ac.filedoExe }
+            }
+        }
+    }
+    return [pscustomobject]@{
+        sessionId      = $sid
+        sessionLogPath = $sLog
+        launchBackend  = $lb
+        fallbackReason = $fb
+        filedoExe      = $fExe
+    }
+}
+
+# Delivers an operator or agent message into a running FileDO session host pass (TASK-FLOW 0.97 section 72).
+function Invoke-PqMessage {
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        Write-PqError 'ArgumentMissing' 'message needs -Text <msg>'
+        return 2
+    }
+    $workers = @(Get-PqWorkerFiles)
+    $w = Get-PqLiveTarget -Workers $workers -Target $Target -Slot $Worker
+    if ($null -eq $w) {
+        $msg = if ($Target -or $Worker -gt 0) { 'no running pass matches that target' } else { 'no pass is running' }
+        Write-PqError 'NoRunningPass' $msg
+        return 3
+    }
+    $reg = Read-PqRegistryIfAny
+    $info = Resolve-PqWorkerSessionInfo -WorkerObj $w -Registry $reg
+    if (-not $info.sessionId -or ($info.launchBackend -and $info.launchBackend -cne 'filedoHost')) {
+        $lb = if ($info.launchBackend) { $info.launchBackend } else { 'direct' }
+        Write-PqError 'NotSessionHost' "pass $($w.key) (worker $($w.slot)) is not running in filedoHost (launchBackend=$lb); pq message requires a FileDO session host pass"
+        return 3
+    }
+    $msgParams = @{ SessionId = $info.sessionId; Text = $Text; FileDoPath = $info.filedoExe }
+    if (-not [string]::IsNullOrWhiteSpace($Sender)) { $msgParams.Sender = $Sender }
+    $res = Send-SzaFileDoSessionMessage @msgParams
+    if (-not $res.ok) {
+        Write-PqError 'SessionMessageFailed' "could not deliver message to $($w.key) (session $($info.sessionId)): $($res.error)"
+        return 2
+    }
+    $delivery = [string](Get-SzaSessionProp -Object $res.record -Name 'deliveryMode' '')
+    if (-not $delivery) { $delivery = [string](Get-SzaSessionProp -Object $res.record -Name 'delivery' '') }
+    if (-not $delivery) { $delivery = [string](Get-SzaSessionProp -Object $res.record -Name 'mode' '') }
+    if (-not $delivery) { $delivery = 'sent' }
+    $senderAttr = [string](Get-SzaSessionProp -Object $res.record -Name 'sender' '')
+    if (-not $senderAttr) { $senderAttr = if (-not [string]::IsNullOrWhiteSpace($Sender)) { $Sender } else { 'owner' } }
+    $senderRole = [string](Get-SzaSessionProp -Object $res.record -Name 'senderRole' '')
+    if (-not $senderRole) { $senderRole = 'owner' }
+    $state = [string]$res.state
+
+    try {
+        $opened = $false
+        $cliLog = $null
+        if ($null -eq $script:PqDefaultLog) {
+            $cliLog = Open-PqLog -Writer cli
+            $opened = $true
+        }
+        $evArgs = @{
+            Ev     = 'pass.message'
+            Worker = [int]$w.slot
+            D      = [ordered]@{
+                sessionId  = $info.sessionId
+                delivery   = $delivery
+                sender     = $senderAttr
+                senderRole = $senderRole
+                textLength = $Text.Length
+            }
+        }
+        if ($w.run) { $evArgs.Run = [string]$w.run }
+        if ($w.repository) { $evArgs.Repo = [string]$w.repository }
+        if ($w.ticket) { $evArgs.Id = [string]$w.ticket }
+        if ($w.pass) { $evArgs.Pass = [string]$w.pass }
+        if ($w.agent) { $evArgs.Agent = [string]$w.agent }
+        $null = Write-PqEvent @evArgs
+        if ($opened -and $null -ne $cliLog) { $null = Close-PqLog -Log $cliLog }
+    }
+    catch { }
+    Write-PqOwnerAction 'message'
+
+    if ($Json) {
+        ConvertTo-Json -InputObject ([ordered]@{
+            ok         = $true
+            target     = [string]$w.key
+            worker     = [int]$w.slot
+            agent      = [string]$w.agent
+            sessionId  = $info.sessionId
+            state      = $state
+            delivery   = $delivery
+            sender     = $senderAttr
+            senderRole = $senderRole
+            textLength = $Text.Length
+        }) -Depth 6
+        return 0
+    }
+    "message delivered to $($w.key) (worker $($w.slot), session $($info.sessionId)): delivery=$delivery, sender=$senderAttr ($senderRole)$(if ($state) { ", state=$state" })"
+    return 0
+}
+
+# Follows what the agent of a running pass is doing across all providers (sessionHost, claude, zai, codex, agy, muse, mistral).
 function Invoke-PqTail {
     $read = Get-PqRegistryOrFail
     if ($null -eq $read) { return 2 }
@@ -1368,7 +1492,9 @@ function Invoke-PqTail {
     if ($null -eq $repoRec) { Write-PqError 'UnknownRepoKey' "no repository '$($w.repository)' in the registry"; return 2 }
     $agentRec = @($read.registry.agents | Where-Object { [string]$_.name -ceq [string]$w.agent }) | Select-Object -First 1
     $cmdName = if ($null -ne $agentRec) { [IO.Path]::GetFileNameWithoutExtension([string](Get-PqValue $agentRec 'command' '')) } else { '' }
-    $followKind = if ([string]$w.agent -cmatch '^codex') { 'codex' }
+    $hostInfo = Resolve-PqWorkerSessionInfo -WorkerObj $w -Registry $read.registry
+    $followKind = if ($hostInfo.launchBackend -ceq 'filedoHost' -and $hostInfo.sessionId) { 'sessionHost' }
+        elseif ([string]$w.agent -cmatch '^codex') { 'codex' }
         elseif ($cmdName -ieq 'agy') { 'agy' }
         elseif ($cmdName -ieq 'claude' -or ([string]$w.agent -ceq 'claude')) { 'claude' }
         else { 'log' }
@@ -1377,7 +1503,15 @@ function Invoke-PqTail {
     $mode = if ($Raw) { 'raw' } else { 'compact' }
     "following $($w.key) (worker $($w.slot), $followKind/$mode) - Ctrl+C leaves, the pass is not touched"
     $n = if ($Last -gt 0) { $Last } else { 10 }
-    if ($followKind -ceq 'claude') {
+    if ($followKind -ceq 'sessionHost') {
+        $follower = New-PqPassFollower -RepoPath ([string]$repoRec.path) -TicketId ([string]$w.ticket) -Since ([DateTime]::Now.AddHours(-6)) -Kind 'sessionHost' -SessionId $hostInfo.sessionId -SessionLogPath $hostInfo.sessionLogPath -FileDoExe $hostInfo.filedoExe -Instance "pq$($w.slot)" -Slot ([int]$w.slot) -LogPath $logPath -Mode $mode
+        $init = @(Step-PqPassFollower -State $follower -MaxLines 500)
+        $from = [Math]::Max(0, $init.Count - $n)
+        for ($i = $from; $i -lt $init.Count; $i++) {
+            Write-Host $init[$i] -ForegroundColor (Get-PqLiveLineColor $init[$i])
+        }
+    }
+    elseif ($followKind -ceq 'claude') {
         $tx = $null
         for ($i = 0; $i -lt 30; $i++) {
             $tx = Get-PqLiveTranscript -Repo $repoRec -TicketId $w.ticket
@@ -1385,7 +1519,7 @@ function Invoke-PqTail {
             Wait-SzaFileDoDuration -Duration '1s'
         }
         if (-not $tx.ok) { "cannot follow yet: $($tx.why)"; return 3 }
-        $follower = New-PqPassFollower -RepoPath ([string]$repoRec.path) -TicketId ([string]$w.ticket) -Since ([DateTime]::Now.AddHours(-6)) -Kind 'claude' -LogPath $logPath -Mode $mode
+        $follower = New-PqPassFollower -RepoPath ([string]$repoRec.path) -TicketId ([string]$w.ticket) -Since ([DateTime]::Now.AddHours(-6)) -Kind 'claude' -Instance "pq$($w.slot)" -Slot ([int]$w.slot) -LogPath $logPath -Mode $mode
         $len = (Get-SzaFileDoFileInfo -Path $tx.path).SizeBytes
         $start = [Math]::Max(0, $len - 131072)
         $first = Read-PqTail -Path $tx.path -Offset $start
@@ -1410,7 +1544,7 @@ function Invoke-PqTail {
         $follower.carry = $first.carry
     }
     else {
-        $follower = New-PqPassFollower -RepoPath ([string]$repoRec.path) -TicketId ([string]$w.ticket) -Since ([DateTime]::Now.AddHours(-6)) -Kind $followKind -LogPath $logPath -Mode $mode
+        $follower = New-PqPassFollower -RepoPath ([string]$repoRec.path) -TicketId ([string]$w.ticket) -Since ([DateTime]::Now.AddHours(-6)) -Kind $followKind -Instance "pq$($w.slot)" -Slot ([int]$w.slot) -LogPath $logPath -Mode $mode
         $init = @(Step-PqPassFollower -State $follower -MaxLines 500)
         $from = [Math]::Max(0, $init.Count - $n)
         for ($i = $from; $i -lt $init.Count; $i++) {
@@ -1466,6 +1600,11 @@ function Invoke-PqStatus {
                 $pinnedRepo = if ($wObj.PSObject.Properties['pinnedRepo'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.pinnedRepo)) { [string]$wObj.pinnedRepo } else { $null }
                 $strictRepo = if ($wObj.PSObject.Properties['strictRepo'] -and $null -ne $wObj.strictRepo) { [bool]$wObj.strictRepo } else { $false }
                 $workMode = if ($wObj.PSObject.Properties['workMode'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.workMode)) { [string]$wObj.workMode } else { $null }
+                $sessionId = if ($wObj.PSObject.Properties['sessionId'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.sessionId)) { [string]$wObj.sessionId } else { $null }
+                $sessionLogPath = if ($wObj.PSObject.Properties['sessionLogPath'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.sessionLogPath)) { [string]$wObj.sessionLogPath } else { $null }
+                $launchBackend = if ($wObj.PSObject.Properties['launchBackend'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.launchBackend)) { [string]$wObj.launchBackend } else { $null }
+                $fallbackReason = if ($wObj.PSObject.Properties['fallbackReason'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.fallbackReason)) { [string]$wObj.fallbackReason } else { $null }
+                $filedoExe = if ($wObj.PSObject.Properties['filedoExe'] -and -not [string]::IsNullOrWhiteSpace([string]$wObj.filedoExe)) { [string]$wObj.filedoExe } else { $null }
                 $workers.Add([ordered]@{
                     slot = $k
                     pid = $p
@@ -1475,6 +1614,11 @@ function Invoke-PqStatus {
                     pinnedRepo = $pinnedRepo
                     strictRepo = $strictRepo
                     workMode = $workMode
+                    sessionId = $sessionId
+                    sessionLogPath = $sessionLogPath
+                    launchBackend = $launchBackend
+                    fallbackReason = $fallbackReason
+                    filedoExe = $filedoExe
                     since = [string]$wObj.since
                     seen = [string]$wObj.seen
                     seenMinutes = $seenMin
@@ -1720,8 +1864,15 @@ function Invoke-PqStatus {
                     }
                     $pinPart = "  pinned=$($w.pinnedRepo) [$modeLabel]"
                 }
+                $backendPart = ''
+                if ($w.launchBackend -ceq 'filedoHost') {
+                    $backendPart = "  backend=filedoHost$(if ($w.sessionId) { "(session=$($w.sessionId))" })"
+                }
+                elseif ($w.launchBackend) {
+                    $backendPart = "  backend=$($w.launchBackend)$(if ($w.fallbackReason) { "(fallback=$($w.fallbackReason))" })"
+                }
                 $seenPart = if ($null -ne $w.seenMinutes) { "  last seen $($w.seenMinutes) min ago" } else { '' }
-                "  slot {0}  pid={1}  alive={2}  target={3}{4}  since={5}{6}" -f $w.slot, $w.pid, $w.alive.ToString().ToLowerInvariant(), $targetStr, $pinPart, $w.since, $seenPart
+                "  slot {0}  pid={1}  alive={2}  target={3}{4}{5}  since={6}{7}" -f $w.slot, $w.pid, $w.alive.ToString().ToLowerInvariant(), $targetStr, $pinPart, $backendPart, $w.since, $seenPart
             }
         }
         if ($deadWorkers.Count -gt 0) {
@@ -2245,7 +2396,7 @@ function Invoke-PqBreaker {
 # Every verb of the INDEX code map; $null marks a verb whose handler a later phase adds.
 $verbs = [ordered]@{
     start = { Invoke-PqStart }; stop = { Invoke-PqStop }; status = { Invoke-PqStatus }; inbox = { Invoke-PqInbox }; log = { Invoke-PqLog }
-    watch = $null; tail = { Invoke-PqTail }; page = $null; pause = { Invoke-PqPause }; resume = { Invoke-PqResume }
+    watch = $null; tail = { Invoke-PqTail }; message = { Invoke-PqMessage }; page = $null; pause = { Invoke-PqPause }; resume = { Invoke-PqResume }
     hold = { Invoke-PqQueueWriter 'hold' }; release = { Invoke-PqQueueWriter 'release' }; pin = { Invoke-PqQueueWriter 'pin' }; unpin = { Invoke-PqQueueWriter 'unpin' }; move = { Invoke-PqMove }
     rank = { Invoke-PqRank }; arrange = { Invoke-PqArrange }; order = { Invoke-PqOrder }; finish = { Invoke-PqFinish }; agents = { Invoke-PqAgents }; reserve = { Invoke-PqReserve }; 'cross-audit' = { Invoke-PqCrossAudit }
     queue = { Invoke-PqQueue }; sync = { Invoke-PqSync }; tickets = { Invoke-PqTickets }; register = { Invoke-PqRegister }; list = { Invoke-PqList }; 'dry-run' = { Invoke-PqDryRun }

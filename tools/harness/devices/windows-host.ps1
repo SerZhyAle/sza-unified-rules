@@ -58,8 +58,8 @@
     Keep the lease after the call, for a series; end it with device-lease.ps1 -Verb Release -Id <leaseKey>.
 
 .PARAMETER AllowRestart
-    Let a command that restarts or shuts down the computer through although its entry says "restart": false. Only on the
-    owner's word for that computer.
+    Let a command that restarts, shuts down or puts to sleep the computer through although its entry says
+    "restart": false. Only on the owner's word for that computer.
 
 .PARAMETER Reason
     Free text kept in the lease and shown by device-lease Status; name the ticket.
@@ -111,7 +111,7 @@ $sshExe = if ($env:SZA_STAGE_SSH) { $env:SZA_STAGE_SSH } else { 'ssh' }
 $scpExe = if ($env:SZA_STAGE_SCP) { $env:SZA_STAGE_SCP } else { 'scp' }
 $sshOptions = @('-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15')
 $scpOptions = @('-q', '-r', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8')
-$restartPattern = '(?i)\b(Restart-Computer|Stop-Computer|shutdown(\.exe)?["'']?\s+[/-](r|s|p|g|sg|h|hybrid|o|fw)\b)'
+$restartPattern = '(?i)\b(Restart-Computer|Stop-Computer|shutdown(\.exe)?["'']?\s+[/-](r|s|p|g|sg|h|hybrid|o|fw)\b|filedo(\.exe)?["'']?\s+power\s([^\r\n;|]*?\s)?(shutdown|restart|sleep|hibernate)\b)'
 
 function Stop-Host([int]$Code, [string]$Message) {
     [Console]::Error.WriteLine("windows-host: $Message")
@@ -185,12 +185,14 @@ function ConvertTo-FileDoReadOnly([string[]]$Folders) {
         # FileDO treats bare "D:" as drive-relative; append "/" for a drive root (filedo:FILEDO-1822).
         if ($p -match '^[A-Za-z]:$') {
             $p = $p.ToUpperInvariant() + '/'
-            $normalizedRoots++
         }
         elseif ($p -match '^([A-Za-z]):/') {
             $p = $Matches[1].ToUpperInvariant() + $p.Substring(1)
         }
-        if ($seen.Add($p)) { $out.Add($p) }
+        if ($seen.Add($p)) {
+            $out.Add($p)
+            if ($p.EndsWith(':/')) { $normalizedRoots++ }
+        }
     }
     return [pscustomobject]@{
         Folders         = @($out)
@@ -225,8 +227,8 @@ function Test-FileDoHostEqual($Existing, $Desired) {
     if ($exName -cne $Desired.name -or $exSsh -cne $Desired.ssh -or $exKind -cne 'windows') { return $false }
     $hasDesiredRo = $null -ne $Desired.PSObject.Properties['readOnly']
     $exRoProp = $Existing.PSObject.Properties | Where-Object { $_.Name -ieq 'readOnly' } | Select-Object -First 1
-    $exRo = if ($exRoProp -and $null -ne $exRoProp.Value) { @($exRoProp.Value | ForEach-Object { [string]$_ }) } else { @() }
-    $wantRo = if ($hasDesiredRo) { @($Desired.readOnly | ForEach-Object { [string]$_ }) } else { @() }
+    $exRo = @(if ($exRoProp -and $null -ne $exRoProp.Value) { $exRoProp.Value | ForEach-Object { [string]$_ } })
+    $wantRo = @(if ($hasDesiredRo) { $Desired.readOnly | ForEach-Object { [string]$_ } })
     if ($exRo.Count -ne $wantRo.Count) { return $false }
     if ($hasDesiredRo -and -not $exRoProp) { return $false }
     if (-not $hasDesiredRo -and $exRoProp -and $null -ne $exRoProp.Value) { return $false }

@@ -41,7 +41,7 @@
       "id": "copy",
       "program": "filedo",
       "guard": true,
-      "mcpTools": ["copy"],
+      "mcpTools": ["copy", "copy_batch"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:copy|cp|fastcopy|synccopy|balanced|maxcopy|smartcopy|safecopy|offload|mirror)\\b",
       "bypassHeads": ["cp", "xcopy", "robocopy", "copy-item"],
       "guardRules": [
@@ -91,7 +91,7 @@
           "guardHint": "filedo copy <src> <dst> replace --json"
         }
       ],
-      "hookHint": "copy: 'filedo copy <src> <dst> [replace] --json'"
+      "hookHint": "copy: 'filedo copy <src> <dst> [replace] --json' (make a folder equal to another: 'filedo mirror <src> <dst> --yes --json')"
     },
     {
       "id": "compare_hash",
@@ -212,6 +212,7 @@
       "id": "archive_backup",
       "program": "filedo",
       "guard": true,
+      "mcpTools": ["read_archive"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:backup|restore|archive|secure|unsecure|reveal|fdsec)\\b",
       "bypassHeads": ["tar", "zip", "unzip", "7z", "7za", "compress-archive", "expand-archive"],
       "guardRules": [
@@ -765,7 +766,7 @@
       "id": "delete_move",
       "program": "filedo",
       "guard": true,
-      "mcpTools": ["delete", "move", "undo"],
+      "mcpTools": ["delete", "move", "move_batch", "undo"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:delete|del|rm|move|mv|undo)\\b",
       "bypassHeads": ["del", "rmdir", "erase", "remove-item", "mv", "move", "move-item", "ren", "rename-item"],
       "bypassHeadsRequireArg": ["rm"],
@@ -823,7 +824,7 @@
       "id": "text_ops",
       "program": "filedo",
       "guard": true,
-      "mcpTools": ["find_text", "read_text", "replace_text"],
+      "mcpTools": ["find_text", "read_text", "replace_text", "write_text"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:replace-text|text-replace|treplace|text-info|textinfo|tinfo)\\b",
       "bypassConditional": [
         {
@@ -890,8 +891,8 @@
         {
           "heads": ["grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls"],
           "evaluator": "shellRead",
-          "guardHint": "filedo find-text <path>.. --pattern <text> [--regex] [--context <N>] [--max-line-chars <N>] --compact --json",
-          "mcpHint": "filedo MCP find_text(paths=[<path>..], pattern=[<text>..], regex?, before?, after?, exclude-line?, max-line-chars?, compact:true)"
+          "guardHint": "filedo find-text <path>.. --pattern <text> [--regex] [--before <N>] [--after <N>] [--multiline] [--type <name>] [--gitignore] [--count] [--only-matching] [--max-line-chars <N>] --compact --json",
+          "mcpHint": "filedo MCP find_text(paths=[<path>..], pattern=[<text>..], regex?, before?, after?, multiline?, type?, gitignore?, count?, only-matching?, offset?, exclude-line?, max-line-chars?, compact:true)"
         },
         {
           "heads": ["set-content", "writealltext"],
@@ -963,7 +964,7 @@
       "program": "filedo",
       "guard": true,
       "mcpTools": ["processes", "past"],
-      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+query\\s+(?!ports\\b|adapters\\b|dns\\b)",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:query\\s+(?!ports\\b|adapters\\b|dns\\b|neighbors\\b)|task\\s+(?:show|register|remove)\\b)",
       "bypassHeads": [
         "get-process",
         "gps",
@@ -979,6 +980,8 @@
         "get-eventlog",
         "get-service",
         "get-scheduledtask",
+        "register-scheduledtask",
+        "unregister-scheduledtask",
         "get-appxpackage",
         "get-counter",
         "tasklist",
@@ -1008,7 +1011,7 @@
         },
         {
           "heads": ["schtasks"],
-          "regex": "(?i)(?:^|\\s)/query(?:\\s|$)"
+          "regex": "(?i)(?:^|\\s)/(?:query|create|delete)(?:\\s|$)"
         },
         {
           "heads": ["winget"],
@@ -1056,11 +1059,12 @@
           "mcpHint": "filedo MCP processes(name=[<exe>], pid=[<N>], details=true)"
         }
       ],
-      "hookHint": "system/process/OS queries: 'filedo query system|cpu|memory|processes|drives|devices|path|env|apps|registry|services|tasks|events --json'"
+      "hookHint": "system/process/OS queries: 'filedo query system|cpu|memory|processes|drives|devices|firmware|path|env|apps|certificates|registry|services|tasks|events --json'; scheduled tasks: 'filedo task show|register|remove <name> --json'"
     },
     {
       "id": "proc_run",
       "program": "filedo",
+      "mcpTools": ["background_run"],
       "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:run|job\\s+run)\\b",
       "bypassHeads": ["start-job", "wait-job", "receive-job"],
       "bypassConditional": [
@@ -1127,8 +1131,8 @@
       "id": "fs_meta",
       "program": "filedo",
       "guard": true,
-      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:unblock|link|prune)\\b",
-      "bypassHeads": ["unblock-file", "mklink", "get-authenticodesignature"],
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:unblock|link|prune|touch|attrib|mkdir)\\b",
+      "bypassHeads": ["unblock-file", "mklink", "get-authenticodesignature", "attrib", "touch"],
       "bypassConditional": [
         {
           "heads": ["new-item", "ni"],
@@ -1167,13 +1171,13 @@
           "guardHint": "filedo link <new-link> <target> --symlink --json"
         }
       ],
-      "hookHint": "unblock/links/prune: 'filedo unblock|link|prune .. --json' (file metadata: 'filedo <target> info --json')"
+      "hookHint": "unblock/links/prune/dates/attributes: 'filedo unblock|link|prune|touch|attrib .. --json' (file metadata: 'filedo <target> info --json')"
     },
     {
       "id": "net_fetch",
       "program": "filedo",
       "guard": true,
-      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:query\\s+(?:ports|adapters|dns)|probe(?:-port)?|fetch\\s+(?:check|get))\\b",
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+(?:query\\s+(?:ports|adapters|dns|neighbors)|ping|probe(?:-port)?|fetch\\s+(?:check|get))\\b",
       "bypassHeads": [
         "netstat",
         "get-nettcpconnection",
@@ -1182,7 +1186,11 @@
         "nslookup",
         "resolve-dnsname",
         "test-netconnection",
-        "tnc"
+        "tnc",
+        "ping",
+        "test-connection",
+        "arp",
+        "get-netneighbor"
       ],
       "bypassConditional": [
         {
@@ -1220,7 +1228,7 @@
           "guardHint": "filedo fetch get <url> <dst> --replace --json"
         }
       ],
-      "hookHint": "network/ports/DNS/downloads: 'filedo query ports|adapters|dns --json', 'filedo probe <host:port> --json', 'filedo fetch check|get <url> [<dst>] --json'"
+      "hookHint": "network/ports/DNS/downloads: 'filedo query ports|adapters|dns|neighbors --json', 'filedo ping <host> --json', 'filedo probe <host:port> --json', 'filedo fetch check|get <url> [<dst>] --json'"
     },
     {
       "id": "lock_watch",
@@ -1260,6 +1268,28 @@
       "bypassPatterns": ["(?i)\\bFileSystemWatcher\\b"],
       "hookSkipUiHeads": true,
       "hookHint": "locks/watch/tail: 'filedo lock acquire|status|release <file> --json', 'filedo watch <dir> --json', 'filedo tail <file> --json'"
+    },
+    {
+      "id": "power",
+      "program": "filedo",
+      "mcpTools": ["power"],
+      "ownPattern": "(?i)\\bfiledo(?:\\.exe)?\\s+power\\b",
+      "bypassHeads": ["restart-computer", "stop-computer"],
+      "bypassConditional": [
+        {
+          "heads": ["shutdown"],
+          "regex": "(?i)\\s['\"]?[/-](?:r|s|p|g|sg|h|hybrid|o|fw|l|a)\\b"
+        },
+        {
+          "heads": ["rundll32"],
+          "regex": "(?i)\\bSetSuspendState\\b"
+        },
+        {
+          "heads": ["nircmd"],
+          "regex": "(?i)\\s(?:monitor|standby|hibernate|exitwin)\\b"
+        }
+      ],
+      "hookHint": "power state of a computer: FileDO MCP 'power(action, host?, delay?, yes?)' or 'filedo power status|shutdown|restart|sleep|hibernate|screen-off|screen-on|wake|cancel [--host <name>] [--yes] --json' (the owner's PC only on their word)"
     },
     {
       "id": "window_find_wait",
@@ -1335,7 +1365,7 @@
     {
       "id": "os_settings",
       "program": "cyrflip",
-      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:screen\\s+(?:list|look|restore)|device\\s+(?:volume-get|volume-set|brightness-set|keep-awake|lock|screen-off|sleep|hibernate|restart|shutdown|power-cancel)|cursor\\s+restore|keepawake)\\b",
+      "ownPattern": "(?i)\\bcyrflip(?:\\.exe)?\\s+(?:screen\\s+(?:list|look|restore)|device\\s+(?:volume-get|volume-set|brightness-set|keep-awake|lock)|cursor\\s+restore|keepawake)\\b",
       "bypassPatterns": ["(?i)\\b(?:WmiMonitorBrightness(?:Methods)?|SetThreadExecutionState|AppsUseLightTheme|SystemUsesLightTheme)\\b"],
       "bypassConditional": [
         {

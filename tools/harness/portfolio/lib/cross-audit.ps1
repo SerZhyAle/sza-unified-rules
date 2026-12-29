@@ -573,7 +573,7 @@ function Select-PqCrossAuditAgent {
             continue
         }
         $max = [int](Get-PqValue $a 'maxParallel' 1)
-        if ((Get-PqAgentLiveCount $name) -ge $max) {
+        if ((Invoke-PqAgentLiveCount -Name $name -AgentRecord $a -Registry $Registry) -ge $max) {
             $fallbacks.Add(@{ from = $name; why = 'maxParallel' })
             $busy.Add($name)
             $hasTempUnavailable = $true
@@ -654,7 +654,7 @@ function Select-PqCrossAuditAgent {
                     }
                     else {
                         $max = [int](Get-PqValue $impl 'maxParallel' 1)
-                        if ((Get-PqAgentLiveCount $ImplementerAgent) -ge $max) {
+                        if ((Invoke-PqAgentLiveCount -Name $ImplementerAgent -AgentRecord $impl -Registry $Registry) -ge $max) {
                             $fallbacks.Add(@{ from = $ImplementerAgent; why = 'maxParallel' })
                             $hasTempUnavailable = $true
                         }

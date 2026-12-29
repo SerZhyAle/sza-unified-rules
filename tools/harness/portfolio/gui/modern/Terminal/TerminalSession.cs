@@ -45,6 +45,37 @@ namespace PQShell.Modern.Terminal
             string workingDirectory,
             string command,
             DateTimeOffset createdAtUtc)
+            : this(
+                sessionId,
+                projectKey,
+                sessionType,
+                title,
+                workingDirectory,
+                command,
+                createdAtUtc,
+                isHostBacked: false,
+                hostSessionId: string.Empty,
+                profile: string.Empty,
+                model: string.Empty,
+                logPath: string.Empty,
+                startedBy: string.Empty)
+        {
+        }
+
+        public TerminalSessionMetadata(
+            string sessionId,
+            string projectKey,
+            TerminalSessionType sessionType,
+            string title,
+            string workingDirectory,
+            string command,
+            DateTimeOffset createdAtUtc,
+            bool isHostBacked,
+            string? hostSessionId,
+            string? profile,
+            string? model,
+            string? logPath,
+            string? startedBy)
         {
             SessionId = sessionId;
             ProjectKey = projectKey;
@@ -53,6 +84,12 @@ namespace PQShell.Modern.Terminal
             WorkingDirectory = workingDirectory;
             Command = command;
             CreatedAtUtc = createdAtUtc;
+            IsHostBacked = isHostBacked;
+            HostSessionId = hostSessionId ?? string.Empty;
+            Profile = profile ?? string.Empty;
+            Model = model ?? string.Empty;
+            LogPath = logPath ?? string.Empty;
+            StartedBy = startedBy ?? string.Empty;
         }
 
         public string SessionId { get; }
@@ -62,6 +99,12 @@ namespace PQShell.Modern.Terminal
         public string WorkingDirectory { get; }
         public string Command { get; }
         public DateTimeOffset CreatedAtUtc { get; }
+        public bool IsHostBacked { get; }
+        public string HostSessionId { get; }
+        public string Profile { get; }
+        public string Model { get; }
+        public string LogPath { get; }
+        public string StartedBy { get; }
 
         public TerminalSessionMetadata WithTitle(string title)
         {
@@ -77,7 +120,37 @@ namespace PQShell.Modern.Terminal
                 title,
                 WorkingDirectory,
                 Command,
-                CreatedAtUtc);
+                CreatedAtUtc,
+                IsHostBacked,
+                HostSessionId,
+                Profile,
+                Model,
+                LogPath,
+                StartedBy);
+        }
+
+        public TerminalSessionMetadata WithHostMetadata(
+            bool? isHostBacked = null,
+            string? hostSessionId = null,
+            string? profile = null,
+            string? model = null,
+            string? logPath = null,
+            string? startedBy = null)
+        {
+            return new TerminalSessionMetadata(
+                SessionId,
+                ProjectKey,
+                SessionType,
+                Title,
+                WorkingDirectory,
+                Command,
+                CreatedAtUtc,
+                isHostBacked ?? IsHostBacked,
+                hostSessionId ?? HostSessionId,
+                profile ?? Profile,
+                model ?? Model,
+                logPath ?? LogPath,
+                startedBy ?? StartedBy);
         }
     }
 
@@ -99,6 +172,14 @@ namespace PQShell.Modern.Terminal
         public IReadOnlyDictionary<string, string>? EnvironmentVariables { get; set; }
         public bool EnableUtf8Environment { get; set; } = true;
         public int MirrorReplayBufferBytes { get; set; } = DefaultReplayBufferBytes;
+        public Func<IConPtyHost>? HostFactory { get; set; }
+        public bool IsHostBacked { get; set; }
+        public string HostSessionId { get; set; } = string.Empty;
+        public string Profile { get; set; } = string.Empty;
+        public string Model { get; set; } = string.Empty;
+        public string LogPath { get; set; } = string.Empty;
+        public string StartedBy { get; set; } = string.Empty;
+        public string? Prompt { get; set; }
     }
 
     /// <summary>
@@ -265,6 +346,89 @@ namespace PQShell.Modern.Terminal
     }
 
     /// <summary>
+    /// Minimal host-backing metadata and detach contract implemented by external session hosts
+    /// (such as <c>FileDoSessionHost</c>) so <see cref="TerminalSession"/> detaches on dispose
+    /// without coupling to a concrete host implementation.
+    /// </summary>
+    public interface IExternalTerminalHost : IConPtyHost
+    {
+        bool IsHostBacked { get; }
+        bool DetachOnDispose { get; }
+        string HostSessionId { get; }
+        string Profile { get; }
+        string Model { get; }
+        string LogPath { get; }
+        string StartedBy { get; }
+    }
+
+    /// <summary>
+    /// Pure-.NET delivery feedback returned by <see cref="IExternalControllableTerminalHost.SendExternalMessageAsync"/>.
+    /// </summary>
+    public sealed class ExternalHostMessageDeliveryResult
+    {
+        public ExternalHostMessageDeliveryResult(
+            bool ok,
+            string? deliveryMode,
+            string? sessionState,
+            string? reason,
+            string? error)
+        {
+            Ok = ok;
+            DeliveryMode = deliveryMode ?? string.Empty;
+            SessionState = sessionState ?? string.Empty;
+            Reason = reason ?? string.Empty;
+            Error = error ?? string.Empty;
+        }
+
+        public bool Ok { get; }
+        public string DeliveryMode { get; }
+        public string SessionState { get; }
+        public string Reason { get; }
+        public string Error { get; }
+    }
+
+    /// <summary>
+    /// Pure-.NET interrupt outcome returned by <see cref="IExternalControllableTerminalHost.InterruptExternalAsync"/>.
+    /// </summary>
+    public sealed class ExternalHostInterruptResult
+    {
+        public ExternalHostInterruptResult(
+            bool ok,
+            bool supported,
+            string? sessionState,
+            string? reason,
+            string? error)
+        {
+            Ok = ok;
+            Supported = supported;
+            SessionState = sessionState ?? string.Empty;
+            Reason = reason ?? string.Empty;
+            Error = error ?? string.Empty;
+        }
+
+        public bool Ok { get; }
+        public bool Supported { get; }
+        public string SessionState { get; }
+        public string Reason { get; }
+        public string Error { get; }
+    }
+
+    /// <summary>
+    /// Optional async message and turn-interrupt contract implemented by external session hosts
+    /// so RemoteBridge and UI controllers stay decoupled from concrete host classes.
+    /// </summary>
+    public interface IExternalControllableTerminalHost : IExternalTerminalHost
+    {
+        Task<ExternalHostMessageDeliveryResult> SendExternalMessageAsync(
+            string text,
+            string? sender = null,
+            CancellationToken cancellationToken = default);
+
+        Task<ExternalHostInterruptResult> InterruptExternalAsync(
+            CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
     /// Decoupled, UI-independent terminal session backed by an <see cref="IConPtyHost"/>.
     /// Survives tab closes, floating window closes, and screen locks until explicitly stopped.
     /// </summary>
@@ -305,7 +469,7 @@ namespace PQShell.Modern.Terminal
                 throw new ArgumentNullException(nameof(request));
             }
 
-            if (string.IsNullOrWhiteSpace(request.Command))
+            if (string.IsNullOrWhiteSpace(request.Command) && !request.IsHostBacked)
             {
                 throw new ArgumentException("Session command must not be empty.", nameof(request));
             }
@@ -313,10 +477,14 @@ namespace PQShell.Modern.Terminal
             ConPtyNative.ValidateDimensions(request.Columns, request.Rows);
 
             _request = request;
-            _hostFactory = hostFactory ?? (static () => new ConPtyProcess());
+            _hostFactory = request.HostFactory ?? hostFactory ?? (static () => new ConPtyProcess());
             _maxReplayBytes = request.MirrorReplayBufferBytes > 0
                 ? request.MirrorReplayBufferBytes
                 : TerminalSessionStartRequest.DefaultReplayBufferBytes;
+
+            string commandLabel = string.IsNullOrWhiteSpace(request.Command)
+                ? (!string.IsNullOrWhiteSpace(request.Profile) ? $"filedo session ({request.Profile.Trim()})" : "filedo session")
+                : request.Command;
 
             string sessionId = string.IsNullOrWhiteSpace(request.SessionId)
                 ? Guid.NewGuid().ToString("N")
@@ -334,13 +502,29 @@ namespace PQShell.Modern.Terminal
                 request.SessionType,
                 title,
                 request.WorkingDirectory ?? string.Empty,
-                request.Command,
-                DateTimeOffset.UtcNow);
+                commandLabel,
+                DateTimeOffset.UtcNow,
+                request.IsHostBacked,
+                request.HostSessionId,
+                request.Profile,
+                request.Model,
+                request.LogPath,
+                request.StartedBy);
             _columns = request.Columns;
             _rows = request.Rows;
         }
 
         public string SessionId => _metadata.SessionId;
+
+        public bool IsHostBacked
+        {
+            get { lock (_syncRoot) { return _metadata.IsHostBacked; } }
+        }
+
+        public IExternalTerminalHost? ManagedHost
+        {
+            get { lock (_syncRoot) { return _host as IExternalTerminalHost; } }
+        }
 
         public TerminalSessionMetadata Metadata
         {
@@ -412,6 +596,7 @@ namespace PQShell.Modern.Terminal
         public event EventHandler<TerminalMirrorChunk>? OutputChunkReceived;
         public event EventHandler<TerminalMirrorStateEvent>? StateChanged;
         public event EventHandler<TerminalMirrorResizeEvent>? Resized;
+        public event EventHandler<TerminalSessionMetadata>? MetadataChanged;
         public event EventHandler<int>? UiAttachmentChanged;
 
         public void Start()
@@ -460,6 +645,16 @@ namespace PQShell.Modern.Terminal
                 lock (_syncRoot)
                 {
                     _processId = host.ProcessId;
+                    if (host is IExternalTerminalHost managed)
+                    {
+                        _metadata = _metadata.WithHostMetadata(
+                            isHostBacked: true,
+                            hostSessionId: !string.IsNullOrWhiteSpace(managed.HostSessionId) ? managed.HostSessionId : _metadata.HostSessionId,
+                            profile: !string.IsNullOrWhiteSpace(managed.Profile) ? managed.Profile : _metadata.Profile,
+                            model: !string.IsNullOrWhiteSpace(managed.Model) ? managed.Model : _metadata.Model,
+                            logPath: !string.IsNullOrWhiteSpace(managed.LogPath) ? managed.LogPath : _metadata.LogPath,
+                            startedBy: !string.IsNullOrWhiteSpace(managed.StartedBy) ? managed.StartedBy : _metadata.StartedBy);
+                    }
                     if (_state == TerminalSessionState.Starting)
                     {
                         runningEvent = TransitionStateLocked(TerminalSessionState.Running, exitCode: null, reason: "started");
@@ -717,11 +912,160 @@ namespace PQShell.Modern.Terminal
             host?.Terminate(exitCode);
         }
 
-        public void UpdateTitle(string newTitle)
+        /// <summary>
+        /// Sends an attributed message through an <see cref="IExternalControllableTerminalHost"/>
+        /// and records a mirror input event. Returns <c>null</c> for local ConPTY sessions or
+        /// when the session is not alive.
+        /// </summary>
+        public async Task<ExternalHostMessageDeliveryResult?> SendHostMessageAsync(
+            string text,
+            string? sender = null,
+            CancellationToken cancellationToken = default)
         {
+            if (text == null)
+            {
+                throw new ArgumentNullException(nameof(text));
+            }
+
+            IExternalControllableTerminalHost? controllable;
             lock (_syncRoot)
             {
-                _metadata = _metadata.WithTitle(newTitle);
+                if (_disposed || !IsAliveCoreLocked() || _host is not IExternalControllableTerminalHost host)
+                {
+                    return null;
+                }
+                controllable = host;
+            }
+
+            ExternalHostMessageDeliveryResult result = await controllable
+                .SendExternalMessageAsync(text, sender, cancellationToken)
+                .ConfigureAwait(false);
+
+            TerminalMirrorInputEvent inputEvent;
+            List<MirrorSubscription> mirrors;
+            lock (_syncRoot)
+            {
+                long seq = ++_sequence;
+                inputEvent = new TerminalMirrorInputEvent(
+                    SessionId,
+                    seq,
+                    DateTimeOffset.UtcNow,
+                    Encoding.UTF8.GetByteCount(text),
+                    string.IsNullOrWhiteSpace(sender) ? "local" : sender.Trim(),
+                    isControlSignal: false);
+                mirrors = SnapshotMirrorsLocked();
+            }
+
+            EnqueueDispatch(() => DispatchInputEvent(mirrors, inputEvent));
+            return result;
+        }
+
+        /// <summary>
+        /// Sends a turn interrupt through an <see cref="IExternalControllableTerminalHost"/>
+        /// and records a mirror control-input event. Returns <c>null</c> for local ConPTY sessions
+        /// or when the session is not alive.
+        /// </summary>
+        public async Task<ExternalHostInterruptResult?> InterruptHostAsync(
+            string source = "ctrl-c",
+            CancellationToken cancellationToken = default)
+        {
+            IExternalControllableTerminalHost? controllable;
+            lock (_syncRoot)
+            {
+                if (_disposed || !IsAliveCoreLocked() || _host is not IExternalControllableTerminalHost host)
+                {
+                    return null;
+                }
+                controllable = host;
+            }
+
+            ExternalHostInterruptResult result = await controllable
+                .InterruptExternalAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            TerminalMirrorInputEvent inputEvent;
+            List<MirrorSubscription> mirrors;
+            lock (_syncRoot)
+            {
+                long seq = ++_sequence;
+                inputEvent = new TerminalMirrorInputEvent(
+                    SessionId,
+                    seq,
+                    DateTimeOffset.UtcNow,
+                    byteCount: 1,
+                    string.IsNullOrWhiteSpace(source) ? "ctrl-c" : source.Trim(),
+                    isControlSignal: true);
+                mirrors = SnapshotMirrorsLocked();
+            }
+
+            EnqueueDispatch(() => DispatchInputEvent(mirrors, inputEvent));
+            return result;
+        }
+
+        public void UpdateTitle(string newTitle)
+        {
+            TerminalSessionMetadata? updated = null;
+            lock (_syncRoot)
+            {
+                TerminalSessionMetadata next = _metadata.WithTitle(newTitle);
+                if (!string.Equals(next.Title, _metadata.Title, StringComparison.Ordinal))
+                {
+                    _metadata = next;
+                    updated = next;
+                }
+            }
+
+            if (updated != null)
+            {
+                RaiseMetadataChanged(updated);
+            }
+        }
+
+        public void UpdateHostMetadata(
+            string? hostSessionId = null,
+            string? profile = null,
+            string? model = null,
+            string? logPath = null,
+            string? startedBy = null)
+        {
+            TerminalSessionMetadata? updated = null;
+            lock (_syncRoot)
+            {
+                TerminalSessionMetadata next = _metadata.WithHostMetadata(
+                    isHostBacked: true,
+                    hostSessionId: hostSessionId,
+                    profile: profile,
+                    model: model,
+                    logPath: logPath,
+                    startedBy: startedBy);
+                bool changed = next.IsHostBacked != _metadata.IsHostBacked
+                    || !string.Equals(next.HostSessionId, _metadata.HostSessionId, StringComparison.Ordinal)
+                    || !string.Equals(next.Profile, _metadata.Profile, StringComparison.Ordinal)
+                    || !string.Equals(next.Model, _metadata.Model, StringComparison.Ordinal)
+                    || !string.Equals(next.LogPath, _metadata.LogPath, StringComparison.Ordinal)
+                    || !string.Equals(next.StartedBy, _metadata.StartedBy, StringComparison.Ordinal);
+                if (changed)
+                {
+                    _metadata = next;
+                    updated = next;
+                }
+            }
+
+            if (updated != null)
+            {
+                RaiseMetadataChanged(updated);
+            }
+        }
+
+        private void RaiseMetadataChanged(TerminalSessionMetadata metadata)
+        {
+            try
+            {
+                MetadataChanged?.Invoke(this, metadata);
+            }
+            catch
+            {
+                // Fault-isolate metadata subscribers.
             }
         }
 
@@ -844,13 +1188,17 @@ namespace PQShell.Modern.Terminal
             {
                 host.OutputReceived -= OnHostOutputReceived;
                 host.Exited -= OnHostExited;
-                try
+                bool detachOnly = host is IExternalTerminalHost managed && managed.DetachOnDispose;
+                if (!detachOnly)
                 {
-                    host.Terminate(1);
-                }
-                catch
-                {
-                    // Ignore termination errors during disposal.
+                    try
+                    {
+                        host.Terminate(1);
+                    }
+                    catch
+                    {
+                        // Ignore termination errors during disposal.
+                    }
                 }
                 SafeDispose(host);
             }

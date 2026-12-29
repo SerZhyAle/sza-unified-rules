@@ -532,14 +532,28 @@ empty: wait, see Waiting
   one `build` token, `emulator` a `build` and the `emulator` token, `device` takes no token and is worked like any other
   level: the robot does the work and parks the ticket in `BlockNeedUserTest` (the hardware check is yours). No line, or a word outside the four, is `build`. The caps are `resources.build` (3) and `resources.emulator`
   (1) in the registry; a token is a file `resources\<token>\<key>__<id>.json`, and one whose owner process is gone is
-  cleared. **When each permit is taken** (TASK-FLOW 0.91 section 66): `stage` by the dispatcher before the launch, held
+  cleared. **Single-source slot accounting** (`TASK-FLOW` 0.98 section 73 item D): `maxParallel`, `build`, and `emulator`
+  limits live solely in `repos.json`. Live host-backed and direct passes are deduplicated into one count per slot (by
+  `sessionId` first, plus startup-window ticket match before `sessionId` is persisted), so mixed pools never double-count
+  the same pass or exceed configured caps. **FileDO session resources reads**: when the installed FileDO build supports
+  `session resources`, `pq` queries `filedo session resources --json` once per worker turn for free physical memory, CPU
+  load, host slot holders, and device/lease occupancy, falling back to `device-lease.ps1 Status -Json` whenever FileDO is
+  disabled, missing, too old, reports `devicesStatus`/`leasesStatus` other than `"ok"`, reports any device with
+  `use: "unknown"`, or configures `devices.leasesDir` to a different directory. **Memory-floor wait**: optional
+  `resources.minFreeMemoryMb` (non-negative integer, default `0`; `ResourceCapInvalid` if malformed) combines with FileDO's
+  `sessions.minFreeMemoryMB` as `effectiveFloor = max(registry.resources.minFreeMemoryMb, snapshot.memory.minFreeMemoryMb)`.
+  When `effectiveFloor > 0` and physical memory is below the floor or unreadable (`"unknown"`, failing closed and never
+  treated as free), the worker starts no new pass, waits, prints why with exact MB numbers or `"unknown"`, and emits
+  deduplicated `dispatch.skip` (`why: "memoryFloor"`) and `resource.wait` (`resource: "memory"`) events (`EVENTS.md`
+  section 34). **When each permit is taken** (TASK-FLOW 0.91 section 66): `stage` by the dispatcher before the launch, held
   to the end of the pass (a `stage` ticket that cannot get it is skipped for a minute); `build` by
   `with-build-permit.ps1` around one command inside the pass (it waits up to 600 s, then exits 3); the emulator at the
   device claim (`android-device.ps1 boot`, exit 3 with `emulator slot full`), as a lease in `<root>\devices`. One
   emulator is always allowed; a second needs `resources.emulator` 2 or more and free physical memory of at least
   `resources.emulatorSecondMinFreeGb` (default 12) at the claim, and two is the most. A `build`
-  or `emulator` ticket is therefore launched even when those are taken. A token a killed pass left is removed by the
-  dispatcher when the pass ends. `pq status` lists the live leases.
+  or `emulator` ticket is therefore launched even when those are taken. A killed or stopped pass immediately stops its
+  host session and releases its `maxParallel` slot, `build`/`emulator`/`stage` tokens, and owned device leases.
+  `pq status` lists the live leases.
 - **`concurrent` and `fill`.** A `concurrent` repository takes at most its `maxWorkers` workers at once. With `fill`
   `breadth` in the registry, a repository that already has a worker waits for the projects that have none; `depth` (the
   default) lets the project at the top take every worker it may have first. Under `pq order list` `fill` is not read: a
@@ -933,6 +947,73 @@ the ticket waits for the primary provider's reset via temporary transient hold r
 providers (a free fallback agent may remain idle during the wait). Matched detector text is never stored in holds or
 events.
 
+### FileDO managed session host (`sessionHost`)
+
+An agent record may carry an optional `sessionHost` object (`TASK-FLOW` 0.97 section 72 and 0.98 section 73) to launch
+passes through FileDO's per-user managed session host instead of raw `ProcessStartInfo`, gaining live output streaming,
+operator messaging, and polite turn-interrupt `halt`:
+
+- `enabled` (boolean): turns host-backed launches on or off for this agent record.
+- `profile` (string): named profile configured under `sessions.profiles` in FileDO's `cli-settings.json` (optional only
+  when `enabled` is `false` and `reason` is non-empty).
+- `reason` (optional non-empty string): explains why a direct-only agent stays off the session host.
+- `graceSeconds` (optional integer `5`-`300`, default `60`): bounded wait for a wrap-up turn after `session interrupt`
+  before forcing `session stop --grace 5s` (own Job Object process-tree kill).
+- `filedoPath` (optional string): explicit path to `filedo.exe` overriding PATH / `FILEDO_CLI_EXE` discovery.
+
+Every moved provider ships with `halt: "sessionInterrupt"` and default-off `sessionHost.enabled: false` so each one can
+switch back independently to direct launch until `filedo.exe` is upgraded to a session-host build and
+`sessions.enabled: true` is configured in `cli-settings.json`:
+
+| Agent | Profile | Protocol | Notes (`envAllow` / rollback) |
+| --- | --- | --- | --- |
+| `codex` | `codex-pq` | `codex-app-server` | `node <codex.js> app-server`; canonical `envAllow` |
+| `claude` | `claude-pq` | `claude-stream-json` | Omits `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` so subscription passes never spend API credits |
+| `claude-api` | `claude-api-pq` | `claude-stream-json` | Adds `ANTHROPIC_API_KEY` (expanded from `%ANTHROPIC_CREDITS_API_KEY%`) |
+| `zai` | `zai-pq` | `claude-stream-json` | Adds `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `API_TIMEOUT_MS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` |
+| `gemini` | `gemini-pq` | `acp-stdio` | `agy acp --stdio --dangerously-skip-permissions` |
+| `gemini-claude` | `gemini-claude-pq` | `acp-stdio` | `agy acp --stdio --dangerously-skip-permissions` (separate quota pool) |
+| `mistral` | `mistral-pq` | `acp-stdio` | `vibe-acp.exe`; stays default-off pending `filedo:FILEDO-1934` live post-reset check; `enabled: false` switches back immediately to retained `vibe-acp-pass.ps1` |
+
+Two agents stay direct-only (still counted in unified slots) with explicit `sessionHost.reason` values:
+
+- `muse`: `enabled: false`, `reason: "muse-exec-pass.ps1 versioned installer wrapper; no FileDO structured adapter"`.
+- `gemini-plan`: `enabled: false`, `reason: "opencode run --standalone; no FileDO structured adapter"`.
+
+Example `codex-pq` entry in `cli-settings.json`:
+
+```json
+"sessions": {
+  "enabled": true,
+  "profiles": {
+    "codex-pq": {
+      "program": "<path-to-node.exe>",
+      "args": ["<path-to-@openai/codex/bin/codex.js>", "app-server"],
+      "protocol": "codex-app-server",
+      "model": "gpt-6.2-sol",
+      "envAllow": ["SZA_AGENT_ID", "SZA_AGENT_RUNTIME", "SZA_AGENT_MODEL", "SZA_QUEUE_INSTANCE",
+                   "SZA_TICKET_SOURCE", "SZA_PASS_TICKET", "SZA_PASS_LEASE", "SZA_PASS_COMPILE_LOCK",
+                   "SZA_PASS_PREAMBLE", "SZA_PASS_RESULT", "SZA_PASS_TEMP", "SZA_HARNESS_ROOT",
+                   "SZA_PROJECT_ROOT", "SZA_PORTFOLIO_ROOT", "SZA_PASS_ALLOWED_DOMAINS",
+                   "SZA_PASS_DOMAIN_MODE", "SZA_PQ_PERMIT_OWNER_PID", "SZA_PQ_PERMIT_REPO",
+                   "SZA_PQ_PERMIT_ID", "SZA_PQ_PERMIT_PASS", "SZA_PQ_CROSS_AUDIT",
+                   "SZA_PQ_IMPL_AGENT", "SZA_PQ_IMPL_MODEL", "SZA_PQ_CROSS_AUDIT_TRIGGER",
+                   "SZA_PQ_CROSS_AUDIT_BOUNCE", "SZA_PQ_CONCURRENT", "SZA_PQ_AGENT",
+                   "SZA_PQ_ROUTE_MAX", "SZA_PQ_AGENT_CEILING", "SZA_PQ_TICKET_GRADE",
+                   "FORCE_PROMPT_CACHING_5M", "TEMP", "TMP"]
+    }
+  }
+}
+```
+
+Repositories with a custom `envPrefix` should also list their prefixed agent variables in `envAllow`. When a host-enabled
+pass cannot probe or start the session host, the runner falls back automatically to the direct launch path, prints
+`launch backend: direct (fallback: <reason>)`, and records `launchBackend` (`direct` | `filedoHost`) and `fallbackReason`
+on `pass.launch` and `runs.jsonl`. Fallback reasons: `exe-missing`, `disabled`, `too-old`, `host-disabled`,
+`unknown-profile`, `host-refused`, `slot-full`, `memory-floor`, `env-not-allowed`, `depth-limit`, `session-limit`, `ipc-error`, and
+`start-refused`. Secret values expanded from `env` are redacted before reasons or errors are logged. `memory-floor`
+preserves exact MB numbers or `"unknown"` when physical memory cannot be read.
+
 A full agent is not a spent one (moved from TASK-FLOW 0.57 in 0.80). An agent record may carry `costTier` (`flat`,
 `subscription` or `metered`; `AgentCostTierInvalid` if invalid) and `spilloverFromMaxParallel` (true or false;
 `AgentSpilloverInvalid` if invalid; without it, false for `metered` and true otherwise). An agent
@@ -1129,7 +1210,7 @@ once. The default is `STOP`, every worker, level `pass`: each worker ends after 
 | --- | --- |
 | `drain` | take no new ticket; the ticket whose pass was in flight goes on with its next passes while they move it, then the target stops |
 | `pass` (default) | no new pass, not even the next one of the same ticket; the passes in flight end, then the worker ends |
-| `halt` | end the pass now; every agent record says `halt: none` (no polite interrupt exists), so it is a kill that is recorded as `pass.halt` |
+| `halt` | end the pass now; for host-backed agents with `halt: sessionInterrupt`, sends `session interrupt`, a wrap-up `session message`, waits up to `sessionHost.graceSeconds` (default 60), then calls `session stop --grace 5s` (own Job Object tree kill), recording `pass.halt` with `signal: "sessionInterrupt"`, `grace`, and `degradedToKill`; for `halt: none` or direct passes, kills at once |
 | `kill` (`PQ Stop Kill`, `-Kill`) | kill the process tree of the pass now |
 
 A target narrows it: `-Worker <n>`, `-Repo <key>`, `-Agent <name>` or `-Ticket <key:id>` (one of them). While the file
@@ -1158,10 +1239,16 @@ workers.
 
 ## Following a pass and reading the numbers
 
-`pq tail [<key:id>] [-Worker <n>]` follows what the agent of a running Claude pass is doing, from the transcript the pass
-writes as it works (`> the agent's words`, `. Read path` for a tool it called, `! text` for a tool error); it ends with the
-pass or on Ctrl+C and never touches the pass. The runner buffers another agent's output until its pass ends, so there is
-nothing to follow for a Codex or Gemini pass.
+`pq tail [<key:id>] [-Worker <n>]` follows what the agent of a running pass is doing (`> the agent's words`, `. Read path`
+for a tool it called, `! text` for a tool error); it ends with the pass or on Ctrl+C and never touches the pass. For a
+pass launched in `filedoHost`, `pq tail` and the worker live view read incremental output straight from the session host
+(`filedo session output`, falling back to `sessionLogPath` on IPC error) instead of searching CLI-private rollout or
+transcript files, and switch automatically if the active-child record reports `filedoHost` or falls back to `direct`.
+
+`pq message [<key:id>] [-Worker <n>] -Text <msg> [-Sender <id>] [-Json]` delivers an operator or script message into a
+running `filedoHost` pass (steering the active turn when supported), prints the delivery mode and sender attribution, and
+emits `pass.message` without logging the raw message text. It refuses direct/non-host passes (`NotSessionHost`, exit 3)
+and missing targets (exit 3).
 
 The worker window follows its own pass the same way, with no second window: every two seconds it prints the new records of
 the pass's live file, each with the time (`> the agent's words` in white, `. Read path` or `. Shell command` for a tool it
@@ -1270,13 +1357,13 @@ The portfolio root is `SZA_PORTFOLIO_ROOT`, else `%USERPROFILE%\.sza\portfolio`.
 | `repos.json` | the registry: repositories, `enabled`, `permissionMode`, `maxWorkers`, `pollSeconds`; a repository's `aliases` are the further names a phone ticket without a project is filed by ([INBOX-PACKET.md](docs/INBOX-PACKET.md) section 2.1.1) |
 | `STOP`, `STOP-worker__<n>`, `STOP-repo__<key>`, `STOP-agent__<name>`, `STOP-ticket__<key>__<id>` | present while a stop is requested, for everything or for one target; the level is in the file |
 | `PAUSE` | present while `pq pause` is in force |
-| `run\worker-<k>.json` | one live worker: pid, repository, ticket, agent, since, and optional busy-provider wait note (`waitAgent`, `waitAgents`, `waitSince`) |
+| `run\worker-<k>.json` | one live worker: pid, repository, ticket, agent, since, optional busy-provider wait note (`waitAgent`, `waitAgents`, `waitSince`), and optional session-host fields (`launchBackend`, `fallbackReason`, `sessionId`, `sessionLogPath`, `filedoExe`) |
 | `run\pass-sessions.json` | the newest 200 session ids `pq`'s own passes ran under, so their transcripts are not taken for yours |
 | `resources\<build\|emulator>\<key>__<id>.json` | a build or emulator token and who holds it |
 | `holds\<agent>.json` | an agent other than Claude held after a spent usage limit; delete the file to give it work again at once |
 | `run\repo-<key>.lock` | the repository a worker is in |
 | `run\ledger-<key>.json` | the last look at a repository's ledger, shared by the workers: the ticket rows and when each entered its status, so a move is written once |
-| `runs.jsonl` | one row per pass: run, pass, repository, ticket, status before and after, exit code, seconds, outcome; the rule or setting versions it ran under (`canon`, `plugin`, `registryHash`, `profileHash`) |
+| `runs.jsonl` | one row per pass: run, pass, repository, ticket, status before and after, exit code, seconds, outcome; optional `launchBackend` and `fallbackReason`; the rule or setting versions it ran under (`canon`, `plugin`, `registryHash`, `profileHash`) |
 | `log\events-<UTC day>.<writer>.jsonl` | every step as an event, for the newest 14 days |
 | `log\archive\events-<UTC day>.zip` | the older days, one zip per day; every `pq` reader reads them too |
 | `run\xrepo-said.json`, `run\thrash-said.json`, `run\quarantine.json` | what the log last said of a blocked or a held ticket, and persistent thrash quarantine state + release cutoffs (TASK-FLOW 0.59) |
@@ -1297,8 +1384,8 @@ minute). The events a loop writes: `run.start`, `run.end`, `rank.result`, `pass.
 `ticket.blocked`, `ticket.unblocked`, `xrepo.resolve`, `xrepo.cycle`, `agent.fallback`, `agent.hold`,
 `agent.resume`, `agent.probe`, `dispatch.skip`, `repo.discovered`, `repo.notready`, `repo.skipped` (a worktree or a copy of a registered repository), `repo.ready`, `repo.enabled`, `repo.occupied`,
 `repo.free`, `resource.acquire`, `resource.release`, `resource.wait`, `poll.change`, `poll.summary`, `ticket.thrash`,
-`intake.robotDraft`, `intake.robotThrottle`, `run.pause`, `run.resume`, `pass.halt`, `pass.kill`, `ticket.transition` (a status move, with who made it: robot, repo-runner or manual), `ticket.created` and `ingest.ledgerDiff` (the moves of one look at a ledger: at the first turn, after a ledger change seen while waiting, and after each pass), and `crossAudit.queued` / `crossAudit.done` (independent cross-model audit lifecycle). `pass.launch` and `pass.end` carry the model and the level in the envelope (`model`, `cx`),
-with `cxSource` on the launch. No line carries prompt text,
+`intake.robotDraft`, `intake.robotThrottle`, `run.pause`, `run.resume`, `pass.halt`, `pass.kill`, `pass.message`, `ticket.transition` (a status move, with who made it: robot, repo-runner or manual), `ticket.created` and `ingest.ledgerDiff` (the moves of one look at a ledger: at the first turn, after a ledger change seen while waiting, and after each pass), and `crossAudit.queued` / `crossAudit.done` (independent cross-model audit lifecycle). `pass.launch` and `pass.end` carry the model and the level in the envelope (`model`, `cx`),
+with `cxSource` (and optional `launchBackend` / `fallbackReason`) on the launch. No line carries prompt text,
 environment values or keys.
 
 ## When it does not do what you expect
@@ -1320,6 +1407,7 @@ environment values or keys.
 | `repository <key> is occupied` | a session of yours wrote a transcript there within `occupiedMinutes`, or holds a live lease or a live code or build lock: the robot goes past it to the next repository and looks again when the window can have run out (never sooner than half a minute); a session that ended is seen as gone after the window. A `pq start -Repo <key>` worker never prints it for transcripts of `<key>` - start the worker that way when you work in the repository yourself |
 | `waits for the stage resource` | every stage is held or leased; the ticket is skipped for a minute. Only a `Verify: stage` ticket waits here |
 | `emulator slot full` (inside a pass) | every emulator is leased (`pq status` lists the `Device leases`); the pass waits at the device claim and then ends with no status change |
+| `free memory <N> MB of <M> MB is below floor <F> MB` or `free memory is unknown (floor <F> MB)` | the worker waits without starting a new pass because available host memory is under `max(resources.minFreeMemoryMb, sessions.minFreeMemoryMB)` or unreadable (fail-closed `"unknown"`); free host RAM or adjust the floor |
 | `pq stop` says `no worker is running` | exit 3, nothing is written; a worker window may have been closed by force, see its state files in `run\` |
 | `paused - pq resume continues` | `PAUSE` is in the portfolio root: `pq resume` |
 
@@ -1350,7 +1438,7 @@ move is excluded for the rest of that run and the log says so.
 ## Not in this version
 
 Day 0 written into a repository that joins, the finding lifecycle events and the `from-telemetry` tickets, a daily digest,
-the live monitor page and a polite interrupt for `halt` are not part of `pq`. It is a loop, a rank, a few agents, a console and a log.
+and the live monitor page are not part of `pq`. It is a loop, a rank, a few agents, a console and a log.
 
 ## Checking the tool itself
 

@@ -170,6 +170,9 @@ namespace PQShell.Modern.Terminal
         private VoiceInputState _state = VoiceInputState.Unavailable;
         private string _promptText = string.Empty;
         private string _statusText = string.Empty;
+        private bool _isHostBackedSession;
+        private string _lastDeliveryMode = string.Empty;
+        private string _deliveryFeedbackText = string.Empty;
         private bool _disposed;
 
         public TerminalVoiceReplyController(TerminalSession? session = null, IVoiceInputProvider? provider = null)
@@ -231,11 +234,134 @@ namespace PQShell.Modern.Terminal
             }
         }
 
+        public bool IsHostBackedSession
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _isHostBackedSession;
+                }
+            }
+        }
+
+        public bool IsBarVisible
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return (_provider != null && _provider.IsAvailable) || _isHostBackedSession;
+                }
+            }
+        }
+
+        public string LastDeliveryMode
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _lastDeliveryMode;
+                }
+            }
+        }
+
+        public string DeliveryFeedbackText
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _deliveryFeedbackText;
+                }
+            }
+        }
+
         public event EventHandler<bool>? VisibilityChanged;
+        public event EventHandler<bool>? BarVisibilityChanged;
         public event EventHandler<VoiceInputState>? StateChanged;
         public event EventHandler<string>? PromptTextChanged;
+        public event EventHandler<string>? DeliveryFeedbackChanged;
         public event EventHandler<TerminalVoicePromptInsertedEventArgs>? DictatedTextInserted;
         public event EventHandler<TerminalVoicePromptSubmittedEventArgs>? PromptSubmitted;
+
+        public static string FormatDeliveryFeedback(
+            bool ok,
+            string? deliveryMode,
+            string? reason = null,
+            string? error = null)
+        {
+            string mode = (deliveryMode ?? string.Empty).Trim();
+            if (ok)
+            {
+                return mode.Length > 0 ? $"Delivered ({mode})" : "Delivered";
+            }
+
+            string detail = !string.IsNullOrWhiteSpace(reason)
+                ? reason.Trim()
+                : (!string.IsNullOrWhiteSpace(error) ? error.Trim() : "error");
+            return $"Delivery failed ({detail})";
+        }
+
+        public void SetHostBackedMode(bool isHostBacked)
+        {
+            bool wasBarVisible;
+            bool isBarVisible;
+            lock (_sync)
+            {
+                wasBarVisible = (_provider != null && _provider.IsAvailable) || _isHostBackedSession;
+                _isHostBackedSession = isHostBacked;
+                isBarVisible = (_provider != null && _provider.IsAvailable) || _isHostBackedSession;
+                if (!isHostBacked)
+                {
+                    _lastDeliveryMode = string.Empty;
+                    _deliveryFeedbackText = string.Empty;
+                }
+            }
+
+            if (wasBarVisible != isBarVisible)
+            {
+                BarVisibilityChanged?.Invoke(this, isBarVisible);
+            }
+        }
+
+        public void ReportDeliveryFeedback(
+            bool ok,
+            string? deliveryMode,
+            string? reason = null,
+            string? error = null)
+        {
+            string formatted = FormatDeliveryFeedback(ok, deliveryMode, reason, error);
+            string mode = (deliveryMode ?? string.Empty).Trim();
+            lock (_sync)
+            {
+                _lastDeliveryMode = mode;
+                _deliveryFeedbackText = formatted;
+                if (_state != VoiceInputState.Listening && _state != VoiceInputState.Transcribing)
+                {
+                    _statusText = formatted;
+                }
+            }
+
+            DeliveryFeedbackChanged?.Invoke(this, formatted);
+        }
+
+        public void ClearDeliveryFeedback()
+        {
+            bool changed;
+            lock (_sync)
+            {
+                changed = _lastDeliveryMode.Length > 0 || _deliveryFeedbackText.Length > 0;
+                _lastDeliveryMode = string.Empty;
+                _deliveryFeedbackText = string.Empty;
+            }
+
+            if (changed)
+            {
+                DeliveryFeedbackChanged?.Invoke(this, string.Empty);
+            }
+        }
 
         public static string SanitizeDictatedTextForPrompt(string? rawText)
         {
@@ -277,12 +403,15 @@ namespace PQShell.Modern.Terminal
             IVoiceInputProvider? oldProvider;
             bool wasVisible;
             bool isVisible;
+            bool wasBarVisible;
+            bool isBarVisible;
             VoiceInputState nextState;
 
             lock (_sync)
             {
                 oldProvider = _provider;
                 wasVisible = oldProvider != null && oldProvider.IsAvailable;
+                wasBarVisible = wasVisible || _isHostBackedSession;
                 if (ReferenceEquals(oldProvider, provider))
                 {
                     return;
@@ -301,21 +430,26 @@ namespace PQShell.Modern.Terminal
                     provider.StatusChanged += OnProviderStatusChanged;
                     isVisible = provider.IsAvailable;
                     nextState = isVisible ? VoiceInputState.Idle : VoiceInputState.Unavailable;
-                    _statusText = string.Empty;
+                    _statusText = _deliveryFeedbackText;
                 }
                 else
                 {
                     isVisible = false;
                     nextState = VoiceInputState.Unavailable;
-                    _statusText = string.Empty;
+                    _statusText = _deliveryFeedbackText;
                 }
 
+                isBarVisible = isVisible || _isHostBackedSession;
                 _state = nextState;
             }
 
             if (wasVisible != isVisible)
             {
                 VisibilityChanged?.Invoke(this, isVisible);
+            }
+            if (wasBarVisible != isBarVisible)
+            {
+                BarVisibilityChanged?.Invoke(this, isBarVisible);
             }
             StateChanged?.Invoke(this, nextState);
         }
@@ -499,8 +633,19 @@ namespace PQShell.Modern.Terminal
         private void OnProviderAvailabilityChanged(object? sender, bool isAvailable)
         {
             VoiceInputState nextState = isAvailable ? VoiceInputState.Idle : VoiceInputState.Unavailable;
-            UpdateState(nextState, string.Empty);
+            bool wasBarVisible;
+            bool isBarVisible;
+            lock (_sync)
+            {
+                wasBarVisible = (_state != VoiceInputState.Unavailable) || _isHostBackedSession;
+                isBarVisible = isAvailable || _isHostBackedSession;
+            }
+            UpdateState(nextState, _deliveryFeedbackText);
             VisibilityChanged?.Invoke(this, isAvailable);
+            if (wasBarVisible != isBarVisible)
+            {
+                BarVisibilityChanged?.Invoke(this, isBarVisible);
+            }
         }
 
         private void OnProviderStatusChanged(object? sender, VoiceDictationStatusEventArgs e)
@@ -553,7 +698,7 @@ namespace PQShell.Modern.Terminal
             LastChildFill = true;
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
-            Visibility = _controller.IsVoiceButtonVisible ? Visibility.Visible : Visibility.Collapsed;
+            Visibility = _controller.IsBarVisible ? Visibility.Visible : Visibility.Collapsed;
 
             AutomationProperties.SetName(this, "Terminal voice reply bar");
             AutomationProperties.SetAutomationId(this, "pqshell.terminal.voicebar");
@@ -620,8 +765,10 @@ namespace PQShell.Modern.Terminal
             _promptBox.TextChanged += OnPromptBoxTextChanged;
             _promptBox.PreviewKeyDown += OnPromptBoxPreviewKeyDown;
             _controller.VisibilityChanged += OnControllerVisibilityChanged;
+            _controller.BarVisibilityChanged += OnControllerBarVisibilityChanged;
             _controller.StateChanged += OnControllerStateChanged;
             _controller.PromptTextChanged += OnControllerPromptTextChanged;
+            _controller.DeliveryFeedbackChanged += OnControllerDeliveryFeedbackChanged;
             _palette.Changed += OnPaletteChanged;
         }
 
@@ -638,6 +785,26 @@ namespace PQShell.Modern.Terminal
             _controller.AttachSession(session);
         }
 
+        public void SetHostBackedMode(bool isHostBacked)
+        {
+            _controller.SetHostBackedMode(isHostBacked);
+            RunOnUiThread(() =>
+            {
+                _promptBox.Placeholder = isHostBacked
+                    ? "Message host session (review before sending).."
+                    : "Dictated reply (review before sending)..";
+            });
+        }
+
+        public void ReportDeliveryFeedback(
+            bool ok,
+            string? deliveryMode,
+            string? reason = null,
+            string? error = null)
+        {
+            _controller.ReportDeliveryFeedback(ok, deliveryMode, reason, error);
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -648,8 +815,10 @@ namespace PQShell.Modern.Terminal
             _promptBox.TextChanged -= OnPromptBoxTextChanged;
             _promptBox.PreviewKeyDown -= OnPromptBoxPreviewKeyDown;
             _controller.VisibilityChanged -= OnControllerVisibilityChanged;
+            _controller.BarVisibilityChanged -= OnControllerBarVisibilityChanged;
             _controller.StateChanged -= OnControllerStateChanged;
             _controller.PromptTextChanged -= OnControllerPromptTextChanged;
+            _controller.DeliveryFeedbackChanged -= OnControllerDeliveryFeedbackChanged;
             _palette.Changed -= OnPaletteChanged;
             _controller.Dispose();
         }
@@ -708,9 +877,28 @@ namespace PQShell.Modern.Terminal
 
         private void OnControllerVisibilityChanged(object? sender, bool isVisible)
         {
+            _ = isVisible;
             RunOnUiThread(() =>
             {
-                Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+                Visibility = _controller.IsBarVisible ? Visibility.Visible : Visibility.Collapsed;
+                _commandBar.Refresh();
+            });
+        }
+
+        private void OnControllerBarVisibilityChanged(object? sender, bool isBarVisible)
+        {
+            RunOnUiThread(() =>
+            {
+                Visibility = isBarVisible ? Visibility.Visible : Visibility.Collapsed;
+                _commandBar.Refresh();
+            });
+        }
+
+        private void OnControllerDeliveryFeedbackChanged(object? sender, string feedback)
+        {
+            RunOnUiThread(() =>
+            {
+                _statusElement.StatusText = feedback;
                 _commandBar.Refresh();
             });
         }

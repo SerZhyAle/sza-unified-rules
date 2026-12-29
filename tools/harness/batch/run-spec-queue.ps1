@@ -302,6 +302,7 @@ if (-not (Test-SzaFunction Set-SzaFileDoText)) {
 . (Join-Path $PSScriptRoot '_pass-usage.ps1')
 . (Join-Path $PSScriptRoot '_pass-bookkeeping.ps1')
 . (Join-Path $PSScriptRoot '_pass-processes.ps1')
+. (Join-Path $PSScriptRoot '_session-host-pass.ps1')
 . (Join-Path $PSScriptRoot '..\portfolio\lib\safety-net.ps1')
 . (Join-Path $PSScriptRoot '_context-handoff.ps1')
 . (Join-Path $PSScriptRoot '_idle-stall.ps1')
@@ -531,6 +532,7 @@ if ($AgentJson.Trim()) {
         exit 2
     }
 }
+$script:SessionHostConfig = Get-SzaSessionHostConfig -AgentRecord $script:AgentRecord
 # The pass's own effort (TASK-FLOW rule 42), when a record names one. A Claude pass names none; its
 # effort is resolved per ticket from the profile's effortByModel, by Resolve-ChildEffort below.
 $recordEffort = if ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'effort')) { [string]$script:AgentRecord.effort } else { '' }
@@ -547,11 +549,45 @@ if ([string]::IsNullOrWhiteSpace($PromptTemplate)) {
 $promptResolution = Resolve-SzaPromptTemplate -Template $PromptTemplate -Root $RepoRoot
 # The profile spells the placeholder {Id}; this script has always accepted {id}. Both work.
 $PromptTemplate = ([string]$promptResolution.template).Replace('{Id}', '{id}')
+function Resolve-ChildAgentRuntime {
+    param([string]$Provider = '', [string]$Command = '')
+    $p = $Provider.Trim().ToLowerInvariant()
+    switch ($p) {
+        { $_ -in @('claude', 'claude-api', 'claude-code', 'zai') } { return 'claude-code' }
+        { $_ -in @('codex', 'openai') }                            { return 'codex' }
+        { $_ -in @('gemini', 'gemini-claude', 'antigravity', 'agy') } { return 'antigravity' }
+        { $_ -in @('muse', 'muse-code', 'meta') }                  { return 'muse-code' }
+        { $_ -in @('mistral', 'vibe', 'mistral-vibe') }            { return 'mistral-vibe' }
+        { $_ -in @('gemini-plan', 'opencode') }                    { return 'opencode' }
+    }
+    $leaf = if (-not [string]::IsNullOrWhiteSpace($Command)) { [IO.Path]::GetFileNameWithoutExtension($Command).ToLowerInvariant() } else { '' }
+    switch -Regex ($leaf) {
+        '^claude$'                   { return 'claude-code' }
+        '^codex$'                    { return 'codex' }
+        '^(agy|antigravity)$'        { return 'antigravity' }
+        '^muse(-bin-[a-z0-9._-]+)?$' { return 'muse-code' }
+        '^opencode$'                 { return 'opencode' }
+        '^vibe-acp$'                 { return 'mistral-vibe' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($p)) { return $p }
+    return 'pq-robot'
+}
+
 $isClaudeChild = if ($null -ne $script:AgentRecord) {
     (Test-SzaHasProperty -Object $script:AgentRecord -Name 'name') -and [string]$script:AgentRecord.name -ceq 'claude'
 } else {
     [IO.Path]::GetFileNameWithoutExtension($runnerCommand) -ieq 'claude'
 }
+$script:RunnerProviderLabel = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PQ_AGENT)) { $env:SZA_PQ_AGENT }
+    elseif ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'name') -and [string]$script:AgentRecord.name) { [string]$script:AgentRecord.name }
+    else { [IO.Path]::GetFileNameWithoutExtension($runnerCommand) }
+$script:RunnerChildRuntime = Resolve-ChildAgentRuntime -Provider $script:RunnerProviderLabel -Command $runnerCommand
+Set-SzaEnv 'AGENT_RUNTIME' 'pq-robot'
+$env:SZA_AGENT_RUNTIME = 'pq-robot'
+Set-SzaEnv 'AGENT_MODEL' $null
+$env:SZA_AGENT_MODEL = $null
+Set-SzaEnv 'QUEUE_INSTANCE' $Instance
+$env:SZA_QUEUE_INSTANCE = $Instance
 $claudeCmd = Get-Command $runnerCommand -ErrorAction SilentlyContinue
 $claude = if ($claudeCmd) { $claudeCmd.Source } else { $null }
 if (-not $claude -and $runnerCommand -eq 'claude') {
@@ -563,7 +599,7 @@ if (-not $claude -and $runnerCommand -eq 'claude') {
     $fallback = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
     if (Test-SzaFileDoPath -Path $fallback) { $claude = $fallback }
 }
-if (-not $claude) {
+if (-not $claude -and -not $script:SessionHostConfig.Enabled) {
     # Name the instance and its command, not just "the CLI": a watchdog restarts a fallen instance
     # on a timer, so an instance pointed at a command this machine does not have would otherwise
     # fail identically and silently every interval, and the queue would lose that instance's share
@@ -604,6 +640,8 @@ if (-not $dirExists[0]) { New-SzaFileDoDirectory -Path $tempDir -Permanent }
 if (-not $dirExists[1]) { New-SzaFileDoDirectory -Path $runDir -Permanent }
 $journal = Join-Path $runDir ("runs-{0}.jsonl" -f $Instance)
 $activeChildFile = Join-Path $runDir ("child-{0}.json" -f $Instance)
+$tempActiveChildFile = Join-Path $tempDir ("active-child.{0}.json" -f $Instance)
+$haltMarkerFile = Join-Path $runDir ("halt-{0}.json" -f $Instance)
 
 function Confirm-RunDir {
     <#
@@ -695,19 +733,34 @@ function Get-ActiveQueueChildren {
         } catch {
             continue
         }
-        if (-not $data -or -not $data.pid) {
+        if (-not $data) {
+            if ($CleanStale) { Remove-SzaFileDoItem -Path $f.FullName -Permanent -NoUndo -IgnoreErrors }
+            continue
+        }
+        $isHost = ($data.PSObject.Properties['launchBackend'] -and [string]$data.launchBackend -ceq 'filedoHost' -and
+            $data.PSObject.Properties['sessionId'] -and -not [string]::IsNullOrWhiteSpace([string]$data.sessionId))
+        if (-not $data.pid -and -not $isHost) {
             if ($CleanStale) { Remove-SzaFileDoItem -Path $f.FullName -Permanent -NoUndo -IgnoreErrors }
             continue
         }
 
-        $start = $null
-        try { $start = Get-SzaFileDoProcessStart -ProcessId ([int]$data.pid) } catch { $start = $null }
         $alive = $false
-        if ($null -ne $start) {
-            if ($data.startTicks) {
-                $alive = ($start.LocalTicks -eq [int64]$data.startTicks)
-            } else {
-                $alive = $true
+        $procId = if ($data.PSObject.Properties['pid'] -and $data.pid) { [int]$data.pid } else { 0 }
+        $procStartTicks = if ($data.PSObject.Properties['startTicks'] -and $data.startTicks) { [int64]$data.startTicks } else { [int64]0 }
+        if ($isHost) {
+            $runnerPid = if ($data.PSObject.Properties['runnerPid'] -and $data.runnerPid) { [int]$data.runnerPid } else { 0 }
+            if ($runnerPid -gt 0) {
+                try { $alive = ($null -ne (Get-SzaFileDoProcessStart -ProcessId $runnerPid)) } catch { $alive = $false }
+            }
+        } elseif ($procId -gt 0) {
+            $start = $null
+            try { $start = Get-SzaFileDoProcessStart -ProcessId $procId } catch { $start = $null }
+            if ($null -ne $start) {
+                if ($procStartTicks) {
+                    $alive = ($start.LocalTicks -eq $procStartTicks)
+                } else {
+                    $alive = $true
+                }
             }
         }
 
@@ -718,14 +771,17 @@ function Get-ActiveQueueChildren {
             $t = [string]$data.ticket
             $title = if ($data.PSObject.Properties['title']) { [string]$data.title } else { Get-TicketTitle -Id $t }
             $results += [pscustomobject]@{
-                Instance   = $inst
-                ProcessId  = [int]$data.pid
-                Ticket     = $t
-                Title      = $title
-                StartedAt  = [string]$data.startedAt
-                StartTicks = [int64]$data.startTicks
-                File       = $f.FullName
-                Process    = $proc
+                Instance      = $inst
+                ProcessId     = $procId
+                Ticket        = $t
+                Title         = $title
+                StartedAt     = [string]$data.startedAt
+                StartTicks    = $procStartTicks
+                File          = $f.FullName
+                Process       = $proc
+                LaunchBackend = $(if ($isHost) { 'filedoHost' } else { 'direct' })
+                SessionId     = $(if ($isHost) { [string]$data.sessionId } else { '' })
+                FileDoExe     = $(if ($data.PSObject.Properties['filedoExe']) { [string]$data.filedoExe } else { '' })
             }
         } elseif ($CleanStale) {
             Remove-SzaFileDoItem -Path $f.FullName -Permanent -NoUndo -IgnoreErrors
@@ -735,7 +791,17 @@ function Get-ActiveQueueChildren {
 }
 $agentScope = if ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'name')) { [string]$script:AgentRecord.name } else { '' }
 $agentLimitPattern = ''
-if ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'limitPattern')) { $agentLimitPattern = [string]$script:AgentRecord.limitPattern }
+if ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'limitPattern')) {
+    $agentLimitPattern = [string]$script:AgentRecord.limitPattern
+} elseif ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'limitDetector') -and $null -ne $script:AgentRecord.limitDetector -and (Test-SzaHasProperty -Object $script:AgentRecord.limitDetector -Name 'pattern')) {
+    $agentLimitPattern = [string]$script:AgentRecord.limitDetector.pattern
+}
+$agentLimitResetOffset = ''
+if ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'limitResetOffset')) {
+    $agentLimitResetOffset = [string]$script:AgentRecord.limitResetOffset
+} elseif ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'limitDetector') -and $null -ne $script:AgentRecord.limitDetector -and (Test-SzaHasProperty -Object $script:AgentRecord.limitDetector -Name 'resetOffset')) {
+    $agentLimitResetOffset = [string]$script:AgentRecord.limitDetector.resetOffset
+}
 $limitHoldPath = Get-LimitHoldPath -RepoRoot $RepoRoot -Agent $agentScope
 
 # ---------------------------------------------------------------------------------------------
@@ -780,11 +846,14 @@ if ($Stop) {
         } else {
             $hasLeaseScript = Test-SzaFileDoPath -Path $leaseScript
             foreach ($v in $victims) {
-                Write-Host ("  -Kill: terminating pid {0}" -f $v.ProcessId) -ForegroundColor Red
-                Stop-ProcessTree -ProcessId $v.ProcessId
-                if (Test-SzaFileDoPath -Path $v.File) {
-                    Remove-SzaFileDoItem -Path $v.File -Permanent -NoUndo -IgnoreErrors
+                if ($v.LaunchBackend -ceq 'filedoHost' -and $v.SessionId) {
+                    Write-Host ("  -Kill: stopping session {0}" -f $v.SessionId) -ForegroundColor Red
+                    try { $null = Stop-SzaFileDoSession -SessionId $v.SessionId -Grace '1s' -FileDoPath $v.FileDoExe } catch { }
+                } else {
+                    Write-Host ("  -Kill: terminating pid {0}" -f $v.ProcessId) -ForegroundColor Red
+                    Stop-ProcessTree -ProcessId $v.ProcessId
                 }
+                Remove-SzaActiveChildRecord -RunChildPath $v.File -TempChildPath (Join-Path $tempDir ("active-child.{0}.json" -f $v.Instance))
                 if ($v.Ticket -and $hasLeaseScript) {
                     & pwsh -NoProfile -File $leaseScript -Verb Release -Id $v.Ticket -Force *> $null
                 }
@@ -919,8 +988,22 @@ function Get-NextQueuedTicket {
     if ($Exclude.Count -gt 0) { $pfArgs += @('-Exclude', ($Exclude -join ',')) }
     if (-not [string]::IsNullOrWhiteSpace($ClaimAs)) {
         $pfArgs += @('-Claim', '-ClaimAs', $ClaimAs, '-Reason', ("run-spec-queue {0}" -f $Instance))
+        $rtVar = Get-SzaEnvName 'AGENT_RUNTIME'
+        $priorRt = [System.Environment]::GetEnvironmentVariable($rtVar)
+        $priorSzaRt = $env:SZA_AGENT_RUNTIME
+        try {
+            if (-not [string]::IsNullOrWhiteSpace($script:RunnerChildRuntime)) {
+                [System.Environment]::SetEnvironmentVariable($rtVar, $script:RunnerChildRuntime)
+                $env:SZA_AGENT_RUNTIME = $script:RunnerChildRuntime
+            }
+            $raw = & pwsh @pfArgs 2>$null | Out-String
+        } finally {
+            [System.Environment]::SetEnvironmentVariable($rtVar, $priorRt)
+            $env:SZA_AGENT_RUNTIME = $priorSzaRt
+        }
+    } else {
+        $raw = & pwsh @pfArgs 2>$null | Out-String
     }
-    $raw = & pwsh @pfArgs 2>$null | Out-String
     if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
     try {
         $payload = $raw | ConvertFrom-Json
@@ -1316,21 +1399,42 @@ function Invoke-ChildLeaseClaim {
         same shape spec-next-preflight.ps1 -Claim attaches as `lease`: outcome claimed / already-mine
         / claim-lost / claim-error, plus the handoff path a later release can prove ownership with.
     #>
-    param([string] $Id, [string] $SessionId)
+    param([string] $Id, [string] $SessionId, [string] $Runtime = '', [string] $Model = '')
     $envName = Get-SzaEnvName 'AGENT_ID'
+    $rtVar = Get-SzaEnvName 'AGENT_RUNTIME'
+    $modVar = Get-SzaEnvName 'AGENT_MODEL'
     $prior = [System.Environment]::GetEnvironmentVariable($envName)
+    $priorRt = [System.Environment]::GetEnvironmentVariable($rtVar)
+    $priorSzaRt = $env:SZA_AGENT_RUNTIME
+    $priorMod = [System.Environment]::GetEnvironmentVariable($modVar)
+    $priorSzaMod = $env:SZA_AGENT_MODEL
     $raw = @()
     $code = $null
     try {
         # The child pwsh inherits this process's environment at spawn, so the claim speaks as the
         # child; the runner's own identity is restored at once.
         [System.Environment]::SetEnvironmentVariable($envName, $SessionId)
+        if (-not [string]::IsNullOrWhiteSpace($Runtime)) {
+            [System.Environment]::SetEnvironmentVariable($rtVar, $Runtime)
+            $env:SZA_AGENT_RUNTIME = $Runtime
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Model)) {
+            [System.Environment]::SetEnvironmentVariable($modVar, $Model)
+            $env:SZA_AGENT_MODEL = $Model
+        } else {
+            [System.Environment]::SetEnvironmentVariable($modVar, $null)
+            $env:SZA_AGENT_MODEL = $null
+        }
         $raw = @(& pwsh -NoProfile -File $leaseScript -Verb Claim -Id $Id -Reason ("run-spec-queue {0}" -f $Instance) -Json 2>$null)
         $code = $LASTEXITCODE
     } catch {
         $code = $null
     } finally {
         [System.Environment]::SetEnvironmentVariable($envName, $prior)
+        [System.Environment]::SetEnvironmentVariable($rtVar, $priorRt)
+        $env:SZA_AGENT_RUNTIME = $priorSzaRt
+        [System.Environment]::SetEnvironmentVariable($modVar, $priorMod)
+        $env:SZA_AGENT_MODEL = $priorSzaMod
     }
     $payload = $null
     $jsonLine = @($raw | ForEach-Object { [string]$_ } | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1)
@@ -1388,7 +1492,9 @@ function Add-RunRecord {
         [bool] $Progressed = $false,
         $SummarySnapshot = $null,
         [string] $LogFileRel = '',
-        $DomainDrift = $null
+        $DomainDrift = $null,
+        [string] $LaunchBackend = '',
+        [string] $FallbackReason = ''
     )
     $record = [pscustomobject][ordered]@{
         id           = $Id
@@ -1446,6 +1552,12 @@ function Add-RunRecord {
     }
     if ($null -ne $DomainDrift) {
         Add-Member -InputObject $record -NotePropertyName 'domainDrift' -NotePropertyValue $DomainDrift
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LaunchBackend)) {
+        Add-Member -InputObject $record -NotePropertyName 'launchBackend' -NotePropertyValue $LaunchBackend
+    }
+    if (-not [string]::IsNullOrWhiteSpace($FallbackReason)) {
+        Add-Member -InputObject $record -NotePropertyName 'fallbackReason' -NotePropertyValue $FallbackReason
     }
     $results.Add($record)
     # A row that cannot be written must not end the loop. This runs after the child is gone, so the
@@ -1973,7 +2085,8 @@ while ($true) {
     }
 
     if ($plannedSessionId -and $pickedFrom -ne 'queue') {
-        $reservation = Invoke-ChildLeaseClaim -Id $id -SessionId $plannedSessionId
+        $claimModel = if ($ticket) { Select-ModelFor -Ticket $ticket } else { '' }
+        $reservation = Invoke-ChildLeaseClaim -Id $id -SessionId $plannedSessionId -Runtime $script:RunnerChildRuntime -Model $claimModel
         if ($reservation.outcome -eq 'claim-lost') {
             Write-Host ''
             Write-Host ("  {0}: held by session {1} - not launching a child." -f $id, $reservation.held_by) -ForegroundColor Yellow
@@ -2102,6 +2215,15 @@ while ($true) {
     $domainDriftState = $null
     $domainDriftAudit = $null
     $domainDriftRow = $null
+    $usedSessionHost = $false
+    $launchBackend = 'direct'
+    $fallbackReason = ''
+    $hostSessionId = ''
+    $hostSessionLogPath = ''
+    $hostFileDoExe = ''
+    $hostSessionStopped = $false
+    $stepMarks = $null
+    $stepMarksAtStart = $null
     # The ceiling of this ticket's level, and what its handoff chain spent before this launch (HARNESS-PROFILE rule 17).
     $launchCeiling = Resolve-PassCeiling -Ceiling $passCeiling -Level $childComplexity
     $chainSpent = if ($chainSpend.ContainsKey($id)) { $chainSpend[$id] } else { $null }
@@ -2178,6 +2300,185 @@ while ($true) {
         # CANONR-1151: stage milestone and concise 3-5 line final summary directive for all providers.
         $consoleDirective = Get-PassConsoleDirective
         $prompt = Add-PassConsolePrompt -Prompt $prompt -Line $consoleDirective
+        $sessionId = $plannedSessionId
+
+        $passDomainMode = [string]$env:SZA_PASS_DOMAIN_MODE
+        $compileLockName = ''
+        if ($passDomainMode -ceq 'disjoint') {
+            $passCompileCheck = try { [string](Get-SzaProfileValue 'commands.compileCheck') } catch { '' }
+            if (-not [string]::IsNullOrWhiteSpace($passCompileCheck) -and (Test-CompileCheckRepoWide -Command $passCompileCheck)) {
+                $passBuildDomains = @()
+                try {
+                    $resolvedDomainClaim = Resolve-SzaTicketLockDomains -RepoPath $RepoRoot -SpecPath $specPath
+                    if ($resolvedDomainClaim.exclusive) {
+                        $passBuildDomains = [string[]]@('Build')
+                    } else {
+                        $passBuildDomains = [string[]]@($resolvedDomainClaim.buildDomains)
+                    }
+                } catch {
+                    $passBuildDomains = [string[]]@('Build')
+                }
+                $compileLockNames = @(Get-CompileCheckBuildLockNames -Command $passCompileCheck -DomainMode $passDomainMode -BuildDomains $passBuildDomains)
+                if ($compileLockNames.Count -gt 0) { $compileLockName = [string]$compileLockNames[0] }
+            }
+        }
+
+        # Prepare shared pass environment (for both FileDO session host and direct ProcessStartInfo).
+        $childRuntime = Resolve-ChildAgentRuntime -Provider $providerLabel -Command $runnerCommand
+        $rtVar = Get-SzaEnvName 'AGENT_RUNTIME'
+        $modVar = Get-SzaEnvName 'AGENT_MODEL'
+        $instVar = Get-SzaEnvName 'QUEUE_INSTANCE'
+        $enablePromptCaching5m = ($trialContext -and $isClaudeChild -and ($script:SessionHostConfig.Enabled -or (Test-ChildHelpLists '--strict-mcp-config')))
+        <# SZA_PASS_TEMP: the child's TEMP and TMP, for a machine that keeps build scratch on a volume the antivirus scans
+           asynchronously (a Windows Dev Drive). Read from this process first, then the owner's user value, so a worker
+           started before the owner set it still honours it. Unset: the child inherits this runner's TEMP. #>
+        $passTemp = [Environment]::GetEnvironmentVariable('SZA_PASS_TEMP')
+        if (-not $passTemp) { $passTemp = [Environment]::GetEnvironmentVariable('SZA_PASS_TEMP', 'User') }
+        $usablePassTemp = ''
+        if ($passTemp) {
+            try {
+                New-SzaFileDoDirectory -Path $passTemp -Permanent
+                $usablePassTemp = $passTemp
+            } catch {
+                Write-Host ("  temp           : SZA_PASS_TEMP '{0}' is not usable ({1}); the child keeps the runner's TEMP" -f $passTemp, $_.Exception.Message) -ForegroundColor Yellow
+            }
+        }
+        $passEnvBundle = Build-SzaPassEnvironment `
+            -AgentRecord $script:AgentRecord `
+            -SessionId $sessionId `
+            -AgentIdVar (Get-SzaEnvName 'AGENT_ID') `
+            -RuntimeVar $rtVar `
+            -ModelVar $modVar `
+            -InstanceVar $instVar `
+            -ChildRuntime $childRuntime `
+            -ChildModel $childModel `
+            -Instance $Instance `
+            -TicketId $id `
+            -Reservation $reservation `
+            -CompileLockName $compileLockName `
+            -Pass $pass `
+            -EnablePromptCaching5m $enablePromptCaching5m `
+            -PassTemp $usablePassTemp
+
+        $logFile = $null
+        $logFileRel = ''
+        $rawResultSummary = ''
+        $rawResultFilesCount = -1
+        if ($captureOutput) {
+            $logFile = Join-Path $runDir $(if ($agentScope) { "{0}.{1}.log" -f $id, $agentScope } else { "{0}.log" -f $id })
+            $logFileRel = if ($logFile.StartsWith($RepoRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                $logFile.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
+            } else { $logFile.Replace('\', '/') }
+            if (-not $compactMode) {
+                Write-Host ("  output -> {0}" -f $logFile) -ForegroundColor DarkGray
+            }
+        }
+
+        if ($crossAudit) {
+            $crossAuditConcurrent = Get-IsConcurrentRepo -Root $RepoRoot
+            if (-not $crossAuditConcurrent) { $crossAuditGitBefore = @(Get-GitDirtyPaths -RepoRoot $RepoRoot) }
+        }
+        if (@(Get-PassAllowedDomains).Count -gt 0) {
+            try {
+                $domainDriftState = Start-DomainDriftWatch -RepoRoot $RepoRoot -Id $id -SpecPath $specPath
+            } catch {
+                $domainDriftState = $null
+                Write-Host ("  run-spec-queue: domain drift watch failed to start for {0} - {1}" -f $id, $_.Exception.Message) -ForegroundColor DarkYellow
+            }
+        }
+        <# Agent CLIs write UTF-8. A worker window opens in the OEM code page (cp866), where an inherited console shows
+           their final message garbled, and .NET decodes a redirected stream with that same code page. Set just before the
+           launch. A process without a console refuses the setting. #>
+        try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
+        # CANONR-1268: before the launch, so the adb server is never a member of this pass's job.
+        $adbWatch = Start-SzaPassAdbServer -RepoPath $RepoRoot -Ticket $id
+
+        if ($script:SessionHostConfig.Enabled) {
+            if (Test-SzaFileDoPath -Path $haltMarkerFile) {
+                Remove-SzaFileDoItem -Path $haltMarkerFile -Permanent -NoUndo -IgnoreErrors
+            }
+            $hostStart = Start-SzaSessionHostPass `
+                -SessionHostConfig $script:SessionHostConfig `
+                -RepoRoot $RepoRoot `
+                -Prompt $prompt `
+                -TicketId $id `
+                -TicketTitle $ticketTitle `
+                -Model $childModel `
+                -Env $passEnvBundle.Env `
+                -SecretValues $passEnvBundle.SecretValues `
+                -Sender ("pq-$Instance")
+            if ($hostStart.ok) {
+                $usedSessionHost = $true
+                $launchBackend = 'filedoHost'
+                $hostSessionId = $hostStart.sessionId
+                $hostSessionLogPath = $hostStart.sessionLogPath
+                $hostFileDoExe = $hostStart.exe
+                Write-Host ("  launch backend: filedoHost (session={0}, profile={1})" -f $hostSessionId, $script:SessionHostConfig.Profile) -ForegroundColor Cyan
+                $childRecord = [ordered]@{
+                    schema         = 1
+                    pid            = 0
+                    startTicks     = 0
+                    instance       = $Instance
+                    ticket         = $id
+                    title          = $ticketTitle
+                    runnerPid      = $PID
+                    startedAt      = (Get-Date).ToString('s')
+                    launchBackend  = 'filedoHost'
+                    sessionId      = $hostSessionId
+                    sessionLogPath = $hostSessionLogPath
+                    filedoExe      = $hostFileDoExe
+                }
+                Confirm-RunDir
+                Write-SzaActiveChildRecord -RunChildPath $activeChildFile -TempChildPath $tempActiveChildFile -Record $childRecord
+                $waitHost = Wait-SzaSessionHostPass `
+                    -SessionId $hostSessionId `
+                    -FileDoExe $hostFileDoExe `
+                    -InitialState $hostStart.state `
+                    -SessionLogPath $hostSessionLogPath `
+                    -LogFile ([string]$logFile) `
+                    -CaptureOutput ([bool]$captureOutput) `
+                    -CompactMode ([bool]$compactMode) `
+                    -TicketId $id `
+                    -TitleSuffix $titleSuffix `
+                    -StatusBefore $statusBefore `
+                    -Started $started `
+                    -TimeoutMinutes $TimeoutMinutes `
+                    -StatusGraceMinutes $StatusGraceMinutes `
+                    -LaunchCeiling $launchCeiling `
+                    -ChainSpent $chainSpent `
+                    -Reservation $reservation `
+                    -LeaseScript $leaseScript `
+                    -LeaseDir (Get-LeaseStoreDir) `
+                    -HaltMarkerPath $haltMarkerFile `
+                    -SecretValues $passEnvBundle.SecretValues `
+                    -GetTicketStatusCallback { param($tid) Get-TicketStatus -Id $tid } `
+                    -GetStepMarkCountCallback { param($tid) Get-TicketStepMarkCount -Id $tid } `
+                    -UpdateLeaseHeartbeatCallback { param($tid, $ls, $ld, $res) Update-PassLeaseHeartbeat -Id $tid -LeaseScript $ls -LeaseDir $ld -Reservation $res } `
+                    -OnLogPathChanged {
+                        param($newLogPath)
+                        $hostSessionLogPath = $newLogPath
+                        $childRecord.sessionLogPath = $newLogPath
+                        try { Write-SzaActiveChildRecord -RunChildPath $activeChildFile -TempChildPath $tempActiveChildFile -Record $childRecord } catch { }
+                    }
+                $outcome = $waitHost.Outcome
+                $exitCode = $waitHost.ExitCode
+                $logBody = $waitHost.LogBody
+                $hostSessionStopped = $waitHost.SessionStopped
+                $hostSessionLogPath = $waitHost.SessionLogPath
+                $ceilingBoundary = $waitHost.CeilingBoundary
+                $stepMarks = $waitHost.StepMarks
+                $stepMarksAtStart = $waitHost.StepMarksAtStart
+            } else {
+                $launchBackend = 'direct'
+                $fallbackReason = $hostStart.fallbackReason
+                Write-Host ("  launch backend: direct (fallback: {0})" -f $fallbackReason) -ForegroundColor DarkYellow
+            }
+        }
+
+        if (-not $usedSessionHost) {
+        if (-not $claude) {
+            throw "instance '$Instance' fallback CLI '$runnerCommand' was not found on PATH."
+        }
         $childArgs = @(Expand-ChildArgs -Template $runnerArgsTemplate -Prompt $prompt `
                 -Mode $PermissionMode -Model $childModel -Effort (Resolve-ChildEffort -RecordEffort $recordEffort -Model $childModel))
 
@@ -2188,7 +2489,6 @@ while ($true) {
         # refuses --session-id beside --resume), or when the CLI does not list the flag in its --help.
         # The id itself was chosen before the pick (Get-PlannedChildSessionId), because the reservation
         # above was made in its name.
-        $sessionId = $plannedSessionId
         if ($sessionId -and (Test-ChildTakesSessionId) -and [array]::IndexOf($childArgs, '--session-id') -lt 0) {
             $childArgs += @('--session-id', $sessionId)
         }
@@ -2288,26 +2588,6 @@ while ($true) {
         $gradeAsk = if ($isClaudeChild -and $ModelPolicy -eq 'shape' -and -not $childComplexity) {
             'Before other ticket work, research the ticket and write its **Complexity:** line as a grade 0-100 (0-39 light, 40-69 medium, 70-100 hard) with the reason for your assessment.'
         } else { '' }
-        $passDomainMode = [string]$env:SZA_PASS_DOMAIN_MODE
-        $compileLockName = ''
-        if ($passDomainMode -ceq 'disjoint') {
-            $passCompileCheck = try { [string](Get-SzaProfileValue 'commands.compileCheck') } catch { '' }
-            if (-not [string]::IsNullOrWhiteSpace($passCompileCheck) -and (Test-CompileCheckRepoWide -Command $passCompileCheck)) {
-                $passBuildDomains = @()
-                try {
-                    $resolvedDomainClaim = Resolve-SzaTicketLockDomains -RepoPath $RepoRoot -SpecPath $specPath
-                    if ($resolvedDomainClaim.exclusive) {
-                        $passBuildDomains = [string[]]@('Build')
-                    } else {
-                        $passBuildDomains = [string[]]@($resolvedDomainClaim.buildDomains)
-                    }
-                } catch {
-                    $passBuildDomains = [string[]]@('Build')
-                }
-                $compileLockNames = @(Get-CompileCheckBuildLockNames -Command $passCompileCheck -DomainMode $passDomainMode -BuildDomains $passBuildDomains)
-                if ($compileLockNames.Count -gt 0) { $compileLockName = [string]$compileLockNames[0] }
-            }
-        }
         $finalAsk = 'Decisions: when one researched reversible option is clearly optimal (including routine minSdk, variant, default, or existing-config choices), take it silently under ### Assumed and continue instead of parking in BlockQuestions; never emit weak filler alternatives or rubber-stamp Q: lines. ' + $consoleDirective
         $tailAsk = @($gradeAsk, $splitAsk, $laneAsk, $finalAsk).Where({ $_ }) -join ' '
         if ($crossAuditAsk) { $tailAsk = @($crossAuditAsk, $tailAsk).Where({ $_ }) -join ' ' }
@@ -2336,7 +2616,6 @@ while ($true) {
                 }
             }
         }
-
         # ProcessStartInfo.ArgumentList, never Start-Process -ArgumentList. Start-Process joins the array
         # into one command line WITHOUT quoting, so an element containing a space is split at the space:
         # '/spec-all S1949' reached the CLI as '-p /spec-all' plus a stray 'S1949', and every child then
@@ -2351,16 +2630,7 @@ while ($true) {
         # environment and never reaches the registry or an argument list.
         if ($null -ne $script:AgentRecord -and (Test-SzaHasProperty -Object $script:AgentRecord -Name 'env') -and $null -ne $script:AgentRecord.env) {
             foreach ($pair in $script:AgentRecord.env.PSObject.Properties) {
-                # This process first, then the owner's user and machine values: a key set after this runner's parent started
-                # is in the registry but not in the environment it handed down.
-                $psi.Environment[[string]$pair.Name] = [regex]::Replace([string]$pair.Value, '%([A-Za-z0-9_]+)%', {
-                        param($m)
-                        $n = $m.Groups[1].Value
-                        $v = [Environment]::GetEnvironmentVariable($n)
-                        if (-not $v) { $v = [Environment]::GetEnvironmentVariable($n, 'User') }
-                        if (-not $v) { $v = [Environment]::GetEnvironmentVariable($n, 'Machine') }
-                        [string]$v
-                    })
+                $psi.Environment[[string]$pair.Name] = Expand-SzaAgentEnvValue -Value ([string]$pair.Value)
             }
         }
         if ($sessionId) {
@@ -2371,6 +2641,22 @@ while ($true) {
             $psi.Environment[(Get-SzaEnvName 'AGENT_ID')] = $sessionId
         } elseif ($psi.Environment.ContainsKey((Get-SzaEnvName 'AGENT_ID'))) {
             $psi.Environment.Remove((Get-SzaEnvName 'AGENT_ID'))
+        }
+        $psi.Environment[$rtVar] = $childRuntime
+        $psi.Environment['SZA_AGENT_RUNTIME'] = $childRuntime
+        if (-not [string]::IsNullOrWhiteSpace($childModel)) {
+            $psi.Environment[$modVar] = $childModel
+            $psi.Environment['SZA_AGENT_MODEL'] = $childModel
+        } else {
+            [void]$psi.Environment.Remove($modVar)
+            [void]$psi.Environment.Remove('SZA_AGENT_MODEL')
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Instance)) {
+            $psi.Environment[$instVar] = $Instance
+            $psi.Environment['SZA_QUEUE_INSTANCE'] = $Instance
+        } else {
+            [void]$psi.Environment.Remove($instVar)
+            [void]$psi.Environment.Remove('SZA_QUEUE_INSTANCE')
         }
         <# TASK-FLOW rule 3: a ticket this child files is born inside an unattended pass, and insert.ps1 writes
            source `robot` for it. Set for the child alone - never in this runner's own environment. #>
@@ -2388,64 +2674,23 @@ while ($true) {
             $psi.Environment['SZA_PASS_PREAMBLE'] = $pass.preamble
             $psi.Environment['SZA_PASS_RESULT'] = $pass.result
         }
-        if ($trialContext -and $isClaudeChild -and (Test-ChildHelpLists '--strict-mcp-config')) {
+        if ($enablePromptCaching5m) {
             # The third trial control, and the only one that is an environment variable: five-minute
             # prompt caching, set into the CHILD's environment alone - never a repository's settings
             # file, which the owner's interactive sessions share. Gated on the same probe as the flag,
             # because it is a Claude Code variable and no other CLI reads it.
             $psi.Environment['FORCE_PROMPT_CACHING_5M'] = '1'
         }
-        <# SZA_PASS_TEMP: the child's TEMP and TMP, for a machine that keeps build scratch on a volume the antivirus scans
-           asynchronously (a Windows Dev Drive). Read from this process first, then the owner's user value, so a worker
-           started before the owner set it still honours it. Unset: the child inherits this runner's TEMP. #>
-        $passTemp = [Environment]::GetEnvironmentVariable('SZA_PASS_TEMP')
-        if (-not $passTemp) { $passTemp = [Environment]::GetEnvironmentVariable('SZA_PASS_TEMP', 'User') }
-        if ($passTemp) {
-            try {
-                New-SzaFileDoDirectory -Path $passTemp -Permanent
-                $psi.Environment['TEMP'] = $passTemp
-                $psi.Environment['TMP'] = $passTemp
-            } catch {
-                Write-Host ("  temp           : SZA_PASS_TEMP '{0}' is not usable ({1}); the child keeps the runner's TEMP" -f $passTemp, $_.Exception.Message) -ForegroundColor Yellow
-            }
+        if ($usablePassTemp) {
+            $psi.Environment['TEMP'] = $usablePassTemp
+            $psi.Environment['TMP'] = $usablePassTemp
         }
-
-        $logFile = $null
-        $logFileRel = ''
-        $rawResultSummary = ''
-        $rawResultFilesCount = -1
         if ($captureOutput) {
-            $logFile = Join-Path $runDir $(if ($agentScope) { "{0}.{1}.log" -f $id, $agentScope } else { "{0}.log" -f $id })
-            $logFileRel = if ($logFile.StartsWith($RepoRoot, [StringComparison]::OrdinalIgnoreCase)) {
-                $logFile.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
-            } else { $logFile.Replace('\', '/') }
             $psi.RedirectStandardOutput = $true
             $psi.RedirectStandardError = $true
-            if (-not $compactMode) {
-                Write-Host ("  output -> {0}" -f $logFile) -ForegroundColor DarkGray
-            }
         }
-
-        if ($crossAudit) {
-            $crossAuditConcurrent = Get-IsConcurrentRepo -Root $RepoRoot
-            if (-not $crossAuditConcurrent) { $crossAuditGitBefore = @(Get-GitDirtyPaths -RepoRoot $RepoRoot) }
-        }
-        if (@(Get-PassAllowedDomains).Count -gt 0) {
-            try {
-                $domainDriftState = Start-DomainDriftWatch -RepoRoot $RepoRoot -Id $id -SpecPath $specPath
-            } catch {
-                $domainDriftState = $null
-                Write-Host ("  run-spec-queue: domain drift watch failed to start for {0} - {1}" -f $id, $_.Exception.Message) -ForegroundColor DarkYellow
-            }
-        }
-        <# Agent CLIs write UTF-8. A worker window opens in the OEM code page (cp866), where an inherited console shows
-           their final message garbled, and .NET decodes a redirected stream with that same code page. Set just before the
-           launch. A process without a console refuses the setting. #>
-        try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
         # CANONR-0874: the job is made before the launch and takes the child at once, so everything the child
         # starts is a member - capped, and swept when the pass ends.
-        # CANONR-1268: before the launch, so the adb server is never a member of this pass's job.
-        $adbWatch = Start-SzaPassAdbServer -RepoPath $RepoRoot -Ticket $id
         try { $passJob = New-SzaPassJob }
         catch { Write-Host ("  processes      : no job for this pass ({0}); nothing is capped or swept" -f $_.Exception.Message) -ForegroundColor Yellow }
         $proc = [System.Diagnostics.Process]::Start($psi)
@@ -2465,19 +2710,23 @@ while ($true) {
         $childStartTicks = 0
         try { $childStartTicks = $proc.StartTime.Ticks } catch { $childStartTicks = 0 }
         $childRecord = [ordered]@{
-            schema     = 1
-            pid        = $proc.Id
-            startTicks = $childStartTicks
-            instance   = $Instance
-            ticket     = $id
-            title      = $ticketTitle
-            runnerPid  = $PID
-            startedAt  = (Get-Date).ToString('s')
+            schema        = 1
+            pid           = $proc.Id
+            startTicks    = $childStartTicks
+            instance      = $Instance
+            ticket        = $id
+            title         = $ticketTitle
+            runnerPid     = $PID
+            startedAt     = (Get-Date).ToString('s')
+            launchBackend = 'direct'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($fallbackReason)) {
+            $childRecord.fallbackReason = $fallbackReason
         }
         # The previous child may have cleaned temp\ away; a throw here lands in the catch below as
         # 'launch-failed' while this child is already running untracked.
         Confirm-RunDir
-        Set-SzaFileDoText -Path $activeChildFile -Content ($childRecord | ConvertTo-Json -Compress) -Replace -Bom
+        Write-SzaActiveChildRecord -RunChildPath $activeChildFile -TempChildPath $tempActiveChildFile -Record $childRecord
 
         # Start draining before waiting. A redirected pipe that fills while nobody reads it blocks
         # the child forever, and the timeout below would then report a hang this script caused.
@@ -2631,7 +2880,7 @@ while ($true) {
                     Write-Host ("  {0}: {1}. Waiting up to 60 seconds for the child to exit; the pass then ends without a relaunch." -f $id, $ceilingBoundary)
                     if (-not $proc.WaitForExit(60000)) {
                         Stop-ProcessTree -ProcessId $proc.Id
-                        if (-not $proc.WaitForExit(5000)) { throw "Child process $($proc.Id) is still running." }
+                        if ($proc -and -not $proc.WaitForExit(5000)) { throw "Child process $($proc.Id) is still running." }
                     }
                     $exitCode = $proc.ExitCode
                     break
@@ -2810,6 +3059,9 @@ while ($true) {
                     $errText = $errCap.GetText()
                     if ($errText) { $body += "`n--- stderr ---`n" + $errText }
                 }
+                if ($passEnvBundle -and $passEnvBundle.SecretValues.Count -gt 0) {
+                    $body = Protect-SzaFileDoSessionText -Text $body -Secrets $passEnvBundle.SecretValues
+                }
                 $logBody = $body
                 Confirm-RunDir
                 Set-SzaFileDoText -Path $logFile -Content $body -Replace -Bom
@@ -2817,14 +3069,19 @@ while ($true) {
                 Write-Host ("  run-spec-queue: could not write {0} - {1}" -f $logFile, $_.Exception.Message) -ForegroundColor DarkYellow
             }
         }
+        } # end if (-not $usedSessionHost)
 
         # TASK-FLOW 0.56 item E: a child the CLI ended at the --max-budget-usd it was given reached the cost ceiling.
         # Its exit is non-zero; the CLI's message in the output's tail says so, else the measured cost does.
         if ($outcome -eq 'ok' -and $null -ne $cliBudget -and $null -ne $exitCode -and [int]$exitCode -ne 0) {
             $budgetUsd = $null
             try {
-                $budgetTranscript = Find-ChildTranscript -SessionId $sessionId
-                $budgetUsage = Get-PassUsage -TranscriptPath $budgetTranscript -SessionId $sessionId
+                if ($usedSessionHost) {
+                    $budgetUsage = Get-ClaudeStreamJsonPassUsage -LogBody $logBody -Model $childModel -SessionId $sessionId
+                } else {
+                    $budgetTranscript = Find-ChildTranscript -SessionId $sessionId
+                    $budgetUsage = Get-PassUsage -TranscriptPath $budgetTranscript -SessionId $sessionId
+                }
                 if ($null -ne $budgetUsage -and $budgetUsage.priceAsOf) { $budgetUsd = $budgetUsage.costUsd }
             } catch {
                 $budgetUsd = $null
@@ -2851,6 +3108,8 @@ while ($true) {
                 } else {
                     $logFile.Replace('\', '/')
                 }
+            } elseif ($usedSessionHost) {
+                if (-not [string]::IsNullOrWhiteSpace($hostSessionLogPath)) { $hostSessionLogPath.Replace('\', '/') } else { "session $hostSessionId" }
             } elseif ($sessionId) {
                 $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
                 if ($transcript) {
@@ -2873,7 +3132,7 @@ while ($true) {
                 Write-Host ("  run-spec-queue: could not set timeout status note for {0} - {1}" -f $id, $_.Exception.Message) -ForegroundColor DarkYellow
             }
         }
-        if (-not $proc.WaitForExit(5000)) { throw "Child process $($proc.Id) is still running." }
+        if ($proc -and -not $proc.WaitForExit(5000)) { throw "Child process $($proc.Id) is still running." }
 
         $recAfter = Get-TicketRecord -Id $id
         $statusAfter = [string]$recAfter.status
@@ -2969,6 +3228,20 @@ while ($true) {
         $outcome = 'launch-failed'
         Write-Host ("  run-spec-queue: could not complete the pass for {0}{2} - {1}" -f $id, $_.Exception.Message, $titleSuffix) -ForegroundColor Red
     } finally {
+        if ($hostSessionId -and -not $hostSessionStopped) {
+            $canRelease = $false
+            try {
+                $stopHostRes = Stop-SzaFileDoSession -SessionId $hostSessionId -Grace '5s' -FileDoPath $hostFileDoExe
+                if ($stopHostRes.ok -or $stopHostRes.reason -cin @('not-found', 'ended')) {
+                    $hostSessionStopped = $true
+                    $canRelease = $true
+                } else {
+                    Write-Warning "run-spec-queue: could not stop session ${hostSessionId}: $($stopHostRes.error)"
+                }
+            } catch {
+                Write-Warning "run-spec-queue: could not stop session ${hostSessionId}: $($_.Exception.Message)"
+            }
+        }
         if ($proc -and -not $proc.HasExited) {
             $canRelease = $false
             try {
@@ -2982,17 +3255,21 @@ while ($true) {
         # stopped keeps its job, which takes it down when this runner exits.
         if ($canRelease -and $passJob) { Complete-SzaPassJob -Job $passJob -Ticket $id }
         if ($adbWatch) { Write-SzaPassAdbServerEnd -Watch $adbWatch -Ticket $id }
-        if ($canRelease -and $proc -and (Test-SzaFileDoPath -Path $activeChildFile)) {
-            Remove-SzaFileDoItem -Path $activeChildFile -Permanent -NoUndo -IgnoreErrors
+        $passStarted = ($null -ne $proc) -or (-not [string]::IsNullOrWhiteSpace($hostSessionId))
+        if ($canRelease -and $passStarted) {
+            Remove-SzaActiveChildRecord -RunChildPath $activeChildFile -TempChildPath $tempActiveChildFile
+            if (Test-SzaFileDoPath -Path $haltMarkerFile) {
+                Remove-SzaFileDoItem -Path $haltMarkerFile -Permanent -NoUndo -IgnoreErrors
+            }
         }
-        if ($canRelease -and ($reservation -or ($proc -and $outcome -ne 'claim-lost'))) {
+        if ($canRelease -and ($reservation -or ($passStarted -and $outcome -ne 'claim-lost'))) {
             Release-PassLease -Id $id -LeaseScript $leaseScript -Reservation $reservation
         }
         # CANONR-0643: the child is gone here (exited on its own, or stopped above with a successful wait),
         # so every device lease its session still holds would otherwise orphan until the Device wall clock.
-        # Skipped exactly when the child may still run ($canRelease is false) or never started ($proc is null).
+        # Skipped exactly when the child may still run ($canRelease is false) or never started ($passStarted is false).
         $deviceOwnerSession = if (-not [string]::IsNullOrWhiteSpace($identitySessionId)) { $identitySessionId } elseif (-not [string]::IsNullOrWhiteSpace($sessionId)) { $sessionId } else { '' }
-        if ($canRelease -and $proc -and -not [string]::IsNullOrWhiteSpace($deviceOwnerSession)) {
+        if ($canRelease -and $passStarted -and -not [string]::IsNullOrWhiteSpace($deviceOwnerSession)) {
             try {
                 $deviceLeaseScript = Get-SzaHarnessScript 'devices/device-lease.ps1'
                 if (Test-SzaFileDoPath -Path $deviceLeaseScript) {
@@ -3020,8 +3297,12 @@ while ($true) {
     $limitSignal = $null
     if ($outcome -in @('ok', 'timeout', 'child-failed', 'context-handoff', 'ceiling-hit', 'idle-stall')) {
         try {
-            $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
-            $limitSignal = Get-LimitSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode -Pattern $agentLimitPattern
+            if ($usedSessionHost) {
+                $limitSignal = Get-SzaSessionHostLimitSignal -LogBody $logBody -ExitCode $exitCode -Pattern $agentLimitPattern -ResetOffset $agentLimitResetOffset
+            } else {
+                $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
+                $limitSignal = Get-LimitSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode -Pattern $agentLimitPattern
+            }
         } catch {
             $limitSignal = $null
         }
@@ -3030,8 +3311,12 @@ while ($true) {
     $providerErrorSignal = $null
     if ($outcome -in @('ok', 'timeout', 'context-handoff', 'ceiling-hit', 'idle-stall') -or ($null -ne $exitCode -and [int]$exitCode -ne 0)) {
         try {
-            $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
-            $providerErrorSignal = Get-ProviderErrorSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode
+            if ($usedSessionHost) {
+                $providerErrorSignal = Get-SzaSessionHostProviderErrorSignal -LogBody $logBody -ExitCode $exitCode
+            } else {
+                $transcript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
+                $providerErrorSignal = Get-ProviderErrorSignal -TranscriptPath $transcript -LogBody $logBody -ExitCode $exitCode
+            }
         } catch {
             $providerErrorSignal = $null
         }
@@ -3063,25 +3348,33 @@ while ($true) {
     $passUsage = $null
     if ($outcome -notin @('launch-failed', 'claim-lost-before-launch')) {
         try {
-            $passTranscript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
-            $passUsage = Get-PassUsage -TranscriptPath $passTranscript -SessionId $sessionId
-            # No Claude transcript: a codex child is known by the banner in its captured output.
-            if ($null -eq $passUsage) { $passUsage = Get-CodexPassUsage -LogBody $logBody }
-            # A Mistral Vibe ACP child prints a [vibe] USAGE footer in its captured output.
-            if ($null -eq $passUsage) { $passUsage = Get-MistralPassUsage -LogBody $logBody }
-            # An agy child prints no totals: they are in the transcript of the session it opened.
-            if ($null -eq $passUsage -and [IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'agy') {
-                $geminiSessionId = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
-                $passUsage = Get-GeminiPassUsage -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $geminiSessionId
-            }
-            # OpenCode (gemini-plan) and Muse Code keep the counts in their own session store only.
-            if ($null -eq $passUsage) {
-                $store = if ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'opencode') { 'opencode' }
-                elseif ([string]$logBody -match '(?m)^\[muse\] ') { 'muse' }
-                else { '' }
-                if ($store) {
-                    $storeSessionId = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
-                    $passUsage = Get-StorePassUsage -Store $store -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $storeSessionId
+            if ($usedSessionHost) {
+                $passUsage = Get-ClaudeStreamJsonPassUsage -LogBody $logBody -Model $childModel -SessionId $sessionId
+                if ($null -eq $passUsage) { $passUsage = Get-CodexJsonRpcPassUsage -LogBody $logBody -Model $childModel }
+                if ($null -eq $passUsage) { $passUsage = Get-AcpJsonRpcPassUsage -LogBody $logBody -Model $childModel }
+            } else {
+                $passTranscript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { $null }
+                $passUsage = Get-PassUsage -TranscriptPath $passTranscript -SessionId $sessionId
+                # No Claude transcript: a codex child is known by the banner in its captured output (or JSON-RPC host log).
+                if ($null -eq $passUsage) { $passUsage = Get-CodexPassUsage -LogBody $logBody -Model $childModel }
+                # A Mistral Vibe ACP child prints a [vibe] USAGE footer in its captured output (or JSON-RPC host log).
+                if ($null -eq $passUsage) { $passUsage = Get-MistralPassUsage -LogBody $logBody -Model $childModel }
+                # An ACP stdio host session (gemini, gemini-claude, mistral) reports usage_update / session/prompt result.usage.
+                if ($null -eq $passUsage) { $passUsage = Get-AcpJsonRpcPassUsage -LogBody $logBody -Model $childModel }
+                # An agy child prints no totals: they are in the transcript of the session it opened.
+                if ($null -eq $passUsage -and [IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'agy') {
+                    $geminiSessionId = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
+                    $passUsage = Get-GeminiPassUsage -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $geminiSessionId
+                }
+                # OpenCode (gemini-plan) and Muse Code keep the counts in their own session store only.
+                if ($null -eq $passUsage) {
+                    $store = if ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'opencode') { 'opencode' }
+                    elseif ([string]$logBody -match '(?m)^\[muse\] ') { 'muse' }
+                    else { '' }
+                    if ($store) {
+                        $storeSessionId = if ($identitySessionId) { $identitySessionId } else { [string]$sessionId }
+                        $passUsage = Get-StorePassUsage -Store $store -TicketId $id -RepoRoot $RepoRoot -Since $started -SessionId $storeSessionId
+                    }
                 }
             }
         } catch {
@@ -3233,14 +3526,14 @@ while ($true) {
     }
     $passResultSnap = $null
     try {
-        $snapTranscript = if ($sessionId) { Find-ChildTranscript -SessionId $sessionId } else { '' }
+        $snapTranscript = if (-not $usedSessionHost -and $sessionId) { Find-ChildTranscript -SessionId $sessionId } else { '' }
         $passResultSnap = Get-PassResultSnapshot -ResultSummary $rawResultSummary -ResultFilesCount $rawResultFilesCount -LogBody $logBody -TranscriptPath ([string]$snapTranscript) -CommandName ([IO.Path]::GetFileNameWithoutExtension([string]$claude))
     } catch { $passResultSnap = $null }
     $runRecord = Add-RunRecord -Id $id -ChildModel $childModel -StatusBefore $statusBefore `
             -StatusAfter $statusAfter -Moved $moved -Outcome $outcome -ExitCode $exitCode `
             -Minutes $elapsed -Complexity $childComplexity -Usage $passUsage -SpecHash $specHashAfter `
             -Progressed $progressed -SummarySnapshot $passResultSnap -LogFileRel $logFileRel `
-            -DomainDrift $domainDriftRow
+            -DomainDrift $domainDriftRow -LaunchBackend $launchBackend -FallbackReason $fallbackReason
 
     # Read AFTER the row is written, and forced fresh, so the series includes the run that just
     # ended. The count is attached to the in-memory record only - the journal is the input to this

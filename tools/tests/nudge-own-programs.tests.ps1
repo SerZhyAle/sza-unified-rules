@@ -234,6 +234,13 @@ $cases = @(
     @{ name = 'SendKeys warns';               json = (Claude-Payload 'pwsh -NoProfile -Command "[System.Windows.Forms.SendKeys]::SendWait(''a'')"'); expectWarn = $true; contain = 'CyrFlip.exe control'; agy = $false }
     @{ name = 'theme registry write warns';   json = (Claude-Payload 'pwsh -NoProfile -Command "Set-ItemProperty -Path $p -Name AppsUseLightTheme -Value 0"'); expectWarn = $true; contain = 'screen look'; agy = $false }
     @{ name = 'nircmd volume warns';          json = (Claude-Payload 'nircmd setsysvolume 32768');                                        expectWarn = $true;  contain = 'device volume-set';   agy = $false }
+    # CANONR-1430: the power family.
+    @{ name = 'Restart-Computer warns';       json = (Claude-Payload 'Restart-Computer -Force');                                          expectWarn = $true;  contain = 'filedo power';        agy = $false }
+    @{ name = 'shutdown /r warns';            json = (Claude-Payload 'shutdown /r /t 0');                                                 expectWarn = $true;  contain = 'filedo power';        agy = $false }
+    @{ name = 'SetSuspendState warns';        json = (Claude-Payload 'rundll32 powrprof.dll,SetSuspendState 0,1,0');                      expectWarn = $true;  contain = 'filedo power';        agy = $false }
+    @{ name = 'nircmd standby warns';         json = (Claude-Payload 'nircmd standby');                                                   expectWarn = $true;  contain = 'filedo power';        agy = $false }
+    @{ name = 'filedo power silent';          json = (Claude-Payload 'filedo power status --json');                                       expectWarn = $false; contain = '';                    agy = $false }
+    @{ name = 'shutdown /? silent';           json = (Claude-Payload 'shutdown /?');                                                      expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'CyrFlip record silent';        json = (Claude-Payload 'CyrFlip.exe record window --seconds 5');                            expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'CyrFlip volume silent';        json = (Claude-Payload 'CyrFlip.exe device volume-set --level 20');                         expectWarn = $false; contain = '';                    agy = $false }
     @{ name = 'rg SendKeys silent';           json = (Claude-Payload 'rg SendKeys src/');                                                 expectWarn = $true;  contain = 'filedo find-text'; agy = $false }
@@ -469,6 +476,11 @@ $cases = @(
     @{ name = '0946 Get-Service warns';       json = (Claude-CwdPayload 'Get-Service wuauserv' $pilotDir 'PowerShell');                    expectExit = 0; expectWarn = $true; contain = 'filedo query'; pathOverride = $fakeBinWith }
     @{ name = '0946 sc query warns';          json = (Claude-Payload 'sc query wuauserv');                                                 expectWarn = $true;  contain = 'filedo query';        agy = $false }
     @{ name = '0946 schtasks /query warns';   json = (Claude-Payload 'schtasks /query /fo list');                                          expectWarn = $true;  contain = 'filedo query';        agy = $false }
+    @{ name = '1427 schtasks /create warns';  json = (Claude-Payload 'schtasks /create /tn Demo /tr a.exe /sc daily');                     expectWarn = $true;  contain = 'filedo task show|register|remove'; agy = $false }
+    @{ name = '1427 Register-ScheduledTask';  json = (Claude-CwdPayload 'Register-ScheduledTask -TaskName Demo -Action $a' $otherDir 'PowerShell'); expectWarn = $true; contain = 'filedo task show|register|remove'; agy = $false }
+    @{ name = '1427 attrib warns';            json = (Claude-Payload 'attrib +r a.txt');                                                   expectWarn = $true;  contain = 'touch|attrib';        agy = $false }
+    @{ name = '1427 touch warns';             json = (Claude-Payload 'touch a.txt');                                                       expectWarn = $true;  contain = 'touch|attrib';        agy = $false }
+    @{ name = '1427 ping warns';              json = (Claude-Payload 'ping HW11');                                                         expectWarn = $true;  contain = 'filedo ping <host>';  agy = $false }
     @{ name = '0946 winget list warns';       json = (Claude-Payload 'winget list');                                                       expectWarn = $true;  contain = 'filedo query';        agy = $false }
     @{ name = '0946 where.exe warns';         json = (Claude-Payload 'where.exe git');                                                     expectWarn = $true;  contain = 'filedo query';        agy = $false }
     @{ name = '0946 ps where alias silent';   json = (Claude-CwdPayload 'Get-Item . | where { $_.Exists }' $otherDir 'PowerShell');        expectWarn = $false; contain = '';                    agy = $false }

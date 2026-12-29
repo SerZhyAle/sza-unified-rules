@@ -29,6 +29,9 @@
 if (-not (Test-SzaFunction Get-SzaFileDoTextLines)) {
     . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1')
 }
+if (-not (Test-SzaFunction Invoke-SzaFileDoSessionInterrupt)) {
+    . (Join-Path $PSScriptRoot '..\..\lib\filedo-session.ps1')
+}
 $script:PqProviderStreaks = @{}
 # Transient state-file replace retry schedule (CANONR-0387): 5 attempts with 50..200 ms sleeps (~0.5 s), well under the 10 s state lock.
 $script:PqMoveRetryDelaysMs = @(50, 100, 150, 200)
@@ -42,6 +45,8 @@ $script:PqWaitPollMsOverride = 0
 $script:PqIdleWaitSliceMs = 5000
 # Cooldown before retrying a failed code-change reload when watched file write times have not changed (CANONR-0696).
 $script:PqCodeRetryCooldownSeconds = 30
+# Cached result of probing whether the installed filedo CLI supports `session resources` (TASK-FLOW 0.98).
+$script:PqSessionResourcesSupportCache = $null
 
 # The rater and the escalation of rule 71 (TASK-FLOW 0.32, S0139), read by Start-PqLoop; loaded here so every loader of
 # this file has them. They call agents.ps1 and events.ps1 at run time only.
@@ -527,6 +532,143 @@ function Send-PqDiskHold {
     Write-Host "ticket $tk waits - $(Format-PqDiskHold $Hold) - the next ticket is taken"
 }
 
+# TASK-FLOW 0.98 section 73 item B: registry free-memory floor (default 0 disables registry floor).
+function Get-PqRegistryMinFreeMemoryMb($Registry) {
+    if ($null -eq $Registry) { return 0L }
+    $res = Get-PqValue $Registry 'resources'
+    if ($null -eq $res) { return 0L }
+    $raw = Get-PqValue $res 'minFreeMemoryMb' $null
+    if ($null -eq $raw) { return 0L }
+    $val = ConvertTo-SzaOptionalLong $raw
+    if ($null -eq $val -or $val -lt 0) { return 0L }
+    return [long]$val
+}
+
+# TASK-FLOW 0.98 section 73 item C: cached probe for `filedo session resources` support.
+function Test-PqFileDoSessionResourcesSupported {
+    param([string]$FileDoPath = '')
+    $resolved = Resolve-SzaFileDoSessionExe -FileDoPath $FileDoPath
+    if (-not $resolved.ok) { return $false }
+    $exe = [string]$resolved.exe
+    $ticks = 0L
+    try { $ticks = [IO.File]::GetLastWriteTimeUtc($exe).Ticks } catch { $ticks = 0L }
+    $disableFlag = [string][Environment]::GetEnvironmentVariable('FILEDO_CLI_DISABLE')
+    $cacheKey = "$exe|$ticks|$disableFlag"
+    if ($null -ne $script:PqSessionResourcesSupportCache -and [string]$script:PqSessionResourcesSupportCache.key -ceq $cacheKey) {
+        return [bool]$script:PqSessionResourcesSupportCache.supported
+    }
+    $probe = Test-SzaFileDoSessionResourcesSupported -FileDoPath $exe
+    $supported = [bool]($probe.ok -and $probe.supported)
+    $script:PqSessionResourcesSupportCache = [pscustomobject]@{
+        key       = $cacheKey
+        supported = $supported
+    }
+    return $supported
+}
+
+# TASK-FLOW 0.98 section 73 item C: fail-closed memory-floor check combining registry and snapshot floors.
+function Get-PqMemoryFloorHold {
+    param(
+        $Registry = $null,
+        [string]$FileDoPath = '',
+        [AllowNull()]$Snapshot = $null,
+        [AllowNull()]$Supported = $null
+    )
+    $regFloor = Get-PqRegistryMinFreeMemoryMb $Registry
+    if ($null -eq $Snapshot) {
+        $isSup = if ($null -ne $Supported) { [bool]$Supported } else { Test-PqFileDoSessionResourcesSupported -FileDoPath $FileDoPath }
+        if (-not $isSup) { return $null }
+        $Snapshot = Get-SzaFileDoSessionResources -FileDoPath $FileDoPath
+    }
+    $mem = Get-SzaSessionProp -Object $Snapshot -Name 'memory'
+    $snapFloorRaw = ConvertTo-SzaOptionalLong (Get-SzaSessionPropAny -Object $mem -Names @('minFreeMemoryMb', 'minFreeMemoryMB'))
+    $snapFloor = if ($null -ne $snapFloorRaw -and $snapFloorRaw -ge 0) { [long]$snapFloorRaw } else { 0L }
+    $effectiveFloor = [Math]::Max($regFloor, $snapFloor)
+    if ($effectiveFloor -le 0) { return $null }
+
+    $memStatus = ([string](Get-SzaSessionProp -Object $mem -Name 'status' '')).Trim()
+    $availMb = ConvertTo-SzaOptionalLong (Get-SzaSessionPropAny -Object $mem -Names @('availableMb', 'availableMB'))
+    $totalMb = ConvertTo-SzaOptionalLong (Get-SzaSessionPropAny -Object $mem -Names @('totalMb', 'totalMB'))
+    $memErr = ([string](Get-SzaSessionProp -Object $mem -Name 'error' '')).Trim()
+    if (-not $memErr) { $memErr = ([string](Get-SzaSessionProp -Object $Snapshot -Name 'error' '')).Trim() }
+
+    $validNumbers = ($null -ne $availMb -and $null -ne $totalMb -and $availMb -ge 0 -and $totalMb -gt 0 -and $availMb -le $totalMb)
+    if ($memStatus -cne 'ok' -or -not $validNumbers) {
+        return [pscustomobject]@{
+            blocked         = $true
+            status          = 'unknown'
+            availableMb     = $null
+            totalMb         = $null
+            floorMb         = $effectiveFloor
+            registryFloorMb = $regFloor
+            hostFloorMb     = $snapFloor
+            error           = $(if ($memErr) { $memErr } else { 'physical memory could not be read' })
+        }
+    }
+    if ([long]$availMb -lt $effectiveFloor) {
+        return [pscustomobject]@{
+            blocked         = $true
+            status          = 'ok'
+            availableMb     = [long]$availMb
+            totalMb         = [long]$totalMb
+            floorMb         = $effectiveFloor
+            registryFloorMb = $regFloor
+            hostFloorMb     = $snapFloor
+            error           = ''
+        }
+    }
+    return $null
+}
+
+function Format-PqMemoryFloorHold([Parameter(Mandatory)]$Hold) {
+    if ([string]$Hold.status -ceq 'ok' -and $null -ne $Hold.availableMb -and $null -ne $Hold.totalMb) {
+        return "free memory $($Hold.availableMb) MB of $($Hold.totalMb) MB is below floor $($Hold.floorMb) MB"
+    }
+    $errPart = if (-not [string]::IsNullOrWhiteSpace([string]$Hold.error)) { "; $($Hold.error)" } else { '' }
+    return "free memory is unknown (floor $($Hold.floorMb) MB$errPart)"
+}
+
+# TASK-FLOW 0.98 / EVENTS.md section 34: deduplicated memory-floor wait events and console message.
+function Send-PqMemoryFloorWait {
+    param(
+        [Parameter(Mandatory)][hashtable]$State,
+        $Log,
+        [string]$RunId = '',
+        [int]$Slot = 0,
+        [string]$RepoKey = '',
+        [string]$TicketId = '',
+        [string]$Verify = 'edit',
+        [Parameter(Mandatory)]$Hold
+    )
+    $capInt = [int][Math]::Min([long][int]::MaxValue, [long]$Hold.floorMb)
+    if (-not (Test-PqResourceWaitEventDue -State $State -TicketKey '__memoryFloor__' -Why 'memoryFloor' -Resource 'memory' -Verify ([string]$Hold.status) -Held 0 -Cap $capInt)) {
+        return $false
+    }
+    $isOk = ([string]$Hold.status -ceq 'ok' -and $null -ne $Hold.availableMb -and $null -ne $Hold.totalMb)
+    $skipD = [ordered]@{
+        why          = 'memoryFloor'
+        floorMb      = [long]$Hold.floorMb
+        memoryStatus = [string]$Hold.status
+    }
+    $waitD = [ordered]@{
+        resource     = 'memory'
+        verify       = $(if ($Verify) { $Verify } else { 'edit' })
+        held         = $(if ($isOk) { [long]$Hold.availableMb } else { -1L })
+        cap          = [long]$Hold.floorMb
+        memoryStatus = [string]$Hold.status
+    }
+    if ($isOk) {
+        $skipD.availableMb = [long]$Hold.availableMb
+        $skipD.totalMb = [long]$Hold.totalMb
+        $waitD.totalMb = [long]$Hold.totalMb
+    }
+    $null = Write-PqEvent -Log $Log -Ev 'dispatch.skip' -Run $RunId -Repo $RepoKey -Id $TicketId -Worker $Slot -D $skipD
+    $null = Write-PqEvent -Log $Log -Ev 'resource.wait' -Run $RunId -Repo $RepoKey -Id $TicketId -Worker $Slot -D $waitD
+    $prefix = if ($RepoKey -and $TicketId) { "ticket ${RepoKey}:${TicketId} waits - " } else { 'worker waits - ' }
+    Write-Host "${prefix}$(Format-PqMemoryFloorHold $Hold) - no new pass started"
+    return $true
+}
+
 function Read-PqState([string]$Path) {
     try { return (ConvertFrom-Json -InputObject (Read-PqTextShared $Path) -DateKind String) }
     catch { return $null }
@@ -659,6 +801,22 @@ function Reclaim-PqDeadWorker($WorkerState, [int]$Slot, [string]$Root) {
         }
         $runsJsonl = Join-Path $Root 'runs.jsonl'
         Add-SzaFileDoText -Path $runsJsonl -Content (($orphanRow | ConvertTo-Json -Compress) + "`n")
+
+        try {
+            $deadBackend = [string](Get-PqValue $WorkerState 'launchBackend' '')
+            $deadSid = ([string](Get-PqValue $WorkerState 'sessionId' '')).Trim()
+            if ($deadBackend -ceq 'filedoHost' -and $deadSid -and (Test-SzaFunction Stop-SzaFileDoSession)) {
+                $deadExe = ([string](Get-PqValue $WorkerState 'filedoExe' '')).Trim()
+                $null = Stop-SzaFileDoSession -SessionId $deadSid -Grace '1s' -FileDoPath $deadExe
+            }
+        }
+        catch { }
+        try {
+            if ($repo -and $ticket -and (Test-SzaFunction Remove-PqResources)) {
+                $null = Remove-PqResources -RepoKey $repo -TicketId $ticket -PassId $pass
+            }
+        }
+        catch { }
 
         $orphanLog = Open-PqLog -Writer "w$Slot" -Run $run
         try {
@@ -959,17 +1117,94 @@ function Set-PqWorkerState([int]$Slot, [string]$Repo = $null, [string]$Ticket = 
 
 # What the recovery of a dead worker needs of the pass in flight (TASK-FLOW 0.51 item C), added to this process's own
 # worker state when the pass starts. Set-PqWorkerState rewrites the whole state, so the next assignment drops it.
-function Set-PqWorkerPass([int]$Slot, [string]$Run, [string]$Pass, [string]$StatusBefore, [string]$Model) {
+# Additive sessionHost metadata (TASK-FLOW 0.97 section 72) can be updated separately from OnTick without clobbering
+# run, pass, passSince, statusBefore, or model.
+function Set-PqWorkerPass(
+    [int]$Slot,
+    [string]$Run = '',
+    [string]$Pass = '',
+    [string]$StatusBefore = '',
+    [string]$Model = '',
+    [string]$SessionId = '',
+    [string]$SessionLogPath = '',
+    [string]$LaunchBackend = '',
+    [string]$FileDoExe = '',
+    [string]$FallbackReason = ''
+) {
+    $bound = $PSBoundParameters
     Invoke-PqStateLock {
         $wf = Join-Path (Join-Path (Get-PqRoot) 'run') "worker-$Slot.json"
         $state = Read-PqState $wf
         if ($null -eq $state -or (Get-PqValue $state 'pid' 0) -ne $PID) { return }
-        $facts = [ordered]@{ run = $Run; pass = $Pass; passSince = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); statusBefore = $StatusBefore; model = $Model }
+        $facts = [ordered]@{}
+        if ($bound.ContainsKey('Run') -or $bound.ContainsKey('Pass') -or $bound.ContainsKey('StatusBefore') -or $bound.ContainsKey('Model')) {
+            $facts.run = $Run
+            $facts.pass = $Pass
+            $facts.passSince = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+            $facts.statusBefore = $StatusBefore
+            $facts.model = $Model
+        }
+        if ($bound.ContainsKey('SessionId') -and $SessionId) { $facts.sessionId = $SessionId }
+        if ($bound.ContainsKey('SessionLogPath') -and $SessionLogPath) { $facts.sessionLogPath = $SessionLogPath }
+        if ($bound.ContainsKey('LaunchBackend') -and $LaunchBackend) { $facts.launchBackend = $LaunchBackend }
+        if ($bound.ContainsKey('FileDoExe') -and $FileDoExe) { $facts.filedoExe = $FileDoExe }
+        if ($bound.ContainsKey('FallbackReason') -and $FallbackReason) { $facts.fallbackReason = $FallbackReason }
+        if ($facts.Count -eq 0) { return }
         foreach ($k in $facts.Keys) { $state | Add-Member -NotePropertyName $k -NotePropertyValue $facts[$k] -Force }
         $tmp = "$wf.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content ($state | ConvertTo-Json -Compress) -Bom -Replace
         Move-PqStateFile -TempPath $tmp -TargetPath $wf
     }
+}
+
+# Reads the running pass's active-child record (<TempDir>/active-child.<instance>.json, else <RunsDir>/child-<instance>.json).
+function Read-PqActiveChildInfo {
+    param(
+        [Parameter(Mandatory)][string]$RepoPath,
+        [Parameter(Mandatory)][string]$Instance,
+        [string]$TicketId = '',
+        $Paths = $null
+    )
+    try {
+        if ($null -eq $Paths) { $Paths = Get-PqRepoPaths -RepoPath $RepoPath }
+        $candidates = @(
+            (Join-Path $Paths.TempDir "active-child.$Instance.json"),
+            (Join-Path $Paths.RunsDir "child-$Instance.json")
+        )
+        foreach ($file in $candidates) {
+            if (-not $file -or -not [IO.File]::Exists($file)) { continue } # native-guard: polled by OnTick / message
+            $rec = Read-PqState $file
+            if ($null -eq $rec) { continue }
+            $recTicket = [string](Get-PqValue $rec 'ticket' '')
+            if ($TicketId -and $recTicket -and $recTicket -cne $TicketId) { continue }
+            return [pscustomobject]@{
+                launchBackend  = [string](Get-PqValue $rec 'launchBackend' '')
+                sessionId      = [string](Get-PqValue $rec 'sessionId' '')
+                sessionLogPath = [string](Get-PqValue $rec 'sessionLogPath' '')
+                filedoExe      = [string](Get-PqValue $rec 'filedoExe' '')
+                fallbackReason = [string](Get-PqValue $rec 'fallbackReason' '')
+                ticket         = $recTicket
+                runnerPid      = [int](Get-PqValue $rec 'runnerPid' 0)
+            }
+        }
+    }
+    catch { }
+    return $null
+}
+
+function Format-PqLaunchBackendLine {
+    param(
+        [string]$LaunchBackend = '',
+        [string]$SessionId = '',
+        [string]$FallbackReason = ''
+    )
+    if ($LaunchBackend -ceq 'filedoHost') {
+        return 'launch backend: filedoHost' + $(if ($SessionId) { " (session=$SessionId)" } else { '' })
+    }
+    if ($LaunchBackend -ceq 'direct') {
+        return 'launch backend: direct' + $(if ($FallbackReason) { " (fallback: $FallbackReason)" } else { '' })
+    }
+    return ''
 }
 
 # Rule 58, TASK-FLOW 0.51 item E: what the log last said under a key, shared by the workers and kept across restarts in
@@ -1088,10 +1323,33 @@ function Request-PqWorkerAssignment {
     # -Claim is the ticket's Get-PqTicketDomainClaim, resolved before the state lock is taken; without one the request is
     # exclusive. A coding pass of a runtime without the hook guard (no -HookEnforced) cannot be held inside its domains,
     # so it claims all of the code: it starts alone and nothing starts beside it.
-    param([int]$Slot, $Repo, [string]$Ticket, [string]$Title, [string]$Agent, [int]$AgentMax = 1, $Claim = $null, [switch]$HookEnforced)
+    param(
+        [int]$Slot,
+        $Repo,
+        [string]$Ticket,
+        [string]$Title,
+        [string]$Agent,
+        [int]$AgentMax = 1,
+        $Claim = $null,
+        [switch]$HookEnforced,
+        [AllowNull()]$AgentRecord = $null,
+        [AllowNull()]$HostSessions = $null
+    )
     $script:PqAssignmentWhy = ''
     $script:PqAssignmentConflict = $null
     if ($null -eq $Claim -or ($Claim.domainMode -ceq 'disjoint' -and -not $HookEnforced)) { $Claim = New-PqDomainClaim }
+    # Query FileDO host sessions BEFORE entering the state lock (never spawn a child process under the lock).
+    $agentProfile = if (Test-SzaFunction Get-PqAgentSessionHostProfile) { Get-PqAgentSessionHostProfile $AgentRecord } else { '' }
+    $liveHostSessions = @()
+    if ($agentProfile) {
+        if ($PSBoundParameters.ContainsKey('HostSessions') -and $null -ne $HostSessions) {
+            $liveHostSessions = @(@($HostSessions) | Where-Object { -not (Test-SzaFunction Test-PqHostSessionLive) -or (Test-PqHostSessionLive $_) })
+        }
+        elseif (Test-SzaFunction Get-PqLiveHostSessions) {
+            $agentExe = if (Test-SzaFunction Get-PqAgentSessionHostFileDoPath) { Get-PqAgentSessionHostFileDoPath $AgentRecord } else { '' }
+            $liveHostSessions = @(Get-PqLiveHostSessions -FileDoPath $agentExe)
+        }
+    }
     Invoke-PqStateLock {
         $runDir = Join-Path (Get-PqRoot) 'run'
         $own = Read-PqState (Join-Path $runDir "worker-$Slot.json")
@@ -1099,16 +1357,43 @@ function Request-PqWorkerAssignment {
         $key = [string]$Repo.key
         $limit = Get-PqRepoWorkerLimit $Repo
         $active = [Collections.Generic.List[object]]::new()
+        $workerSessionIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $agentUnmatchedTickets = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $count = 0
         $agentCount = 0
         foreach ($file in @(Get-SzaFileDoChildFiles -Path $runDir -Filter 'worker-*.json' -IncludeHidden | ForEach-Object { $_.FullName })) {
             $state = Read-PqState $file
             if (-not (Test-PqStateOwner $state)) { continue }
-            if ((Get-PqValue $state 'agent') -ceq $Agent) { $agentCount++ }
+            $wSid = ([string](Get-PqValue $state 'sessionId' '')).Trim()
+            if ($wSid) { [void]$workerSessionIds.Add($wSid) }
+            $wTk = [string](Get-PqValue $state 'ticket' '')
+            if ((Get-PqValue $state 'agent') -ceq $Agent) {
+                $agentCount++
+                if ($wTk -and -not $wSid) { [void]$agentUnmatchedTickets.Add($wTk) }
+            }
             if ((Get-PqValue $state 'repository') -cne $key) { continue }
-            if ((Get-PqValue $state 'ticket') -ceq $Ticket) { $script:PqAssignmentWhy = 'leased'; return $false }
+            if ($wTk -ceq $Ticket) { $script:PqAssignmentWhy = 'leased'; return $false }
             $count++
             $active.Add((ConvertTo-PqActiveDomainClaim $state $(if ([IO.Path]::GetFileNameWithoutExtension($file) -match '^worker-(\d+)$') { [int]$Matches[1] } else { 0 })))
+        }
+        if ($agentProfile -and $liveHostSessions.Count -gt 0) {
+            foreach ($hs in $liveHostSessions) {
+                if (([string](Get-PqValue $hs 'profile' '')).Trim() -cne $agentProfile) { continue }
+                $hsId = ([string](Get-PqValue $hs 'id' '')).Trim()
+                if (-not $hsId -or $workerSessionIds.Contains($hsId)) { continue }
+                $matchedTk = ''
+                if (Test-SzaFunction Test-PqHostSessionMatchesTicket) {
+                    foreach ($utk in @($agentUnmatchedTickets)) {
+                        if (Test-PqHostSessionMatchesTicket $hs $utk) { $matchedTk = $utk; break }
+                    }
+                }
+                [void]$workerSessionIds.Add($hsId)
+                if ($matchedTk) {
+                    [void]$agentUnmatchedTickets.Remove($matchedTk)
+                    continue
+                }
+                $agentCount++
+            }
         }
         if ($count -ge $limit -or $agentCount -ge $AgentMax) { $script:PqAssignmentWhy = 'maxWorkers'; return $false }
         $conflict = Get-PqDomainConflict -Claim $Claim -Active $active
@@ -1192,19 +1477,64 @@ function Remove-PqKilledPassLease {
         [Parameter(Mandatory)][string]$RepoPath,
         [Parameter(Mandatory)][string]$TicketId,
         [Parameter(Mandatory)][string]$Instance,
-        [string]$HarnessRoot
+        [string]$HarnessRoot,
+        [string[]]$SessionIds = @()
     )
+    $released = $false
+    $resolvedHarness = Get-PqHarnessRoot $HarnessRoot
+    $allSessions = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($sid in @($SessionIds)) {
+        if (-not [string]::IsNullOrWhiteSpace($sid)) { [void]$allSessions.Add([string]$sid) }
+    }
+    $paths = $null
     try {
         $paths = Get-PqRepoPaths -RepoPath $RepoPath
         $file = Join-Path $paths.LeasesDir "$TicketId.json"
-        if (-not [IO.File]::Exists($file)) { return $false } # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
-        $lease = ConvertFrom-Json -InputObject (Read-PqTextShared $file)
-        if ([string]$lease.reason -cne "run-spec-queue $Instance") { return $false }
-        $script = Join-Path (Get-PqHarnessRoot $HarnessRoot) 'locks\ticket-lease.ps1'
-        $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $script -Arguments @('-Verb', 'Release', '-Id', $TicketId, '-Force') -TimeoutSeconds 60
-        return (-not $r.timedOut -and $r.code -eq 0)
+        if ([IO.File]::Exists($file)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+            $lease = ConvertFrom-Json -InputObject (Read-PqTextShared $file)
+            if ([string](Get-PqValue $lease 'reason' '') -ceq "run-spec-queue $Instance") {
+                $leaseSid = [string](Get-PqValue $lease 'sessionId' '')
+                if (-not [string]::IsNullOrWhiteSpace($leaseSid)) { [void]$allSessions.Add($leaseSid) }
+                $script = Join-Path $resolvedHarness 'locks\ticket-lease.ps1'
+                $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $script -Arguments @('-Verb', 'Release', '-Id', $TicketId, '-Force') -TimeoutSeconds 60 -ExtraEnv @{ SZA_AGENT_RUNTIME = 'pq-robot'; SZA_QUEUE_INSTANCE = $Instance }
+                $released = (-not $r.timedOut -and $r.code -eq 0)
+            }
+        }
     }
-    catch { return $false }
+    catch { $released = $false }
+    if ($allSessions.Count -gt 0) {
+        try {
+            $devicesDir = Join-Path (Get-PqRoot) 'devices'
+            $hasDeviceLeases = $false
+            if ([IO.Directory]::Exists($devicesDir)) { # native-guard: fast check avoids spawning device-lease.ps1 when empty
+                foreach ($df in [IO.Directory]::EnumerateFiles($devicesDir, '*.json')) { $hasDeviceLeases = $true; break } # native-guard: fast check avoids spawning device-lease.ps1 when empty
+            }
+            if ($hasDeviceLeases) {
+                $deviceLeaseScript = Join-Path $resolvedHarness 'devices\device-lease.ps1'
+                if ([IO.File]::Exists($deviceLeaseScript)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                    foreach ($sid in @($allSessions)) {
+                        $null = Invoke-PqRepoChild -RepoPath $RepoPath -Script $deviceLeaseScript -Arguments @('-Verb', 'Release', '-All', '-OwnerSessionId', $sid, '-Reason', "pq-stop $TicketId") -TimeoutSeconds 60 -ExtraEnv @{ SZA_AGENT_RUNTIME = 'pq-robot'; SZA_QUEUE_INSTANCE = $Instance }
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+    if ($null -ne $paths) {
+        foreach ($stale in @(
+            (Join-Path $paths.RunsDir "child-$Instance.json"),
+            (Join-Path $paths.TempDir "active-child.$Instance.json"),
+            (Join-Path $paths.RunsDir "halt-$Instance.json")
+        )) {
+            try {
+                if ([IO.File]::Exists($stale)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                    Remove-SzaFileDoItem -Path $stale -Permanent -NoUndo -IgnoreErrors
+                }
+            }
+            catch { }
+        }
+    }
+    return $released
 }
 
 # Effective domain claim stored in worker state and AllowedDomains exported to a pass child (TASK-FLOW 0.89 section 64 item E).
@@ -1263,8 +1593,10 @@ function Invoke-PqPassChild {
         [scriptblock]$OnBeat,
         # Print what the agent does while the pass runs (console.ps1, the built-in `pq tail`): 'claude' reads the session
         # transcript (the z.ai agent is the same CLI), 'codex' the rollout file Codex writes, 'agy' the Antigravity CLI
-        # transcript_full.jsonl (gemini, gemini-claude), and 'log' tails a live stdout log (muse, mistral). Empty = no view.
-        [ValidateSet('', 'claude', 'codex', 'agy', 'log')][string]$Follow = '',
+        # transcript_full.jsonl (gemini, gemini-claude), 'log' tails a live stdout log (muse, mistral), and 'sessionHost'
+        # reads live output from the FileDO session host. Empty = no view.
+        [ValidateSet('', 'claude', 'codex', 'agy', 'log', 'sessionHost')][string]$Follow = '',
+        [ValidateSet('', 'claude', 'codex', 'agy', 'log')][string]$FollowFallback = '',
         [string]$LogPath = '',
         [switch]$Compact,
         [string]$StatusBefore = '',
@@ -1288,7 +1620,12 @@ function Invoke-PqPassChild {
         [string[]]$AllowedDomains = @(),
         # TASK-FLOW 0.91 section 66: the identity under which with-build-permit.ps1 claims a `build` token inside the pass.
         [string]$PermitRepo = '',
-        [string]$PermitPass = ''
+        [string]$PermitPass = '',
+        # TASK-FLOW 0.97 section 72 item B: optional agent record and polite-halt overrides for sessionInterrupt.
+        [AllowNull()]$AgentRecord = $null,
+        [string]$HaltMode = '',
+        [double]$HaltGraceSeconds = 0,
+        [int]$HaltRunnerExitWaitMs = 5000
     )
     # A registry record may spell the drive letter in lower case; the agent CLI would then see an untrusted workspace.
     $RepoPath = ConvertTo-PqFullPath $RepoPath
@@ -1356,6 +1693,12 @@ function Invoke-PqPassChild {
     $proc = $null
     $killed = $false
     $halted = $false
+    $haltSignal = ''
+    $haltGrace = 0
+    $degradedToKill = $false
+    $capturedSessionIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $stoppedSessionIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $activeHaltMarkerPath = ''
     try {
         # The pass child shares this console and the agent prints UTF-8 to it. .NET caches the encoding per process: with
         # the OEM one cached here, every FileDO call of the wait loop below (Invoke-SzaFileDoExe saves and restores it)
@@ -1377,7 +1720,7 @@ function Invoke-PqPassChild {
         $follower = $null
         if ($Follow -and (Test-SzaFunction Step-PqPassFollower)) {
             $followMode = if ($Compact) { 'compact' } else { 'raw' }
-            try { $follower = New-PqPassFollower -RepoPath $RepoPath -TicketId $TicketId -Since ([DateTime]::Now) -Kind $Follow -LogPath $LogPath -Mode $followMode } catch { $follower = $null }
+            try { $follower = New-PqPassFollower -RepoPath $RepoPath -TicketId $TicketId -Since ([DateTime]::Now) -Kind $Follow -LogPath $LogPath -Mode $followMode -Instance $Instance -Slot $Slot -FallbackKind $FollowFallback } catch { $follower = $null }
         }
         $milestoneMon = $null
         if ($Compact -and (Test-SzaFunction New-PqPassMilestoneMonitor)) {
@@ -1447,36 +1790,247 @@ function Invoke-PqPassChild {
                 $tickAt = $elapsedNow + 3
                 try { $null = & $OnTick } catch { }
             }
-            # The stop files are read on a one-second tick (rule 47). Only `halt` and `kill` act on a pass in flight: a
-            # `halt` has no polite interrupt to send (every agent record says halt none), so it degrades to the kill at once.
+            # The stop files are read on a one-second tick (rule 47). Only `halt` and `kill` act on a pass in flight:
+            # host-backed passes supporting sessionInterrupt receive a polite turn interrupt and wrap-up message
+            # bounded by sessionHost.graceSeconds before stopping the session tree; direct and halt: none passes kill at once.
             if ($elapsedNow -ge $stopAt) {
                 $stopAt = $elapsedNow + 1
                 $stopLevel = ''
                 if ($StopWatcher) { $applicable = & $StopWatcher; if ($null -ne $applicable) { $stopLevel = [string]$applicable.level } }
                 else { $stopLevel = [string](Get-PqValue (Read-PqState (Get-PqPath -Kind stop)) 'level' '') }
                 if ($stopLevel -cin @('kill', 'halt')) {
-                    # Also covers a stop during runner startup, before its own stop-file reader is ready.
-                    $proc.Kill($true)
-                    $proc.WaitForExit()
-                    $killed = $true
-                    $halted = ($stopLevel -ceq 'halt')
+                    if (-not (Test-SzaFunction Test-PqAgentSessionInterrupt)) {
+                        . (Join-Path $PSScriptRoot 'stop.ps1')
+                    }
+                    try {
+                        $stopPaths = Get-PqRepoPaths -RepoPath $RepoPath
+                        $stopLeaseFile = Join-Path $stopPaths.LeasesDir "$TicketId.json"
+                        if ([IO.File]::Exists($stopLeaseFile)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                            $stopLease = ConvertFrom-Json -InputObject (Read-PqTextShared $stopLeaseFile)
+                            if ([string](Get-PqValue $stopLease 'reason' '') -ceq "run-spec-queue $Instance") {
+                                $stopLeaseSid = [string](Get-PqValue $stopLease 'sessionId' '')
+                                if (-not [string]::IsNullOrWhiteSpace($stopLeaseSid)) { [void]$capturedSessionIds.Add($stopLeaseSid) }
+                            }
+                        }
+                    }
+                    catch { }
+                    $activeSession = Get-PqActiveSessionChild -RepoPath $RepoPath -Instance $Instance -TicketId $TicketId
+                    $canSessionInterrupt = if ($HaltMode) { $HaltMode -ceq 'sessionInterrupt' } else { Test-PqAgentSessionInterrupt -AgentRecord $AgentRecord }
+                    $graceSec = if ($HaltGraceSeconds -gt 0) { $HaltGraceSeconds } else { [double](Get-PqAgentSessionHostGraceSeconds -AgentRecord $AgentRecord) }
+                    if ($stopLevel -ceq 'kill') {
+                        if ($null -ne $activeSession) {
+                            try { $null = Stop-SzaFileDoSession -SessionId $activeSession.sessionId -Grace '1s' -FileDoPath $activeSession.filedoExe } catch { }
+                            [void]$stoppedSessionIds.Add($activeSession.sessionId)
+                            [void]$capturedSessionIds.Add($activeSession.sessionId)
+                        }
+                        $proc.Kill($true)
+                        $null = $proc.WaitForExit(10000)
+                        $killed = $true
+                        $halted = $false
+                        $haltSignal = ''
+                        $haltGrace = 0
+                        $degradedToKill = $true
+                        break
+                    }
+                    elseif ($null -eq $activeSession -or -not $canSessionInterrupt) {
+                        # Also covers a stop during runner startup, before its own stop-file reader is ready.
+                        if ($null -ne $activeSession) {
+                            try { $null = Stop-SzaFileDoSession -SessionId $activeSession.sessionId -Grace '1s' -FileDoPath $activeSession.filedoExe } catch { }
+                            [void]$stoppedSessionIds.Add($activeSession.sessionId)
+                            [void]$capturedSessionIds.Add($activeSession.sessionId)
+                        }
+                        $proc.Kill($true)
+                        $null = $proc.WaitForExit(10000)
+                        $killed = $true
+                        $halted = $true
+                        $haltSignal = 'none'
+                        $haltGrace = 0
+                        $degradedToKill = $true
+                        break
+                    }
+                    else {
+                        $activeHaltMarkerPath = $activeSession.haltMarkerPath
+                        $reqAtStr = [DateTimeOffset]::UtcNow.ToString('o')
+                        $writeHaltMarker = {
+                            param([string]$Phase, [string]$MessageSentAt = '')
+                            try {
+                                $hmDir = Split-Path -Parent $activeHaltMarkerPath
+                                if ($hmDir -and -not [IO.Directory]::Exists($hmDir)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                                    New-SzaFileDoDirectory -Path $hmDir -Permanent
+                                }
+                                $hmObj = [ordered]@{
+                                    schema       = 1
+                                    sessionId    = $activeSession.sessionId
+                                    ticket       = $TicketId
+                                    instance     = $Instance
+                                    phase        = $Phase
+                                    graceSeconds = $graceSec
+                                    requestedAt  = $reqAtStr
+                                }
+                                if ($MessageSentAt) { $hmObj.messageSentAt = $MessageSentAt }
+                                Set-SzaFileDoText -Path $activeHaltMarkerPath -Content ($hmObj | ConvertTo-Json -Compress) -Replace
+                            }
+                            catch { }
+                        }
+                        & $writeHaltMarker 'interrupting'
+                        $intRes = Invoke-SzaFileDoSessionInterrupt -SessionId $activeSession.sessionId -FileDoPath $activeSession.filedoExe
+                        $sessionEnded = ($intRes.ok -and $intRes.state -cin @('ended', 'failed')) -or (-not $intRes.ok -and $intRes.reason -cin @('not-found', 'ended'))
+                        $interruptFailed = (-not $intRes.ok -and -not $sessionEnded) -or ($intRes.ok -and -not $intRes.supported -and $intRes.state -cnotin @('waiting_input', 'ended', 'failed'))
+                        $settled = $false
+                        $escalatedToKill = $false
+                        $graceSw = $null
+                        if ($sessionEnded) {
+                            $settled = $true
+                            $haltGrace = 0
+                        }
+                        elseif (-not $interruptFailed) {
+                            $wrapMsg = Get-PqPoliteHaltWrapUpMessage -TicketId $TicketId -GraceSeconds $graceSec
+                            $msgRes = Send-SzaFileDoSessionMessage -SessionId $activeSession.sessionId -Text $wrapMsg -Sender "pq-halt-$Instance" -FileDoPath $activeSession.filedoExe
+                            & $writeHaltMarker 'wrapping' ([DateTimeOffset]::UtcNow.ToString('o'))
+                            $graceSw = [Diagnostics.Stopwatch]::StartNew()
+                            if (-not $msgRes.ok -and $msgRes.reason -cin @('not-found', 'ended')) {
+                                $settled = $true
+                                $sessionEnded = $true
+                            }
+                            else {
+                                $wrapStarted = ($msgRes.ok -and $msgRes.state -ceq 'working')
+                                $gracePollMs = 250
+                                $envPoll = 0
+                                if ($env:SZA_SESSION_HOST_POLL_MS -and [int]::TryParse($env:SZA_SESSION_HOST_POLL_MS, [ref]$envPoll) -and $envPoll -ge 10) {
+                                    $gracePollMs = [Math]::Min(500, $envPoll)
+                                }
+                                $statusPolls = 0
+                                while ($graceSw.Elapsed.TotalSeconds -lt $graceSec) {
+                                    if ($proc.WaitForExit($gracePollMs)) {
+                                        $settled = $true
+                                        break
+                                    }
+                                    $recheckLevel = ''
+                                    if ($StopWatcher) { $recheck = & $StopWatcher; if ($null -ne $recheck) { $recheckLevel = [string]$recheck.level } }
+                                    else { $recheckLevel = [string](Get-PqValue (Read-PqState (Get-PqPath -Kind stop)) 'level' '') }
+                                    if ($recheckLevel -ceq 'kill') {
+                                        $escalatedToKill = $true
+                                        break
+                                    }
+                                    $stRes = Get-SzaFileDoSessionStatus -SessionId $activeSession.sessionId -FileDoPath $activeSession.filedoExe
+                                    $statusPolls++
+                                    if ($stRes.ok) {
+                                        $st = [string](Get-SzaSessionProp -Object $stRes.session -Name 'state' '')
+                                        if ($st -cin @('ended', 'failed')) {
+                                            $settled = $true
+                                            $sessionEnded = $true
+                                            break
+                                        }
+                                        if ($st -ceq 'working') {
+                                            $wrapStarted = $true
+                                        }
+                                        if ($st -ceq 'waiting_input' -and ($wrapStarted -or $statusPolls -ge 2)) {
+                                            $settled = $true
+                                            break
+                                        }
+                                    }
+                                    elseif ($stRes.reason -cin @('not-found', 'ended')) {
+                                        $settled = $true
+                                        $sessionEnded = $true
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                        & $writeHaltMarker 'stopping'
+                        if ($escalatedToKill) {
+                            try { $null = Stop-SzaFileDoSession -SessionId $activeSession.sessionId -Grace '1s' -FileDoPath $activeSession.filedoExe } catch { }
+                            [void]$stoppedSessionIds.Add($activeSession.sessionId)
+                            [void]$capturedSessionIds.Add($activeSession.sessionId)
+                            if (-not $proc.HasExited) { $proc.Kill($true); $null = $proc.WaitForExit(5000) }
+                            $killed = $true
+                            $halted = $false
+                            $haltSignal = ''
+                            $haltGrace = 0
+                            $degradedToKill = $true
+                        }
+                        else {
+                            if (-not $sessionEnded) {
+                                try { $null = Stop-SzaFileDoSession -SessionId $activeSession.sessionId -Grace '5s' -FileDoPath $activeSession.filedoExe } catch { }
+                            }
+                            [void]$stoppedSessionIds.Add($activeSession.sessionId)
+                            [void]$capturedSessionIds.Add($activeSession.sessionId)
+                            if (-not $proc.WaitForExit([Math]::Max(100, $HaltRunnerExitWaitMs))) {
+                                if (-not $proc.HasExited) { $proc.Kill($true); $null = $proc.WaitForExit(5000) }
+                            }
+                            $killed = $true
+                            $halted = $true
+                            $haltSignal = 'sessionInterrupt'
+                            if ($settled) {
+                                $degradedToKill = $false
+                                $haltGrace = if ($null -ne $graceSw) { [Math]::Round($graceSw.Elapsed.TotalSeconds, 2) } else { 0 }
+                            }
+                            else {
+                                $degradedToKill = $true
+                                $haltGrace = if ($null -ne $graceSw) { [Math]::Round($graceSec, 2) } else { 0 }
+                            }
+                        }
+                        break
+                    }
                 }
             }
         }
-        return @{ code = $proc.ExitCode; pid = $proc.Id; killed = $killed; halted = $halted; failed = $false; error = '' }
+        return @{ code = $proc.ExitCode; pid = $proc.Id; killed = $killed; halted = $halted; haltSignal = $haltSignal; haltGrace = $haltGrace; degradedToKill = $degradedToKill; failed = $false; error = '' }
     }
     catch [Management.Automation.PipelineStoppedException] { throw }
     catch {
         $errMsg = Get-PqErrorText $_
-        return @{ code = 2; pid = $null; killed = $false; halted = $false; failed = $true; error = $errMsg }
+        return @{ code = 2; pid = $null; killed = $false; halted = $false; haltSignal = ''; haltGrace = 0; degradedToKill = $false; failed = $true; error = $errMsg }
     }
     finally {
         if ($null -ne $proc) {
             if (-not $proc.HasExited) { $proc.Kill($true); $null = $proc.WaitForExit(10000); $killed = $true }
             $proc.Dispose()
         }
+        if ($activeHaltMarkerPath) {
+            try {
+                if ([IO.File]::Exists($activeHaltMarkerPath)) { # native-guard: polled by the worker cycle, the wrapper costs about 21 ms a call
+                    Remove-SzaFileDoItem -Path $activeHaltMarkerPath -Permanent -NoUndo -IgnoreErrors
+                }
+            }
+            catch { }
+        }
         # Covers both ways a pass is cut short: a kill-level stop and an interrupted dispatcher (Ctrl+C).
-        if ($killed) { $null = Remove-PqKilledPassLease -RepoPath $RepoPath -TicketId $TicketId -Instance $Instance }
+        if ($killed) {
+            try {
+                if (-not (Test-SzaFunction Get-PqActiveSessionChild)) {
+                    . (Join-Path $PSScriptRoot 'stop.ps1')
+                }
+                $finTargets = [Collections.Generic.List[object]]::new()
+                $finActive = Get-PqActiveSessionChild -RepoPath $RepoPath -Instance $Instance -TicketId $TicketId
+                if ($null -ne $finActive -and $finActive.sessionId) {
+                    $finTargets.Add(@{ id = [string]$finActive.sessionId; exe = [string]$finActive.filedoExe })
+                }
+                if ($Slot -gt 0) {
+                    $finWf = Join-Path (Join-Path (Get-PqRoot) 'run') "worker-$Slot.json"
+                    if ([IO.File]::Exists($finWf)) { # native-guard: cleanup path
+                        $finWs = Read-PqState $finWf
+                        $finSid = ([string](Get-PqValue $finWs 'sessionId' '')).Trim()
+                        $finBackend = [string](Get-PqValue $finWs 'launchBackend' '')
+                        if ($finSid -and (-not $finBackend -or $finBackend -ceq 'filedoHost')) {
+                            $finTargets.Add(@{ id = $finSid; exe = ([string](Get-PqValue $finWs 'filedoExe' '')).Trim() })
+                        }
+                    }
+                }
+                foreach ($ft in $finTargets) {
+                    if (-not $stoppedSessionIds.Contains($ft.id)) {
+                        try { $null = Stop-SzaFileDoSession -SessionId $ft.id -Grace '1s' -FileDoPath $ft.exe } catch { }
+                        [void]$stoppedSessionIds.Add($ft.id)
+                    }
+                    [void]$capturedSessionIds.Add($ft.id)
+                }
+            }
+            catch { }
+            $null = Remove-PqKilledPassLease -RepoPath $RepoPath -TicketId $TicketId -Instance $Instance -SessionIds @($capturedSessionIds)
+            if ($PermitRepo -and $TicketId -and (Test-SzaFunction Remove-PqResources)) {
+                try { $null = Remove-PqResources -RepoKey $PermitRepo -TicketId $TicketId -PassId $PermitPass } catch { }
+            }
+        }
     }
 }
 
@@ -1565,6 +2119,8 @@ function Read-PqPassOutcome {
         changedFiles = [int](Get-PqValue $journalRow 'changedFiles' 0)
         logFile = [string](Get-PqValue $journalRow 'logFile' '')
         domainDrift = Get-PqValue $journalRow 'domainDrift' $null
+        launchBackend = [string](Get-PqValue $journalRow 'launchBackend' '')
+        fallbackReason = [string](Get-PqValue $journalRow 'fallbackReason' '')
     }
 }
 
@@ -3057,6 +3613,7 @@ function Start-PqLoop {
                 $rankOccupied = @($occupied) + @($occupiedMarks.Keys) + @($stopRepos) + @($capRepos)
                 $rank = $null
                 $activeCacheClaim = $null
+                $turnFileDoResSnap = $null
                 foreach ($cbk in @($caBackoff.Keys)) { if ($caBackoff[$cbk] -le $nowUtc) { $caBackoff.Remove($cbk) } }
                 if ($null -eq $named -and -not $carryOn) {
                     $queueHeldRepos = @()
@@ -3140,10 +3697,19 @@ function Start-PqLoop {
                         $liftMemo = @{}
                         $xrepoLift = { param($k, $i, $refusal) Get-PqLiftTarget -Registry $regForFilter -Refusal $refusal -Memo $liftMemo -Snapshots $xrepoSnaps }
                     }
-                    # Capture live resource and provider snapshots once per turn for opt-in in-rank availability filtering.
+                    # Capture live resource and provider snapshots once per turn for opt-in in-rank availability filtering
+                    # and reuse the FileDO resources snapshot for memory-floor wait and resource claims.
+                    if ((Test-SzaFunction Test-PqFileDoSessionResourcesSupported) -and (Test-SzaFunction Get-SzaFileDoSessionResources)) {
+                        try {
+                            if (Test-PqFileDoSessionResourcesSupported) {
+                                $turnFileDoResSnap = Get-SzaFileDoSessionResources
+                            }
+                        }
+                        catch { $turnFileDoResSnap = $null }
+                    }
                     $availResSnap = $null
                     if (Test-SzaFunction Get-PqLiveResourceSnapshot) {
-                        try { $availResSnap = Get-PqLiveResourceSnapshot -Registry $Registry } catch { $availResSnap = $null }
+                        try { $availResSnap = Get-PqLiveResourceSnapshot -Registry $Registry -ResourcesSnapshot $turnFileDoResSnap } catch { $availResSnap = $null }
                     }
                     $availProvSnap = $null
                     if (Test-SzaFunction Get-PqLiveProviderSnapshot) {
@@ -3653,7 +4219,7 @@ function Start-PqLoop {
                             foreach ($ba in $transientBusyAgents) {
                                 $baRec = @($Registry.agents | Where-Object { [string](Get-PqValue $_ 'name' '') -ceq $ba }) | Select-Object -First 1
                                 $baCap = if ($null -ne $baRec) { [int](Get-PqValue $baRec 'maxParallel' 1) } else { 1 }
-                                if ((Get-PqAgentLiveCount $ba) -lt $baCap) { $markDue = $true; break }
+                                if ((Invoke-PqAgentLiveCount -Name $ba -AgentRecord $baRec -Registry $Registry) -lt $baCap) { $markDue = $true; break }
                             }
                         }
                         if ($markDue -or $quietPolls -ge 10) {
@@ -3894,7 +4460,8 @@ function Start-PqLoop {
                             if ($stopFired) { break }
                             foreach ($ba in $busyAgents) {
                                 $cap = if ($busyCaps.ContainsKey($ba)) { [int]$busyCaps[$ba] } else { 1 }
-                                if ((Get-PqAgentLiveCount $ba) -lt $cap) { $slotFreed = $true; break }
+                                $baRec = @($Registry.agents | Where-Object { [string](Get-PqValue $_ 'name' '') -ceq $ba }) | Select-Object -First 1
+                                if ((Invoke-PqAgentLiveCount -Name $ba -AgentRecord $baRec -Registry $Registry) -lt $cap) { $slotFreed = $true; break }
                             }
                             if ($slotFreed) { break }
                             $posAfter = Get-PqWaiterPosition -Waiters @(Get-PqProviderWaiters -Agent $primaryBusy) -Slot $slot
@@ -3975,7 +4542,7 @@ function Start-PqLoop {
                 if ($null -eq $named) {
                     $myWaitForAgent = if ($slotWaitSince -and ($slotWaitAgents -ccontains $agentName)) { $slotWaitSince } else { '' }
                     $alreadyYielded = $slotYielded.ContainsKey($agentName) -and [bool]$slotYielded[$agentName]
-                    $yieldCheck = Test-PqShouldYieldSlot -Agent $agentName -SelfSlot $slot -AgentMax $agentMax -SelfWaitSince $myWaitForAgent -AlreadyYielded $alreadyYielded
+                    $yieldCheck = Test-PqShouldYieldSlot -Agent $agentName -SelfSlot $slot -AgentMax $agentMax -SelfWaitSince $myWaitForAgent -AlreadyYielded $alreadyYielded -AgentRecord $pick.record -Registry $Registry
                     if ($yieldCheck.yield) {
                         if ($null -ne $activeCacheClaim) {
                             try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId } catch { }
@@ -3985,7 +4552,7 @@ function Start-PqLoop {
                         $slotWaitSince = Set-PqWorkerWait -Slot $slot -Agents @($agentName) -Since $myWaitForAgent
                         $slotWaitAgents = @($agentName)
                         Write-Host "yielding $agentName slot to worker $($yieldCheck.senior.slot) (waiting since $($yieldCheck.senior.waitSince)) - waiting up to $($script:PqSlotYieldMaxSeconds) s"
-                        $null = Invoke-PqSlotYieldWait -Agent $agentName -SelfSlot $slot -SeniorSlot $yieldCheck.senior.slot -AgentMax $agentMax -StopCheck {
+                        $null = Invoke-PqSlotYieldWait -Agent $agentName -SelfSlot $slot -SeniorSlot $yieldCheck.senior.slot -AgentMax $agentMax -AgentRecord $pick.record -Registry $Registry -StopCheck {
                             [IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until) # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                         }
                         try { Update-PqWorkerSeen -Slot $slot } catch { }
@@ -3995,7 +4562,7 @@ function Start-PqLoop {
                 }
                 $domainClaim = Get-PqTicketDomainClaim -Repo $repoRec -TicketId $ticketId -SpecPath ([string](Get-PqValue $levelInfo 'spec' '')) -ReadOnly:$isCrossAuditPass
                 $hookEnforced = Test-PqAgentHookEnforced $pick.record
-                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax -Claim $domainClaim -HookEnforced:$hookEnforced)) {
+                if (-not (Request-PqWorkerAssignment -Slot $slot -Repo $repoRec -Ticket $ticketId -Title $ticketTitle -Agent $agentName -AgentMax $agentMax -Claim $domainClaim -HookEnforced:$hookEnforced -AgentRecord $pick.record)) {
                     if ($null -ne $activeCacheClaim) {
                         try {
                             if ($script:PqAssignmentWhy -ceq 'leased') { $null = Clear-PqRankCache -TicketKey "$repoKey`:$ticketId" }
@@ -4044,7 +4611,47 @@ function Start-PqLoop {
                     $rerankAfterSkip = $true
                     continue
                 }
-                $resReq = Request-PqResources -Registry $Registry -RepoKey $repoKey -TicketId $ticketId -Verify (Get-PqLaunchVerify $verify) -PassId $passIdNext
+                # TASK-FLOW 0.98 section 73 item C: fail-closed memory-floor check before starting a new pass.
+                $memHold = if ($null -ne $turnFileDoResSnap) {
+                    Get-PqMemoryFloorHold -Registry $Registry -Snapshot $turnFileDoResSnap
+                }
+                else {
+                    Get-PqMemoryFloorHold -Registry $Registry
+                }
+                if ($null -ne $memHold) {
+                    if ($null -ne $activeCacheClaim) {
+                        try { $null = Release-PqRankCacheClaim -Slot $slot -RepoKey $repoKey -TicketId $ticketId } catch { }
+                        $activeCacheClaim = $null
+                    }
+                    Set-PqWorkerState -Slot $slot
+                    $null = Send-PqMemoryFloorWait -State $resourceWaitState -Log $log -RunId $runId -Slot $slot -RepoKey $repoKey -TicketId $ticketId -Verify $verify -Hold $memHold
+                    if ($null -ne $named) {
+                        $namedFail = "memory floor wait - $(Format-PqMemoryFloorHold $memHold)"
+                        break
+                    }
+                    $turnPickerCache.Clear()
+                    if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
+                    Invoke-PqTurnMemoryTrim -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps
+                    $memPoll = if ($PollSeconds -gt 0) { $PollSeconds } else { [int]$Registry.pollSeconds }
+                    if ($memPoll -le 0) { $memPoll = 10 }
+                    $memWaitMs = if ($script:PqWaitPollMsOverride -gt 0) { [long]$script:PqWaitPollMsOverride } else { [long]$memPoll * 1000 }
+                    $memSw = [Diagnostics.Stopwatch]::StartNew()
+                    while ($memSw.ElapsedMilliseconds -lt $memWaitMs) {
+                        if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot) -or ($null -ne $Until -and [DateTime]::Now -ge $Until)) { break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
+                        $sliceWaitMs = [Math]::Min([int]$script:PqIdleWaitSliceMs, [Math]::Max(50, [int]($memWaitMs - $memSw.ElapsedMilliseconds)))
+                        if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
+                        else { Start-Sleep -Milliseconds $sliceWaitMs }
+                    }
+                    try { Update-PqWorkerSeen -Slot $slot } catch { }
+                    continue
+                }
+                $resourceWaitState.Remove('__memoryFloor__')
+                $resReq = if ($null -ne $turnFileDoResSnap) {
+                    Request-PqResources -Registry $Registry -RepoKey $repoKey -TicketId $ticketId -Verify (Get-PqLaunchVerify $verify) -PassId $passIdNext -ResourcesSnapshot $turnFileDoResSnap
+                }
+                else {
+                    Request-PqResources -Registry $Registry -RepoKey $repoKey -TicketId $ticketId -Verify (Get-PqLaunchVerify $verify) -PassId $passIdNext
+                }
                 foreach ($sk in @($resReq.stale)) { $null = Write-PqEvent -Log $log -Ev 'resource.release' -Run $runId -Worker $slot -D (Get-PqResourceEventData $resReq ($sk -split '/')[0] $verify $sk) }
                 if (-not $resReq.ok) {
                     if ($null -ne $activeCacheClaim) {
@@ -4195,10 +4802,36 @@ function Start-PqLoop {
                 $pqRepo = $repoKey
                 $pqAgent = $agentName
                 $pqTicket = "$repoKey`:$ticketId"
+                $shObj = Get-PqValue $pick.record 'sessionHost'
+                $shEnabled = ($null -ne $shObj -and (Get-PqValue $shObj 'enabled' $false) -eq $true -and -not [string]::IsNullOrWhiteSpace([string](Get-PqValue $shObj 'profile' '')))
+                $pqChildMeta = @{ sig = ''; printed = $false }
                 $onTick = {
                     $l = Read-PqState $pqLeaseFile
                     $sid = [string](Get-PqValue $l 'sessionId' '')
                     if ($sid -and (Test-PqLeaseIsPass $l $null)) { [void]$pqPassSessions.Add($sid) }
+                    try {
+                        $ac = Read-PqActiveChildInfo -RepoPath $repoPath -Instance "pq$pqSlot" -TicketId $ticketId -Paths $paths
+                        if ($null -ne $ac -and ($ac.launchBackend -or $ac.sessionId)) {
+                            $sig = "$($ac.launchBackend)|$($ac.sessionId)|$($ac.sessionLogPath)|$($ac.filedoExe)|$($ac.fallbackReason)"
+                            if ($sig -cne $pqChildMeta.sig) {
+                                Set-PqWorkerPass -Slot $pqSlot -SessionId $ac.sessionId -SessionLogPath $ac.sessionLogPath -LaunchBackend $ac.launchBackend -FileDoExe $ac.filedoExe -FallbackReason $ac.fallbackReason
+                                $pqChildMeta.sig = $sig
+                            }
+                            if (-not $pqChildMeta.printed -and $ac.launchBackend -and ($shEnabled -or $ac.launchBackend -ceq 'filedoHost' -or $ac.fallbackReason)) {
+                                $pqChildMeta.printed = $true
+                                $bLine = Format-PqLaunchBackendLine -LaunchBackend $ac.launchBackend -SessionId $ac.sessionId -FallbackReason $ac.fallbackReason
+                                if ($bLine) {
+                                    if ($compactConsole) {
+                                        Write-Host ('{0:HH:mm:ss} * BACKEND    {1}' -f [DateTime]::Now, $bLine) -ForegroundColor $(if ($ac.fallbackReason) { 'DarkYellow' } else { 'Cyan' })
+                                    }
+                                    else {
+                                        Write-Host "pass $passNum $repoKey`:$ticketId $bLine"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
                 }
                 $stopWatcher = { Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $pqSlot -Repo $pqRepo -Agent $pqAgent -Ticket $pqTicket }
                 $beatState = @{}
@@ -4240,14 +4873,20 @@ function Start-PqLoop {
                 else {
                     Write-Host "pass $passNum $repoKey`:$ticketId $statusBefore$titlePart$agentPart$caBanner - started"
                 }
-                # The live view follows every provider: Claude-CLI (claude, z.ai), Codex, agy (gemini, gemini-claude), and
-                # stdout log tailing ('log') for muse, mistral, and custom script providers. SZA_PQ_FOLLOW=0 turns it off.
+                # The live view follows every provider: FileDO session host ('sessionHost') when enabled, Claude-CLI (claude, z.ai),
+                # Codex, agy (gemini, gemini-claude), and stdout log tailing ('log') for muse, mistral, and custom script providers.
+                # SZA_PQ_FOLLOW=0 turns it off.
                 $followCmdName = [IO.Path]::GetFileNameWithoutExtension([string](Get-PqValue $pick.record 'command' ''))
-                $followKind = if ($env:SZA_PQ_FOLLOW -ceq '0') { '' }
-                    elseif ($agentName -cmatch '^codex') { 'codex' }
+                $directFollowKind = if ($agentName -cmatch '^codex') { 'codex' }
                     elseif ($followCmdName -ieq 'agy') { 'agy' }
                     elseif ($followCmdName -ieq 'claude') { 'claude' }
                     else { 'log' }
+                $followKind = if ($env:SZA_PQ_FOLLOW -ceq '0') { '' }
+                    elseif ($shEnabled) { 'sessionHost' }
+                    else { $directFollowKind }
+                $followFallback = if ($env:SZA_PQ_FOLLOW -ceq '0') { '' }
+                    elseif ($shEnabled) { $directFollowKind }
+                    else { '' }
                 $followLogPath = Join-Path $paths.RunsDir $(if ($agentName) { "$ticketId.$agentName.log" } else { "$ticketId.log" })
                 $caChildArgs = if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
                     @{
@@ -4263,14 +4902,53 @@ function Start-PqLoop {
                 $rank = $null
                 $availProvSnap = $null
                 $availResSnap = $null
+                $turnFileDoResSnap = $null
                 if (Test-Path -LiteralPath 'Function:\Close-SzaFileDoMcpClient') { Close-SzaFileDoMcpClient }
                 Invoke-PqTurnMemoryTrim -PickerCache $turnPickerCache -RankSnapshots $xrepoSnaps
-                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -LogPath $followLogPath -Compact:$compactConsole -StatusBefore $statusBefore -Slot $slot -PassNum $passNum -Agent $agentName -PermitRepo $repoKey -PermitPass $passId -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore @caChildArgs
+                $childRes = Invoke-PqPassChild -Script $actualRunner -RepoPath $repoPath -TicketId $ticketId -TicketTitle $ticketTitle -Instance "pq$slot" -PermissionMode $permMode -OnStarted $onStarted -AgentArgs $agentArgs -OnTick $onTick -StopWatcher $stopWatcher -OnBeat $onBeat -Follow $followKind -FollowFallback $followFallback -LogPath $followLogPath -Compact:$compactConsole -StatusBefore $statusBefore -Slot $slot -PassNum $passNum -Agent $agentName -PermitRepo $repoKey -PermitPass $passId -RouteMax $pickRouteMax -AgentCeiling $pickAgentCeiling -TicketGrade $pickScore -AgentRecord $pick.record @caChildArgs
                 $passSw.Stop()
                 $elapsedSec = [Math]::Round($passSw.ElapsedMilliseconds / 1000, 1)
-                Add-PqPassSessions -Ids @($pqPassSessions)
-                if ($null -ne $heldResources) {
-                    foreach ($ht in @(Remove-PqResources -RepoKey $heldResourcesRepo -TicketId $heldResourcesId)) {
+                $endedWorkerState = $null
+                $killedSessionId = ''
+                $killedFileDoExe = ''
+                $allEndedSessions = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                foreach ($psid in @($pqPassSessions)) {
+                    if (-not [string]::IsNullOrWhiteSpace($psid)) { [void]$allEndedSessions.Add([string]$psid) }
+                }
+                try {
+                    $endedWf = Join-Path (Join-Path $root 'run') "worker-$slot.json"
+                    if ([IO.File]::Exists($endedWf)) { # native-guard: once per pass end
+                        $endedWorkerState = Read-PqState $endedWf
+                        if ($null -ne $endedWorkerState) {
+                            $ewSid = ([string](Get-PqValue $endedWorkerState 'sessionId' '')).Trim()
+                            $ewBackend = [string](Get-PqValue $endedWorkerState 'launchBackend' '')
+                            $ewExe = ([string](Get-PqValue $endedWorkerState 'filedoExe' '')).Trim()
+                            if ($ewSid) {
+                                [void]$allEndedSessions.Add($ewSid)
+                                if (-not $ewBackend -or $ewBackend -ceq 'filedoHost') {
+                                    $killedSessionId = $ewSid
+                                    $killedFileDoExe = $ewExe
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                Add-PqPassSessions -Ids @($allEndedSessions)
+                if ($childRes.killed) {
+                    if ($killedSessionId -and (Test-SzaFunction Stop-SzaFileDoSession)) {
+                        try { $null = Stop-SzaFileDoSession -SessionId $killedSessionId -Grace '1s' -FileDoPath $killedFileDoExe } catch { }
+                    }
+                    $relRepo = if ($heldResourcesRepo) { $heldResourcesRepo } else { $repoKey }
+                    $relId = if ($heldResourcesId) { $heldResourcesId } else { $ticketId }
+                    foreach ($ht in @(Remove-PqResources -RepoKey $relRepo -TicketId $relId -PassId $passId)) {
+                        $null = Write-PqEvent -Log $log -Ev 'resource.release' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -D ([ordered]@{ resource = $ht; verify = $verify })
+                    }
+                    $heldResources = $null
+                    try { Set-PqWorkerState -Slot $slot -Repo $null -Ticket $null } catch { }
+                }
+                elseif ($null -ne $heldResources) {
+                    foreach ($ht in @(Remove-PqResources -RepoKey $heldResourcesRepo -TicketId $heldResourcesId -PassId $passId)) {
                         $null = Write-PqEvent -Log $log -Ev 'resource.release' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -D ([ordered]@{ resource = $ht; verify = $verify })
                     }
                     $heldResources = $null
@@ -4324,6 +5002,8 @@ function Start-PqLoop {
                 if ($null -ne $outcomeRes.costUsd) { $runRow.costUsd = $outcomeRes.costUsd }
                 if ($rowSpecHash) { $runRow.specHash = $rowSpecHash }
                 if ($outcomeRes.progressed) { $runRow.progressed = $true }
+                if ($outcomeRes.launchBackend) { $runRow.launchBackend = $outcomeRes.launchBackend }
+                if ($outcomeRes.fallbackReason) { $runRow.fallbackReason = $outcomeRes.fallbackReason }
                 $passDomainDrift = Get-PqValue $outcomeRes 'domainDrift' $null
                 if ($null -ne $passDomainDrift) { $runRow.domainDrift = $passDomainDrift }
                 if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
@@ -4397,6 +5077,9 @@ function Start-PqLoop {
                 $null = Invoke-PqLedgerWatch -Registry $Registry -Log $log -Run $runId -Worker $slot -Repos @($repoKey) -LivePasses @($endedPass) -PathsCache $pathsCache
                 # TASK-FLOW 0.74 section 50 items B and E: record cross-audit pass outcomes or queue qualifying closures.
                 $footerNotes = [Collections.Generic.List[string]]::new()
+                if ($compactConsole -and $outcomeRes.fallbackReason) {
+                    $footerNotes.Add("backend: direct (fallback: $($outcomeRes.fallbackReason))")
+                }
                 $footerFiled = [Collections.Generic.List[string]]::new()
                 $caPost = $null
                 try {
@@ -4420,11 +5103,15 @@ function Start-PqLoop {
                 # checked, so a half-written row shows at once instead of at the next ticket, and the files the pass
                 # changed are named (S0082); pass.halt / pass.kill and console lines tell you.
                 if ($childRes.killed) {
-                    $cleanup = Invoke-PqStopCleanup -RepoPath $repoPath -HarnessRoot $harness -Since $passBegan
+                    $cleanup = Invoke-PqStopCleanup -RepoPath $repoPath -HarnessRoot $harness -Since $passBegan -SessionId $killedSessionId -FileDoExe $killedFileDoExe -Slot $slot -RepoKey $repoKey -TicketId $ticketId -PassId $passId -OwnerSessionIds @($allEndedSessions)
                     $validate = $cleanup.validate
                     $cleanD = [ordered]@{ validate = $validate; locks = $cleanup.locks; changedFiles = @($cleanup.changed).Count }
                     if ($childRes.halted) {
-                        $haltD = [ordered]@{ signal = 'none'; grace = 0; degradedToKill = $true }
+                        $hSig = [string](Get-PqValue $childRes 'haltSignal' 'none')
+                        if (-not $hSig) { $hSig = 'none' }
+                        $hGrace = Get-PqValue $childRes 'haltGrace' 0
+                        $hDegraded = [bool](Get-PqValue $childRes 'degradedToKill' $true)
+                        $haltD = [ordered]@{ signal = $hSig; grace = $hGrace; degradedToKill = $hDegraded }
                         foreach ($ck in $cleanD.Keys) { $haltD[$ck] = $cleanD[$ck] }
                         $null = Write-PqEvent -Log $log -Ev 'pass.halt' -Run $runId -Repo $repoKey -Id $ticketId -Pass $passId -Worker $slot -Agent $agentName -D $haltD
                     }

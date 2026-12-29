@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "sza",
   "displayName": "SZA canon",
-  "version": "2026.1229.3",
+  "version": "2026.1229.4",
   "description": "The SZA portfolio canon for Muse Code: the working skills, the hard invariants at session start, and the tool-call guards that apply there. Muse selects this manifest over .claude-plugin/plugin.json.",
   "compat": { "source": "native", "manifestDir": ".muse-plugin" },
   "capabilities": {
@@ -38,7 +38,8 @@
       { "id": "session-start", "event": "SessionStart", "command": ["pwsh", "-NoProfile", "-File", "hooks/session-start.ps1"], "timeoutMs": 10000 },
       { "id": "global-memory", "event": "SessionStart", "command": ["pwsh", "-NoProfile", "-File", "hooks/muse-global-memory.ps1"], "timeoutMs": 10000 },
       { "id": "user-prompt", "event": "UserPromptSubmit", "command": ["pwsh", "-NoProfile", "-File", "hooks/on-user-prompt.ps1"], "timeoutMs": 10000 },
-      { "id": "tool-call", "event": "PreToolUse", "command": ["pwsh", "-NoProfile", "-File", "hooks/muse-tool-call.ps1"], "timeoutMs": 10000 }
+      { "id": "tool-call", "event": "PreToolUse", "command": ["pwsh", "-NoProfile", "-File", "hooks/muse-tool-call.ps1"], "timeoutMs": 10000 },
+      { "id": "agent-messages-stop", "event": "Stop", "command": ["pwsh", "-NoProfile", "-File", "hooks/on-stop-agent-messages.ps1"], "timeoutMs": 10000 }
     ],
     "mcpServers": [],
     "reminders": []

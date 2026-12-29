@@ -47,6 +47,7 @@ $pqLib = Join-Path $harness 'portfolio/lib'
 . (Join-Path $pqLib 'registry.ps1')
 . (Join-Path $pqLib 'picker.ps1')
 . (Join-Path $pqLib 'loop.ps1')
+. (Join-Path $pqLib 'stop.ps1')
 . (Join-Path $pqLib 'ledger-watch.ps1')
 . (Join-Path $pqLib 'occupancy.ps1')
 . (Join-Path $pqLib 'console.ps1')
@@ -94,6 +95,9 @@ try {
         Check ($built[$n].limitDetector.status -ceq 'proven') "$n detector status is '$($built[$n].limitDetector.status)'"
         Check ($built[$n].maxParallel -eq 2) "$n maxParallel is $($built[$n].maxParallel)"
         Check ($null -ne $built[$n].PSObject.Properties['routes']) "$n ships no grade routes"
+        Check ($built[$n].halt -ceq 'sessionInterrupt') "$n halt is '$($built[$n].halt)'"
+        $wantProfile = if ($n -ceq 'gemini-claude') { 'gemini-claude-pq' } else { 'gemini-pq' }
+        Check ($null -ne $built[$n].sessionHost -and $built[$n].sessionHost.enabled -eq $false -and $built[$n].sessionHost.profile -ceq $wantProfile -and $built[$n].sessionHost.graceSeconds -eq 60) "$n sessionHost default metadata mismatch"
     }
     Check ((Get-PqAgentRoute $built['gemini'] 5).model -ceq 'gemini-helium-medium') 'grade 5 should route to helium-medium'
     Check ((Get-PqAgentRoute $built['gemini'] 25).model -ceq 'gemini-helium-high') 'grade 25 should route to helium-high'
@@ -208,6 +212,9 @@ try {
     Check ((@($muse.argsTemplate) -join ' ') -ceq '-NoProfile -File {harnessRoot}\portfolio\muse-exec-pass.ps1 -Model {model} -Effort {effort} -Prompt {prompt}') "argsTemplate is '$(@($muse.argsTemplate) -join ' ')'"
     Check ((Get-PqAgentCeiling $muse) -eq 59) "ceiling is $(Get-PqAgentCeiling $muse)"
     Check ('[muse] LIMIT reached: usage limit' -match $muse.limitDetector.pattern) 'the detector misses the pass script''s limit line'
+    Check ($null -ne $muse.sessionHost -and $muse.sessionHost.enabled -eq $false -and -not [string]::IsNullOrWhiteSpace([string]$muse.sessionHost.reason) -and $null -eq $muse.sessionHost.PSObject.Properties['profile']) 'muse direct-only sessionHost reason missing'
+    $museChk = Test-PqRegistry -Registry ([pscustomobject][ordered]@{ schemaVersion = '1.0'; gradeScale = 100; repos = @(); agents = @($muse); agentOrder = @('muse') })
+    Check $museChk.ok "muse direct-only record failed registry validation: $(@($museChk.errors | ForEach-Object { $_.message }) -join '; ')"
     [IO.File]::WriteAllText($regPath, (([ordered]@{ schemaVersion = '1.0'; repos = @(); agents = @($claude); agentOrder = @('claude') }) | ConvertTo-Json -Depth 20))
     $res = Set-PqAgentOrder -Names @('meta', 'anthropic') -RegistryPath $regPath
     Check $res.ok "Set-PqAgentOrder failed: $($res.error) $($res.message)"
@@ -260,6 +267,12 @@ exit 1
     }
     Check (-not ('Google is limiting requests right now. Retrying shortly.' -match $plan.limitDetector.pattern)) 'a burst retry must not hold the provider'
     Check (-not ($plan.limitDetector.pattern -match $plan.limitDetector.pattern)) 'the detector matches its own source'
+    Check ($null -ne $plan.sessionHost -and $plan.sessionHost.enabled -eq $false -and -not [string]::IsNullOrWhiteSpace([string]$plan.sessionHost.reason) -and $null -eq $plan.sessionHost.PSObject.Properties['profile']) 'gemini-plan direct-only sessionHost reason missing'
+    $mistral = (New-PqProviderRecord 'mistral').record
+    Check ($mistral.halt -ceq 'sessionInterrupt' -and $null -ne $mistral.sessionHost -and $mistral.sessionHost.enabled -eq $false -and $mistral.sessionHost.profile -ceq 'mistral-pq' -and $mistral.sessionHost.graceSeconds -eq 60) 'mistral sessionHost default metadata mismatch'
+    Check ('[vibe] LIMIT reached: 402' -match $mistral.limitDetector.pattern -and 'billing_vibe_budget_exhausted' -match $mistral.limitDetector.pattern) 'mistral detector missed ACP billing or [vibe] LIMIT reached text'
+    $acpRegChk = Test-PqRegistry -Registry ([pscustomobject][ordered]@{ schemaVersion = '1.0'; gradeScale = 100; repos = @(); agents = @($plan, $mistral); agentOrder = @('gemini-plan', 'mistral') })
+    Check $acpRegChk.ok "gemini-plan/mistral records failed registry validation: $(@($acpRegChk.errors | ForEach-Object { $_.message }) -join '; ')"
     $span = Get-PqSpanLimitTime -Text 'allowance in third-party apps. It resets in 5d 3h.' -Now ([DateTimeOffset]::Parse('2026-12-20T00:00:00Z'))
     Check ($null -ne $span -and $span.UtcDateTime.ToString('yyyy-MM-dd HH:mm') -ceq '2026-12-25 03:00') "reset read as '$span'"
     Write-Host ' PASS' -ForegroundColor Green
@@ -435,6 +448,65 @@ exit 1
     finally {
         $script:PqClaudeWeeklyProbeOverride = $origOverride
     }
+    Write-Host ' PASS' -ForegroundColor Green
+
+    Case 'the openai codex shipped record carries default-off sessionHost metadata and sessionInterrupt halt'
+    $codexBuilt = New-PqProviderRecord 'openai'
+    Check $codexBuilt.ok "no record for openai: $($codexBuilt.why)"
+    $codexRec = $codexBuilt.record
+    Check ($codexRec.halt -ceq 'sessionInterrupt') "codex halt is '$($codexRec.halt)'"
+    Check ($null -ne $codexRec.sessionHost -and $codexRec.sessionHost.enabled -eq $false -and $codexRec.sessionHost.profile -ceq 'codex-pq' -and $codexRec.sessionHost.graceSeconds -eq 60) 'codex sessionHost default metadata mismatch'
+    $codexReg = [pscustomobject][ordered]@{ schemaVersion = '1.0'; gradeScale = 100; repos = @(); agents = @($codexRec); agentOrder = @('codex') }
+    $codexChk = Test-PqRegistry -Registry $codexReg
+    Check $codexChk.ok "codex default record failed registry validation: $(@($codexChk.errors | ForEach-Object { $_.message }) -join '; ')"
+    Check (-not (Test-PqAgentSessionInterrupt -AgentRecord $codexRec)) 'disabled codex sessionHost must not report sessionInterrupt active'
+    $codexOn = ($codexRec | ConvertTo-Json -Depth 8 | ConvertFrom-Json)
+    $codexOn.sessionHost.enabled = $true
+    Check (Test-PqAgentSessionInterrupt -AgentRecord $codexOn) 'enabled codex sessionHost must report sessionInterrupt active'
+    $codexPick = @{ agent = 'codex'; record = $codexRec; route = (Get-PqAgentRoute $codexRec 50); score = 50; template = $null }
+    $codexPassArgs = Get-PqAgentPassArgs $codexPick 'Approved'
+    $agentJsonIdx = $codexPassArgs.IndexOf('-AgentJson')
+    Check ($agentJsonIdx -ge 0) 'codex pass args missing -AgentJson'
+    $forwarded = ConvertFrom-Json -InputObject $codexPassArgs[$agentJsonIdx + 1]
+    Check ($null -ne $forwarded.sessionHost -and $forwarded.sessionHost.profile -ceq 'codex-pq' -and $forwarded.sessionHost.enabled -eq $false -and $forwarded.sessionHost.graceSeconds -eq 60) 'Get-PqAgentPassArgs dropped codex sessionHost'
+    Write-Host ' PASS' -ForegroundColor Green
+
+    Case 'the claude, claude-api, and zai shipped records carry default-off sessionHost metadata, sessionInterrupt halt, and forwarding'
+    $cfSpecs = @(
+        @{ id = 'anthropic'; name = 'claude'; profile = 'claude-pq'; isClaude = $true }
+        @{ id = 'anthropic-api'; name = 'claude-api'; profile = 'claude-api-pq'; isClaude = $false }
+        @{ id = 'zai'; name = 'zai'; profile = 'zai-pq'; isClaude = $false }
+    )
+    $cfRecs = @()
+    foreach ($sp in $cfSpecs) {
+        $builtCf = New-PqProviderRecord $sp.id
+        Check $builtCf.ok "no record for $($sp.id): $($builtCf.why)"
+        $recCf = $builtCf.record
+        Check ($recCf.name -ceq $sp.name) "expected name $($sp.name), got $($recCf.name)"
+        Check ($recCf.halt -ceq 'sessionInterrupt') "$($sp.name) halt is '$($recCf.halt)'"
+        Check ($null -ne $recCf.sessionHost -and $recCf.sessionHost.enabled -eq $false -and $recCf.sessionHost.profile -ceq $sp.profile -and $recCf.sessionHost.graceSeconds -eq 60) "$($sp.name) sessionHost default metadata mismatch"
+        Check (-not (Test-PqAgentSessionInterrupt -AgentRecord $recCf)) "disabled $($sp.name) sessionHost must not report sessionInterrupt active"
+        $recOn = ($recCf | ConvertTo-Json -Depth 8 | ConvertFrom-Json)
+        $recOn.sessionHost.enabled = $true
+        Check (Test-PqAgentSessionInterrupt -AgentRecord $recOn) "enabled $($sp.name) sessionHost must report sessionInterrupt active"
+        $pickCf = @{ agent = $sp.name; record = $recCf; route = (Get-PqAgentRoute $recCf 50); score = 50; template = $null }
+        $passArgsCf = if ($sp.isClaude) { @(Get-PqClaudePassArgs $pickCf 'Approved') } else { @(Get-PqAgentPassArgs $pickCf 'Approved') }
+        $ajIdx = $passArgsCf.IndexOf('-AgentJson')
+        Check ($ajIdx -ge 0) "$($sp.name) pass args missing -AgentJson"
+        $fwdCf = ConvertFrom-Json -InputObject $passArgsCf[$ajIdx + 1]
+        Check ($null -ne $fwdCf.sessionHost -and $fwdCf.sessionHost.profile -ceq $sp.profile -and $fwdCf.sessionHost.enabled -eq $false -and $fwdCf.sessionHost.graceSeconds -eq 60) "$($sp.name) pass args dropped sessionHost"
+        if ($sp.name -ceq 'zai') {
+            Check ($fwdCf.limitResetOffset -ceq '+08:00') "zai pass args dropped limitResetOffset (got '$($fwdCf.limitResetOffset)')"
+            Check ($fwdCf.env.ANTHROPIC_AUTH_TOKEN -ceq '%ZAI_API_KEY%') 'zai pass args lost %ZAI_API_KEY% placeholder'
+        }
+        if ($sp.name -ceq 'claude-api') {
+            Check ($fwdCf.env.ANTHROPIC_API_KEY -ceq '%ANTHROPIC_CREDITS_API_KEY%') 'claude-api pass args lost %ANTHROPIC_CREDITS_API_KEY% placeholder'
+        }
+        $cfRecs += $recCf
+    }
+    $cfReg = [pscustomobject][ordered]@{ schemaVersion = '1.0'; gradeScale = 100; repos = @(); agents = $cfRecs; agentOrder = @('claude', 'claude-api', 'zai') }
+    $cfChk = Test-PqRegistry -Registry $cfReg
+    Check $cfChk.ok "claude-family default records failed registry validation: $(@($cfChk.errors | ForEach-Object { $_.message }) -join '; ')"
     Write-Host ' PASS' -ForegroundColor Green
 
     Write-Host ''

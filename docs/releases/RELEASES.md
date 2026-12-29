@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1229.1 | 2026-12-29 | - | [ca1dcd1](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1229.3 | 2026-12-29 | - | [a97c9a2](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1229.3 | 2026-12-29 02:20:29+01:00 | - |
+| sza | default | release | 2026.1229.4 | 2026-12-29 10:31:12+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1229.3 | 2026-12-29 | 0 |
+| sza | default | 2026.1229.4 | 2026-12-29 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-29 02:20:44+01:00 | sza | marketplace | 2026.1229.3 | live | release | [a97c9a2](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-1418 |
 | 2026-12-29 01:28:56+01:00 | sza | marketplace | 2026.1229.1 | live | release | [ca1dcd1](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-1421, CANONR-1422, CANONR-1423, CANONR-1424, CANONR-1425 |
 | 2026-12-28 23:13:08+01:00 | sza | marketplace | 2026.1228.4 | live | release | [4bdc1f0](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-1416, CANONR-1417, CANONR-1419, CANONR-1420 |
 | 2026-12-28 21:14:47+01:00 | sza | marketplace | 2026.1228.3 | live | release | [b0c81eb](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-1408, CANONR-1409, CANONR-1410, CANONR-1411, CANONR-1412, CANONR-1413, CANONR-1414, CANONR-1415 |
