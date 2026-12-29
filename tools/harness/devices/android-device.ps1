@@ -19,9 +19,15 @@
         for boot completed and returns the serial; an AVD already running is returned with its real serial. The lease
         stays held. Use it instead of `emulator.exe`.
       - Full state restoration: `state-begin` snapshots display density/size, font scale, rotation lock,
-        system/app locales, night mode, and declared DataStore files; `push` tracks newly added test
-        files; `state-check` / `restore` puts every drifted setting back and removes tracked test files,
-        then shuts down the emulator whose lease the run took (`-KeepLease` keeps both).
+        system/app locales, night mode, stream-3 media volume (muting physical devices to 0), and
+        declared DataStore files; `push` tracks newly added test files; `state-check` / `restore` puts
+        every drifted setting back (leaving physical stream-3 media volume muted at 0), removes tracked
+        test files, force-stops the app under test (never clearing app data), verifies `dumpsys audio`
+        has no active playback or recording, sends `KEYCODE_SLEEP` on pass and failure paths, and shuts
+        down the emulator whose lease the run took (`-KeepLease` keeps the lease; `-NoRestore` stays
+        read-only).
+      - Physical silence guard: `key` and `shell` refuse volume-raising or mute-toggle commands on
+        physical devices with exit 5; prove playback via `dumpsys audio` and `dumpsys media_session`.
       - Protected-phone guard: `wipe-data` and `uninstall` refuse with exit 5 on protected serials even
         when `-Yes` is passed.
 
@@ -222,7 +228,7 @@
       2  - no online device (or requested DeviceId offline)
       3  - device held by another session's lease or ambiguous multi-device selection
       4  - target package not installed
-      5  - destructive verb refused (`clear`, missing `-Yes`, or protected device serial)
+      5  - destructive verb refused (`clear`, missing `-Yes`, protected device serial, or physical volume raise/unmute)
       6  - `pull`: remote path does not exist
       7  - underlying adb failure, adb call over its time limit, uiautomator refusal, or `boot` that did not complete
       8  - `tap-id` / `tap-label` / `set-text`: node absent, sliver, or under soft keyboard
@@ -319,6 +325,7 @@ $script:Config = Resolve-AndroidProjectConfig
 $script:ProtectedSerials = @(Get-AndroidProtectedSerials -AndroidConfig $script:Config)
 $script:autoLeaseKeys = @()
 $script:keepAutoLeaseOnExit = [bool]$KeepLease
+$script:endOfRunCleanupTarget = $null
 
 $script:result = [ordered]@{
     ok       = $false
@@ -360,7 +367,77 @@ function Fail {
     exit $Code
 }
 
+function Get-RunTargetPackages {
+    param([string]$Id, $Journal = $null)
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $out = [Collections.Generic.List[string]]::new()
+    $add = {
+        param([string]$Candidate)
+        $c = if ($null -ne $Candidate) { $Candidate.Trim() } else { '' }
+        if ($c -and $c -cmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' -and $seen.Add($c)) {
+            $out.Add($c)
+        }
+    }
+    if ($Package) { & $add $Package }
+    if ($null -ne $Journal -and $Journal.Contains('packages')) {
+        foreach ($jp in @($Journal.packages)) { & $add ([string]$jp) }
+    }
+    try {
+        $installed = Find-InstalledPackageOnDevice $Id
+        if ($installed) { & $add $installed }
+    }
+    catch { }
+    foreach ($cfgPkg in @($script:Config.debugPackageId, $script:Config.packageId)) {
+        if ($cfgPkg) { & $add ([string]$cfgPkg) }
+    }
+    return @($out.ToArray())
+}
+
+function Invoke-EndOfRunCleanup {
+    $target = $script:endOfRunCleanupTarget
+    if ($null -eq $target -or $target.Done) {
+        return [pscustomobject]@{ quiet = $null; rested = @() }
+    }
+    $target.Done = $true
+    if (-not $target.KeepLease -and @($target.OwnedLeases).Count -gt 0) {
+        $script:autoLeaseKeys = @($script:autoLeaseKeys + @($target.OwnedLeases) | Select-Object -Unique)
+    }
+    $willKillEmulator = ($target.Id -match '^emulator-\d+$') -and (-not $target.KeepLease) -and
+        (@($target.OwnedLeases | Where-Object { $_ -match '^(avd:|emulator-\d+$)' }).Count -gt 0)
+    $quiet = $null
+    if (-not $willKillEmulator) {
+        try {
+            $quiet = Invoke-AndroidDeviceQuiet -AdbPath (Require-Adb) -Serial $target.Id -Packages @($target.Packages)
+        }
+        catch {
+            $quiet = [pscustomobject]@{
+                serial           = $target.Id
+                stoppedPackages  = @()
+                stopErrors       = @($_.Exception.Message)
+                audioChecked     = $false
+                audioClear       = $false
+                activePlayers    = @()
+                activeRecordings = @()
+                screenOff        = $false
+                detail           = "cleanup error: $($_.Exception.Message)"
+                ok               = $false
+            }
+        }
+    }
+    $rested = @()
+    if (-not $target.KeepLease -and @($target.OwnedLeases).Count -gt 0) {
+        try {
+            $rested = @(Invoke-DeviceRest -Id @($target.OwnedLeases) -Package @($target.Packages) -SkipAndroidSerials @($target.Id))
+        }
+        catch {
+            $rested = @("device-rest: cleanup error: $($_.Exception.Message)")
+        }
+    }
+    return [pscustomobject]@{ quiet = $quiet; rested = $rested }
+}
+
 function Release-RunOwnedLeases {
+    [void](Invoke-EndOfRunCleanup)
     if ($script:keepAutoLeaseOnExit) { return }
     if ($script:autoLeaseKeys.Count -eq 0) { return }
     try {
@@ -670,6 +747,11 @@ function Get-StateDataStoreDir {
     return (Join-Path ([System.IO.Path]::ChangeExtension($JournalPath, '.datastore')) $Pkg)
 }
 
+function Test-IsPhysicalAndroidDevice {
+    param([string]$Id)
+    return ([bool]$Id -and $Id -notmatch '^emulator-\d+$')
+}
+
 function Claim-DeviceLeaseForTarget {
     param(
         [string]$Serial,
@@ -684,6 +766,10 @@ function Claim-DeviceLeaseForTarget {
     if ($claim.Exit -ne 0) { Fail 1 $claim.Text }
     if ($claim.Outcome -eq 'claimed') {
         $script:autoLeaseKeys = @($script:autoLeaseKeys + $keys | Select-Object -Unique)
+        $verbLower = $Verb.ToLowerInvariant()
+        if ((Test-IsPhysicalAndroidDevice $Serial) -and ($verbLower -notin @('state-begin', 'state-check', 'restore'))) {
+            try { [void](Set-AndroidMediaVolume -AdbPath $adbBin -Serial $Serial -Volume 0) } catch { }
+        }
     }
     return $keys
 }
@@ -1021,6 +1107,9 @@ function Invoke-AndroidStepAftermath {
 
 function Read-StateScalar {
     param([string]$Id, [string]$Key)
+    if ($Key -eq 'volume.music') {
+        return (Read-AndroidMediaVolume -AdbPath (Require-Adb) -Serial $Id).volume
+    }
     $raw = (Invoke-Adb $Id (Get-AndroidStateReadCommand -Key $Key) -AllowFail) -join "`n"
     return (ConvertFrom-AndroidStateReading -Key $Key -Text $raw)
 }
@@ -1031,7 +1120,8 @@ function Save-StateOriginal {
     $journal = Read-AndroidStateJournal -Path $path
     if ($null -eq $journal) { $journal = New-AndroidStateJournal -Serial (Get-StateKeyForDevice $Id) }
     if ($journal.entries.Contains($Key)) { return }
-    Add-AndroidStateOriginal -Journal $journal -Key $Key -Original (Read-StateScalar $Id $Key) | Out-Null
+    $policy = if ($Key -eq 'volume.music' -and (Test-IsPhysicalAndroidDevice $Id)) { 'mute' } else { '' }
+    Add-AndroidStateOriginal -Journal $journal -Key $Key -Original (Read-StateScalar $Id $Key) -Policy $policy | Out-Null
     Write-AndroidStateJournal -Path $path -Journal $journal
 }
 
@@ -1061,7 +1151,39 @@ function Invoke-StateRestoreAll {
     if ($null -eq $journal) { return $drift.ToArray() }
 
     foreach ($key in @($journal.entries.Keys)) {
-        $original = $journal.entries[$key].original
+        $entry = $journal.entries[$key]
+        $original = $entry.original
+        if ($key -eq 'volume.music') {
+            $policy = if ($entry -is [System.Collections.IDictionary] -and $entry.Contains('policy')) { [string]$entry['policy'] } else { '' }
+            $enforceMute = (Test-IsPhysicalAndroidDevice $Id) -or ($policy -eq 'mute')
+            $readNow = Read-AndroidMediaVolume -AdbPath (Require-Adb) -Serial $Id
+            if ($enforceMute) {
+                if ($readNow.ok -and $readNow.volume -eq 0) { continue }
+                if (-not $ReportOnly) {
+                    [void](Set-AndroidMediaVolume -AdbPath (Require-Adb) -Serial $Id -Volume 0)
+                }
+                $drift.Add([pscustomobject]@{
+                        key      = $key
+                        current  = $(if ($readNow.ok) { $readNow.volume } else { $null })
+                        original = $original
+                        target   = 0
+                        action   = 'mute'
+                    })
+                continue
+            }
+            $now = if ($readNow.ok) { $readNow.volume } else { $null }
+            if (-not (Compare-AndroidStateScalar -Original $original -Current $now)) { continue }
+            if (-not $ReportOnly) {
+                $targetVol = 0
+                $parsed = 0
+                if ($null -ne $original -and [int]::TryParse("$original", [ref]$parsed) -and $parsed -ge 0) {
+                    $targetVol = $parsed
+                }
+                [void](Set-AndroidMediaVolume -AdbPath (Require-Adb) -Serial $Id -Volume $targetVol)
+            }
+            $drift.Add([pscustomobject]@{ key = $key; current = $now; original = $original; action = 'restore' })
+            continue
+        }
         if ($key -like 'datastore.*') {
             $pkg = $key.Substring('datastore.'.Length)
             $pmList = (Invoke-Adb $Id @('shell', 'pm', 'list', 'packages', $pkg) -AllowFail) -join "`n"
@@ -1315,6 +1437,9 @@ switch ($Verb.ToLowerInvariant()) {
             elseif ($cl.Outcome -eq 'claimed') {
                 $script:autoLeaseKeys = @($script:autoLeaseKeys + $keys | Select-Object -Unique)
             }
+            if ($cl.Outcome -eq 'claimed' -and (Test-IsPhysicalAndroidDevice $selected)) {
+                try { [void](Set-AndroidMediaVolume -AdbPath $adbBin -Serial $selected -Volume 0) } catch { }
+            }
         }
 
         $pkgToCheck = if ($Package) { $Package } elseif ($Release) { $script:Config.packageId } else { $script:Config.debugPackageId }
@@ -1454,6 +1579,14 @@ switch ($Verb.ToLowerInvariant()) {
         else {
             Invoke-Adb $id @('shell', 'monkey', '-p', $pkg, '-c', 'android.intent.category.LAUNCHER', '1') | Out-Null
         }
+        try {
+            $jp = Get-StateJournalPath $id
+            $activeJournal = Read-AndroidStateJournal -Path $jp
+            if ($null -ne $activeJournal -and (Add-AndroidTrackedPackage -Journal $activeJournal -PackageName $pkg)) {
+                Write-AndroidStateJournal -Path $jp -Journal $activeJournal
+            }
+        }
+        catch { }
         if ($NoWait) {
             if ($Json) { Emit-Ok @{ id = $id; package = $pkg; activity = $activity } }
             Write-InfoLine "STARTED $pkg/$activity on $id" 'Green'
@@ -1723,6 +1856,13 @@ switch ($Verb.ToLowerInvariant()) {
         if ($Repeat -lt 1) { Fail 1 'key needs -Repeat >= 1' }
         $id = Select-TargetDevice -RequireLease
         $script:result.device = $id
+        $volKey = Test-AndroidVolumeKey -Key $Key
+        if ($volKey.isVolume) {
+            if ($volKey.raises -and (Test-IsPhysicalAndroidDevice $id)) {
+                Fail 5 "refused volume key '$Key' on physical device ${id}: $($volKey.reason). Keep test devices silent (media volume 0); prove playback via 'dumpsys audio' (state:started) and 'dumpsys media_session'."
+            }
+            Save-StateOriginal $id 'volume.music'
+        }
         $pkg = Find-InstalledPackageOnDevice $id
         $script:result.package = $pkg
         $beforeHash = ''
@@ -1926,6 +2066,10 @@ switch ($Verb.ToLowerInvariant()) {
         if (-not $Cmd) { Fail 1 'shell needs -Cmd "<command>"' }
         $id = Select-TargetDevice -RequireLease
         $script:result.device = $id
+        $volCmd = Test-AndroidVolumeShellCommand -Command $Cmd
+        if ($volCmd.raises -and (Test-IsPhysicalAndroidDevice $id)) {
+            Fail 5 "refused volume shell command on physical device ${id}: $($volCmd.reason). Keep test devices silent (media volume 0); prove playback via 'dumpsys audio' (state:started) and 'dumpsys media_session'."
+        }
         $mut = ConvertFrom-AndroidShellMutation -Command $Cmd
         if ($mut) { Save-StateOriginal $id $mut.Key }
         $adbBin = Require-Adb
@@ -2038,10 +2182,30 @@ switch ($Verb.ToLowerInvariant()) {
         foreach ($k in $baseKeys) {
             Add-AndroidStateOriginal -Journal $journal -Key $k -Original (Read-StateScalar $id $k) | Out-Null
         }
+        $mediaVolumeInfo = $null
+        if (Test-IsPhysicalAndroidDevice $id) {
+            $origRead = Read-AndroidMediaVolume -AdbPath (Require-Adb) -Serial $id
+            $origVol = if ($origRead.ok) { $origRead.volume } else { $null }
+            Add-AndroidStateOriginal -Journal $journal -Key 'volume.music' -Original $origVol -Policy 'mute' | Out-Null
+            $muteRes = Set-AndroidMediaVolume -AdbPath (Require-Adb) -Serial $id -Volume 0
+            if (-not $muteRes.ok) {
+                $script:keepAutoLeaseOnExit = $false
+                Remove-StateJournalFiles -Path $path
+                Fail 7 "failed to mute stream-3 media volume to 0 on physical device $id (readback: $($muteRes.volume))"
+            }
+            $mediaVolumeInfo = [ordered]@{
+                original = $origVol
+                current  = $muteRes.volume
+                muted    = $true
+                policy   = 'mute'
+                source   = $muteRes.source
+            }
+        }
         $pkg = Find-InstalledPackageOnDevice $id
         $script:result.package = $pkg
         $dsCount = 0
         if ($pkg) {
+            Add-AndroidTrackedPackage -Journal $journal -PackageName $pkg | Out-Null
             Add-AndroidStateOriginal -Journal $journal -Key "applocale.$pkg" -Original (Read-StateScalar $id "applocale.$pkg") | Out-Null
             if ($script:Config.dataStoreFiles.Count -gt 0) {
                 $snap = Get-DataStoreSnapshot $id $pkg
@@ -2066,7 +2230,7 @@ switch ($Verb.ToLowerInvariant()) {
         Write-AndroidStepCursor -Path (Get-StepCursorPath $id) -RunStart $startTs -LastStep $startTs
 
         if ($Json) {
-            Emit-Ok @{ id = $id; journal = $path; keys = @($journal.entries.Keys); dataStoreFiles = $dsCount; restoredLeftovers = $leftover; runStart = $startTs }
+            Emit-Ok @{ id = $id; journal = $path; keys = @($journal.entries.Keys); dataStoreFiles = $dsCount; restoredLeftovers = $leftover; runStart = $startTs; mediaVolume = $mediaVolumeInfo }
         }
         Write-InfoLine "STATE BEGIN $($journal.entries.Count) key(s), $dsCount DataStore file(s) on $id" 'Green'
         exit 0
@@ -2079,6 +2243,15 @@ switch ($Verb.ToLowerInvariant()) {
         $hadJournal = (Test-SzaFileDoPath -Path $path)
         $journal = Read-AndroidStateJournal -Path $path
         $ownedLeases = if ($null -ne $journal) { @($journal.leaseKeysOwned) } else { @() }
+        if (-not $NoRestore) {
+            $script:endOfRunCleanupTarget = @{
+                Id          = $id
+                Packages    = @(Get-RunTargetPackages -Id $id -Journal $journal)
+                OwnedLeases = $ownedLeases
+                KeepLease   = [bool]$KeepLease
+                Done        = $false
+            }
+        }
         $drift = @(Invoke-StateRestoreAll -Id $id -Path $path -ReportOnly:$NoRestore)
         if ($NoRestore) {
             if ($drift.Count -gt 0) {
@@ -2091,17 +2264,23 @@ switch ($Verb.ToLowerInvariant()) {
         }
         $remaining = @(Invoke-StateRestoreAll -Id $id -Path $path -ReportOnly)
         if ($remaining.Count -gt 0) {
-            $script:result.data = @{ id = $id; journal = $path; remaining = $remaining }
+            $cleanup = Invoke-EndOfRunCleanup
+            $script:result.data = @{ id = $id; journal = $path; remaining = $remaining; quiet = $cleanup.quiet; rested = $cleanup.rested }
             Fail 13 "$($remaining.Count) value(s) still differ after restore"
         }
         Remove-StateJournalFiles -Path $path
-        if (-not $KeepLease -and $ownedLeases.Count -gt 0) {
-            $script:autoLeaseKeys = @($script:autoLeaseKeys + $ownedLeases | Select-Object -Unique)
+        # The run is over: quiet physical target (force-stop + audio check + sleep) and rest emulator while lease is held.
+        $cleanup = Invoke-EndOfRunCleanup
+        if ($null -ne $cleanup.quiet -and (-not $cleanup.quiet.audioChecked -or -not $cleanup.quiet.audioClear)) {
+            $script:result.data = @{ id = $id; journal = $path; hadJournal = $hadJournal; restored = $drift; quiet = $cleanup.quiet; rested = $cleanup.rested }
+            Fail 13 "device quiet verification failed on ${id}: $($cleanup.quiet.detail)"
         }
-        # The run is over: its emulator gives this PC's memory back while the lease still keeps siblings off it.
-        $rested = @(if (-not $KeepLease -and $ownedLeases.Count -gt 0) { Invoke-DeviceRest $ownedLeases })
-        if ($Json) { Emit-Ok @{ id = $id; journal = $path; hadJournal = $hadJournal; restored = $drift; rested = $rested } }
-        foreach ($line in $rested) { Write-InfoLine $line 'Green' }
+        if ($Json) { Emit-Ok @{ id = $id; journal = $path; hadJournal = $hadJournal; restored = $drift; quiet = $cleanup.quiet; rested = $cleanup.rested } }
+        if ($null -ne $cleanup.quiet) {
+            $qColor = if ($cleanup.quiet.ok) { 'Green' } else { 'Yellow' }
+            Write-InfoLine "QUIET $id ($($cleanup.quiet.detail))" $qColor
+        }
+        foreach ($line in $cleanup.rested) { Write-InfoLine $line 'Green' }
         Write-InfoLine "STATE RESTORED ($($drift.Count) change(s)) on $id" 'Green'
         Release-RunOwnedLeases
         exit 0

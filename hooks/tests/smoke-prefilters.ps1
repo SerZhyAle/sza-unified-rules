@@ -540,18 +540,33 @@ Assert-Case 'filedo power restart'            $guiPat (Json 'filedo power restar
 Assert-Case 'shutdown.exe'                    $guiPat (Json 'C:\Windows\System32\shutdown.exe /r /t 0') 'match'
 Assert-Case 'Restart-Computer'                $guiPat (Json 'Restart-Computer -Force') 'match'
 Assert-Case 'CyrFlip device sleep'            $guiPat (Json 'CyrFlip.exe device sleep') 'match'
+Assert-Case 'adb media_session volume raise'  $guiPat (Json 'adb shell cmd media_session volume --stream 3 --set 1') 'match'
+Assert-Case 'adb media volume raise'          $guiPat (Json 'adb shell media volume --stream 3 --set 7') 'match'
+Assert-Case 'adb input keyevent 24'           $guiPat (Json 'adb shell input keyevent 24') 'match'
+Assert-Case 'adb settings volume_music'       $guiPat (Json 'adb shell settings put system volume_music_speaker 5') 'match'
+Assert-Case 'adb settings volume_ring'        $guiPat (Json 'adb shell settings put system volume_ring_speaker 0') 'match'
+Assert-Case 'adb settings volume_alarm'       $guiPat (Json 'adb shell settings put system volume_alarm_speaker 3') 'match'
 
 # The PowerShell tool has its own matcher: the same guard must be registered there too (CANONR-0668).
 $psGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'PowerShell' })
 $psGui = @($psGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*guard-host-gui.ps1*' })
 if ($psGui.Count -eq 0) { $failures++; Write-Host 'FAIL: no PowerShell-matcher registration invokes guard-host-gui.ps1' }
-else { Write-Host 'PASS: guard-host-gui is registered under the PowerShell matcher' }
+else {
+    Write-Host 'PASS: guard-host-gui is registered under the PowerShell matcher'
+    $psGuiPat = Get-CasePattern ([string]$psGui[0].command)
+    $cases++
+    if ($psGuiPat -eq $guiPat) { Write-Host 'PASS: guard-host-gui PowerShell pre-filter matches Bash pre-filter' }
+    else { $failures++; Write-Host "FAIL: guard-host-gui PowerShell pre-filter differs from Bash pre-filter ($psGuiPat)" }
+}
 
 Write-Host '--- guard-host-gui pre-filter (must SKIP: ordinary commands) ---'
 Assert-Case 'plain git status'                $guiPat (Json 'git status') 'nomatch'
 Assert-Case 'plain build.ps1'                 $guiPat (Json 'pwsh -NoProfile -File build.ps1') 'nomatch'
 Assert-Case 'plain check-rules.ps1'           $guiPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
 Assert-Case 'plain rg search'                 $guiPat (Json 'rg -n exit tools/check-rules.ps') 'nomatch'
+Assert-Case 'plain adb devices'               $guiPat (Json 'adb devices') 'nomatch'
+Assert-Case 'plain adb getprop'               $guiPat (Json 'adb shell getprop ro.product.model') 'nomatch'
+Assert-Case 'plain adb dumpsys audio'         $guiPat (Json 'adb shell dumpsys audio') 'nomatch'
 
 # ------------------------------------------------------- the domain-scope guard: env-var pre-filter
 

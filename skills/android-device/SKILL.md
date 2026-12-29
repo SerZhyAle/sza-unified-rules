@@ -25,7 +25,8 @@ on the AVD's port and returns the serial for `-DeviceId`.
    are preferred before emulators; mutating verbs claim a machine-wide lease via [device-lease](../device-lease/SKILL.md)
    and exit `3` naming the live holder if another session holds the target.
 2. **Open state journal:** run `state-begin -Json` before making device or app changes. It snapshots `wm density`,
-   `wm size`, `font_scale`, rotation lock, system/app locales, night mode, and declared DataStore files, and marks the
+   `wm size`, `font_scale`, rotation lock, system/app locales, night mode, stream-3 media volume (recording the
+   original and muting physical devices to `0`, never touching ring/alarm), and declared DataStore files, and marks the
    starting logcat cursor.
 3. **Drive by steps (no fixed pauses):** use `start`, `tap` (`-ResourceId` / `-Label` / `-X -Y`), `type` (`-ResourceId`
    `-Text`), `swipe` (`-Direction up|down|left|right`), `key`, or `rotary`. Each action waits until the screen changes
@@ -35,9 +36,13 @@ on the AVD's port and returns the serial for `-DeviceId`.
      (for example during video playback or live sensors).
    - Use `-NoIdle` (or `screens.<name>.noIdle: true`) on screens with ticking readouts where `uiautomator` refuses idle.
 4. **Close and restore:** run `state-check` (`restore`) on pass and failure paths. It restores density, size, font scale,
-   rotation, locales, night mode, DataStore files, removes `push` files, and releases the run-owned lease (shutting down
-   the emulator first; `-KeepLease` keeps both). Release the lease right after the device step with
-   `device-lease.ps1 -Verb Release` (which shuts the emulator down), then go on.
+   rotation, locales, night mode, DataStore files, removes `push` files, leaves physical stream-3 media volume muted at
+   `0` (never restoring a non-zero original; `-NoRestore` stays read-only and exits `13` if volume > `0`), force-stops
+   the app under test (never clearing app data), verifies `dumpsys audio` has no active playback or recording (exiting
+   `13` if still active or unchecked), sends `KEYCODE_SLEEP` on physical targets (on pass and failure paths; `-NoRestore`
+   stays read-only), and releases the run-owned lease (shutting down the emulator first; `-KeepLease` keeps the lease).
+   Release the lease right after the device step with `device-lease.ps1 -Verb Release` (which shuts down emulators and
+   quiets physical targets), then go on.
 
 ## Rules that stay in force
 
@@ -52,6 +57,9 @@ on the AVD's port and returns the serial for `-DeviceId`.
   `install -r -d`, absent/older/disabled FileDO); `boot`, UI driving, and `state-begin`/`state-check` stay here.
 - **Real phone before emulator:** connected physical hardware is selected before emulators unless you target an emulator
   explicitly with `-DeviceId`.
+- **Silent physical runs:** stream-3 media volume is muted to `0` at claim/`state-begin` with the original recorded and
+  left muted (ring/alarm untouched). `key` and `shell` refuse volume raises and mute toggles on physical devices (exit
+  `5`); prove playback via `dumpsys audio` (`state:started`) and `dumpsys media_session`, never audible sound.
 - **Protected personal phones:** `wipe-data` and `uninstall` refuse with exit `5` on serials listed in `protectedSerials`
   (or `SZA_PROTECTED_DEVICE_SERIALS`) even when `-Yes` is passed.
 - **Only changed walks rerun:** follow [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) §4-5.
@@ -69,6 +77,6 @@ on the AVD's port and returns the serial for `-DeviceId`.
 | `log`, `logcat-clear`, `pull`, `push`, `prefs`, `shell` | Filtered app logs (`-SinceStart`, `-SinceLastStep`, `-ErrorsOnly`), file transfer, shell |
 
 Key exit codes: `0` OK, `1` bad args / adb missing / module mismatch, `2` offline, `3` leased by another session / ambiguous,
-`4` package missing, `5` destructive verb refused (missing `-Yes`, `clear`, or protected serial), `7` adb/uiautomator error,
+`4` package missing, `5` destructive verb refused (missing `-Yes`, `clear`, protected serial, or physical volume raise/unmute), `7` adb/uiautomator error,
 `8` node missing / sliver / under keyboard, `9`/`10` clip-check failure, `11` physical setting change needs `-Yes`,
 `12` `rotary` on non-watch, `13` state drift remains, `14` `set-text` readback mismatch.

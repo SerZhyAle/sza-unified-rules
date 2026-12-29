@@ -11,7 +11,8 @@
     (exit 3 naming a holder), release drops only the caller's stage and a bad label exits 2 before any stage call;
     6 an owner-held stage is skipped by every verb without a single stage call and keeps its hold file;
     7 unreachable first physical stage falls back to the next free stage and all unreachable exits 2 with no lease;
-    8 first physical stage with viewer attached or no session falls back to next free stage on run.
+    8 first physical stage with viewer attached or no session falls back to next free stage on run;
+    9 a byNameOnly stage is never picked by the pool, -Stage takes it with a warning and a held one is reused.
 #>
 [CmdletBinding()]
 param([switch]$KeepScratch)
@@ -269,6 +270,27 @@ try {
         $r = Invoke-Tool -Verb run -Arguments $job
         Assert-That ($r.Code -eq 0 -and $r.Text.Contains('[stub1] nobody signed in, trying next stage') -and $r.Text.Contains('[stub2] command exit 0')) "no-session fallback: $($r.Code) $($r.Text)"
         Assert-That (-not (Test-Path -LiteralPath $lease1) -and -not (Test-Path -LiteralPath $lease2)) 'no lease may remain after no-session fallback'
+    }
+    Run-Case '9. a byNameOnly stage is never picked by the pool; -Stage takes it with a warning and keeps it' {
+        $flagged = $poolConfig.Replace('"leaseKey":"node:stub1"', '"leaseKey":"node:stub1","byNameOnly":true,"note":"signed-in browser"')
+        [IO.File]::WriteAllText((Join-Path $portfolio 'stage.json'), $flagged, $utf8)
+        Set-Control
+        $env:SZA_AGENT_ID = 'sess-B'
+        $null = Invoke-DeviceLease -Verb Claim -Id 'node:stub2' -Reason 'busy-2'
+        $env:SZA_AGENT_ID = 'sess-A'
+        $r = Invoke-Tool -Verb run -Arguments $job
+        Assert-That ($r.Code -eq 3 -and $r.Text.Contains('[stub1] skipped: taken by name only') -and (Get-CallCount) -eq 0) "pool must not take stub1: $($r.Code) $($r.Text)"
+        Assert-That (-not (Test-Path -LiteralPath $lease1)) 'no lease on the flagged stage'
+        Remove-Item -LiteralPath $lease2
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments ($job + @{ Stage = 'stub1'; Hold = $true })
+        Assert-That ($r.Code -eq 0 -and $r.Text.Contains('[stub1] WARNING') -and $r.Text.Contains('signed-in browser')) "explicit stub1: $($r.Code) $($r.Text)"
+        Set-Control
+        $r = Invoke-Tool -Verb run -Arguments ($job + @{ Hold = $true })
+        Assert-That ($r.Code -eq 0 -and $r.Text.Contains('[stub1] command exit 0') -and $r.Text.Contains('[stub1] WARNING')) "held stub1 is reused: $($r.Code) $($r.Text)"
+        $r = Invoke-Tool -Verb release -Arguments @{}
+        Assert-That ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $lease1)) "release of stub1: $($r.Code) $($r.Text)"
+        [IO.File]::WriteAllText((Join-Path $portfolio 'stage.json'), $poolConfig, $utf8)
     }
 }
 finally {

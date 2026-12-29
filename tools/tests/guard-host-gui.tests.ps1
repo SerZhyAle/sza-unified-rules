@@ -18,6 +18,9 @@
       5. Refuses unreadable, reassigned, computed, non-stage, or unset script variables with a literal-path hint.
       6. Refuses a change of this PC's power state without `# owner-word: ..` (CANONR-1430); another computer,
          status, cancel, wake, and a mention of the command pass.
+      7. Refuses raw `adb shell` commands that raise volume, toggle mute, or mutate ring/alarm streams without
+         `# owner-word: ..` (CANONR-1491); `--get`, `--stream 3 --set 0`, `--adj lower`, `keyevent 25`,
+         `settings get`, `settings put system volume_music* 0`, `dumpsys`, mentions, and here-strings pass.
 
     Exit codes: 0 all passed; 1 assertion failed.
 #>
@@ -326,6 +329,88 @@ try {
             'rg -n "Restart-Computer" tools',
             '"shutdown /r /t 0" | Out-File note.txt',
             "cat <<'EOF' > note.md`nshutdown /r /t 0`nEOF"
+        )) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' expected exit 0, got $($r.code): $($r.err)"
+        }
+    }
+
+    Run-Case '13 raw adb volume-raise, mute-toggle, and ring/alarm mutations are refused' {
+        $refused = @(
+            'adb shell cmd media_session volume --stream 3 --set 1',
+            'adb -s R52X1234 shell media volume --stream 3 --set 7',
+            'adb shell cmd media_session volume --stream=3 --set=3',
+            'adb shell cmd media_session volume --set 2',
+            'adb shell cmd media_session volume --stream 3 --adj raise',
+            'adb shell media volume --adj raise',
+            'adb shell cmd media_session volume --stream 2 --set 0',
+            'adb shell cmd media_session volume --stream 4 --adj lower',
+            'adb shell input keyevent 24',
+            'adb shell input keyevent KEYCODE_VOLUME_UP',
+            'adb shell input keyevent VOLUME_UP',
+            'adb shell input keyevent 164',
+            'adb shell input keyevent KEYCODE_VOLUME_MUTE',
+            'adb shell input keyevent VOLUME_MUTE',
+            'adb shell settings put system volume_music_speaker 5',
+            'adb shell settings put system volume_music 3',
+            'adb shell settings put system volume_ring_speaker 0',
+            'adb shell settings put system volume_alarm_speaker 2',
+            'adb shell "echo ok; input keyevent 24"',
+            'adb shell sh -c "cmd media_session volume --stream 3 --set 1"',
+            'adb shell cmd media_session volume --stream 3 --set 1 2>&1',
+            '& "C:\Android\platform-tools\adb.exe" -s SER1 shell input keyevent 24',
+            'pwsh -NoProfile -Command "adb shell ''cmd media_session volume --stream 3 --set 1''"'
+        )
+        foreach ($cmd in $refused) {
+            $r = Invoke-Guard (Bash-Payload $cmd $scratch)
+            Assert-That ($r.code -eq 2) "'$cmd' expected exit 2, got $($r.code): $($r.err)"
+            Assert-That ($r.err.Contains('guard-host-gui') -and $r.err.Contains('dumpsys audio') -and $r.err.Contains('dumpsys media_session')) "'$cmd' stderr missing guidance: $($r.err)"
+            $rOk = Invoke-Guard (Bash-Payload "$cmd # owner-word: test speaker output" $scratch)
+            Assert-That ($rOk.code -eq 0 -and -not $rOk.err) "'$cmd' with owner-word expected exit 0, got $($rOk.code): $($rOk.err)"
+        }
+        foreach ($empty in '# owner-word:', '# owner-word: <what the owner wrote>') {
+            $r = Invoke-Guard (Bash-Payload "adb shell input keyevent 24 $empty" $scratch)
+            Assert-That ($r.code -eq 2) "an empty owner-word '$empty' must not pass, got $($r.code)"
+        }
+        $env:SZA_ALLOW_HOST_GUI = '1'
+        try { Assert-That ((Invoke-Guard (Bash-Payload 'adb shell input keyevent 24' $scratch)).code -eq 2) 'SZA_ALLOW_HOST_GUI must not open the adb volume check' }
+        finally { $env:SZA_ALLOW_HOST_GUI = $null }
+        $env:SZA_HOOKS_OFF = '1'
+        try { Assert-That ((Invoke-Guard (Bash-Payload 'adb shell input keyevent 24' $scratch)).code -eq 0) 'SZA_HOOKS_OFF must allow adb volume check' }
+        finally { $env:SZA_HOOKS_OFF = $null }
+        $agy = Invoke-Guard (Agy-Payload 'adb shell cmd media_session volume --stream 3 --set 1' $scratch)
+        Assert-That ($agy.code -eq 2 -and $agy.err.Contains('guard-host-gui')) "agy adb volume deny: $($agy.code) $($agy.err)"
+    }
+
+    Run-Case '14 raw adb volume reads, mute/lower, mentions, and here-strings are allowed' {
+        foreach ($cmd in @(
+            'adb shell cmd media_session volume --stream 3 --get',
+            'adb shell media volume --stream 3 --get',
+            'adb shell cmd media_session volume --stream 2 --get',
+            'adb shell cmd media_session volume --stream 3 --set 0',
+            'adb shell media volume --stream 3 --set 0',
+            'adb shell cmd media_session volume --set 0',
+            'adb shell cmd media_session volume --stream 3 --adj lower',
+            'adb shell media volume --adj lower',
+            'adb shell input keyevent 25',
+            'adb shell input keyevent KEYCODE_VOLUME_DOWN',
+            'adb shell input keyevent VOLUME_DOWN',
+            'adb shell input keyevent 4',
+            'adb shell input keyevent 25 # not 24',
+            'adb shell settings get system volume_music_speaker',
+            'adb shell settings get system volume_ring_speaker',
+            'adb shell settings put system volume_music_speaker 0',
+            'adb shell settings put system volume_music 0',
+            'adb shell dumpsys media_session',
+            'adb shell dumpsys audio',
+            'adb -s R52X1234 pull /sdcard/volume_music.log .',
+            'grep -n "cmd media_session volume --stream 3 --set 1" tools/tests/android-device.tests.ps1',
+            'rg -n "input keyevent 24" tools/',
+            'echo "adb shell media volume --stream 3 --set 7"',
+            'git commit -m "refuse adb shell input keyevent 24"',
+            '"adb shell input keyevent 24" | Out-File note.txt',
+            "cat <<'EOF' > note.md`nadb shell cmd media_session volume --stream 3 --set 7`nEOF",
+            "@'`nadb shell input keyevent 24`n'@ | Set-Content note.txt"
         )) {
             $r = Invoke-Guard (Bash-Payload $cmd $scratch)
             Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' expected exit 0, got $($r.code): $($r.err)"

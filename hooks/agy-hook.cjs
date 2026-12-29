@@ -249,7 +249,7 @@ function ownProgramsGuardOff() {
 }
 
 // Same trigger strings as the guard-host-gui pre-filter in hooks.json.
-const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1|shutdown|(?:restart|stop)-computer|SetSuspendState|nircmd|\bpower\s|\bdevice\s/i;
+const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1|shutdown|(?:restart|stop)-computer|SetSuspendState|nircmd|\bpower\s|\bdevice\s|media_session|media\s+volume|keyevent|volume_music|volume_ring|volume_alarm/i;
 
 const AGENT_MSG_FILENAME_RX = /^\d{8}T\d{9}Z_(stop|pause|attention|info)_(agent|project|ticket)_([A-Za-z0-9\-]+)_([A-Za-z0-9\-]+)\.json$/;
 

@@ -27,12 +27,12 @@
     {"file":"WINDOWS_PACKAGING.md","bytes":5001,"date":"2026-11-26","reason":"baseline (CANONR-0221)"},
     {"file":"skills/adopt-canon/SKILL.md","bytes":24666,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/agent-cost/SKILL.md","bytes":14038,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
-    {"file":"skills/android-device/SKILL.md","bytes":5595,"date":"2026-12-27","reason":"CANONR-1363: prefer FileDO MCP/CLI for Android files, logs and packages alongside android-device.ps1; prior: CANONR-1269 boot verb"},
+    {"file":"skills/android-device/SKILL.md","bytes":6546,"date":"2026-12-29","reason":"CANONR-1490: document silent physical Android runs (stream-3 mute at claim/begin, left muted, volume raises refused, prove via dumpsys audio/media_session); prior: CANONR-1487"},
     {"file":"skills/app-commands/SKILL.md","bytes":8889,"date":"2026-12-29","reason":"CANONR-1430: filedo power for restarting, sleeping and waking a computer; prior: CANONR-1363: prefer FileDO MCP/CLI for remote Windows file steps and windows-host.ps1 sync-settings; prior: owner order 2026-12-27 windows-host.ps1, APP-COMMANDS 0.14"},
     {"file":"skills/caveman/SKILL.md","bytes":4707,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/consolidate/SKILL.md","bytes":3864,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/contract-sync/SKILL.md","bytes":15965,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
-    {"file":"skills/device-lease/SKILL.md","bytes":8076,"date":"2026-12-23","reason":"owner order 2026-12-23: a released emulator is shut down and a stage VM sleeps, to free the PC memory"},
+    {"file":"skills/device-lease/SKILL.md","bytes":9204,"date":"2026-12-29","reason":"CANONR-1490: document silent physical Android runs (stream-3 mute at claim/begin, left muted, volume raises refused, prove via dumpsys audio/media_session); prior: CANONR-1487"},
     {"file":"skills/feature-to-site/SKILL.md","bytes":16244,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/lab-run/SKILL.md","bytes":9001,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/outreach-daily/SKILL.md","bytes":5769,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
@@ -49,6 +49,6 @@
     {"file":"skills/sq/SKILL.md","bytes":614,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/store-publish/SKILL.md","bytes":24613,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/task-flow-init/SKILL.md","bytes":12336,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
-    {"file":"skills/windows-stage/SKILL.md","bytes":7458,"date":"2026-12-29","reason":"CANONR-1430: why filedo power is not used on the stage; prior: owner order 2026-12-23: a released emulator is shut down and a stage VM sleeps, to free the PC memory"}
+    {"file":"skills/windows-stage/SKILL.md","bytes":7920,"date":"2026-12-29","reason":"CANONR-1485: live-session stages are taken by name only and a stage script stops only its own processes (a signed-in browser was killed); prior: CANONR-1430: why filedo power is not used on the stage; prior: owner order 2026-12-23: a released emulator is shut down and a stage VM sleeps, to free the PC memory"}
   ]
 }

@@ -3,8 +3,9 @@ guard-host-gui.ps1 - PreToolUse hook (Claude Code Bash, Muse Code powershell via
 and Antigravity), shipped by the sza plugin.
 
 Refuses running GUI `--selftest` / `-SelfTest` commands or WPF/WinForms/SelfTest* test harnesses directly
-on the owner's host desktop outside `windows-stage.ps1` (CANONR-0666), and a change of this PC's power state
-without the owner's word (CANONR-1430).
+on the owner's host desktop outside `windows-stage.ps1` (CANONR-0666), a change of this PC's power state
+without the owner's word (CANONR-1430), and raw `adb shell` commands that raise volume, toggle mute, or
+mutate ring/alarm streams without the owner's word (CANONR-1491).
 
 Canon home: TESTING_AND_QA.md section 4 ("A Windows visual check runs on the stage machine, not on the
 owner's desktop") and skills/windows-stage/SKILL.md.
@@ -22,8 +23,16 @@ What it refuses:
      and the Share Manager. A hook cannot know what the owner said, so the command carries it: it passes with
      `# owner-word: <what the owner wrote>` at its end. Another computer (`--host`, `/m`, `-ComputerName`, ssh,
      windows-host.ps1), `status`, `cancel`, `screen-on`, `wake` and `shutdown /a` pass. Canon: OWN_PROGRAMS_FIRST.md section 8.
+  5. Raw `adb shell` commands that raise volume, toggle mute, or mutate ring/alarm streams:
+     `(cmd media_session|media) volume` with `--set <N>` (`N > 0`), `--adj` other than `lower`, or non-media
+     streams (`--stream 2`/`4`, etc.); `input keyevent` with `24`/`KEYCODE_VOLUME_UP`/`VOLUME_UP` or
+     `164`/`KEYCODE_VOLUME_MUTE`/`VOLUME_MUTE`; and `settings put|delete system volume_music*` (non-zero or delete)
+     or `volume_ring*`/`volume_alarm*`. Passes with `# owner-word: <what the owner wrote>`.
 
 What it allows (load-bearing):
+  - Read-only volume queries and mute/lower calls: `--get`, `--stream 3 --set 0`, `--adj lower`,
+    `input keyevent 25`/`KEYCODE_VOLUME_DOWN`/`VOLUME_DOWN`, `settings get`, `settings put system volume_music* 0`,
+    and `dumpsys media_session` / `dumpsys audio`.
   - A console self-test: python running a readable .py file that names no GUI toolkit (CANONR-0722).
   - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host), including a variable set once in the same command to a plain literal ending in `windows-stage.ps1` (CANONR-1100).
   - Read-only / search / VCS / formatting commands (`git`, `rg`, `grep`, `echo`, `cat`, etc.).
@@ -41,8 +50,8 @@ Fail-open on any parse or IO error so a malformed payload never breaks the shell
 
 Exit codes (DEVELOPMENT.md section 15, reachable-exit-code contract):
   0  allow - not a host GUI selftest/harness, delegated to windows-stage, or payload unreadable.
-  2  block - host GUI selftest or WPF/WinForms harness outside windows-stage.ps1, or a power change of this PC
-     without the owner's word.
+  2  block - host GUI selftest or WPF/WinForms harness outside windows-stage.ps1, a power change of this PC
+     without the owner's word, or a raw adb volume-raising/mute-toggle/ring-alarm mutation without the owner's word.
 #>
 
 $script:isAgy = $false
@@ -318,6 +327,137 @@ function Test-HostPowerCall([string]$text, [bool]$called) {
     return $false
 }
 
+# True when a single adb shell segment raises volume, toggles mute, or mutates ring/alarm streams (CANONR-1491).
+function Test-AndroidVolumeRaiseSegment([string]$segment) {
+    $s = $segment.Trim()
+    while ($s -match '^(?:(?:/(?:system/)?bin/)?(?:sh|su)(?:\s+(?!-c\b)\S+)*\s+-c|(?:/(?:system/)?bin/)?su\s+(?:0|root))\s+(?<inner>.+)$') {
+        $inner = $Matches['inner'].Trim()
+        if ($inner.Length -ge 2 -and (($inner.StartsWith('"') -and $inner.EndsWith('"')) -or ($inner.StartsWith("'") -and $inner.EndsWith("'")))) {
+            $inner = $inner.Substring(1, $inner.Length - 2).Trim()
+        }
+        $s = $inner
+    }
+    $s = ($s -replace '\s+#[^"'']*$', '').Trim()
+    if (-not $s) { return $false }
+
+    # A. (cmd media_session | media) volume
+    if ($s -match '(?i)^(?:(?:/system/bin/)?cmd\s+media_session\s+volume|(?:/system/bin/)?media\s+volume)(?:\s+(?<args>.*))?$') {
+        $argsText = if ($Matches['args']) { $Matches['args'] } else { '' }
+        $streamToken = '3'
+        $sm = [regex]::Match($argsText, '(?i)--stream(?:=|\s+)(\S+)')
+        if ($sm.Success) { $streamToken = $sm.Groups[1].Value.Trim('"', "'").ToLowerInvariant() }
+        $isMusic = ($streamToken -in @('3', 'music', 'stream_music'))
+
+        $setMatches = [regex]::Matches($argsText, '(?i)--set(?:=|\s+)(\S+)')
+        $adjMatches = [regex]::Matches($argsText, '(?i)--adj(?:=|\s+)(\S+)')
+        if ($setMatches.Count -gt 0 -or $adjMatches.Count -gt 0) {
+            if (-not $isMusic) { return $true }
+            foreach ($mSet in $setMatches) {
+                $setVal = $mSet.Groups[1].Value.Trim('"', "'")
+                $parsed = 0
+                if (-not [int]::TryParse($setVal, [ref]$parsed) -or $parsed -ne 0) { return $true }
+            }
+            foreach ($mAdj in $adjMatches) {
+                $adjVal = $mAdj.Groups[1].Value.Trim('"', "'")
+                if ($adjVal -ine 'lower') { return $true }
+            }
+        }
+        return $false
+    }
+
+    # B. input ... keyevent
+    $inp = [regex]::Match($s, '(?i)^(?:/system/bin/)?input(?:\s+-d\s+\S+)?(?:\s+(?:keyboard|dpad|gamepad|touchscreen|trackball|stylus|touchpad|touchnavigation|joystick))?\s+keyevent\s+(?<args>.+)$')
+    if ($inp.Success) {
+        foreach ($tok in ($inp.Groups['args'].Value -split '\s+')) {
+            if (-not $tok) { continue }
+            if ($tok.StartsWith('#')) { break }
+            $clean = $tok.Trim('"', "'").ToUpperInvariant()
+            if ($clean -in @('--LONGPRESS', '--DOUBLETAP', '--ASYNC')) { continue }
+            if ($clean -match '^\d+$') {
+                $code = [int]$clean
+                if ($code -eq 24 -or $code -eq 164) { return $true }
+            }
+            elseif ($clean -in @('KEYCODE_VOLUME_UP', 'VOLUME_UP', 'KEYCODE_VOLUME_MUTE', 'VOLUME_MUTE')) {
+                return $true
+            }
+        }
+        return $false
+    }
+
+    # C. settings ... (put|delete) system volume_*
+    $setg = [regex]::Match($s, '(?i)^(?:/system/bin/)?settings(?:\s+--user\s+\S+)?\s+(?<act>put|delete)\s+system\s+(?<key>volume_\S+)(?:\s+(?<val>\S+))?')
+    if ($setg.Success) {
+        $act = $setg.Groups['act'].Value.ToLowerInvariant()
+        $key = $setg.Groups['key'].Value.Trim('"', "'")
+        if ($key -match '(?i)^volume_(?:ring|alarm)') { return $true }
+        if ($key -match '(?i)^volume_music') {
+            if ($act -eq 'delete') { return $true }
+            $val = if ($setg.Groups['val'].Success) { $setg.Groups['val'].Value.Trim('"', "'") } else { '' }
+            $parsed = 0
+            if ([int]::TryParse($val, [ref]$parsed) -and $parsed -eq 0) { return $false }
+            return $true
+        }
+    }
+
+    return $false
+}
+
+# True when the call runs a raw adb shell command that raises volume, toggles mute, or mutates ring/alarm streams (CANONR-1491).
+function Test-AndroidVolumeRaiseCall([string]$text, [bool]$called) {
+    $m = [regex]::Match($text.Trim(), '(?s)^(?:(["''])(?<q>[^"'']+)\1|(?<u>[^\s"'']+))(?<rest>.*)$')
+    if (-not $m.Success -or ($m.Groups['q'].Success -and -not $called)) { return $false }
+    $name = ($m.Groups['q'].Value + $m.Groups['u'].Value) -replace '^.*[\\/]', '' -replace '(?i)\.exe$', ''
+    $rest = $m.Groups['rest'].Value
+    switch -Regex ($name) {
+        '^adb$' {
+            $r = $rest.Trim()
+            if ($r -match '(?s)^(["''])(?<inner>[^"'']+)\1(?:\s+|$)') {
+                $r = $Matches['inner'].Trim()
+            }
+            while ($r -match '(?s)^(?:-[ade]\b|-(?:s|t|H|P|L)(?:\s+(?:"[^"]*"|''[^'']*''|\S+)|\S+))\s*(?<tail>.*)$') {
+                $r = $Matches['tail']
+            }
+            if ($r -notmatch '(?is)^shell(?:\s+(?<shRest>.*))?$') { return $false }
+            $shRest = if ($Matches['shRest']) { $Matches['shRest'].Trim() } else { '' }
+            while ($shRest -match '(?s)^(?:-[nTtx]\b|-e\s+\S+)\s*(?<tail>.*)$') {
+                $shRest = $Matches['tail'].Trim()
+            }
+            $shRest = ($shRest -replace '\s+#[^"'']*$', '').Trim()
+            $shRest = ($shRest -replace '(?:\s+\d*>>?(?:\s*\S*)?)+$', '').Trim()
+            if ($shRest -match '(?s)^"(?<inner>[^"]*)"$' -or $shRest -match '(?s)^''(?<inner>[^'']*)''$') {
+                $shRest = $Matches['inner'].Trim()
+            }
+            foreach ($part in ($shRest -split '(?:\r?\n|&&|\|\||[;|])')) {
+                if (-not [string]::IsNullOrWhiteSpace($part) -and (Test-AndroidVolumeRaiseSegment $part)) {
+                    return $true
+                }
+            }
+            return $false
+        }
+        '^filedo$' {
+            if ($rest -match '(?s)\s--\s+(?<inner>.+)$') { return (Test-AndroidVolumeRaiseCall $Matches['inner'] $true) }
+            return $false
+        }
+        '^(?:start-process|saps)$' {
+            $sp = ($rest -replace '(?i)^\s+(?:-FilePath\s+)?', '') -replace '(?i)(?<=\s)-(?:ArgumentList|Args)\s+', ''
+            return (Test-AndroidVolumeRaiseCall $sp $true)
+        }
+        '^(?:pwsh|powershell|cmd|bash|sh)$' {
+            if ($rest -notmatch '(?is)^(?:\s+(?!-f(?:i|il|ile)?(?:\s|$))(?!\S*\.ps1\b)\S+)*?\s+[/-](?:c|k|command)\s+(?<inner>.+)$') { return $false }
+            $inner = $Matches['inner'].Trim()
+            if ($inner.Length -ge 2 -and (($inner.StartsWith('"') -and $inner.EndsWith('"')) -or ($inner.StartsWith("'") -and $inner.EndsWith("'")))) {
+                $inner = $inner.Substring(1, $inner.Length - 2).Trim()
+            }
+            foreach ($part in ($inner -split '\r?\n|;|&&|\|\|?')) {
+                $part = $part.Trim()
+                if ($part -and (Test-AndroidVolumeRaiseCall ($part -replace '^&\s*', '') $part.StartsWith('&'))) { return $true }
+            }
+            return $false
+        }
+    }
+    return $false
+}
+
 $ownerWord = $cmd -match '(?im)#\s*owner-word:\s*(?!<)\S[^\r\n]{2,}'
 
 $stageAdvice = 'Run it on the stage pool (STAGING/STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
@@ -385,9 +525,15 @@ for ($segIdx = 0; $segIdx -lt $segments.Count; $segIdx++) {
     }
     if ($i -ge $tokens.Count) { continue }
 
+    $segmentCmd = $tokens[$i..($tokens.Count - 1)] -join ' '
+
     # Check 4: the power state of this PC, on the owner's word only.
-    if (-not $ownerWord -and (Test-HostPowerCall ($tokens[$i..($tokens.Count - 1)] -join ' ') $hadCallPrefix)) {
+    if (-not $ownerWord -and (Test-HostPowerCall $segmentCmd $hadCallPrefix)) {
         Deny("Blocked by sza guard-host-gui (canon OWN_PROGRAMS_FIRST.md section 8): this changes the power state of the owner's PC, which needs the owner's word. If the owner asked for it in this session, end the command with their words, for example: filedo power restart --yes --json # owner-word: <what the owner wrote>. For another computer: FileDO MCP power(action, host, yes) or 'filedo power <action> --host <name> --yes --json' under its device lease.")
+    }
+    # Check 5: raw adb shell commands that raise volume, toggle mute, or mutate ring/alarm streams (CANONR-1491).
+    if (-not $ownerWord -and (Test-AndroidVolumeRaiseCall $segmentCmd $hadCallPrefix)) {
+        Deny("Blocked by sza guard-host-gui: raw adb volume-raising, mute-toggle, or ring/alarm stream mutation is refused. Keep test devices silent (media volume 0) and prove playback via 'dumpsys audio' (state:started) and 'dumpsys media_session' instead. If the owner explicitly asked for audible output in this session, end the command with '# owner-word: <what the owner wrote>'.")
     }
     if ($guiAllowed) { continue }
 

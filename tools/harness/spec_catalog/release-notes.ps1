@@ -36,6 +36,25 @@ foreach ($line in $ready) {
 $files = @{}
 foreach ($record in (Read-Catalog -IncludeArchived)) { $files[[string]$record.id] = [string]$record.file }
 
+# A caption or a parenthetical description can itself contain a list.
+function Split-ReleaseSurfaces([string]$Text) {
+    $start = 0
+    $depth = 0
+    $quoted = $false
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        if ($ch -eq '"') { $quoted = -not $quoted }
+        if ($quoted) { continue }
+        if ($ch -eq '(') { $depth++ }
+        if ($ch -eq ')' -and $depth -gt 0) { $depth-- }
+        if ($depth -eq 0 -and $ch -in ',', ';') {
+            $Text.Substring($start, $i - $start).Trim()
+            $start = $i + 1
+        }
+    }
+    $Text.Substring($start).Trim()
+}
+
 $nowFalse = [Collections.Generic.List[string]]::new()
 $surfaces = [ordered]@{}
 $invisible = [Collections.Generic.List[string]]::new()
@@ -57,7 +76,7 @@ for ($ii = 0; $ii -lt $sortedIds.Count; $ii++) {
     if (-not $note.present) { $missing.Add($id); continue }
     if (-not $note.nowFalse) { $missing.Add("$id (note without 'Now false')") }
     elseif ($note.nowFalse -notmatch '^(?i)nothing\.?$') { $nowFalse.Add("${id}: $($note.nowFalse)") }
-    $names = @(([string]$note.fields['Surfaces']) -split '\s*[,;]\s*' | Where-Object { $_ } | Sort-Object -Unique)
+    $names = @(Split-ReleaseSurfaces $note.fields['Surfaces'] | Where-Object { $_ } | Sort-Object -Unique)
     if ($names.Count -eq 0) { $names = @('(no surface named)') }
     foreach ($name in $names) {
         if (-not $surfaces.Contains($name)) { $surfaces[$name] = [Collections.Generic.List[string]]::new() }

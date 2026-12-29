@@ -18,7 +18,7 @@ function Write-Utf8([string]$Path, [string]$Text) {
 }
 
 $full = "## Release note`n`n- **Surfaces:** main-window`n- **For the user:** Sort by size.`n- **Now false:** the list is unsorted (help/main.md)`n"
-$second = "## Release note`n`n- **Surfaces:** main-window`n- **For the user:** Filter by name.`n- **Now false:** nothing`n"
+$second = "## Release note`n`n- **Surfaces:** main-window, Graphics (folder row, drawing); `"File, Save`"`n- **For the user:** Filter by name.`n- **Now false:** nothing`n"
 $noNowFalse = "## Release note`n`n- **Surfaces:** main-window`n- **Now false:** <sentences>`n"
 $none = "## Release note`n`nNone - internal refactoring`n"
 $audit = "## Last Audit`n`n- ``src/app.cs:3`` sorts the list.`n- ``pwsh -File tools/run.ps1`` - exit 0`n"
@@ -111,6 +111,9 @@ try {
     $text = (& $pwshExe -NoProfile -File (Join-Path $harness 'spec_catalog/release-notes.ps1')) -join "`n"
     Assert-That ($LASTEXITCODE -eq 0) "collector exit $LASTEXITCODE : $text"
     Assert-That ($before -ceq (& $snapshot)) 'collector wrote into the repository'
+    $groups = @($text -split '\r?\n' | Where-Object { $_ -like '## Surface: *' })
+    Assert-That ($groups.Count -eq 3 -and $groups -contains '## Surface: Graphics (folder row, drawing)' -and
+        $groups -contains '## Surface: "File, Save"') "collector split a surface name: $groups"
     $at = @('## Now false', '## Surface: main-window', '### S0002', '### S0008', '## No visible change', '## Without a note', '- S0007') |
         ForEach-Object { $text.IndexOf($_) }
     Assert-That ($at -notcontains -1 -and (($at | Sort-Object) -join ',') -ceq ($at -join ',')) "collector order ($($at -join ',')): $text"

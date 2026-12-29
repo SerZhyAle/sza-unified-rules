@@ -118,7 +118,7 @@ function global:Invoke-StubAdb {
         density = '420'; overrideDensity = ''; size = '1080x2340'; overrideSize = ''
         fontScale = '1.0'; autoRot = '0'; userRot = '0'; sysLocales = 'en-US'; nightMode = 'no'; appLocale = ''
         secureWindow = 'false'; imeVisible = 'false'; idleRefusal = 'false'; screenMode = 'home'
-        dumpPollCount = '0'; remoteFiles = '/sdcard/preexisting.jpg'
+        dumpPollCount = '0'; remoteFiles = '/sdcard/preexisting.jpg'; audioDump = ''; failRestoreSetting = 'false'; mediaVolume = '7'
         logLines = '12-13 10:00:00.100  1234  1234 I AppTag  : startup ok|12-13 10:00:00.200  1234  1234 E AppTag  : old error before step'
     }
     if ([IO.File]::Exists($sp)) {
@@ -204,6 +204,11 @@ function global:Invoke-StubAdb {
             return
         }
         if ($cmd -match '^settings put (system|secure|global) (\S+) (\S+)') {
+            if ($st['failRestoreSetting'] -eq 'true') {
+                Write-Output 'Error: settings write refused by stub'
+                $global:LASTEXITCODE = 1
+                return
+            }
             switch ($Matches[2]) {
                 'font_scale' { $st['fontScale'] = $Matches[3] }
                 'accelerometer_rotation' { $st['autoRot'] = $Matches[3] }
@@ -212,8 +217,27 @@ function global:Invoke-StubAdb {
             }
             & $save; return
         }
+        if ($cmd -eq 'dumpsys audio') {
+            if ($st['audioDump']) {
+                foreach ($l in ($st['audioDump'] -split '\|')) { Write-Output $l }
+            }
+            return
+        }
+        if ($cmd -like 'am force-stop *' -or $cmd -eq 'input keyevent KEYCODE_SLEEP' -or $cmd -like 'pm clear *') {
+            return
+        }
         if ($cmd -eq 'cmd uimode night') { Write-Output ("Night mode: " + $st['nightMode']); return }
         if ($cmd -match '^cmd uimode night (\S+)') { $st['nightMode'] = $Matches[1]; & $save; return }
+        if ($cmd -eq 'cmd media_session volume --stream 3 --get') {
+            Write-Output '[v] will control stream=3 (STREAM_MUSIC)'
+            Write-Output ("[v] volume is " + $st['mediaVolume'] + ' in range [0..15]')
+            return
+        }
+        if ($cmd -match '^cmd media_session volume --stream 3 --set (\d+)$') {
+            $st['mediaVolume'] = $Matches[1]; & $save
+            Write-Output ("[v] will set volume to " + $Matches[1])
+            return
+        }
         if ($cmd -match '^cmd locale get-app-locales (\S+)') { Write-Output ("Locales for $($Matches[1]) for user 0 are [" + $st['appLocale'] + ']'); return }
         if ($cmd -match '^cmd locale set-app-locales \S+ --locales\s*(.*)$') { $st['appLocale'] = $Matches[1].Trim(); & $save; return }
         if ($cmd -eq 'input tap 300 250') {
@@ -830,6 +854,91 @@ function global:Invoke-StubEmulator {
             $env:FILEDO_CLI_DISABLE = $savedDisable
             $env:FILEDO_CLI_EXE = $savedExe
             $env:FILEDO_CLI_FAST = $savedFast
+            $env:SZA_STUB_ADB_LOG = $savedAdbLog
+        }
+    }
+
+    Run-Case '14. state-check quiets app audio and sleeps screen on pass and failure paths while -NoRestore stays read-only' {
+        $adbLog = Join-Path $stubStateDir 'adb-quiet-calls.log'
+        $savedAdbLog = $env:SZA_STUB_ADB_LOG
+        $resetPhone = {
+            param($audioDump, $failRestore, $fontScale)
+            Write-DevKv 'PHONESER1' @{
+                characteristics = 'default'; model = 'Pixel_Real'; release = '15'; sdk = '35'; hwSerial = 'PHONESER1'
+                avdName = 'Pixel_9_API35'; packages = 'com.example.app.debug'; versionName = '1.2.3'
+                density = '420'; overrideDensity = ''; size = '1080x2340'; overrideSize = ''
+                fontScale = $fontScale; autoRot = '0'; userRot = '0'; sysLocales = 'en-US'; nightMode = 'no'; appLocale = ''
+                secureWindow = 'false'; imeVisible = 'false'; idleRefusal = 'false'; screenMode = 'home'
+                dumpPollCount = '0'; remoteFiles = '/sdcard/preexisting.jpg'; audioDump = $audioDump
+                failRestoreSetting = $failRestore; logLines = ''
+            }
+        }
+        try {
+            $env:SZA_STUB_ADB_LOG = $adbLog
+
+            # Success path: force-stop, dumpsys audio clear, KEYCODE_SLEEP, zero pm clear.
+            & $resetPhone "PlaybackActivityMonitor:|  AudioPlaybackConfiguration piid:1 type:android.media.AudioTrack state:stopped" 'false' '1.0'
+            if (Test-Path -LiteralPath $adbLog) { Remove-Item -LiteralPath $adbLog -Force }
+            $rBegin = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-begin', '-DeviceId', 'PHONESER1', '-Json')))[-1]
+            Assert-That ($rBegin.Exit -eq 0) "state-begin failed: $($rBegin.Output)"
+            $rCheck = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-check', '-DeviceId', 'PHONESER1', '-Json')))[-1]
+            Assert-That ($rCheck.Exit -eq 0) "state-check pass failed: $($rCheck.Output)"
+            $jCheck = $rCheck.Output | ConvertFrom-Json
+            Assert-That ($jCheck.data.quiet.ok -and $jCheck.data.quiet.audioClear -and $jCheck.data.quiet.screenOff) "quiet payload mismatch: $($rCheck.Output)"
+            $calls = @([IO.File]::ReadAllLines($adbLog))
+            Assert-That (@($calls | Where-Object { $_ -like '*am force-stop com.example.app.debug*' }).Count -eq 1) 'must force-stop app on state-check'
+            Assert-That (@($calls | Where-Object { $_ -like '*dumpsys audio*' }).Count -eq 1) 'must verify dumpsys audio on state-check'
+            Assert-That (@($calls | Where-Object { $_ -like '*input keyevent KEYCODE_SLEEP*' }).Count -eq 1) 'must send KEYCODE_SLEEP on state-check'
+            Assert-That (@($calls | Where-Object { $_ -like '*pm clear*' -or $_ -like '*uninstall*' }).Count -eq 0) 'must never clear data'
+
+            # Active audio player remaining -> exit 13, still sleeps screen and releases lease.
+            & $resetPhone "PlaybackActivityMonitor:|  AudioPlaybackConfiguration piid:19 type:android.media.AudioTrack u/pid:10111/2222 state:started pkg:com.example.app.debug" 'false' '1.0'
+            $null = Invoke-InSharedRs $cliRunner @($cliPath, @('state-begin', '-DeviceId', 'PHONESER1', '-Json'))
+            if (Test-Path -LiteralPath $adbLog) { Remove-Item -LiteralPath $adbLog -Force }
+            $rAudio = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-check', '-DeviceId', 'PHONESER1', '-Json')))[-1]
+            Assert-That ($rAudio.Exit -eq 13 -and $rAudio.Output -match 'quiet verification failed') "active player must exit 13: $($rAudio.Exit) $($rAudio.Output)"
+            $calls = @([IO.File]::ReadAllLines($adbLog))
+            Assert-That (@($calls | Where-Object { $_ -like '*input keyevent KEYCODE_SLEEP*' }).Count -eq 1) 'must sleep screen even when player stays active'
+            $leasesLeft = (Invoke-InSharedRs { @(Get-DeviceLeases | Where-Object { $_.id -eq 'PHONESER1' }).Count })[-1]
+            Assert-That ($leasesLeft -eq 0) 'lease must be released after active-audio exit 13'
+
+            # Active recording remaining -> exit 13, still sleeps screen and releases lease.
+            & $resetPhone "RecordActivityMonitor:|  riid 7; active ? true|    pack:com.example.app.debug src:MIC" 'false' '1.0'
+            $null = Invoke-InSharedRs $cliRunner @($cliPath, @('state-begin', '-DeviceId', 'PHONESER1', '-Json'))
+            if (Test-Path -LiteralPath $adbLog) { Remove-Item -LiteralPath $adbLog -Force }
+            $rRec = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-check', '-DeviceId', 'PHONESER1', '-Json')))[-1]
+            Assert-That ($rRec.Exit -eq 13 -and $rRec.Output -match 'quiet verification failed') "active recording must exit 13: $($rRec.Exit) $($rRec.Output)"
+            $calls = @([IO.File]::ReadAllLines($adbLog))
+            Assert-That (@($calls | Where-Object { $_ -like '*input keyevent KEYCODE_SLEEP*' }).Count -eq 1) 'must sleep screen even when recording stays active'
+            $leasesLeft = (Invoke-InSharedRs { @(Get-DeviceLeases | Where-Object { $_.id -eq 'PHONESER1' }).Count })[-1]
+            Assert-That ($leasesLeft -eq 0) 'lease must be released after active-recording exit 13'
+
+            # Failure path: mid-restore adb error (exit 7) still quiets app, checks audio, sleeps screen, releases lease.
+            & $resetPhone '' 'false' '1.0'
+            $null = Invoke-InSharedRs $cliRunner @($cliPath, @('state-begin', '-DeviceId', 'PHONESER1', '-Json'))
+            & $resetPhone '' 'true' '1.4'
+            if (Test-Path -LiteralPath $adbLog) { Remove-Item -LiteralPath $adbLog -Force }
+            $rFail = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-check', '-DeviceId', 'PHONESER1', '-Json')))[-1]
+            Assert-That ($rFail.Exit -eq 7) "expected exit 7 on mid-restore failure, got $($rFail.Exit): $($rFail.Output)"
+            $calls = @([IO.File]::ReadAllLines($adbLog))
+            Assert-That (@($calls | Where-Object { $_ -like '*am force-stop com.example.app.debug*' }).Count -eq 1) 'failure path must still force-stop'
+            Assert-That (@($calls | Where-Object { $_ -like '*dumpsys audio*' }).Count -eq 1) 'failure path must still check audio'
+            Assert-That (@($calls | Where-Object { $_ -like '*input keyevent KEYCODE_SLEEP*' }).Count -eq 1) 'failure path must still sleep screen'
+            Assert-That (@($calls | Where-Object { $_ -like '*pm clear*' }).Count -eq 0) 'failure path must never clear data'
+            $leasesLeft = (Invoke-InSharedRs { @(Get-DeviceLeases | Where-Object { $_.id -eq 'PHONESER1' }).Count })[-1]
+            Assert-That ($leasesLeft -eq 0) 'failure path must release run-owned lease'
+
+            # -NoRestore stays strictly read-only: no force-stop and no KEYCODE_SLEEP.
+            & $resetPhone '' 'false' '1.0'
+            $null = Invoke-InSharedRs $cliRunner @($cliPath, @('state-begin', '-DeviceId', 'PHONESER1', '-Json'))
+            if (Test-Path -LiteralPath $adbLog) { Remove-Item -LiteralPath $adbLog -Force }
+            $rRo = (Invoke-InSharedRs $cliRunner @($cliPath, @('state-check', '-DeviceId', 'PHONESER1', '-NoRestore', '-Json')))[-1]
+            Assert-That ($rRo.Exit -eq 0) "-NoRestore failed: $($rRo.Output)"
+            $calls = @([IO.File]::ReadAllLines($adbLog))
+            Assert-That (@($calls | Where-Object { $_ -like '*force-stop*' -or $_ -like '*KEYCODE_SLEEP*' }).Count -eq 0) '-NoRestore must stay read-only'
+            $null = Invoke-InSharedRs { [void](Invoke-DeviceLease -Verb Release -Id 'PHONESER1') }
+        }
+        finally {
             $env:SZA_STUB_ADB_LOG = $savedAdbLog
         }
     }

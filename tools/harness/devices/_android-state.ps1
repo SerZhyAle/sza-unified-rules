@@ -44,8 +44,292 @@ function ConvertFrom-AndroidAppLocalesOutput {
     return ($m.Groups[1].Value -replace '\s+', '')
 }
 
+function ConvertFrom-AndroidMediaVolumeOutput {
+    param([AllowEmptyString()][AllowNull()][string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $m = [regex]::Match($Text, '(?i)\bvolume\s+is\s+(\d+)\s+in\s+range\s*\[\s*\d+\s*\.\.\s*\d+\s*\]')
+    if ($m.Success) { return [int]$m.Groups[1].Value }
+    $trimmed = $Text.Trim()
+    if ($trimmed -match '^\d+$') { return [int]$trimmed }
+    return $null
+}
+
+function Get-AndroidMediaVolumeReadCommands {
+    return @(
+        [pscustomobject]@{ source = 'cmd-media_session'; args = @('shell', 'cmd', 'media_session', 'volume', '--stream', '3', '--get') }
+        [pscustomobject]@{ source = 'media-volume'; args = @('shell', 'media', 'volume', '--stream', '3', '--get') }
+        [pscustomobject]@{ source = 'settings-system'; args = @('shell', 'settings', 'get', 'system', 'volume_music_speaker') }
+    )
+}
+
+function Get-AndroidMediaVolumeSetCommands {
+    param([Parameter(Mandatory)][int]$Volume)
+    if ($Volume -lt 0) { throw "android-state: media volume must be non-negative (got $Volume)" }
+    return @(
+        [pscustomobject]@{ source = 'cmd-media_session'; args = @('shell', 'cmd', 'media_session', 'volume', '--stream', '3', '--set', "$Volume") }
+        [pscustomobject]@{ source = 'media-volume'; args = @('shell', 'media', 'volume', '--stream', '3', '--set', "$Volume") }
+    )
+}
+
+function Invoke-AndroidMediaVolumeStep {
+    param(
+        [Parameter(Mandatory)][string[]]$AdbArgs,
+        [scriptblock]$InvokeAdbCommand = $null,
+        [string]$AdbPath = '',
+        [string]$Serial = '',
+        [int]$TimeoutMs = 5000
+    )
+    if ($null -ne $InvokeAdbCommand) {
+        $rawRes = & $InvokeAdbCommand $AdbArgs
+        if ($rawRes -is [System.Collections.IDictionary]) {
+            $ok = [bool]$rawRes['ok']
+            $out = [string]$rawRes['output']
+            return @{ ok = $ok; output = $out }
+        }
+        if ($null -ne $rawRes -and $rawRes.PSObject.Properties['ok']) {
+            $outProp = if ($rawRes.PSObject.Properties['output']) { [string]$rawRes.output } else { '' }
+            return @{ ok = [bool]$rawRes.ok; output = $outProp }
+        }
+        $lines = @($rawRes | ForEach-Object { "$_" })
+        return @{ ok = $true; output = ($lines -join "`n") }
+    }
+    if (-not (Test-Path -LiteralPath 'Function:\Invoke-AndroidAdbBounded')) {
+        . (Join-Path $PSScriptRoot '_android-core.ps1')
+    }
+    $r = Invoke-AndroidAdbBounded -AdbPath $AdbPath -Id $Serial -AdbArgs $AdbArgs -TimeoutMs $TimeoutMs -IncludeStderr
+    return @{ ok = [bool]$r.Ok; output = [string]$r.Output }
+}
+
+function Read-AndroidMediaVolume {
+    [CmdletBinding(DefaultParameterSetName = 'ByAdb')]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'ByInvoker')][scriptblock]$InvokeAdbCommand,
+        [Parameter(Mandatory, ParameterSetName = 'ByAdb')][string]$AdbPath,
+        [Parameter(Mandatory, ParameterSetName = 'ByAdb')][string]$Serial,
+        [Parameter(ParameterSetName = 'ByAdb')][int]$TimeoutMs = 5000
+    )
+    $lastRaw = ''
+    foreach ($step in @(Get-AndroidMediaVolumeReadCommands)) {
+        $res = if ($PSCmdlet.ParameterSetName -eq 'ByInvoker') {
+            Invoke-AndroidMediaVolumeStep -AdbArgs $step.args -InvokeAdbCommand $InvokeAdbCommand
+        }
+        else {
+            Invoke-AndroidMediaVolumeStep -AdbArgs $step.args -AdbPath $AdbPath -Serial $Serial -TimeoutMs $TimeoutMs
+        }
+        $text = [string]$res.output
+        $lastRaw = $text
+        if (-not $res.ok) { continue }
+        $val = ConvertFrom-AndroidMediaVolumeOutput -Text $text
+        if ($null -ne $val) {
+            return [pscustomobject]@{ ok = $true; volume = [int]$val; source = $step.source; raw = $text }
+        }
+    }
+    return [pscustomobject]@{ ok = $false; volume = $null; source = $null; raw = $lastRaw }
+}
+
+function Set-AndroidMediaVolume {
+    [CmdletBinding(DefaultParameterSetName = 'ByAdb')]
+    param(
+        [Parameter(Mandatory)][int]$Volume,
+        [Parameter(Mandatory, ParameterSetName = 'ByInvoker')][scriptblock]$InvokeAdbCommand,
+        [Parameter(Mandatory, ParameterSetName = 'ByAdb')][string]$AdbPath,
+        [Parameter(Mandatory, ParameterSetName = 'ByAdb')][string]$Serial,
+        [Parameter(ParameterSetName = 'ByAdb')][int]$TimeoutMs = 5000
+    )
+    if ($Volume -lt 0) { throw "android-state: media volume must be non-negative (got $Volume)" }
+    $lastRaw = ''
+    $errPattern = "(?i)(?:Can't find service|Unknown command|not found|SecurityException|Exception occurred|Error:)"
+    foreach ($step in @(Get-AndroidMediaVolumeSetCommands -Volume $Volume)) {
+        $res = if ($PSCmdlet.ParameterSetName -eq 'ByInvoker') {
+            Invoke-AndroidMediaVolumeStep -AdbArgs $step.args -InvokeAdbCommand $InvokeAdbCommand
+        }
+        else {
+            Invoke-AndroidMediaVolumeStep -AdbArgs $step.args -AdbPath $AdbPath -Serial $Serial -TimeoutMs $TimeoutMs
+        }
+        $text = [string]$res.output
+        $lastRaw = $text
+        if (-not $res.ok -or $text -match $errPattern) { continue }
+        $readBack = if ($PSCmdlet.ParameterSetName -eq 'ByInvoker') {
+            Read-AndroidMediaVolume -InvokeAdbCommand $InvokeAdbCommand
+        }
+        else {
+            Read-AndroidMediaVolume -AdbPath $AdbPath -Serial $Serial -TimeoutMs $TimeoutMs
+        }
+        if ($readBack.ok -and $readBack.volume -eq $Volume) {
+            return [pscustomobject]@{ ok = $true; volume = [int]$readBack.volume; source = $step.source; readSource = $readBack.source; raw = $text }
+        }
+    }
+    $final = if ($PSCmdlet.ParameterSetName -eq 'ByInvoker') {
+        Read-AndroidMediaVolume -InvokeAdbCommand $InvokeAdbCommand
+    }
+    else {
+        Read-AndroidMediaVolume -AdbPath $AdbPath -Serial $Serial -TimeoutMs $TimeoutMs
+    }
+    return [pscustomobject]@{
+        ok         = [bool]($final.ok -and $final.volume -eq $Volume)
+        volume     = $final.volume
+        source     = $null
+        readSource = $final.source
+        raw        = $lastRaw
+    }
+}
+
+function Test-AndroidVolumeKey {
+    param([AllowEmptyString()][AllowNull()][string]$Key)
+    if ([string]::IsNullOrWhiteSpace($Key)) {
+        return [pscustomobject]@{ isVolume = $false; raises = $false; reason = '' }
+    }
+    $k = $Key.Trim().Trim('"', "'").ToUpperInvariant()
+    if ($k -match '^\d+$') {
+        $code = [int]$k
+        if ($code -eq 24) {
+            return [pscustomobject]@{ isVolume = $true; raises = $true; reason = 'volume-up key raises media volume' }
+        }
+        if ($code -eq 164) {
+            return [pscustomobject]@{ isVolume = $true; raises = $true; reason = 'volume-mute key toggles mute and can unmute media audio' }
+        }
+        if ($code -eq 25) {
+            return [pscustomobject]@{ isVolume = $true; raises = $false; reason = 'volume-down key lowers volume' }
+        }
+        return [pscustomobject]@{ isVolume = $false; raises = $false; reason = '' }
+    }
+    switch ($k) {
+        { $_ -in @('KEYCODE_VOLUME_UP', 'VOLUME_UP') } {
+            return [pscustomobject]@{ isVolume = $true; raises = $true; reason = 'volume-up key raises media volume' }
+        }
+        { $_ -in @('KEYCODE_VOLUME_MUTE', 'VOLUME_MUTE') } {
+            return [pscustomobject]@{ isVolume = $true; raises = $true; reason = 'volume-mute key toggles mute and can unmute media audio' }
+        }
+        { $_ -in @('KEYCODE_VOLUME_DOWN', 'VOLUME_DOWN') } {
+            return [pscustomobject]@{ isVolume = $true; raises = $false; reason = 'volume-down key lowers volume' }
+        }
+    }
+    return [pscustomobject]@{ isVolume = $false; raises = $false; reason = '' }
+}
+
+function Test-AndroidVolumeShellSegment {
+    param([string]$Segment)
+    $s = $Segment.Trim()
+    while ($s -match '^(?:(?:sh|su)(?:\s+(?!-c\b)\S+)*\s+-c)\s+(?<inner>.+)$') {
+        $inner = $Matches['inner'].Trim()
+        if ($inner.Length -ge 2 -and (($inner.StartsWith('"') -and $inner.EndsWith('"')) -or ($inner.StartsWith("'") -and $inner.EndsWith("'")))) {
+            $inner = $inner.Substring(1, $inner.Length - 2).Trim()
+        }
+        $s = $inner
+    }
+    if (-not $s) {
+        return [pscustomobject]@{ isVolume = $false; mutates = $false; raises = $false; stream = $null; reason = '' }
+    }
+
+    # A. cmd media_session volume / media volume
+    if ($s -match '^(?:cmd\s+media_session\s+volume|media\s+volume)(?:\s+(?<args>.*))?$') {
+        $argsText = if ($Matches['args']) { $Matches['args'] } else { '' }
+        $streamToken = '3'
+        $sm = [regex]::Match($argsText, '(?i)--stream(?:=|\s+)(\S+)')
+        if ($sm.Success) { $streamToken = $sm.Groups[1].Value.Trim('"', "'") }
+        $isMusic = ($streamToken -in @('3', 'music', 'stream_music'))
+        $streamName = if ($isMusic) { 'music' } else { $streamToken }
+
+        $setMatch = [regex]::Match($argsText, '(?i)--set(?:=|\s+)(\S+)')
+        $adjMatch = [regex]::Match($argsText, '(?i)--adj(?:=|\s+)(\S+)')
+        if ($setMatch.Success -or $adjMatch.Success) {
+            if (-not $isMusic) {
+                return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $true; stream = $streamName; reason = "non-media stream '$streamToken' volume mutation is refused" }
+            }
+            if ($setMatch.Success) {
+                $setVal = $setMatch.Groups[1].Value.Trim('"', "'")
+                $parsed = 0
+                if (-not [int]::TryParse($setVal, [ref]$parsed) -or $parsed -ne 0) {
+                    return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $true; stream = 'music'; reason = "setting media volume to non-zero value '$setVal' is refused" }
+                }
+            }
+            if ($adjMatch.Success) {
+                $adjVal = $adjMatch.Groups[1].Value.Trim('"', "'")
+                if ($adjVal -ine 'lower') {
+                    return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $true; stream = 'music'; reason = "adjusting media volume with '--adj $adjVal' is refused" }
+                }
+            }
+            return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $false; stream = 'music'; reason = 'safe stream-3 mute/lower command' }
+        }
+        return [pscustomobject]@{ isVolume = $true; mutates = $false; raises = $false; stream = $streamName; reason = 'read-only volume query' }
+    }
+
+    # B. settings [--user X] (put|delete|get) system volume_*
+    $setg = [regex]::Match($s, '^settings(?:\s+--user\s+\S+)?\s+(put|delete|get)\s+system\s+(volume_\S+)(?:\s+(\S+))?', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($setg.Success) {
+        $action = $setg.Groups[1].Value.ToLowerInvariant()
+        $key = $setg.Groups[2].Value.Trim('"', "'")
+        $val = if ($setg.Groups[3].Success) { $setg.Groups[3].Value.Trim('"', "'") } else { '' }
+        $isMusic = ($key -match '(?i)^volume_music(?:_|$)')
+        $streamName = if ($isMusic) { 'music' } else { $key }
+        if ($action -eq 'get') {
+            return [pscustomobject]@{ isVolume = $true; mutates = $false; raises = $false; stream = $streamName; reason = 'read-only volume settings query' }
+        }
+        if ($action -eq 'delete') {
+            return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $true; stream = $streamName; reason = "deleting system volume setting '$key' can restore non-zero default" }
+        }
+        if (-not $isMusic) {
+            return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $true; stream = $streamName; reason = "non-media volume setting '$key' mutation is refused" }
+        }
+        $parsed = 0
+        if ([int]::TryParse($val, [ref]$parsed) -and $parsed -eq 0) {
+            return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $false; stream = 'music'; reason = 'safe media volume setting mute' }
+        }
+        return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $true; stream = 'music'; reason = "setting '$key' to non-zero value '$val' is refused" }
+    }
+
+    # C. input ... keyevent <args>
+    $inp = [regex]::Match($s, '^input(?:\s+-d\s+\S+)?(?:\s+(?:keyboard|dpad|gamepad|touchscreen|trackball|stylus|touchpad|touchnavigation|joystick))?\s+keyevent\s+(?<args>.+)$', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($inp.Success) {
+        $foundVol = $null
+        $tokens = @($inp.Groups['args'].Value -split '\s+' | Where-Object { $_ })
+        foreach ($tok in $tokens) {
+            $clean = $tok.Trim('"', "'")
+            if ($clean -in @('--longpress', '--doubletap', '--async')) { continue }
+            $vk = Test-AndroidVolumeKey -Key $clean
+            if ($vk.isVolume) {
+                if ($vk.raises) {
+                    return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $true; stream = 'music'; reason = $vk.reason }
+                }
+                if ($null -eq $foundVol) { $foundVol = $vk }
+            }
+        }
+        if ($null -ne $foundVol) {
+            return [pscustomobject]@{ isVolume = $true; mutates = $true; raises = $false; stream = 'music'; reason = $foundVol.reason }
+        }
+    }
+
+    return [pscustomobject]@{ isVolume = $false; mutates = $false; raises = $false; stream = $null; reason = '' }
+}
+
+function Test-AndroidVolumeShellCommand {
+    param([AllowEmptyString()][AllowNull()][string]$Command)
+    if ([string]::IsNullOrWhiteSpace($Command)) {
+        return [pscustomobject]@{ isVolume = $false; mutates = $false; raises = $false; stream = $null; reason = '' }
+    }
+    $segments = @($Command -split '(?:\r?\n|&&|\|\||[;|])' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $bestMutate = $null
+    $bestVol = $null
+    foreach ($seg in $segments) {
+        $res = Test-AndroidVolumeShellSegment -Segment $seg
+        if ($res.raises) { return $res }
+        if ($res.mutates -and $null -eq $bestMutate) { $bestMutate = $res }
+        if ($res.isVolume -and $null -eq $bestVol) { $bestVol = $res }
+    }
+    if ($null -ne $bestMutate) { return $bestMutate }
+    if ($null -ne $bestVol) { return $bestVol }
+    return [pscustomobject]@{ isVolume = $false; mutates = $false; raises = $false; stream = $null; reason = '' }
+}
+
 function ConvertFrom-AndroidShellMutation {
     param([Parameter(Mandatory)][string]$Command)
+    $vol = Test-AndroidVolumeShellCommand -Command $Command
+    if ($vol.isVolume) {
+        if ($vol.mutates -and $vol.stream -eq 'music') {
+            return [pscustomobject]@{ Key = 'volume.music' }
+        }
+        return $null
+    }
     $c = $Command.Trim()
     if ($c -match '^wm\s+density\s+\S+') { return [pscustomobject]@{ Key = 'wm.density' } }
     if ($c -match '^wm\s+size\s+\S+') { return [pscustomobject]@{ Key = 'wm.size' } }
@@ -67,6 +351,7 @@ function Get-AndroidStateReadCommand {
         '^settings\.(system|secure|global)\.(.+)$' { return , @('shell', 'settings', 'get', $Matches[1], $Matches[2]) }
         '^uimode\.night$' { return , @('shell', 'cmd', 'uimode', 'night') }
         '^applocale\.(.+)$' { return , @('shell', 'cmd', 'locale', 'get-app-locales', $Matches[1]) }
+        '^volume\.music$' { return , @('shell', 'cmd', 'media_session', 'volume', '--stream', '3', '--get') }
     }
     throw "android-state: no read command for key '$Key'"
 }
@@ -79,6 +364,7 @@ function ConvertFrom-AndroidStateReading {
     if ($Key -like 'wm.*') { return (ConvertFrom-AndroidWmOverrideOutput -Text $Text) }
     if ($Key -eq 'uimode.night') { return (ConvertFrom-AndroidNightModeOutput -Text $Text) }
     if ($Key -like 'applocale.*') { return (ConvertFrom-AndroidAppLocalesOutput -Text $Text) }
+    if ($Key -eq 'volume.music') { return (ConvertFrom-AndroidMediaVolumeOutput -Text $Text) }
     return (ConvertFrom-AndroidSettingsValue -Text $Text)
 }
 
@@ -108,6 +394,14 @@ function Get-AndroidStateRestoreCommand {
             }
             return , @('shell', 'cmd', 'locale', 'set-app-locales', $pkg, '--locales', "$Original")
         }
+        '^volume\.music$' {
+            $target = 0
+            $parsed = 0
+            if ($null -ne $Original -and [int]::TryParse("$Original", [ref]$parsed) -and $parsed -ge 0) {
+                $target = $parsed
+            }
+            return , @('shell', 'cmd', 'media_session', 'volume', '--stream', '3', '--set', "$target")
+        }
     }
     throw "android-state: no restore command for key '$Key'"
 }
@@ -120,6 +414,7 @@ function New-AndroidStateJournal {
         entries        = [ordered]@{}
         pushedFiles    = @()
         leaseKeysOwned = @()
+        packages       = @()
     }
 }
 
@@ -131,6 +426,7 @@ function Read-AndroidStateJournal {
     if (-not $doc.Contains('entries')) { $doc['entries'] = [ordered]@{} }
     if (-not $doc.Contains('pushedFiles')) { $doc['pushedFiles'] = @() }
     if (-not $doc.Contains('leaseKeysOwned')) { $doc['leaseKeysOwned'] = @() }
+    if (-not $doc.Contains('packages')) { $doc['packages'] = @() }
     return $doc
 }
 
@@ -148,10 +444,15 @@ function Add-AndroidStateOriginal {
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Journal,
         [Parameter(Mandatory)][string]$Key,
-        [AllowNull()]$Original
+        [AllowNull()]$Original,
+        [AllowEmptyString()][string]$Policy = ''
     )
     if ($Journal.entries.Contains($Key)) { return $false }
-    $Journal.entries[$Key] = [ordered]@{ original = $Original; recorded = (Get-Date).ToString('o') }
+    $entry = [ordered]@{ original = $Original; recorded = (Get-Date).ToString('o') }
+    if (-not [string]::IsNullOrWhiteSpace($Policy)) {
+        $entry['policy'] = $Policy
+    }
+    $Journal.entries[$Key] = $entry
     return $true
 }
 
@@ -211,6 +512,21 @@ function Add-AndroidTrackedRemoteFile {
     $list = @($Journal.pushedFiles)
     if ($list -contains $norm) { return $false }
     $Journal.pushedFiles = @($list + $norm)
+    return $true
+}
+
+function Add-AndroidTrackedPackage {
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Journal,
+        [AllowEmptyString()][string]$PackageName
+    )
+    if ([string]::IsNullOrWhiteSpace($PackageName)) { return $false }
+    $pkg = $PackageName.Trim()
+    if ($pkg -cnotmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$') { return $false }
+    if (-not $Journal.Contains('packages')) { $Journal['packages'] = @() }
+    $list = @($Journal.packages)
+    if ($list -ccontains $pkg) { return $false }
+    $Journal.packages = @($list + $pkg)
     return $true
 }
 

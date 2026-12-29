@@ -15,6 +15,9 @@
         {"ssh":"<alias>","leaseKey":"node:<id>","root":"C:/SzaStage","width":1920,"height":1080,"vm":"<name>"}
         {"stages":[{"name":"<id>","ssh":"<alias>","leaseKey":"node:<id>","vm":"<name>"}, ...],"root":"C:/SzaStage","width":1920,"height":1080}
 
+    A stage entry with `"byNameOnly": true` carries a person's live session (a signed-in browser): a pool never picks it
+    without -Stage, and naming it prints a warning with the entry's `note` before anything runs on it.
+
     A bare JSON array of stage objects is also accepted. Pool entries inherit top-level `root`, `width` and `height`
     when omitted. `name` defaults to `ssh`. Without -Stage, a pool reuses the stage this session already holds, or
     claims the first free stage atomically (`-Any`). `ssh` is a host alias of the SSH client configuration with key
@@ -507,14 +510,18 @@ function ConvertTo-StageEntry($Cfg, [string]$Path, $Defaults) {
     if ($name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { Stop-Stage 2 "${Path}: 'name' must be a plain stage name" }
     $width = if ($Cfg.PSObject.Properties['width'] -and $Cfg.width) { [int]$Cfg.width } elseif ($Defaults.Width) { [int]$Defaults.Width } else { 1920 }
     $height = if ($Cfg.PSObject.Properties['height'] -and $Cfg.height) { [int]$Cfg.height } elseif ($Defaults.Height) { [int]$Defaults.Height } else { 1080 }
+    $byName = [bool]($Cfg.PSObject.Properties['byNameOnly'] -and $Cfg.byNameOnly)
+    $note = if ($Cfg.PSObject.Properties['note']) { [string]$Cfg.note } else { '' }
     return [pscustomobject]@{
-        Name   = $name
-        Vm     = $vm
-        Ssh    = $ssh
-        Key    = $leaseKey
-        Root   = $root
-        Width  = $width
-        Height = $height
+        Name       = $name
+        Vm         = $vm
+        Ssh        = $ssh
+        Key        = $leaseKey
+        Root       = $root
+        Width      = $width
+        Height     = $height
+        ByNameOnly = $byName
+        Note       = $note
     }
 }
 
@@ -830,6 +837,19 @@ foreach ($entry in $candidates) {
 }
 if ($free.Count -eq 0) { Stop-Stage 3 'every selected stage is under an owner hold' }
 $candidates = @($free.ToArray())
+# A byNameOnly stage carries a person's live session: the pool never picks it. -Stage names it, and a lease this session
+# already holds keeps it for the follow-up calls; release looks at every stage.
+if (-not $Stage -and $Verb -ne 'release') {
+    $flagged = @($candidates | Where-Object ByNameOnly)
+    if ($flagged.Count -gt 0) {
+        $held = @(Find-OwnHeldStages $flagged | ForEach-Object Name)
+        foreach ($entry in @($flagged | Where-Object { $_.Name -notin $held })) {
+            Write-Output "windows-stage: [$($entry.Name)] skipped: taken by name only (-Stage $($entry.Name))"
+        }
+        $candidates = @($candidates | Where-Object { -not $_.ByNameOnly -or $_.Name -in $held })
+        if ($candidates.Count -eq 0) { Stop-Stage 2 'no stage for the pool to pick: every one is taken by name only (-Stage)' }
+    }
+}
 $baseDir = if ($Base) { [IO.Path]::GetFullPath($Base, (Get-Location).ProviderPath) } else { (Get-Location).ProviderPath }
 $jobId = '{0:yyyyMMdd-HHmmss}-{1}' -f (Get-Date), ([guid]::NewGuid().ToString('N').Substring(0, 6))
 $stageTemp = Join-Path (Join-Path $baseDir 'temp') 'stage'
@@ -996,6 +1016,10 @@ else {
     if ($claim.Exit -eq 3) { Stop-Stage 3 $claim.Text }
     if ($claim.Exit -ne 0) { Stop-Stage 2 $claim.Text }
     $fresh = ($claim.Outcome -eq 'claimed')
+}
+if ($selected.ByNameOnly) {
+    $about = if ($selected.Note) { " $($selected.Note)" } else { '' }
+    Write-Output "windows-stage: [$($selected.Name)] WARNING: a person's live session is on this machine; stop only processes your own command started.$about"
 }
 
 $job = $null

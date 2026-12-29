@@ -24,15 +24,22 @@
 
 .PARAMETER Verb
     Claim   - take the target. Atomic; idempotent for a lease this session already owns. Several keys are taken all or
-              none; with -Any the first free key is taken.
+              none; with -Any the first free key is taken. After a successful claim for physical Android targets,
+              stream-3 media volume is muted to 0 when adb is running (or SZA_ANDROID_ADB is set) and the target is
+              online, never touching ring/alarm; offline targets and absent adb still exit 0.
     Release - give it back. Owner-checked: a lease of a live foreign session is refused. -All gives back every lease of
-              this session. First the target gives this PC's memory back: an emulator is shut down, a stage VM of
-              stage.json is saved (its session resumes at the next start). -KeepRunning skips that.
+              this session. First the target gives this PC's memory back and leaves physical Android targets quiet: an
+              emulator is shut down, a stage VM of stage.json is saved (its session resumes at the next start), and a
+              physical Android device has the app under test force-stopped (without clearing app data), `dumpsys audio`
+              checked for active playback or recording, stream-3 media volume kept muted at 0 (re-muting if drifted,
+              never raising or touching ring/alarm), and its screen turned off (`KEYCODE_SLEEP`). -KeepRunning skips
+              that.
     List    - the keys of the live leases, one per line (or a JSON array under -Json). Filtered when -Id/-Node is passed.
     Status  - who holds what: key, session, project, last activity, reason. Filtered when -Id/-Node is passed.
     Sweep   - drop stale leases and report which went.
-    Rest    - shut down or save targets nobody holds, without having driven them: -Id, or every stage VM without one. A
-              target a live session holds is skipped. An emulator is touched only when -Id names it.
+    Rest    - shut down, save, or quiet targets nobody holds, without having driven them: -Id, or every stage VM without
+              one. A target a live session holds is skipped. An emulator or physical Android device is touched only when
+              -Id names it.
 
 .PARAMETER Id
     The key or keys, comma separated: emulator-5554, RFCR110NBQJ, 192.168.1.5:5555, avd:Pixel_9, node:W25, browser:lab.
@@ -64,7 +71,11 @@
     Free text kept in the lease and shown by Status; name the scenario or the ticket.
 
 .PARAMETER KeepRunning
-    Release only. Leave the emulator or the stage VM running: the owner is using it, or another session takes it next.
+    Release only. Leave the emulator, stage VM, or physical Android app/screen as it is.
+
+.PARAMETER Package
+    Optional Android package id(s) to force-stop (without clearing data) during Release or Rest on physical Android
+    targets. When omitted, Release resolves packages from the lease project's `.sza-profile.json` via `repos.json`.
 
 .PARAMETER Json
     Print the machine-readable result instead of the text.
@@ -101,6 +112,7 @@ param(
     [Parameter(Position = 2)][string]$Reason = 'device-lease',
     [string]$OwnerSessionId = '',
     [string]$Holder = '',
+    [string[]]$Package = @(),
     [switch]$KeepRunning,
     [switch]$Json,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
@@ -113,7 +125,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_device-lease.ps1')
 
 function Import-DeviceRestLib {
-    if (-not (Test-Path -LiteralPath 'Function:\Invoke-DeviceRest')) {
+    if (-not (Test-Path -LiteralPath 'Function:\Invoke-DeviceRest') -or -not (Test-Path -LiteralPath 'Function:\Invoke-DevicePrepare')) {
         . (Join-Path $PSScriptRoot '_device-rest.ps1')
     }
 }
@@ -170,16 +182,17 @@ function Resolve-EmulatorLeaseIds {
 }
 
 # The leases this Release is about to give back; what it would refuse is not listed, so it is never put to rest.
-function Get-ReleasingKeys([string[]]$AskedKeys = @()) {
+function Get-ReleasingLeases([string[]]$AskedKeys = @()) {
     if ($OwnerSessionId -ceq 'owner-hold') { return @() }
     $leases = @(Get-DeviceLeases -Holder $Holder)
-    if ($OwnerSessionId) { return @($leases | Where-Object { $All -and $_.sessionId -ceq $OwnerSessionId } | ForEach-Object id) }
-    $mine = @($leases | Where-Object { $_.mine } | ForEach-Object id)
+    if ($OwnerSessionId) { return @($leases | Where-Object { $All -and $_.sessionId -ceq $OwnerSessionId }) }
+    $mine = @($leases | Where-Object { $_.mine })
     if ($All) { return $mine }
-    return @($mine | Where-Object { $AskedKeys -contains $_ })
+    return @($mine | Where-Object { $AskedKeys -contains $_.id })
 }
 
 $rested = @()
+$prepared = @()
 try {
     if ($Verb -eq 'Rest') {
         . Import-DeviceRestLib
@@ -193,7 +206,7 @@ try {
             $claim = Invoke-DeviceLease -Verb Claim -Id $key -Reason 'device-rest' -Holder $Holder
             if ($claim.Exit -eq 3) { "device-rest: $key is in use, left alone."; continue }
             if ($claim.Exit -ne 0) { $claim.Text; $code = 1; continue }
-            try { Invoke-DeviceRest $key }
+            try { Invoke-DeviceRest -Id $key -Package $Package }
             finally { if ($claim.Outcome -eq 'claimed') { [void](Invoke-DeviceLease -Verb Release -Id $key -Holder $Holder) } }
         }
         if ($Json) { [pscustomobject]@{ outcome = 'rest'; ids = $keys; rested = @($lines) } | ConvertTo-Json -Depth 4 -Compress }
@@ -215,9 +228,23 @@ try {
     }
     if ($Verb -eq 'Release' -and -not $KeepRunning) {
         . Import-DeviceRestLib
-        $rested = @(Invoke-DeviceRest (Get-ReleasingKeys $askedKeys))
+        $releasing = @(Get-ReleasingLeases $askedKeys)
+        $projMap = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($rl in $releasing) {
+            if ($rl.id -and $rl.project) { $projMap[[string]$rl.id] = [string]$rl.project }
+        }
+        $rested = @(Invoke-DeviceRest -Id @($releasing | ForEach-Object id) -Package $Package -ProjectByKey $projMap)
     }
     $result = Invoke-DeviceLease -Verb $Verb -Id $resolvedIds -NodeMap $callNodeMap -Node $callNode -Any:$Any -All:$All -Reason $Reason -OwnerSessionId $OwnerSessionId -Holder $Holder
+    if ($Verb -eq 'Claim' -and $result.Exit -eq 0 -and $null -ne $result.Data) {
+        $claimedKeys = if ($result.Data.PSObject.Properties['ids'] -and $null -ne $result.Data.ids) { @($result.Data.ids | ForEach-Object { [string]$_ }) } elseif ($result.Data.PSObject.Properties['id'] -and $result.Data.id) { @([string]$result.Data.id) } else { @() }
+        $hasPhysicalCandidate = @($claimedKeys | Where-Object { $_ -and $_ -notmatch '^(avd:|emulator-|(?:node|browser|host):)' }).Count -gt 0
+        if ($hasPhysicalCandidate) {
+            . Import-DeviceRestLib
+            try { $prepared = @(Invoke-DevicePrepare -Id $claimedKeys) }
+            catch { $prepared = @("device-prepare: warning: $($_.Exception.Message)") }
+        }
+    }
 }
 catch {
     [Console]::Error.WriteLine("device-lease: $($_.Exception.Message)")
@@ -226,6 +253,7 @@ catch {
 
 if ($Json) {
     if ($rested.Count -gt 0 -and $null -ne $result.Data) { $result.Data | Add-Member -NotePropertyName rested -NotePropertyValue $rested -Force }
+    if ($prepared.Count -gt 0 -and $null -ne $result.Data) { $result.Data | Add-Member -NotePropertyName prepared -NotePropertyValue $prepared -Force }
     if ($null -eq $result.Data) { [pscustomobject]@{ outcome = $result.Outcome; message = $result.Text } | ConvertTo-Json -Compress }
     elseif ($Verb -in @('List', 'Status')) { ConvertTo-Json -InputObject @($result.Data) -Depth 4 -Compress }
     else { $result.Data | ConvertTo-Json -Depth 4 -Compress }
@@ -233,5 +261,6 @@ if ($Json) {
 else {
     $rested
     if ($result.Text) { Write-Output $result.Text }
+    $prepared
 }
 exit $result.Exit

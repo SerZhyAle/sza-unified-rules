@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1229.6",
-      "builtAt": "2026-12-29T19:55:28+01:00",
-      "note": "CANONR-1473, CANONR-1474, CANONR-1475, CANONR-1476, CANONR-1477, CANONR-1478, CANONR-1479, CANONR-1480, CANONR-1481, CANONR-1482, CANONR-1483, CANONR-1484: Clean old project temp folders automatically"
+      "version": "2026.1229.7",
+      "builtAt": "2026-12-29T23:58:36+01:00",
+      "note": "CANONR-0707, CANONR-0714, CANONR-1485, CANONR-1486, CANONR-1487, CANONR-1489, CANONR-1490, CANONR-1491: Documentation and full runs move to release preparation"
     }
   ]
 }

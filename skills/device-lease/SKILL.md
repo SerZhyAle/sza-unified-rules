@@ -49,7 +49,7 @@ UI/share/service, restarting an exchange server, or opening/navigating a shared 
 The key of an emulator is `avd:<name>`, claimed **before** the process starts: its serial is a port and the port moves, and
 the AVD name is what stays. Start the emulator only after the claim. When `-NodeMap` and `-Node` are passed, each node resolves `leaseKey` (if present), else `avd:<avd>`, else
 `adbSerial`, else `browser:<id>` (when `kind` is `browser`), else `node:<id>`; unresolved `<..>` placeholders are refused
-with exit 1. Several keys/nodes in one `Claim` call are taken all or nothing. A key is a plain name (letters, digits, `.` `_` `:` `-`); nothing here talks to adb or SSH.
+with exit 1. Several keys/nodes in one `Claim` call are taken all or nothing. A key is a plain name (letters, digits, `.` `_` `:` `-`). After a successful `Claim` of a physical Android serial (skipping `avd:`, `emulator-`, `node:`, `browser:`, `host:`), `device-lease.ps1` probes adb only when already running (or `SZA_ANDROID_ADB` is set), deduplicates USB/Wi-Fi aliases, and mutes stream-3 media volume to `0` (recording the original in `device-prepare:` / JSON `prepared`, never touching ring/alarm); offline targets or absent adb still exit `0`. Nothing here talks to SSH.
 
 ## Step 3 - Read the exit code
 
@@ -75,10 +75,17 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/device-lease.ps1" -Verb Rele
 ```
 
 `-All` gives back every lease of this session and holder and no other. Before a lease goes, the tool gives this PC's
-memory back: it shuts down the emulator (`avd:`, `emulator-`) and saves the stage VM (a `node:` key with a `vm` in
-`stage.json`), whose session resumes at the next start. Read its `device-rest:` line; `left running` with an error is
-yours to finish (`adb -s <serial> emu kill`). `-KeepRunning` only when the owner is using the target or another session
-takes it next. `-Verb Rest [-Id <key>]` does the same for a target nobody holds; without `-Id`, for every stage VM.
+memory back and leaves physical Android targets quiet: it shuts down the emulator (`avd:`, `emulator-`), saves the stage
+VM (a `node:` key with a `vm` in `stage.json`), whose session resumes at the next start, and on a physical Android
+serial force-stops the app under test (never clearing app data), verifies `dumpsys audio` shows no active playback or
+recording, keeps stream-3 media volume muted at `0` (re-muting if drifted, never raising back to non-zero or touching
+ring/alarm), and turns the screen off (`KEYCODE_SLEEP`). Read its `device-rest:` line; `left running` or `left active`
+with an error is yours to finish (`adb -s <serial> emu kill`, or stop the remaining audio/recording). Physical runs
+refuse volume raises; prove playback via `dumpsys audio` (`state:started`) and `dumpsys media_session` instead of
+audible sound. `-KeepRunning`
+only when the owner is using the target or another session takes it next. `-Package` overrides the Android package(s)
+to force-stop when needed (otherwise `Release` resolves them from the lease project's `.sza-profile.json` via
+`repos.json`). `-Verb Rest [-Id <key>]` does the same for a target nobody holds; without `-Id`, for every stage VM.
 
 Release at the end of the scenario, not at the end of the
 task: the research, the spec and the gates need no target, and everyone behind you waits for as long as you hold it.

@@ -285,8 +285,9 @@ scheduled task, pulls the outputs back and takes the stage lease from `devices/d
 `check`, `up`, `setup`, `run`, `shot`, `release`; `-Help` carries the parameters and exit codes. `setup -Scale` sets
 the display scale (the stage reboots), and with `vm` in `stage.json` a stage that is off is started by the tool
 and saved again when its lease ends (`-Hold` keeps it awake between calls, `-KeepRunning` after them).
-Fast stubbed suite:
-`pwsh -NoProfile -File tools/tests/windows-stage.tests.ps1`.
+A pool entry with `"byNameOnly": true` (a machine with a person's live session) is never picked without `-Stage`.
+Stubbed suites:
+`pwsh -NoProfile -File tools/tests/windows-stage.tests.ps1` and `tools/tests/windows-stage-pool.tests.ps1`.
 
 ## Windows computers in real use
 

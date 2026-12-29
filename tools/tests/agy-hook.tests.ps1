@@ -160,6 +160,15 @@ $cases = @(
     @{ name = 'daemon gate is refused first'; cmd = 'pwsh tools/assert-x.ps1'; daemon = $true; env = $on; want = 'deny'; match = 'fire-and-forget'; spawns = 1 }
     @{ name = 'daemon also reaches the guard'; cmd = 'du -sh .'; daemon = $true; env = $on; want = 'deny'; match = 'filedo sizes'; spawns = 2 }
     @{ name = 'host GUI self-test is refused'; cmd = 'app.exe --selftest'; env = $on; want = 'deny'; match = 'guard-host-gui'; spawns = 1 }
+    @{ name = 'raw adb media_session volume raise is refused'; cmd = 'adb shell cmd media_session volume --stream 3 --set 1'; env = $on; want = 'deny'; match = 'guard-host-gui'; spawns = 1 }
+    @{ name = 'raw adb media volume raise is refused'; cmd = 'adb shell media volume --stream 3 --set 7'; env = $on; want = 'deny'; match = 'guard-host-gui'; spawns = 1 }
+    @{ name = 'raw adb input keyevent 24 is refused'; cmd = 'adb shell input keyevent 24'; env = $on; want = 'deny'; match = 'guard-host-gui'; spawns = 1 }
+    @{ name = 'raw adb settings volume_music raise is refused'; cmd = 'adb shell settings put system volume_music_speaker 5'; env = $on; want = 'deny'; match = 'guard-host-gui'; spawns = 1 }
+    @{ name = 'raw adb settings volume_ring is refused'; cmd = 'adb shell settings put system volume_ring_speaker 0'; env = $on; want = 'deny'; match = 'guard-host-gui'; spawns = 1 }
+    @{ name = 'raw adb settings volume_alarm is refused'; cmd = 'adb shell settings put system volume_alarm_speaker 2'; env = $on; want = 'deny'; match = 'guard-host-gui'; spawns = 1 }
+    @{ name = 'raw adb volume mute --set 0 is allowed'; cmd = 'adb shell cmd media_session volume --stream 3 --set 0'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'raw adb volume raise with owner-word is allowed'; cmd = 'adb shell input keyevent 24 # owner-word: test speaker'; env = $on; want = 'allow'; spawns = 1 }
+    @{ name = 'plain adb dumpsys audio starts nothing'; cmd = 'adb shell dumpsys audio'; env = $on; want = 'allow'; spawns = 0 }
     @{ name = 'unreadable family table allows'; cmd = 'du -sh .'; env = @{ SZA_OWN_PROGRAMS_GUARD = '1'; SZA_OWN_PROGRAMS_FAMILIES = 'Z:/no-such-table.json' }; want = 'allow'; spawns = 0 }
     # AGENT-MESSAGES 0.1 prefilter & routing cases (CANONR-1448)
     @{ name = 'agent-msg unconfigured store skips'; cmd = 'git status'; env = $baseMsgEnv; want = 'allow'; spawns = 0 }

@@ -33,6 +33,11 @@ top-level `root`, `width`, and `height`). Without `-Stage`, a pool reuses the st
 (so `-Hold` pins subsequent `run`, `shot`, `setup`, and `release` calls to it) or claims the first free stage
 atomically (`-Any`). Pass `-Stage <name>` to target one stage by `name`, `ssh`, `vm`, or `leaseKey`.
 
+**A machine with a person's live session is taken by name only.** An entry with `"byNameOnly": true` (a laptop whose
+signed-in browser somebody uses) is never picked by the pool; `-Stage <name>` reaches it, and the tool warns before it
+runs anything there. On every stage, a stage script stops only the processes it started itself (keep the object of
+`Start-Process -PassThru`); never stop `chrome`, `msedge` or any program by name.
+
 ## Step 1 - Check
 
 `check` is read-only and takes no lease. For a pool it probes every stage and exits 0 if at least one is ready,
@@ -87,7 +92,7 @@ pwsh -NoProfile -File "<root>/tools/harness/devices/windows-stage.ps1" shot -Pro
 ```
 
 `shot` without `-Process` takes the whole screen. Before the next build, stop it with `run`
-(`Stop-Process -Name app`, stage guest). End with `release`, on failures too, to sleep and free it.
+(`Stop-Process -Id <the id your Start-Process -PassThru returned>`). End with `release`, on failures too, to sleep and free it.
 
 ## Release pre-flight gate
 
