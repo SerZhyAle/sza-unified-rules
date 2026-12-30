@@ -10,6 +10,17 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "^mcp__filedo__(run_program|run_chain|task)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File \"{{HOOKS_DIR}}/guard-filedo-mcp-program.ps1\" -Codex",
+            "commandWindows": "& '{{HOOKS_DIR}}/guard-filedo-mcp-program.ps1' -Codex",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "Stop": [

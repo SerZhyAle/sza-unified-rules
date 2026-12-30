@@ -1324,6 +1324,14 @@ namespace PQShell.Modern.Ui
             Registry.WorkerObservatoryModule?.Coordinator.Start();
             KitWindow window = KitApp.OpenWindow(mainSpec, ownerHandle);
             MainWindow = window;
+            PQShell.Modern.Host.ShellActivity.RemoteReader = () => _remoteBridge.IsListening;
+            PQShell.Modern.Host.ShellActivity.Watch(window.Dispatcher);
+            Func<bool> seen = () => PQShell.Modern.Host.ShellActivity.OnScreen;
+            PQShell.Modern.Observatory.WorkerObservatoryCoordinator.PollDue = PQShell.Modern.Host.ShellActivity.Feed(TimeSpan.FromSeconds(10));
+            PQShell.Modern.Health.HealthHubCoordinator.PollDue = PQShell.Modern.Host.ShellActivity.Feed(TimeSpan.FromSeconds(60));
+            PQShell.Modern.CodeChanges.CodeChangesCoordinator.PollDue = seen;
+            PQShell.Modern.Lab.LabCoordinator.PollDue = seen;
+            PQShell.Modern.Terminal.FileDoSessionSyncCoordinator.OnScreen = seen;
             _mainCloseConfirmed = false;
             if (_panelFreshness.IsStale && !_staleBuildWarned)
             {

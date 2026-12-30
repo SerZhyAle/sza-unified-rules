@@ -33,12 +33,13 @@
 #   Split-DeviceLeaseIds <string[]>      each element split on , and ;, trimmed, de-duplicated, order kept
 #   Invoke-DeviceLease -Verb <Claim|Release|List|Status|Sweep> [-Id <keys>] [-NodeMap <path>] [-Node <ids>] [-Any] [-All] [-Reason <text>] [-OwnerSessionId <id>] [-Holder <label>]
 #       -> @{ Exit; Outcome; Text; Data }   Exit 0 done, 1 error, 3 claim lost, 4 release refused.
-#          Claim takes every key or none; with -Any it takes the first key that is free. In a robot pass
-#          (SZA_TICKET_SOURCE=robot), claiming a new avd:/emulator- key checks the portfolio registry's
+#          Claim takes every key or none; with -Any it takes the first key that is free. An agent's claim (a robot
+#          pass or an interactive agent session) of a new avd:/emulator- key checks the portfolio registry's
 #          resources.emulator cap under a machine-wide mutex and exits 3 ('emulator-slot') when other live
 #          emulator leases reach the cap. A second emulator also needs free physical memory of at least
 #          resources.emulatorSecondMinFreeGb (default 12), and two is the most; below it or unreadable the cap is one.
-#          Already-mine claims stay idempotent and owner sessions are exempt.
+#          Already-mine claims stay idempotent. The owner's claim at a console with no agent runtime is exempt, and
+#          so is a claim made only to shut the target down (-Uncapped, the Rest verb).
 #          Release is owner-checked;
 #          with -All it releases every lease of this session and holder, or with -OwnerSessionId every lease of that
 #          finished session with no liveness check (the queue runner's finally block, after the child exited). List is
@@ -194,6 +195,14 @@ function Get-DeviceEmulatorBootCap([int]$RegistryCap, [AllowNull()]$ResourcesSna
     return 1
 }
 
+# TASK-FLOW 0.99 section 74 item A: the emulator cap binds every agent, a robot pass and an interactive session alike.
+# The owner's own console, with no agent runtime behind it, is the one exemption.
+function Test-DeviceLeaseAgentCaller {
+    if ([string]$env:SZA_TICKET_SOURCE -ieq 'robot') { return $true }
+    $runtime = [string](Get-AgentIdentityRuntime -HostId (Get-AgentSessionId))
+    return ($runtime -notin @('', 'unknown', 'pqshell'))
+}
+
 function Test-DeviceLeaseAlreadyMine([string]$Id, [string]$SessionId, [string]$Holder) {
     $path = Get-DeviceLeasePath $Id
     if (-not [IO.File]::Exists($path)) { return $false } # native-guard: check inside claim mutex
@@ -210,7 +219,34 @@ function Format-DeviceLeaseSummary($Lease, [string]$CallerSessionId = '') {
     return ("session {0} of {1} on {2}{3}, {4}, reason '{5}'" -f $session, $project, $Lease.host, $who, $when, $Lease.reason)
 }
 
-function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [AllowNull()]$ResourcesSnapshot = $null) {
+# A watch AVD, so that a phone and a watch can be told apart: the AVD's config.ini, else its name.
+function Test-DeviceEmulatorWatchAvd([string]$Avd) {
+    try {
+        $homes = @($env:ANDROID_AVD_HOME)
+        if ($env:ANDROID_USER_HOME) { $homes += Join-Path $env:ANDROID_USER_HOME 'avd' }
+        if ($env:ANDROID_SDK_HOME) { $homes += Join-Path $env:ANDROID_SDK_HOME '.android\avd' }
+        if ($env:USERPROFILE) { $homes += Join-Path $env:USERPROFILE '.android\avd' }
+        foreach ($dir in @($homes | Where-Object { $_ })) {
+            $avdDir = Join-Path $dir "$Avd.avd"
+            $ini = Join-Path $dir "$Avd.ini"
+            if ([IO.File]::Exists($ini)) { # native-guard: read inside claim mutex
+                # native-guard: read inside claim mutex
+                $pointer = [regex]::Match([IO.File]::ReadAllText($ini), '(?m)^path=(?<p>[^\r\n]+)')
+                if ($pointer.Success) { $avdDir = $pointer.Groups['p'].Value.Trim() }
+            }
+            $config = Join-Path $avdDir 'config.ini'
+            if ([IO.File]::Exists($config)) { # native-guard: read inside claim mutex
+                # native-guard: read inside claim mutex
+                return ([IO.File]::ReadAllText($config) -match '(?im)^\s*(?:tag\.ids?|image\.sysdir\.1)\s*=.*android-wear')
+            }
+        }
+    }
+    catch { }
+    return ($Avd -match '(?i)wear|watch')
+}
+
+# -Keys are the avd:/emulator- keys being claimed.
+function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [AllowNull()]$ResourcesSnapshot = $null, [string[]]$Keys = @()) {
     $cap = Get-DeviceEmulatorCap
     $others = [Collections.Generic.List[object]]::new()
     $seenLeaseIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -333,7 +369,19 @@ function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [Allow
     $heldCount = [Math]::Max($others.Count, $otherLiveTokensCount) + $extraHostEmuCount
     # Memory is read only when a second emulator is asked for.
     if ($heldCount -gt 0) { $cap = Get-DeviceEmulatorBootCap $cap $ResourcesSnapshot }
-    if ($heldCount -lt $cap) { return $null }
+    if ($heldCount -lt $cap) {
+        # TASK-FLOW 0.100 section 75: a session runs its emulators one after another; a phone and a watch may run
+        # together while no other session holds a slot. Only avd: keys count: an emulator- serial may name the same one.
+        $own = @(Get-DeviceLeases -Holder $Holder | Where-Object { [string]$_.sessionId -ceq $SessionId -and $_.liveness -ne 'foreign-stale' -and ([string]$_.id) -like 'avd:*' } | ForEach-Object { [string]$_.id })
+        $new = @($Keys | Where-Object { $_ -like 'avd:*' -and $own -notcontains $_ })
+        $mine = @(@($own) + @($new) | Sort-Object -Unique)
+        if ($new.Count -eq 0 -or $mine.Count -lt 2) { return $null }
+        $foreign = @($others | Where-Object { [string]$_.sessionId -cne $SessionId }).Count + $extraHostEmuCount
+        $watches = @($mine | Where-Object { Test-DeviceEmulatorWatchAvd ($_ -replace '^avd:', '') }).Count
+        if ($mine.Count -eq 2 -and $watches -eq 1 -and $foreign -eq 0) { return $null }
+        $first = if ($own.Count -gt 0) { $own } else { @($new[0]) }
+        return [pscustomobject]@{ cap = 1; held = $first.Count; others = @(); summary = ($first -join ', '); ownHolds = @($first) }
+    }
     $summary = if ($others.Count -gt 0) {
         ($others | ForEach-Object { "$($_.id) ($(Format-DeviceLeaseSummary $_ $SessionId))" }) -join '; '
     }
@@ -821,7 +869,11 @@ function New-DeviceClaimLostResult([object[]]$Lost, [string]$SessionId) {
     if ($first.ContainsKey('slotBlock') -and $null -ne $first.slotBlock) {
         $block = $first.slotBlock
         $firstOther = if (@($block.others).Count -gt 0) { $block.others[0] } else { $null }
-        $text = "device-lease: emulator slot full ($($block.held)/$($block.cap) in use by $($block.summary)). Wait for a slot or defer the device stage."
+        $ownHolds = @(if ($block.PSObject.Properties['ownHolds']) { $block.ownHolds })
+        $text = if ($ownHolds.Count -gt 0) {
+            "device-lease: this session runs one emulator at a time and already has $($block.summary). Run them one after another: give it back first (device-lease.ps1 -Verb Release -Id $($ownHolds -join ',') shuts it down), then boot the next. Only a phone and a watch run together, while no other session holds a slot."
+        }
+        else { "device-lease: emulator slot full ($($block.held)/$($block.cap) in use by $($block.summary)). Wait for a slot or defer the device stage." }
         return (New-DeviceLeaseResult 3 'emulator-slot' $text ([pscustomobject]@{
                     outcome      = 'emulator-slot'
                     id           = $first.id
@@ -831,7 +883,8 @@ function New-DeviceClaimLostResult([object[]]$Lost, [string]$SessionId) {
                     heldByHolder = $(if ($null -ne $firstOther) { [string]$firstOther.holder } else { '' })
                     heldCount    = $block.held
                     cap          = $block.cap
-                    slotHolders  = @($block.others | ForEach-Object { [string]$_.id })
+                    slotHolders  = @(@($block.others | ForEach-Object { [string]$_.id }) + $ownHolds)
+                    ownHolds     = @($ownHolds)
                 }))
     }
     $holderText = if ($null -ne $first.holder) { Format-DeviceLeaseHolder $first.holder $SessionId } else { 'a session that could not be read' }
@@ -995,7 +1048,9 @@ function Invoke-DeviceLease {
         # Named OwnerSessionId, not SessionId: PowerShell variables are case-insensitive and $sessionId
         # below is the caller, so a -SessionId parameter would be overwritten by the caller's own id.
         [string]$OwnerSessionId = '',
-        [string]$Holder = ''
+        [string]$Holder = '',
+        # A claim that only shuts its target down takes no emulator slot (TASK-FLOW 0.99 section 74 item B).
+        [switch]$Uncapped
     )
     if (-not [string]::IsNullOrWhiteSpace($OwnerSessionId) -and ($Verb -ne 'Release' -or -not $All)) {
         return (New-DeviceLeaseResult 1 'bad-session' 'device-lease: -OwnerSessionId needs -Verb Release -All.' $null)
@@ -1020,22 +1075,25 @@ function Invoke-DeviceLease {
     switch ($Verb) {
         'Claim' {
             if ($ids.Count -eq 0) { return (New-DeviceLeaseResult 1 'no-id' 'device-lease: -Id or -NodeMap/-Node is required for Claim.' $null) }
-            $isRobot = ([string]$env:SZA_TICKET_SOURCE -ieq 'robot')
             $wantsEmulator = @($ids | Where-Object { Test-DeviceEmulatorLeaseKey $_ }).Count -gt 0
+            $isCapped = $wantsEmulator -and -not $Uncapped -and (Test-DeviceLeaseAgentCaller)
             # Read FileDO resources BEFORE entering the global claim mutex.
-            $filedoResSnap = if ($isRobot -and $wantsEmulator) { Get-DeviceFileDoResourcesSnapshot } else { $null }
+            $filedoResSnap = if ($isCapped) { Get-DeviceFileDoResourcesSnapshot } else { $null }
             $project = Get-DeviceLeaseProject
             $fileDo = Get-DeviceLeaseFileDo $ids
             if ($null -ne $fileDo) {
                 # The mutex alone: the emulator cap is counted and the lease taken as one step among the harness callers.
                 $answer = Invoke-DeviceLeaseClaimMutex -NoStoreLock -ScriptBlock {
                     $blocked = [Collections.Generic.List[object]]::new()
-                    if ($isRobot -and $wantsEmulator) {
+                    if ($isCapped) {
                         [void](Invoke-DeviceLeaseSweep)
                         $fresh = @($ids | Where-Object { (Test-DeviceEmulatorLeaseKey $_) -and -not (Test-DeviceLeaseAlreadyMine $_ $sessionId $Holder) })
-                        # Leases of this session and holder are not counted, so one answer holds for every fresh key.
-                        $block = if ($fresh.Count -gt 0) { Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap } else { $null }
-                        if ($null -ne $block) { foreach ($key in $fresh) { $blocked.Add(@{ id = $key; slotBlock = $block; holder = $null }) } }
+                        # With -Any one key is taken, so each is judged alone; else they are taken together, in order.
+                        for ($n = 0; $n -lt $fresh.Count; $n++) {
+                            $together = @(if ($Any) { $fresh[$n] } else { $fresh[0..$n] })
+                            $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap -Keys $together
+                            if ($null -ne $block) { $blocked.Add(@{ id = $fresh[$n]; slotBlock = $block; holder = $null }) }
+                        }
                     }
                     if ($blocked.Count -gt 0 -and -not $Any) { return (New-DeviceClaimLostResult @($blocked[0]) $sessionId) }
                     $open = @($ids | Where-Object { @($blocked | ForEach-Object { $_.id }) -notcontains $_ })
@@ -1058,8 +1116,8 @@ function Invoke-DeviceLease {
                     $took = [Collections.Generic.List[string]]::new()
                     foreach ($key in $ids) {
                         $r = $null
-                        if ($isRobot -and (Test-DeviceEmulatorLeaseKey $key) -and -not (Test-DeviceLeaseAlreadyMine $key $sessionId $Holder)) {
-                            $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap
+                        if ($isCapped -and (Test-DeviceEmulatorLeaseKey $key) -and -not (Test-DeviceLeaseAlreadyMine $key $sessionId $Holder)) {
+                            $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap -Keys @($key)
                             if ($null -ne $block) { $r = @{ state = 'lost'; id = $key; slotBlock = $block; holder = $null } }
                         }
                         if ($null -eq $r) { $r = Request-DeviceLease $key $sessionId $Reason $project $Holder }

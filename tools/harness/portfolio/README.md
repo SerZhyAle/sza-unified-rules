@@ -288,6 +288,16 @@ pwsh -NoProfile -File tools/harness/portfolio/gui/install-gui-shortcut.ps1      
 The exe finds `pq.ps1` through `SZA_PQ_SCRIPT`, then beside itself or in a checkout above it, then at the canon working
 tree's own path.
 
+## PQ Stop - the emergency window
+
+`gui/stop/` holds `PqStop.exe`, for the moment the machine is out of memory and PQShell no longer answers. It stays in
+the tray, opens with `Ctrl+Alt+K`, and needs no pwsh, filedo or .NET runtime beyond the one in Windows. `Stop worker`
+writes the worker's `kill` stop file and ends the processes under it at once; the worker releases its lease and leaves.
+`Force kill worker` ends the worker too, and the next `pq start` clears what it held. `Stop all workers` also sets the
+pause. The second list ends heavy programs that no worker owns (a detached Gradle daemon, an emulator). Every
+destructive button acts on its second click. Build and start at logon:
+`pwsh -NoProfile -File tools/harness/portfolio/gui/stop/build.ps1 autostart`.
+
 ## Answering a project's questions
 
 A ticket that needs the owner's call leaves the queue as `BlockQuestions`, and `pq` never takes it back by itself.
@@ -548,8 +558,9 @@ empty: wait, see Waiting
   section 34). **When each permit is taken** (TASK-FLOW 0.91 section 66): `stage` by the dispatcher before the launch, held
   to the end of the pass (a `stage` ticket that cannot get it is skipped for a minute); `build` by
   `with-build-permit.ps1` around one command inside the pass (it waits up to 600 s, then exits 3); the emulator at the
-  device claim (`android-device.ps1 boot`, exit 3 with `emulator slot full`), as a lease in `<root>\devices`. One
-  emulator is always allowed; a second needs `resources.emulator` 2 or more and free physical memory of at least
+  device claim (`android-device.ps1 boot`, exit 3 with `emulator slot full`), as a lease in `<root>\devices`. The cap
+  binds every agent's claim, interactive sessions included (TASK-FLOW 0.99 section 74); a session holds one emulator at a
+  time, or a phone and a watch (0.100 section 75). One emulator is always allowed; a second needs `resources.emulator` 2 or more and free physical memory of at least
   `resources.emulatorSecondMinFreeGb` (default 12) at the claim, and two is the most. A `build`
   or `emulator` ticket is therefore launched even when those are taken. A killed or stopped pass immediately stops its
   host session and releases its `maxParallel` slot, `build`/`emulator`/`stage` tokens, and owned device leases.

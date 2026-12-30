@@ -176,18 +176,19 @@ The rule travels as one canonical block in `templates/agent-rules.md`, installed
 Code, Codex, Gemini/Antigravity, ZCode, Vibe, Copilot (CLI and VS Code) and Cline by
 `tools/install-agent-rules.ps1` (`-Check` reports any missing or drifted agent).
 
-In a shell the CLI commands in §2 work with zero provider lock-in. A session can also have no working shell (the
-tool is absent, denied, or refused by a broken hook): the MCP functions then carry the work alone, and the agent
-goes on with them at once instead of stopping. **When `run_script` is among them, leases, code locks and ticket status
+In a shell, use the CLI commands of §2. With no working shell (absent, denied, or refused by a broken hook) the
+agent goes on with the MCP functions at once. **When `run_script` is among them, leases, code locks and ticket status
 go through it**: `run_script(action, args?)` starts one script of the list the owner approved, and `data.exitCode` is
 the script's verdict. Renew and release a lease with the `-Handoff <path>` it printed, because the MCP server
 may have no session id. The hooks judge the script as in a shell (`hooks/guard-filedo-mcp-script.ps1`). Without
 the function, or with no action for the step, a lock, a lease, a ticket status, a build and a check stay undone and
-are named in the report; the list and its switch are the owner's (§1 item 3). Providers that
+are named in the report; the list and its switch are the owner's (§1 item 3).
+An external program with literal arguments and no shell syntax goes to `run_program` (`run_chain` for several), the
+PowerShell tool only for PowerShell itself; the switch is the owner's, and the hooks judge these calls as shell
+commands. Providers that
 support MCP can connect `filedo` (`filedo mcp`, stdio tool server with `--json` parity,
 `APP-COMMANDS` 0.13 item AL; no listening port, same gates and redaction) and the enrolled agent-client as stdio MCP
-servers. When `filedo` MCP tools are available in the session, use them first, then the `filedo` CLI (`--json`),
-then the native tool (with a one-line fallback reason per §1 item 2):
+servers. With `filedo` MCP tools in the session the order is MCP, CLI, native (§1 item 2):
 
 ```json
 {
@@ -205,7 +206,7 @@ then the native tool (with a one-line fallback reason per §1 item 2):
 }
 ```
 
-`"alwaysLoad": true` tells Claude Code to load `filedo` tools eagerly rather than only naming them.
+`"alwaysLoad": true` makes Claude Code load `filedo` tools eagerly.
 
 ## 6. Measuring compliance and reminders
 

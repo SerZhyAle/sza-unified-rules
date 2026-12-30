@@ -338,9 +338,11 @@ namespace PQShell.Modern.Observatory
             _slotViews.Add(slot);
 
             // The tiles follow the coordinator; the two tables have no feed and must be re-read.
-            var tableTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            var tableTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
             tableTimer.Tick += (_, _) =>
             {
+                if (!PQShell.Modern.Host.ShellActivity.OnScreen) return;
+
                 if (workersList.IsVisible)
                 {
                     _ = workersList.RefreshAsync();

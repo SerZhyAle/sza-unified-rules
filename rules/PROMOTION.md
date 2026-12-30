@@ -262,6 +262,12 @@ Done before any third party is asked for anything, each with a static predicate:
 Read 2026-10-09; re-read before acting. **W** Windows desktop, **C** command-line tool, **A** Android app,
 **K** a kit or library for developers.
 
+**The venue directory** (`OUTREACH-REGISTRY` rules 13 to 17). Where a product can promote itself, under which
+of the owner's sign-ins, what each venue allows and how its form behaves is kept once, in the contracts catalog,
+not rediscovered per product. Read the venue's entry before a §5 or §6 venue is planned or posted to, re-read the
+venue's live rules, and write the outcome back. A recorded sign-in is an observation: it holds no credential and
+gives no permission to post (§1 rule 9).
+
 | Channel | Fit | Gate | Notes |
 | --- | --- | --- | --- |
 | winget | W, C | silent install, one PR per version | the baseline Windows channel; catalogues fed by it (winstall, UniGetUI) need no submission |

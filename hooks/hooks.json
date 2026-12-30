@@ -69,7 +69,7 @@
           },
           {
             "type": "command",
-            "command": "input=$(cat); case \"$input\" in *--selftest*|*--self-test*|*-SelfTest*|*-selftest*|*/selftest*|*selftest*|*SelfTest*|*PresentationFramework*|*PresentationCore*|*System.Windows.Forms*|*ShowDialog*|*'Application]::Run'*|*'MessageBox]::Show'*|*temp/*.ps1*|*temp\\\\*.ps1*|*[Ss]hutdown*|*[Rr]estart-[Cc]omputer*|*[Ss]top-[Cc]omputer*|*[Ss]et[Ss]uspend[Ss]tate*|*[Nn]ircmd*|*'power '*|*'device '*|*media_session*|*'media volume'*|*keyevent*|*volume_music*|*volume_ring*|*volume_alarm*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-host-gui.ps1\" ;; esac",
+            "command": "input=$(cat); case \"$input\" in *--selftest*|*--self-test*|*-SelfTest*|*-selftest*|*/selftest*|*selftest*|*SelfTest*|*PresentationFramework*|*PresentationCore*|*System.Windows.Forms*|*ShowDialog*|*'Application]::Run'*|*'MessageBox]::Show'*|*temp/*.ps1*|*temp\\\\*.ps1*|*[Ss]hutdown*|*[Rr]estart-[Cc]omputer*|*[Ss]top-[Cc]omputer*|*[Ss]et[Ss]uspend[Ss]tate*|*[Nn]ircmd*|*'power '*|*'device '*|*media_session*|*'media volume'*|*keyevent*|*volume_music*|*volume_ring*|*volume_alarm*|*-avd*|*[Ee]mulator.exe*|*'emulator @'*|*'emulators '*|*'emulator start'*|*qemu-system*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-host-gui.ps1\" ;; esac",
             "shell": "bash",
             "timeout": 10
           },
@@ -92,7 +92,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "input=$(cat); case \"$input\" in *--selftest*|*--self-test*|*-SelfTest*|*-selftest*|*/selftest*|*selftest*|*SelfTest*|*PresentationFramework*|*PresentationCore*|*System.Windows.Forms*|*ShowDialog*|*'Application]::Run'*|*'MessageBox]::Show'*|*temp/*.ps1*|*temp\\\\*.ps1*|*[Ss]hutdown*|*[Rr]estart-[Cc]omputer*|*[Ss]top-[Cc]omputer*|*[Ss]et[Ss]uspend[Ss]tate*|*[Nn]ircmd*|*'power '*|*'device '*|*media_session*|*'media volume'*|*keyevent*|*volume_music*|*volume_ring*|*volume_alarm*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-host-gui.ps1\" ;; esac",
+            "command": "input=$(cat); case \"$input\" in *--selftest*|*--self-test*|*-SelfTest*|*-selftest*|*/selftest*|*selftest*|*SelfTest*|*PresentationFramework*|*PresentationCore*|*System.Windows.Forms*|*ShowDialog*|*'Application]::Run'*|*'MessageBox]::Show'*|*temp/*.ps1*|*temp\\\\*.ps1*|*[Ss]hutdown*|*[Rr]estart-[Cc]omputer*|*[Ss]top-[Cc]omputer*|*[Ss]et[Ss]uspend[Ss]tate*|*[Nn]ircmd*|*'power '*|*'device '*|*media_session*|*'media volume'*|*keyevent*|*volume_music*|*volume_ring*|*volume_alarm*|*-avd*|*[Ee]mulator.exe*|*'emulator @'*|*'emulators '*|*'emulator start'*|*qemu-system*) printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-host-gui.ps1\" ;; esac",
             "shell": "bash",
             "timeout": 10
           },
@@ -142,6 +142,17 @@
           {
             "type": "command",
             "command": "input=$(cat); case \"$input\" in *'\"host\"'*|*'\"to-host\"'*|*'\"from-host\"'*|*'\"mcp__filedo__power\"'*) case \"$input\" in *'\"mcp__filedo__power\"'*) case \"$input\" in *'\"action\":\"status\"'*|*'\"action\": \"status\"'*) exit 0 ;; esac ;; *'\"mcp__filedo__android_packages\"'*) case \"$input\" in *'\"install\"'*) ;; *) exit 0 ;; esac ;; *'\"mcp__filedo__undo\"'*) case \"$input\" in *'\"run-id\"'*) ;; *) exit 0 ;; esac ;; *'\"mcp__filedo__copy\"'*|*'\"mcp__filedo__copy_batch\"'*) case \"$input\" in *'\"host\"'*|*'\"to-host\"'*) ;; *) exit 0 ;; esac ;; esac; printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-filedo-mcp-lease.ps1\" ;; esac",
+            "shell": "bash",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__filedo__(run_program|run_chain|task)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "input=$(cat); case \"$input\" in *'\"mcp__filedo__task\"'*) case \"$input\" in *'\"register\"'*) ;; *) exit 0 ;; esac ;; esac; printf \"%s\" \"$input\" | pwsh -NoProfile -File \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-filedo-mcp-program.ps1\"",
             "shell": "bash",
             "timeout": 10
           }

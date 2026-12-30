@@ -2021,7 +2021,8 @@ $rrwSkipHeads = @('ssh', 'scp', 'sftp', 'adb', 'wsb', 'fms-agent', 'enter-pssess
 
 while ($units.Count -gt 0 -and $seenUnits -lt 8) {
     $unitItem = $units.Dequeue()
-    $unit = [string]$unitItem.text
+    # `& 'C:\dir\tool.exe'` runs a program by a quoted path: spell it by name, so the families see it (CANONR-1507).
+    $unit = [regex]::Replace([string]$unitItem.text, '(?im)(?<=(?:^|[;|{(])[ \t]*)&[ \t]*(["''])(?:[^"''\r\n]*[\\/])?(?<name>[\w.-]+?)\.exe\1(?=\s|$)', '${name}')
     $unitInherited = $unitItem.inherited
     $seenUnits++
     $unitWriteHead = $false
@@ -2176,6 +2177,10 @@ while ($units.Count -gt 0 -and $seenUnits -lt 8) {
 
             if ($leafToProgram.ContainsKey($leaf)) {
                 continue
+            }
+
+            if ($leaf -eq 'cmd' -and $s -match '(?i)\s/[ck]\s+(?<inner>.+)$') {
+                $units.Enqueue([pscustomobject]@{ text = $Matches['inner'].Trim().Trim('"'); inherited = (New-ProgramSet $clauseCovered) })
             }
 
             if ($leaf -in @('pwsh', 'powershell')) {

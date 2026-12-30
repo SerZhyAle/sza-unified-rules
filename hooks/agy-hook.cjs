@@ -249,7 +249,7 @@ function ownProgramsGuardOff() {
 }
 
 // Same trigger strings as the guard-host-gui pre-filter in hooks.json.
-const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1|shutdown|(?:restart|stop)-computer|SetSuspendState|nircmd|\bpower\s|\bdevice\s|media_session|media\s+volume|keyevent|volume_music|volume_ring|volume_alarm/i;
+const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1|shutdown|(?:restart|stop)-computer|SetSuspendState|nircmd|\bpower\s|\bdevice\s|media_session|media\s+volume|keyevent|volume_music|volume_ring|volume_alarm|-avd|emulator\.exe|emulator\s+@|emulators\s|emulator\s+start|qemu-system/i;
 
 const AGENT_MSG_FILENAME_RX = /^\d{8}T\d{9}Z_(stop|pause|attention|info)_(agent|project|ticket)_([A-Za-z0-9\-]+)_([A-Za-z0-9\-]+)\.json$/;
 
@@ -623,6 +623,19 @@ function hasRemoteFileDoMutation(args) {
   return false;
 }
 
+// The FileDO functions that start a program; of `task` only the action that registers one.
+function startsFileDoProgram(args) {
+  if (String(args.ServerName || '').trim().toLowerCase() !== 'filedo') return false;
+  const tool = String(args.ToolName || '').trim();
+  if (tool === 'run_program' || tool === 'run_chain') return true;
+  if (tool !== 'task') return false;
+  let toolArgs = args.Arguments;
+  if (typeof toolArgs === 'string') {
+    try { toolArgs = JSON.parse(toolArgs); } catch { return false; }
+  }
+  return Boolean(toolArgs) && toolArgs.action === 'register';
+}
+
 let raw = '';
 try {
   raw = fs.readFileSync(0, 'utf8');
@@ -677,6 +690,9 @@ if (mode === 'pretool') {
   } else if (name === 'call_mcp_tool') {
     if (String(args.ServerName || '').trim().toLowerCase() === 'filedo' && String(args.ToolName || '').trim() === 'run_script') {
       chain.push({ script: 'guard-filedo-mcp-script.ps1', input: raw });
+    } else if (startsFileDoProgram(args)) {
+      // It asks the lease guard itself for a call with a host.
+      chain.push({ script: 'guard-filedo-mcp-program.ps1', input: raw });
     } else if (hasRemoteFileDoMutation(args)) {
       chain.push({ script: 'guard-filedo-mcp-lease.ps1', input: raw });
     }

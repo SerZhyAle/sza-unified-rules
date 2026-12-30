@@ -11,6 +11,7 @@ Mutating tools and checked host fields:
   - move, move_batch: host, to-host, from-host (source is removed)
   - power: host, every action except status and wake (wake changes the computer named by mac, which has no lease
     mapping here)
+  - run_program, run_chain: host (they reach this guard through guard-filedo-mcp-program.ps1, CANONR-1508)
 Refused without a lease question: power without a host (this PC) for shutdown, restart, sleep, hibernate and
 screen-off. An MCP call has no place for the owner's word, so the refusal names the shell form that has one
 (guard-host-gui.ps1, OWN_PROGRAMS_FIRST.md section 8).
@@ -68,7 +69,7 @@ function Get-ObjProp($Obj, [string]$Name) {
 
 function Get-RemoteMutatedHosts([string]$ToolName, $ToolArgs) {
     $hostFields = switch -CaseSensitive ($ToolName) {
-        { $_ -in @('write_text', 'replace_text', 'delete', 'undo', 'android_packages', 'power') } { @('host'); break }
+        { $_ -in @('write_text', 'replace_text', 'delete', 'undo', 'android_packages', 'power', 'run_program', 'run_chain') } { @('host'); break }
         { $_ -in @('copy', 'copy_batch') } { @('host', 'to-host'); break }
         { $_ -in @('move', 'move_batch') } { @('host', 'to-host', 'from-host'); break }
         default { return @() }

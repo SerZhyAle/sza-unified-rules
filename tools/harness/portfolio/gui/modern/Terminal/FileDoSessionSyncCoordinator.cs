@@ -931,11 +931,16 @@ namespace PQShell.Modern.Terminal
             return TimeSpan.FromTicks((long)ticks);
         }
 
+        /// <summary>False while nobody sees the panel: the poll slows down.</summary>
+        public static Func<bool> OnScreen { get; set; } = static () => true;
+
         private TimeSpan GetEffectiveBaseInterval()
         {
-            return _options.BasePollInterval > TimeSpan.Zero
+            TimeSpan interval = _options.BasePollInterval > TimeSpan.Zero
                 ? _options.BasePollInterval
                 : TimeSpan.FromSeconds(2);
+            // Never stopped: the waiting-for-input alert has to reach a hidden panel.
+            return OnScreen() ? interval : interval * 5;
         }
 
         private int GetConsecutiveFailures()

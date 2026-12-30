@@ -203,7 +203,7 @@ try {
         $keys = @(Resolve-EmulatorLeaseIds -Keys $keys -ForVerb 'Rest' -HolderLabel $Holder)
         $code = 0
         $lines = foreach ($key in $keys) {
-            $claim = Invoke-DeviceLease -Verb Claim -Id $key -Reason 'device-rest' -Holder $Holder
+            $claim = Invoke-DeviceLease -Verb Claim -Id $key -Reason 'device-rest' -Holder $Holder -Uncapped
             if ($claim.Exit -eq 3) { "device-rest: $key is in use, left alone."; continue }
             if ($claim.Exit -ne 0) { $claim.Text; $code = 1; continue }
             try { Invoke-DeviceRest -Id $key -Package $Package }

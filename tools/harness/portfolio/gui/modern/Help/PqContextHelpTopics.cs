@@ -119,7 +119,7 @@ namespace PQShell.Modern.Help
                     new PqHelpElementEntry("next-up", "Next up", "Names the tickets the workers take next.", "Click it to work the plan out again; Queue - Preview plan does the same."),
                     new PqHelpElementEntry("target", "Target field", "The project or ticket the buttons beside it act on.", "Select a row or type 'repo' or 'repo:ticket'. Up and Down move a ticket one row, or a project one rank."),
                     new PqHelpElementEntry("counts", "Project counts", "Questions, Manual test, External, Blocked, and To verify count the tickets in that state.", "A dash means the project keeps no ticket ledger. Last build and GitHub are read once when the page opens; the Releases tab with Refresh reads them again."),
-                    new PqHelpElementEntry("live-updates", "Live updates and Refresh", "Live updates reads the tables again every 4 seconds.", "Turn it off to keep the tables still, and press Refresh when you want new values."),
+                    new PqHelpElementEntry("live-updates", "Live updates and Refresh", "Live updates reads the tables again every 8 seconds, and not while the panel is minimized or in the tray.", "Turn it off to keep the tables still, and press Refresh when you want new values."),
                     new PqHelpElementEntry("open-window", "Open window", "Opens that table or the log in its own window.", "The Dashboard itself opens in a window with Shell - Open window.")
                 },
                 new[] { "module.project-workspace", "module.worker-observatory", "module.inbox-quiz", "module.releases", "module.command-log" });
@@ -461,7 +461,7 @@ namespace PQShell.Modern.Help
                     new PqHelpElementEntry("columns", "Pool columns (9 total)", "Shows order, provider, agent, plan, state, reset countdown, live workers, and 24h activity.", "Customize width, order, and visibility using Columns..; stored in modern-ui-state.json."),
                     new PqHelpElementEntry("cues", "Non-color state cues", "Word tags mark every pool condition.", "[LIMIT] means a temporary quota hold, [RESERVE] means Claude weekly reserve protection is active, [STOP] means a STOP marker exists, and [MISSING] means the CLI is not installed."),
                     new PqHelpElementEntry("splitter", "Details splitter", "Resizes the table and details pane split.", "Drag once and PQShell remembers DetailsHeightUnits inside modern-ui-state.json."),
-                    new PqHelpElementEntry("auto-refresh", "Auto-refresh toggle", "Refreshes pool states every 4 seconds when enabled.", "Turn off to pause updates without closing the window.")
+                    new PqHelpElementEntry("auto-refresh", "Auto-refresh toggle", "Refreshes pool states every 8 seconds when enabled, while the panel is on screen.", "Turn off to pause updates without closing the window.")
                 },
                 new[] { "dialog.providers", "dialog.provider-routes", "module.health-hub" });
         }

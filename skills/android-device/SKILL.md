@@ -5,11 +5,11 @@ description: 'Drive and test Android apps on phone, watch, or emulator via the s
 
 # Shared Android device testing (`android-device`)
 
-Use one shared CLI across every Android repository in the portfolio instead of writing throwaway adb scripts.
+One shared CLI for every Android repository; write no throwaway adb scripts.
 Each repository declares its package id, modules, special screens, DataStore files, extra log patterns, and protected
 device serials in `.sza-profile.json` under `android` (`HARNESS-PROFILE` rule 20).
 
-Run it from any repository through the forwarder:
+Run it as:
 
 ```powershell
 pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
@@ -17,9 +17,9 @@ pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
 
 ## Standard device-run lifecycle
 
-**Start an emulator only when the device step starts, with `boot -Avd <name> -Json`** (never `emulator.exe` or a custom
-runner): it claims `avd:<name>` (robots wait >=600 s, do not pass a short `-WaitSec`; exit `3`), starts
-on the AVD's port and returns the serial for `-DeviceId`.
+**Start an emulator only when the device step starts, with `boot -Avd <name> -Json`** (a hook refuses `emulator.exe`):
+it claims `avd:<name>` (exit `3`: cap full, `-WaitSec` waits; robots wait >=600 s), starts on the AVD's port and returns the serial for
+`-DeviceId`. Optional: `-ReadOnly`, `-NoAudio`, `-NoSnapshot`, `-NoSnapshotSave`, `-MemoryMb <n>`.
 
 1. **Pre-flight & device selection:** run `ready -Json` (pass `-ClaimFree` or `-DeviceId <serial>`). Physical devices
    are preferred before emulators; mutating verbs claim a machine-wide lease via [device-lease](../device-lease/SKILL.md)
@@ -55,8 +55,7 @@ on the AVD's port and returns the serial for `-DeviceId`.
   `android-device.ps1` routes `pull`, shared-storage `push`, `log` (`Tail` `1..5000`), and `install` through FileDO
   with automatic `adb` fallbacks and a one-line reason (`run-as:`, `/data/local/tmp/`, `version-downgrade`
   `install -r -d`, absent/older/disabled FileDO); `boot`, UI driving, and `state-begin`/`state-check` stay here.
-- **Real phone before emulator:** connected physical hardware is selected before emulators unless you target an emulator
-  explicitly with `-DeviceId`.
+- **One emulator at a time:** run them one after another, releasing each first; only a phone and a watch run together.
 - **Silent physical runs:** stream-3 media volume is muted to `0` at claim/`state-begin` with the original recorded and
   left muted (ring/alarm untouched). `key` and `shell` refuse volume raises and mute toggles on physical devices (exit
   `5`); prove playback via `dumpsys audio` (`state:started`) and `dumpsys media_session`, never audible sound.

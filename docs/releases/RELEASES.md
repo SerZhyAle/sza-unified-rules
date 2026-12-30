@@ -8,24 +8,25 @@ What each package was built as last, what each channel carries, and every public
 
 | Package | Channel | Kind | Live | Since | In flight | Ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1229.7 | 2026-12-29 | - | [7639a0c](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
+| sza | marketplace (Claude plugin marketplace (main)) | url | 2026.1230.1 | 2026-12-30 | - | [aef56b4](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) |
 
 ## Last builds
 
 | Package | Flavor | Kind | Version | Built | Artifact |
 | --- | --- | --- | --- | --- | --- |
-| sza | default | release | 2026.1230.1 | 2026-12-30 17:08:00+01:00 | - |
+| sza | default | release | 2026.1230.2 | 2026-12-30 22:10:05+01:00 | - |
 
 ## Built, not published
 
 | Package | Flavor | Version | Built | Days |
 | --- | --- | --- | --- | --- |
-| sza | default | 2026.1230.1 | 2026-12-30 | 0 |
+| sza | default | 2026.1230.2 | 2026-12-30 | 0 |
 
 ## History
 
 | When | Package | Channel | Version | State | Source | Ref | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-30 17:08:17+01:00 | sza | marketplace | 2026.1230.1 | live | release | [aef56b4](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-1142, CANONR-1467, CANONR-1488, CANONR-1492, CANONR-1493, CANONR-1494, CANONR-1495, CANONR-1496, CANONR-1497, CANONR-1498, CANONR-1499, CANONR-1500, CANONR-1501, CANONR-1502, CANONR-1503, CANONR-1504, CANONR-1505 |
 | 2026-12-29 23:59:01+01:00 | sza | marketplace | 2026.1229.7 | live | release | [7639a0c](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-0707, CANONR-0714, CANONR-1485, CANONR-1486, CANONR-1487, CANONR-1489, CANONR-1490, CANONR-1491 |
 | 2026-12-29 19:55:43+01:00 | sza | marketplace | 2026.1229.6 | live | release | [122b10d](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-1473, CANONR-1474, CANONR-1475, CANONR-1476, CANONR-1477, CANONR-1478, CANONR-1479, CANONR-1480, CANONR-1481, CANONR-1482, CANONR-1483, CANONR-1484 |
 | 2026-12-29 13:18:19+01:00 | sza | marketplace | 2026.1229.5 | live | release | [e68af29](https://github.com/SerZhyAle/sza-unified-rules/blob/main/.claude-plugin/plugin.json) | CANONR-1435, CANONR-1450, CANONR-1456, CANONR-1462, CANONR-1463, CANONR-1464, CANONR-1465, CANONR-1466, CANONR-1468, CANONR-1469, CANONR-1470, CANONR-1471, CANONR-1472 |

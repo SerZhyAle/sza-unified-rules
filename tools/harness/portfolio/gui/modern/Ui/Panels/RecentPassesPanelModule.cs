@@ -207,7 +207,7 @@ namespace PQShell.Modern.Ui.Panels
                 filterText: p => $"{p.Repo}:{p.Id} {p.Outcome} {p.Agent} {p.Model} {p.StatusBefore} {p.StatusAfter}",
                 rowTone: p => DashboardUiHelpers.ToUiTone(PqDashboardFormatters.FormatPassOutcome(p.Outcome, p.Moved).Tone),
                 defaultCommand: "passes.open-spec",
-                refreshEvery: TimeSpan.FromSeconds(4),
+                refreshEvery: TimeSpan.FromSeconds(8),
                 shared: new[] { _consoleHost.BuildCollapsibleGroup() });
         }
 

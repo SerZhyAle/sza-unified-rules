@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Install or check Codex AGENT-MESSAGES 0.1 hooks from templates/codex-hooks.json.
+    Install or check the Codex hooks (AGENT-MESSAGES 0.1, FileDO program guard) from templates/codex-hooks.json.
 
 .DESCRIPTION
     Single source of truth: templates/codex-hooks.json, rendered with the resolved -HooksDir
@@ -50,6 +50,11 @@ if ([string]::IsNullOrWhiteSpace($HooksDir) -or -not (Test-SzaFileDoPath -Path $
 $fullHooksDir = [IO.Path]::GetFullPath($HooksDir).TrimEnd('\', '/')
 $guardScript = Join-Path $fullHooksDir 'guard-agent-messages.ps1'
 $stopScript = Join-Path $fullHooksDir 'on-stop-agent-messages.ps1'
+$programScript = Join-Path $fullHooksDir 'guard-filedo-mcp-program.ps1'
+if (-not (Test-SzaFileDoPath -Path $programScript -PathType Leaf)) {
+    Write-Error "install-codex-hooks: missing hook script '$programScript' - cannot verify" -ErrorAction Continue
+    exit 2
+}
 if (-not (Test-SzaFileDoPath -Path $guardScript -PathType Leaf)) {
     Write-Error "install-codex-hooks: missing hook script '$guardScript' - cannot verify" -ErrorAction Continue
     exit 2
@@ -184,14 +189,16 @@ $stopProp = $templateDoc.hooks.PSObject.Properties['Stop']
 $preEntries = if ($null -ne $preProp -and $null -ne $preProp.Value) { @($preProp.Value) } else { @() }
 $stopEntries = if ($null -ne $stopProp -and $null -ne $stopProp.Value) { @($stopProp.Value) } else { @() }
 
-$preManagedTpl = @($preEntries | Where-Object { Test-ManagedEntry $_ 'guard-agent-messages\.ps1' })
-if ($preManagedTpl.Count -ne 1) {
-    $templateProblems.Add("expected 1 PreToolUse entry referencing guard-agent-messages.ps1, found $($preManagedTpl.Count)")
-}
-else {
-    $preCmds = @(Get-EntryCommandStrings $preManagedTpl[0])
+$preNames = @('guard-agent-messages.ps1', 'guard-filedo-mcp-program.ps1')
+foreach ($name in $preNames) {
+    $hits = @($preEntries | Where-Object { Test-ManagedEntry $_ ([regex]::Escape($name)) })
+    if ($hits.Count -ne 1) {
+        $templateProblems.Add("expected 1 PreToolUse entry referencing $name, found $($hits.Count)")
+        continue
+    }
+    $preCmds = @(Get-EntryCommandStrings $hits[0])
     if ($preCmds.Count -eq 0 -or @($preCmds | Where-Object { $_ -notmatch '(?<!\S)-Codex(?!\S)' }).Count -gt 0) {
-        $templateProblems.Add('PreToolUse guard-agent-messages.ps1 commands must include -Codex')
+        $templateProblems.Add("PreToolUse $name commands must include -Codex")
     }
 }
 
@@ -210,7 +217,6 @@ if ($templateProblems.Count -gt 0) {
 
 $hooksDirForward = $fullHooksDir.Replace('\', '/')
 $renderedDoc = Format-RenderedHooksObject -Doc $templateDoc -HooksDirForward $hooksDirForward
-$canonicalPre = $renderedDoc.hooks.PreToolUse[0]
 $canonicalStop = $renderedDoc.hooks.Stop[0]
 
 $resolvedTarget = if (-not [string]::IsNullOrWhiteSpace($TargetPath)) {
@@ -279,8 +285,11 @@ if ($targetDoc.PSObject.Properties['hooks']) {
 
 $reasons = [Collections.Generic.List[string]]::new()
 $managedSpecs = @(
-    @{ Event = 'PreToolUse'; Pattern = 'guard-agent-messages\.ps1'; Canonical = $canonicalPre },
-    @{ Event = 'Stop';       Pattern = 'on-stop-agent-messages\.ps1'; Canonical = $canonicalStop }
+    foreach ($name in $preNames) {
+        $pattern = [regex]::Escape($name)
+        @{ Event = 'PreToolUse'; Name = $name; Pattern = $pattern; Canonical = @($renderedDoc.hooks.PreToolUse | Where-Object { Test-ManagedEntry $_ $pattern })[0] }
+    }
+    @{ Event = 'Stop'; Name = 'on-stop-agent-messages.ps1'; Pattern = 'on-stop-agent-messages\.ps1'; Canonical = $canonicalStop }
 )
 
 $mergedHooks = [ordered]@{}
@@ -313,13 +322,13 @@ foreach ($spec in $managedSpecs) {
     }
 
     if ($managedHits.Count -eq 0) {
-        $reasons.Add("$evName missing managed entry")
+        $reasons.Add("$evName missing managed entry $($spec.Name)")
     }
     elseif ($managedHits.Count -gt 1) {
-        $reasons.Add("$evName has $($managedHits.Count) managed entries (expected 1)")
+        $reasons.Add("$evName has $($managedHits.Count) managed entries for $($spec.Name) (expected 1)")
     }
     elseif (-not (Test-EntryMatches $managedHits[0] $canonEntry)) {
-        $reasons.Add("$evName managed entry differs from template")
+        $reasons.Add("$evName managed entry $($spec.Name) differs from template")
     }
 
     $nextList = [Collections.Generic.List[object]]::new()

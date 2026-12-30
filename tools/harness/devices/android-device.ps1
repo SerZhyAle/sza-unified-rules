@@ -53,6 +53,21 @@
 .PARAMETER WaitSec
     For `boot`: limit in seconds to wait for a busy emulator slot (robot passes enforce a 600 s floor; 0 otherwise).
 
+.PARAMETER ReadOnly
+    For `boot`: start with `-read-only` (the AVD's disk images stay unchanged).
+
+.PARAMETER NoAudio
+    For `boot`: start with `-no-audio`.
+
+.PARAMETER NoSnapshot
+    For `boot`: start with `-no-snapshot` (no snapshot is loaded or saved).
+
+.PARAMETER NoSnapshotSave
+    For `boot`: start with `-no-snapshot-save`.
+
+.PARAMETER MemoryMb
+    For `boot`: guest RAM in MB (`-memory`, 512..16384); without it the AVD's own setting.
+
 .PARAMETER Package
     Override Android applicationId (bypasses `.sza-profile.json` `android.packageId`).
 
@@ -246,6 +261,11 @@ param(
     [string]$Avd = '',
     [int]$BootTimeoutSec = 300,
     [int]$WaitSec = 0,
+    [switch]$ReadOnly,
+    [switch]$NoAudio,
+    [switch]$NoSnapshot,
+    [switch]$NoSnapshotSave,
+    [int]$MemoryMb = 0,
     [string]$Package = '',
     [switch]$Release,
     [string]$Module = '',
@@ -1265,6 +1285,8 @@ switch ($Verb.ToLowerInvariant()) {
 
     'boot' {
         if ($Avd -cnotmatch '^[A-Za-z0-9._-]{1,92}$') { Fail 1 "boot needs -Avd <name> (got '$Avd')" }
+        if ($MemoryMb -ne 0 -and ($MemoryMb -lt 512 -or $MemoryMb -gt 16384)) { Fail 1 "-MemoryMb must be 512..16384 (got $MemoryMb)" }
+        $bootFlags = @(Get-AndroidEmulatorBootFlags -ReadOnly:$ReadOnly -NoAudio:$NoAudio -NoSnapshot:$NoSnapshot -NoSnapshotSave:$NoSnapshotSave -MemoryMb $MemoryMb)
         $avdKey = "avd:$Avd"
         $isRobot = ([string]$env:SZA_TICKET_SOURCE -ieq 'robot')
         $effectiveWaitSec = Resolve-AndroidBootWaitSec -IsRobot $isRobot -WaitSecPassed ($PSBoundParameters.ContainsKey('WaitSec')) -WaitSec $WaitSec
@@ -1300,7 +1322,7 @@ switch ($Verb.ToLowerInvariant()) {
             if (-not $emulatorBin) { Fail 1 'emulator.exe not found (checked SZA_ANDROID_EMULATOR, ANDROID_HOME, ANDROID_SDK_ROOT, the adb SDK folder, SDK default)' }
             $port = Request-AndroidEmulatorPort -Avd $Avd -OnlineSerials @(Get-AndroidEmulatorSerials -AdbPath $adbBin)
             if ($port -eq 0) { Fail 7 'no free emulator port in 5554..5682' }
-            $proc = Start-AndroidEmulator -EmulatorPath $emulatorBin -Avd $Avd -Port $port
+            $proc = Start-AndroidEmulator -EmulatorPath $emulatorBin -Avd $Avd -Port $port -Flags $bootFlags
             $serial = "emulator-$port"
             $started = $true
         }
@@ -1317,7 +1339,10 @@ switch ($Verb.ToLowerInvariant()) {
         }
         $script:result.device = $serial
         $script:keepAutoLeaseOnExit = $true
-        if ($Json) { Emit-Ok @{ serial = $serial; avd = $Avd; started = $started; leaseKey = $avdKey } }
+        # An AVD that already runs keeps the flags it was started with.
+        $appliedFlags = if ($started) { $bootFlags } else { @() }
+        if ($Json) { Emit-Ok @{ serial = $serial; avd = $Avd; started = $started; leaseKey = $avdKey; flags = @($appliedFlags) } }
+        if (-not $started -and $bootFlags.Count -gt 0) { Write-InfoLine "$Avd already runs; not applied: $($bootFlags -join ' ')" 'Yellow' }
         Write-InfoLine "BOOTED $Avd on $serial (lease $avdKey held)" 'Green'
         exit 0
     }

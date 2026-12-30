@@ -1240,7 +1240,7 @@ beta:BET-0001   26-12-25 10:10  Approved
             'ProjectsPanelModule.cs'      = @('class ProjectsPanelModule : IPqPanelModule', 'PqDashboardTableIds.Projects', 'Hold project', 'Release project', 'Open folder', 'STOP-repo__')
             'QueuePanelModule.cs'         = @('class QueuePanelModule : IPqPanelModule', 'PqDashboardTableIds.Queue', 'Pin Top', 'Preview Plan', '[HELD]', 'Single-click steering')
             'ReleasesPanelModule.cs'      = @('class ReleasesPanelModule : IPqPanelModule', 'PqDashboardTableIds.Releases', 'Probe channels', 'Probe summary', 'Open RELEASES.md')
-            'ActiveWorkersPanelModule.cs' = @('class ActiveWorkersPanelModule : IPqPanelModule', 'PqDashboardTableIds.Workers', 'PAUSE / STOP', 'Recent Passes', 'RefreshEvery = TimeSpan.FromSeconds(4)')
+            'ActiveWorkersPanelModule.cs' = @('class ActiveWorkersPanelModule : IPqPanelModule', 'PqDashboardTableIds.Workers', 'PAUSE / STOP', 'Recent Passes', 'RefreshEvery = TimeSpan.FromSeconds(8)')
             'RecentPassesPanelModule.cs'  = @('class RecentPassesPanelModule : IPqPanelModule', 'PqDashboardTableIds.RecentPasses', 'refreshEvery:', 'passes.open-spec')
         }
         foreach ($kv in $panelExpect.GetEnumerator()) {

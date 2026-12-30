@@ -77,6 +77,13 @@ try {
     $env:SZA_AGENT_ID = 'sess-runner'
     $env:SZA_PASS_LEASE = $null
     $env:SZA_TICKET_SOURCE = $null
+    # An agent's claim is under the emulator slot cap (TASK-FLOW 0.99 section 74): the suite runs as the owner's console.
+    foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+        if ($name -match '^(?:CLAUDECODE|CLAUDE_CODE_SESSION_ID|CODEX_(?!HOME$)|ANTIGRAVITY_|COPILOT_|MUSE_PLUGIN_ROOT|GEMINI_CLI|SZA_AGENT_RUNTIME)') {
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+    }
+    $env:SZA_AGENT_HOST_WALK = '0'
 
     $sharedIss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     $sharedRs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($sharedIss)

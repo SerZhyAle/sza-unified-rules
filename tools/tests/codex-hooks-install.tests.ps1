@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
     Fast tests for templates/codex-hooks.json, tools/install-codex-hooks.ps1, and
-    hooks/guard-agent-messages.ps1 -Codex (CANONR-1449).
+    hooks/guard-agent-messages.ps1 -Codex (CANONR-1449) and hooks/guard-filedo-mcp-program.ps1 -Codex
+    (CANONR-1510).
 
 .DESCRIPTION
     Exercises everything against scratch directories and stub files (never modifies the live
@@ -70,7 +71,10 @@ try {
         $doc = $raw | ConvertFrom-Json
         $preHooks = @($doc.hooks.PreToolUse)
         $stopHooks = @($doc.hooks.Stop)
-        Assert-That ($preHooks.Count -eq 1) "expected 1 PreToolUse entry, got $($preHooks.Count)"
+        Assert-That ($preHooks.Count -eq 2) "expected 2 PreToolUse entries, got $($preHooks.Count)"
+        $programH = $preHooks[1].hooks[0]
+        Assert-That ($preHooks[1].matcher -ceq '^mcp__filedo__(run_program|run_chain|task)$') "bad matcher: $($preHooks[1].matcher)"
+        Assert-That ($programH.commandWindows -match '\{\{HOOKS_DIR\}\}/guard-filedo-mcp-program\.ps1' -and $programH.command -match '-Codex' -and $programH.commandWindows -match '-Codex') "bad program commandWindows: $($programH.commandWindows)"
         Assert-That ($stopHooks.Count -eq 1) "expected 1 Stop entry, got $($stopHooks.Count)"
         $preH = $preHooks[0].hooks[0]
         $stopH = $stopHooks[0].hooks[0]
@@ -105,6 +109,7 @@ try {
         Write-Utf8 $mergeTarget $mergeInitial
 
         $driver = Join-Path $scratch 'run-driver.ps1'
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $overrideTarget) -Force
         Write-Utf8 $driver @'
 param(
     $Install, $HomeDir, $Target, $OverrideTarget, $MergeHome, $MergeTarget,
@@ -128,6 +133,12 @@ $cur = [IO.File]::ReadAllText($Target)
 $rows += Run-Step 'check_drift' @{ Check = $true; HomeDir = $HomeDir; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
 $rows += Run-Step 'apply_repair' @{ HomeDir = $HomeDir; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
 $rows += Run-Step 'check_repaired' @{ Check = $true; HomeDir = $HomeDir; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
+$old = [IO.File]::ReadAllText($Target) | ConvertFrom-Json
+$old.hooks.PreToolUse = @($old.hooks.PreToolUse[0])
+[IO.File]::WriteAllText($OverrideTarget + '.old', ($old | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+$rows += Run-Step 'check_one_entry' @{ Check = $true; TargetPath = "$OverrideTarget.old"; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
+$rows += Run-Step 'apply_one_entry' @{ TargetPath = "$OverrideTarget.old"; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
+$rows += Run-Step 'check_two_entries' @{ Check = $true; TargetPath = "$OverrideTarget.old"; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
 $rows += Run-Step 'apply_merge' @{ HomeDir = $MergeHome; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
 $rows += Run-Step 'check_merge_clean' @{ Check = $true; HomeDir = $MergeHome; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
 $rows += Run-Step 'apply_override' @{ TargetPath = $OverrideTarget; TemplatePath = $GoodTpl; HooksDir = $HooksDir }
@@ -196,9 +207,16 @@ Write-Msg -Kind 'attention' -Id 'msg-cdx-attn-1' -Text 'Unread turn-end notice'
 $h5 = Invoke-HookJson -Script $StopPath -JsonIn $stopIn
 $h6 = Invoke-HookJson -Script $StopPath -JsonIn $stopIn
 
+$programPath = Join-Path (Split-Path -Parent $GuardPath) 'guard-filedo-mcp-program.ps1'
+function New-ProgramCall([string]$Program, [string[]]$ProgramArgs) {
+    @{ hook_event_name = 'PreToolUse'; tool_name = 'mcp__filedo__run_program'; cwd = $StoreDir; tool_input = @{ program = $Program; args = $ProgramArgs } } | ConvertTo-Json -Compress -Depth 5
+}
+$h7 = Invoke-HookJson -Script $programPath -JsonIn (New-ProgramCall 'shutdown' @('/r', '/t', '0')) -CodexFlag
+$h8 = Invoke-HookJson -Script $programPath -JsonIn (New-ProgramCall 'git' @('status')) -CodexFlag
+
 [pscustomobject]@{
     cli = $rows
-    hooks = @{ stopDeny = $h1; stopClean = $h2; infoOnce = $h3; infoRepeat = $h4; stopHookOnce = $h5; stopHookRepeat = $h6 }
+    hooks = @{ stopDeny = $h1; stopClean = $h2; infoOnce = $h3; infoRepeat = $h4; stopHookOnce = $h5; stopHookRepeat = $h6; programDeny = $h7; programAllow = $h8 }
 } | ConvertTo-Json -Compress -Depth 6
 '@
 
@@ -223,12 +241,14 @@ $h6 = Invoke-HookJson -Script $StopPath -JsonIn $stopIn
         Assert-That ($byTag['apply_idem'].code -eq 0 -and $byTag['apply_idem'].out -match 'changed=0') "apply_idem: $($byTag['apply_idem'] | ConvertTo-Json -Compress)"
         Assert-That ($byTag['check_drift'].code -eq 1 -and $byTag['check_drift'].out -match 'differs from template') "check_drift: $($byTag['check_drift'] | ConvertTo-Json -Compress)"
         Assert-That ($byTag['apply_repair'].code -eq 0 -and $byTag['check_repaired'].code -eq 0) "repair failed"
+        Assert-That ($byTag['check_one_entry'].code -eq 1 -and $byTag['check_one_entry'].out -match 'missing managed entry guard-filedo-mcp-program') "check_one_entry: $($byTag['check_one_entry'] | ConvertTo-Json -Compress)"
+        Assert-That ($byTag['apply_one_entry'].code -eq 0 -and $byTag['check_two_entries'].code -eq 0) "one-entry upgrade: $($byTag['check_two_entries'] | ConvertTo-Json -Compress)"
         Assert-That ($byTag['apply_merge'].code -eq 0 -and $byTag['check_merge_clean'].code -eq 0) "merge failed: $($byTag['apply_merge'] | ConvertTo-Json -Compress)"
         $mergedRaw = [IO.File]::ReadAllText($mergeTarget, $utf8)
         Assert-That ($mergedRaw.Contains("`r`n")) 'merge did not preserve CRLF'
         $mergedObj = $mergedRaw | ConvertFrom-Json
         Assert-That (@($mergedObj.hooks.SessionStart).Count -eq 1) 'merge dropped SessionStart'
-        Assert-That (@($mergedObj.hooks.PreToolUse).Count -eq 2) 'merge did not preserve custom PreToolUse alongside managed entry'
+        Assert-That (@($mergedObj.hooks.PreToolUse).Count -eq 3) 'merge did not preserve custom PreToolUse alongside both managed entries'
         Assert-That (@($mergedObj.hooks.Stop).Count -eq 1) 'merge missing Stop entry'
         Assert-That ($byTag['apply_override'].code -eq 0 -and (Test-Path -LiteralPath $overrideTarget)) 'TargetPath override failed'
         Assert-That ($byTag['refuse_stale_tpl'].code -eq 1 -and $byTag['refuse_stale_tpl'].out -match '-Codex') "refuse_stale_tpl: $($byTag['refuse_stale_tpl'] | ConvertTo-Json -Compress)"
@@ -257,6 +277,15 @@ $h6 = Invoke-HookJson -Script $StopPath -JsonIn $stopIn
         $stopObj = $h.stopHookOnce.stdout | ConvertFrom-Json
         Assert-That ($stopObj.decision -ceq 'block' -and $stopObj.reason -match 'Unread turn-end notice') "stopHookOnce: $($h.stopHookOnce.stdout)"
         Assert-That ($h.stopHookRepeat.code -eq 0 -and [string]::IsNullOrEmpty($h.stopHookRepeat.stdout)) "stopHookRepeat should be silent: $($h.stopHookRepeat.stdout)"
+    }
+
+    Test-Case '4. guard-filedo-mcp-program.ps1 -Codex verdicts' {
+        $h = $script:probeRes.hooks
+        Assert-That ($h.programDeny.code -eq 0 -and [string]::IsNullOrEmpty($h.programDeny.stderr)) "programDeny exit $($h.programDeny.code) stderr=$($h.programDeny.stderr)"
+        $deny = ($h.programDeny.stdout | ConvertFrom-Json).hookSpecificOutput
+        Assert-That ($deny.hookEventName -ceq 'PreToolUse' -and $deny.permissionDecision -ceq 'deny') "expected deny: $($h.programDeny.stdout)"
+        Assert-That ($deny.permissionDecisionReason -match 'run_program starts shutdown') "reason: $($deny.permissionDecisionReason)"
+        Assert-That ($h.programAllow.code -eq 0 -and [string]::IsNullOrEmpty($h.programAllow.stdout)) "programAllow should pass silently: $($h.programAllow.stdout)"
     }
 }
 finally {

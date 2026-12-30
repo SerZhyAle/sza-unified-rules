@@ -107,7 +107,7 @@ is given back with `-Verb Release -Id <key> -Holder <its label>`.
 - It has no queue. A sibling's scenario has no bound, so a wait would not end.
 - The portfolio queue (`pq`) reads it: a robot ticket with `**Verify:** emulator` is not started while a live emulator lease
   (`avd:<name>` or `emulator-<port>`) is held, and `pq status` lists all live leases (including `node:` and `browser:` keys,
-  which do not count against the `emulator` cap). A robot pass is a session like any other and claims through this tool. The
+  which do not count against the `emulator` cap). Agents hold one emulator (or phone + watch) within that cap. The
   other direction depends on that claim: you see a robot's emulator as a lease only once its pass has claimed `avd:<name>`.
 - It does not decide which device or host a product may use. The product's own device roster is that authority (the shared
   `TEST-LAB-ANDROID` / `TEST-LAB-WINDOWS` / `TEST-LAB-WEB` profiles and local `nodes.json` name the fleet), and a lease grants

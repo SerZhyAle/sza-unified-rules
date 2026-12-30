@@ -11,6 +11,8 @@ one tool call costs one interpreter start.
   write_file {path, content}        -> Write {file_path, content}                 -> guard-rules-budget.ps1
   powershell {command}              -> Bash  {command}                            -> guard-host-gui.ps1, nudge-own-programs.ps1
   mcp__filedo__run_script           -> the same call                              -> guard-filedo-mcp-script.ps1
+  mcp__filedo__run_program,
+  run_chain, task                   -> the same call                              -> guard-filedo-mcp-program.ps1
 
 A guard is not wired here when Muse leaves it nothing to judge: its `read_file` windows a read to 500 lines
 itself (guard-uncapped-read), and it has no Git Bash tool and no backgrounded command on Windows (guard-bash,
@@ -78,6 +80,11 @@ try {
         }
         'mcp__filedo__run_script' {
             $guards = @('guard-filedo-mcp-script.ps1')
+            $name = $tool
+            $shaped = $call
+        }
+        { $_ -cin @('mcp__filedo__run_program', 'mcp__filedo__run_chain', 'mcp__filedo__task') } {
+            $guards = @('guard-filedo-mcp-program.ps1')
             $name = $tool
             $shaped = $call
         }

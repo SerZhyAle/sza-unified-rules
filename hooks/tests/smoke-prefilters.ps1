@@ -546,6 +546,11 @@ Assert-Case 'adb input keyevent 24'           $guiPat (Json 'adb shell input key
 Assert-Case 'adb settings volume_music'       $guiPat (Json 'adb shell settings put system volume_music_speaker 5') 'match'
 Assert-Case 'adb settings volume_ring'        $guiPat (Json 'adb shell settings put system volume_ring_speaker 0') 'match'
 Assert-Case 'adb settings volume_alarm'       $guiPat (Json 'adb shell settings put system volume_alarm_speaker 3') 'match'
+Assert-Case 'emulator -avd'                   $guiPat (Json 'emulator -no-window -avd Pixel_9') 'match'
+Assert-Case 'emulator.exe start-process'      $guiPat (Json 'Start-Process emulator.exe -ArgumentList $a') 'match'
+Assert-Case 'emulator @avd'                   $guiPat (Json 'emulator @Pixel_9') 'match'
+Assert-Case 'flutter emulators launch'        $guiPat (Json 'flutter emulators --launch Pixel_9') 'match'
+Assert-Case 'android emulator start'          $guiPat (Json 'android emulator start Pixel_9') 'match'
 
 # The PowerShell tool has its own matcher: the same guard must be registered there too (CANONR-0668).
 $psGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'PowerShell' })
@@ -565,6 +570,7 @@ Assert-Case 'plain build.ps1'                 $guiPat (Json 'pwsh -NoProfile -Fi
 Assert-Case 'plain check-rules.ps1'           $guiPat (Json 'pwsh -NoProfile -File tools/check-rules.ps1') 'nomatch'
 Assert-Case 'plain rg search'                 $guiPat (Json 'rg -n exit tools/check-rules.ps') 'nomatch'
 Assert-Case 'plain adb devices'               $guiPat (Json 'adb devices') 'nomatch'
+Assert-Case 'adb on an emulator serial'       $guiPat (Json 'adb -s emulator-5554 shell getprop sys.boot_completed') 'nomatch'
 Assert-Case 'plain adb getprop'               $guiPat (Json 'adb shell getprop ro.product.model') 'nomatch'
 Assert-Case 'plain adb dumpsys audio'         $guiPat (Json 'adb shell dumpsys audio') 'nomatch'
 
@@ -664,6 +670,46 @@ try {
     }
 }
 finally { Remove-PrefilterPath $mcpTmp }
+
+# ------------------------------------------------------- the FileDO MCP program guard: matcher and pre-filter
+
+$pgGroup = @($registered.hooks.PreToolUse | Where-Object { @($_.hooks | Where-Object { $_.command -like '*guard-filedo-mcp-program.ps1*' }).Count -gt 0 })
+if ($pgGroup.Count -ne 1) { Cannot-Verify 'exactly one PreToolUse registration must invoke guard-filedo-mcp-program.ps1' }
+$pgMatcher = [string]$pgGroup[0].matcher
+$pgCmd = [string]@($pgGroup[0].hooks)[0].command
+$pgStub = [regex]::Replace($pgCmd, 'pwsh\s+[^;]+guard-filedo-mcp-program\.ps1"?', 'echo STARTED')
+if ($pgStub -eq $pgCmd) { Cannot-Verify 'could not stub pwsh in the guard-filedo-mcp-program registration' }
+Write-Host '--- guard-filedo-mcp-program matcher & pre-filter ---'
+foreach ($m in @(@('run_program', $true), @('run_chain', $true), @('task', $true), @('run_script', $false), @('list', $false), @('session', $false))) {
+    $script:cases++
+    if (("mcp__filedo__$($m[0])" -match "^(?:$pgMatcher)$") -eq $m[1]) { Write-Host ("PASS  {0,-52} {1}" -f "program matcher: $($m[0])", $m[1]) }
+    else { Write-Host ("FAIL  {0,-52} expected: {1}" -f "program matcher: $($m[0])", $m[1]); $script:failures++ }
+}
+$pgCases = @(
+    @{ id = 'program';  label = 'mcp run_program reaches';    expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__run_program'; tool_input = @{ program = 'git' } } | ConvertTo-Json -Compress) }
+    @{ id = 'chain';    label = 'mcp run_chain reaches';      expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__run_chain'; tool_input = @{ steps = @() } } | ConvertTo-Json -Compress) }
+    @{ id = 'register'; label = 'mcp task register reaches';  expect = '0:STARTED'; json = (@{ tool_name = 'mcp__filedo__task'; tool_input = @{ action = 'register'; args = @{ program = 'git' } } } | ConvertTo-Json -Compress) }
+    @{ id = 'show';     label = 'mcp task show skipped';      expect = '0:';        json = (@{ tool_name = 'mcp__filedo__task'; tool_input = @{ action = 'show' } } | ConvertTo-Json -Compress) }
+)
+$pgLines = foreach ($pc in $pgCases) {
+    $sq = $pc.json.Replace("'", "'\''")
+    "out=`$(printf '%s' '$sq' | { $pgStub; }); rc=`$?; echo `"$($pc.id):`$rc:`$out`""
+}
+$pgTmp = [System.IO.Path]::GetTempFileName() + '.sh'
+try {
+    Write-PrefilterUtf8 $pgTmp (($pgLines -join "`n") + "`n")
+    $pgMap = @{}
+    foreach ($ln in @(& $bash $pgTmp 2>&1)) {
+        if ([string]$ln -match '^([a-z_]+):(\d+):(.*)$') { $pgMap[$Matches[1]] = "$($Matches[2]):$($Matches[3])" }
+    }
+    foreach ($pc in $pgCases) {
+        $script:cases++
+        $actual = if ($pgMap.ContainsKey($pc.id)) { $pgMap[$pc.id] } else { 'missing' }
+        if ($actual -eq $pc.expect) { Write-Host ("PASS  {0,-52} {1}" -f $pc.label, $actual) }
+        else { Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $pc.label, $pc.expect, $actual); $script:failures++ }
+    }
+}
+finally { Remove-PrefilterPath $pgTmp }
 
 # ------------------------------------------------------- AGENT-MESSAGES pre-filter (PreToolUse all-tools & Stop)
 

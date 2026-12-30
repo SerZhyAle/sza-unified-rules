@@ -276,11 +276,15 @@ namespace PQShell.Modern.Ui
             }
             commandList.Add(BuildColumnChooserCommand());
 
+            IReadOnlyList<TRow>? kept = null;
             return new ListSpec<TRow>(TableId, _keySelector, async ct =>
             {
                 try
                 {
-                    IReadOnlyList<TRow> rows = await loadRows(ct).ConfigureAwait(true);
+                    // Off screen the timer still ticks; the rows last read answer it.
+                    IReadOnlyList<TRow> rows = !PQShell.Modern.Host.ShellActivity.OnScreen && kept != null
+                        ? kept
+                        : kept = await loadRows(ct).ConfigureAwait(true);
                     return ApplySort(rows);
                 }
                 catch (Exception ex)

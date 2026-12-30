@@ -12,7 +12,7 @@ namespace PQShell.Modern.CodeChanges
     public sealed class CodeChangesCoordinator : ICodeChangesFeed, IDisposable
     {
         private static readonly TimeSpan DefaultDebounceInterval = TimeSpan.FromMilliseconds(500);
-        private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(15);
 
         private readonly object _gate = new object();
         private readonly GitWorkingTreeScanner _scanner;
@@ -634,8 +634,14 @@ namespace PQShell.Modern.CodeChanges
                 reason);
         }
 
+        /// <summary>False skips a timer tick; the shell sets it so an unseen panel reads nothing.</summary>
+        public static Func<bool> PollDue { get; set; } = static () => true;
+
         private void OnPollTick(object? state)
         {
+            // Git over every repository for a window nobody sees is the dearest read there is.
+            if (!PollDue()) return;
+
             if (Volatile.Read(ref _disposed) != 0)
             {
                 return;

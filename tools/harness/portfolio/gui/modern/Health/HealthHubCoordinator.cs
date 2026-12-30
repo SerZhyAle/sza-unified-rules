@@ -19,7 +19,7 @@ namespace PQShell.Modern.Health
         public const string OutreachRegistryFileName = "outreach-registry.json";
         public const string ReposFileName = "repos.json";
 
-        private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(15);
 
         private readonly object gate = new object();
         private readonly string portfolioRoot;
@@ -428,8 +428,13 @@ namespace PQShell.Modern.Health
             }
         }
 
+        /// <summary>False skips a timer tick; the shell sets it so an unseen panel reads nothing.</summary>
+        public static Func<bool> PollDue { get; set; } = static () => true;
+
         private void OnPollTimerTick(object? state)
         {
+            if (!PollDue()) return;
+
             if (Volatile.Read(ref disposed) != 0)
             {
                 return;

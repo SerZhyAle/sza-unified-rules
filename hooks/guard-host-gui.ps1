@@ -28,6 +28,11 @@ What it refuses:
      streams (`--stream 2`/`4`, etc.); `input keyevent` with `24`/`KEYCODE_VOLUME_UP`/`VOLUME_UP` or
      `164`/`KEYCODE_VOLUME_MUTE`/`VOLUME_MUTE`; and `settings put|delete system volume_music*` (non-zero or delete)
      or `volume_ring*`/`volume_alarm*`. Passes with `# owner-word: <what the owner wrote>`.
+  6. A direct Android emulator start, which takes no slot lease: `emulator` / `emulator.exe` / the headless qemu
+     program with an AVD (also through `Start-Process`, `nohup`, `filedo run --`, a nested shell, a variable holding
+     the program, or a scratch script under `temp/`), `flutter emulators --launch` and `android emulator start`. The
+     `boot` verb of android-device.ps1 is the way to start one. `-list-avds`, `-version`, `-help*`, `-accel-check`,
+     `-webcam-list` and `-snapshot-list` pass. Passes with `# owner-word: <what the owner wrote>`.
 
 What it allows (load-bearing):
   - Read-only volume queries and mute/lower calls: `--get`, `--stream 3 --set 0`, `--adj lower`,
@@ -51,7 +56,8 @@ Fail-open on any parse or IO error so a malformed payload never breaks the shell
 Exit codes (DEVELOPMENT.md section 15, reachable-exit-code contract):
   0  allow - not a host GUI selftest/harness, delegated to windows-stage, or payload unreadable.
   2  block - host GUI selftest or WPF/WinForms harness outside windows-stage.ps1, a power change of this PC
-     without the owner's word, or a raw adb volume-raising/mute-toggle/ring-alarm mutation without the owner's word.
+     without the owner's word, a raw adb volume-raising/mute-toggle/ring-alarm mutation without the owner's word,
+     or a direct Android emulator start without the owner's word.
 #>
 
 $script:isAgy = $false
@@ -458,6 +464,83 @@ function Test-AndroidVolumeRaiseCall([string]$text, [bool]$called) {
     return $false
 }
 
+# An Android emulator started outside `android-device boot` takes no slot lease. The information queries of the
+# program start nothing and pass.
+$reEmulatorInfo = '(?i)(?:^|[\s"''])-(?:list-avds|version|help(?:-[\w-]+)?|h|accel-check|webcam-list|snapshot-list)(?=$|[\s"''])'
+$reEmulatorPath = '(?i)(?:\bemulator\.exe\b|\bemulator[\\/]+emulator\b)'
+$reAvdArg = '(?:^|[\s"'',(])-avd(?=[\s"'',=]|$)'
+
+# Variables a command assigns the emulator program to, so a later call through one of them is read as a start.
+function Get-EmulatorVariables([string]$text) {
+    $names = @{}
+    foreach ($m in [regex]::Matches($text, '(?im)(?:^|[;{&|])[ \t]*(?:(?:export|local|readonly)[ \t]+)?\$?(?<n>[A-Za-z_][\w:]*)[ \t]*=(?!=)(?<v>[^;\r\n]*)')) {
+        $value = $m.Groups['v'].Value
+        if ($value -match $reEmulatorPath -or $value -match '(?i)\b(?:Get-Command|gcm|which)\s+emulator(?:\.exe)?\b') {
+            $names[$m.Groups['n'].Value.ToLowerInvariant()] = $true
+        }
+    }
+    return $names
+}
+
+# True when the call starts an Android emulator. $Called: a call operator stands before the text.
+function Test-EmulatorStartCall([string]$text, [bool]$called, [hashtable]$emulatorVars) {
+    $t = $text.Trim() -replace '^\$[A-Za-z_][\w:]*\s*=(?!=)\s*', ''
+    if ($t -match '^&\s*(?<tail>.*)$') { $t = $Matches['tail']; $called = $true }
+    $m = [regex]::Match($t, '(?s)^(?:(["''])(?<q>[^"'']+)\1|(?<u>[^\s"'']+))(?<rest>.*)$')
+    if (-not $m.Success) { return $false }
+    $head = $m.Groups['q'].Value + $m.Groups['u'].Value
+    $rest = $m.Groups['rest'].Value
+    # A quoted word without a call operator or an argument is a value, not a program.
+    if ($m.Groups['q'].Success -and -not $called -and [string]::IsNullOrWhiteSpace($rest)) { return $false }
+
+    # A call through a variable: the hook cannot read the program, so the arguments and the assignment decide.
+    # `@name` is not read here: behind a variable it is argument splatting.
+    if ($head -match '^\$\{?(?<v>[A-Za-z_][\w:]*)\}?$') {
+        if ($emulatorVars.ContainsKey($Matches['v'].ToLowerInvariant())) { return ($rest -notmatch $reEmulatorInfo) }
+        return ($rest -cmatch $reAvdArg -and $rest -notmatch '(?i)(?:^|\s)boot(?=\s|$)')
+    }
+
+    $name = $head -replace '^.*[\\/]', '' -replace '(?i)\.exe$', ''
+    switch -Regex ($name) {
+        '^(?:emulator|emulator64-[\w-]+|qemu-system-\w+-headless)$' {
+            if ($rest -match $reEmulatorInfo) { return $false }
+            if ($name -ine 'emulator' -or $head -match $reEmulatorPath) { return $true }
+            return ($rest -cmatch $reAvdArg -or $rest -match '(?:^|\s)["'']?@[A-Za-z]')
+        }
+        '^(?:start-process|saps|start)$' {
+            if ($rest -match $reEmulatorInfo) { return $false }
+            if ($rest -match $reEmulatorPath) { return $true }
+            foreach ($v in [regex]::Matches($rest, '\$\{?(?<v>[A-Za-z_][\w:]*)')) {
+                if ($emulatorVars.ContainsKey($v.Groups['v'].Value.ToLowerInvariant())) { return $true }
+            }
+            return ($rest -cmatch $reAvdArg -and $rest -notmatch '(?i)\bboot\b')
+        }
+        '^(?:nohup|setsid)$' { return (Test-EmulatorStartCall $rest $true $emulatorVars) }
+        '^filedo$' {
+            if ($rest -match '(?s)\s--\s+(?<inner>.+)$') { return (Test-EmulatorStartCall $Matches['inner'] $true $emulatorVars) }
+            return $false
+        }
+        '^flutter$' { return ($rest -match '(?i)^\s+emulators\b.*\s--launch\b') }
+        '^android$' { return ($rest -match '(?i)^\s+emulator\s+start\b') }
+        '^(?:pwsh|powershell|cmd|bash|sh)$' {
+            if ($rest -notmatch '(?is)^(?:\s+(?!-f(?:i|il|ile)?(?:\s|$))(?!\S*\.ps1\b)\S+)*?\s+[/-](?:c|k|command)\s+(?<inner>.+)$') { return $false }
+            $inner = $Matches['inner'].Trim()
+            if ($inner.Length -ge 2 -and (($inner.StartsWith('"') -and $inner.EndsWith('"')) -or ($inner.StartsWith("'") -and $inner.EndsWith("'")))) {
+                $inner = $inner.Substring(1, $inner.Length - 2).Trim()
+            }
+            $innerVars = Get-EmulatorVariables $inner
+            foreach ($part in ($inner -split '\r?\n|;|&&|\|\|?')) {
+                $part = $part.Trim()
+                if ($part -and (Test-EmulatorStartCall $part $part.StartsWith('&') $innerVars)) { return $true }
+            }
+            return $false
+        }
+    }
+    return $false
+}
+
+$emulatorAdvice = "Start it with the boot verb, which claims the avd:<name> slot lease first: pwsh -NoProfile -File tools/harness.ps1 devices/android-device boot -Avd <name> -Json, with -ReadOnly, -NoAudio, -MemoryMb <n>, -NoSnapshot or -NoSnapshotSave where the run needs them (skill android-device). Run emulators one after another; only a phone and a watch run together. If the owner asked for a direct start, end the command with '# owner-word: <what the owner wrote>'."
+
 $ownerWord = $cmd -match '(?im)#\s*owner-word:\s*(?!<)\S[^\r\n]{2,}'
 
 $stageAdvice = 'Run it on the stage pool (STAGING/STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
@@ -506,6 +589,8 @@ for ($idx = 0; $idx -lt $segments.Count; $idx++) {
 
 $reSingleVar = '^(?:"\$(?:\{(?<n>[A-Za-z_][A-Za-z0-9_]*)\}|(?<n>[A-Za-z_][A-Za-z0-9_]*))"|\$(?:\{(?<n>[A-Za-z_][A-Za-z0-9_]*)\}|(?<n>[A-Za-z_][A-Za-z0-9_]*)))$'
 
+$emulatorVars = Get-EmulatorVariables $scanned
+
 $runDir = $cwd
 for ($segIdx = 0; $segIdx -lt $segments.Count; $segIdx++) {
     $segObj = $segments[$segIdx]
@@ -534,6 +619,10 @@ for ($segIdx = 0; $segIdx -lt $segments.Count; $segIdx++) {
     # Check 5: raw adb shell commands that raise volume, toggle mute, or mutate ring/alarm streams (CANONR-1491).
     if (-not $ownerWord -and (Test-AndroidVolumeRaiseCall $segmentCmd $hadCallPrefix)) {
         Deny("Blocked by sza guard-host-gui: raw adb volume-raising, mute-toggle, or ring/alarm stream mutation is refused. Keep test devices silent (media volume 0) and prove playback via 'dumpsys audio' (state:started) and 'dumpsys media_session' instead. If the owner explicitly asked for audible output in this session, end the command with '# owner-word: <what the owner wrote>'.")
+    }
+    # Check 6: an Android emulator started outside the slot lease.
+    if (-not $ownerWord -and (Test-EmulatorStartCall $segmentCmd $hadCallPrefix $emulatorVars)) {
+        Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): this starts an Android emulator outside the shared slot cap. $emulatorAdvice")
     }
     if ($guiAllowed) { continue }
 
@@ -650,6 +739,10 @@ for ($segIdx = 0; $segIdx -lt $segments.Count; $segIdx++) {
                     if ($len -ge 0 -and $len -le 524288) {
                         $body = Read-HookText $resolved
                         $noComments = [regex]::Replace($body, '(?m)^\s*#.*$', '')
+                        # -avd in this case is the emulator's own flag; the boot verb's parameter is -Avd.
+                        if (-not $ownerWord -and $noComments -cmatch $reAvdArg -and $noComments -match '(?i)\bemulator\b') {
+                            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): scratch script '$rawPath' starts an Android emulator outside the shared slot cap. $emulatorAdvice")
+                        }
                         if ($noComments -match $reScriptGuiBody) {
                             Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): scratch script '$rawPath' loads WPF/WinForms or invokes a GUI SelfTest directly on the host desktop (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $advice")
                         }

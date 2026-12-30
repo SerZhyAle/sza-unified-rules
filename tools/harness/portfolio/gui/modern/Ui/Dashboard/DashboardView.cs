@@ -218,10 +218,10 @@ namespace PQShell.Modern.Ui.Dashboard
             ApplyConsoleLayout();
             ShowTab(_activeTab, persist: false);
 
-            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
             _timer.Tick += (_, _) =>
             {
-                if (_host.AutoRefresh && IsVisible)
+                if (_host.AutoRefresh && IsVisible && PQShell.Modern.Host.ShellActivity.OnScreen)
                 {
                     _ = RefreshAllAsync();
                 }

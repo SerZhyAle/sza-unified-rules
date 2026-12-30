@@ -35,7 +35,7 @@ namespace PQShell.Modern.Lab
         public Func<int, DateTimeOffset?, bool>? IsProcessAlive { get; init; }
         public Func<string, DateTimeOffset?>? GetTranscriptLastWrite { get; init; }
         public Func<LabAndroidPassiveInput?>? ReadAndroidPassiveInput { get; init; }
-        public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(5);
+        public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(15);
     }
 
     /// <summary>
@@ -216,7 +216,7 @@ namespace PQShell.Modern.Lab
             ThrowIfDisposed();
             TimeSpan interval = pollInterval.HasValue && pollInterval.Value > TimeSpan.Zero
                 ? pollInterval.Value
-                : (options.PollInterval > TimeSpan.Zero ? options.PollInterval : TimeSpan.FromSeconds(5));
+                : (options.PollInterval > TimeSpan.Zero ? options.PollInterval : TimeSpan.FromSeconds(15));
 
             lock (gate)
             {
@@ -938,8 +938,13 @@ namespace PQShell.Modern.Lab
             }
         }
 
+        /// <summary>False skips a timer tick; the shell sets it so an unseen panel reads nothing.</summary>
+        public static Func<bool> PollDue { get; set; } = static () => true;
+
         private void OnPollTimerTick(object? state)
         {
+            if (!PollDue()) return;
+
             if (Volatile.Read(ref disposed) != 0)
             {
                 return;

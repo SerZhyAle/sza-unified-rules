@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.98, draft |
+| Version | 0.100, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -172,6 +172,14 @@
   (reader auto-flush). Fast suites: `tools/tests/pq-async-queue-sync-e2e.tests.ps1`, `pq-dirty-spool`,
   `pq-sync-flusher`, `pq-writers-async-mode`, `pq-readers-auto-flush`. Release suites that assert inline projection
   (`block-links`, `lease-queue-visibility`, `catalog-lock-order`, `portfolio-queue`) pin `SZA_SYNC_MODE=sync`.
+- 0.100 (2026-12-30, owner decision, section 75): an agent session holds one emulator at a time; a phone and a watch
+  run together while no other session holds a slot (`devices/_device-lease.ps1`, watch read from the AVD's
+  `config.ini`); `_android-boot.ps1` does not wait on the session's own lease. Fast suite
+  `tools/tests/emulator-slot-cap.tests.ps1`.
+- 0.99 (2026-12-30, owner decision, section 74): the emulator cap of section 66 binds interactive agent sessions
+  as well as robot passes (`devices/_device-lease.ps1`), a `device-lease.ps1 -Verb Rest` claim takes no slot, and
+  `hooks/guard-host-gui.ps1` refuses an emulator start outside `android-device boot`. Fast suites
+  `tools/tests/emulator-start-guard.tests.ps1` and `emulator-slot-cap.tests.ps1`; `device-lease.tests.ps1` case 22.
 - 0.98 (2026-12-29, CANONR-1452, section 73 and EVENTS.md section 34): optional `sessionHost.reason`
   (making `sessionHost.profile` optional when `enabled: false` and `reason` is non-empty), optional
   `resources.minFreeMemoryMb` (non-negative integer, default `0`), fail-closed memory-floor worker wait

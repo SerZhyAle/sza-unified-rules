@@ -116,7 +116,7 @@ namespace PQShell.Modern.Ui
                 List = listSpec,
                 ToolsInHeader = true
             };
-            page.RefreshEvery = _autoRefresh ? TimeSpan.FromSeconds(4) : TimeSpan.Zero;
+            page.RefreshEvery = _autoRefresh ? TimeSpan.FromSeconds(8) : TimeSpan.Zero;
             return page;
         }
 

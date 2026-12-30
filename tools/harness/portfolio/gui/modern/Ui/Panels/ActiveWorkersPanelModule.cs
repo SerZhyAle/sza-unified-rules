@@ -300,7 +300,7 @@ namespace PQShell.Modern.Ui.Panels
             {
                 List = workersSpec,
                 ToolsInHeader = true,
-                RefreshEvery = TimeSpan.FromSeconds(4),
+                RefreshEvery = TimeSpan.FromSeconds(8),
                 Above = new[] { bannerGroup },
                 Views = new[]
                 {

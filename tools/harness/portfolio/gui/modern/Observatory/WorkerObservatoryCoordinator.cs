@@ -111,7 +111,7 @@ namespace PQShell.Modern.Observatory
     {
         public WorkerStallDetectorOptions StallOptions { get; init; } = new WorkerStallDetectorOptions();
         public TimeSpan RecentlyFinishedRetention { get; init; } = TimeSpan.FromMinutes(10);
-        public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(1500);
+        public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(4);
         public TimeSpan StartingGrace { get; init; } = TimeSpan.FromSeconds(30);
         public int RingCapacity { get; init; } = WorkerActivityRingBuffer.DefaultCapacity;
         public int RecentPassFetchLimit { get; init; } = 30;
@@ -203,7 +203,7 @@ namespace PQShell.Modern.Observatory
                 timerCts = new CancellationTokenSource();
                 TimeSpan interval = options.PollInterval >= TimeSpan.FromMilliseconds(100)
                     ? options.PollInterval
-                    : TimeSpan.FromMilliseconds(1500);
+                    : TimeSpan.FromSeconds(4);
                 CancellationToken token = timerCts.Token;
                 timer = new Timer(_ => OnTimerTick(token), null, TimeSpan.Zero, interval);
             }
@@ -256,9 +256,13 @@ namespace PQShell.Modern.Observatory
             }
         }
 
+        /// <summary>False skips a timer tick; the shell sets it so an unseen panel reads nothing.</summary>
+        public static Func<bool> PollDue { get; set; } = static () => true;
+
         private void OnTimerTick(CancellationToken ct)
         {
             if (ct.IsCancellationRequested) return;
+            if (!PollDue()) return;
             try
             {
                 _ = PollOnceAsync(ct).ContinueWith(

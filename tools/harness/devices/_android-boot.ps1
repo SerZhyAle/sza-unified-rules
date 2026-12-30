@@ -85,11 +85,28 @@ function Request-AndroidEmulatorPort {
     }
 }
 
+# The optional emulator flags of the `boot` verb, so a run that needs them does not start the emulator by hand.
+function Get-AndroidEmulatorBootFlags {
+    param([switch]$ReadOnly, [switch]$NoAudio, [switch]$NoSnapshot, [switch]$NoSnapshotSave, [int]$MemoryMb = 0)
+    $flags = @()
+    if ($ReadOnly) { $flags += '-read-only' }
+    if ($NoAudio) { $flags += '-no-audio' }
+    if ($NoSnapshot) { $flags += '-no-snapshot' }
+    if ($NoSnapshotSave) { $flags += '-no-snapshot-save' }
+    if ($MemoryMb -gt 0) { $flags += @('-memory', "$MemoryMb") }
+    return $flags
+}
+
 # Starts the emulator detached and returns its process ($null for a test function). No stream is redirected, so the
 # emulator inherits no handle of the caller's output pipe.
 function Start-AndroidEmulator {
-    param([Parameter(Mandatory)][string]$EmulatorPath, [Parameter(Mandatory)][string]$Avd, [Parameter(Mandatory)][int]$Port)
-    $emuArgs = @('-avd', $Avd, '-port', "$Port", '-no-window', '-no-boot-anim')
+    param(
+        [Parameter(Mandatory)][string]$EmulatorPath,
+        [Parameter(Mandatory)][string]$Avd,
+        [Parameter(Mandatory)][int]$Port,
+        [string[]]$Flags = @()
+    )
+    $emuArgs = @('-avd', $Avd, '-port', "$Port", '-no-window', '-no-boot-anim') + @($Flags | Where-Object { $_ })
     if (Test-SzaFunction $EmulatorPath) {
         & $EmulatorPath @emuArgs | Out-Null
         return $null
@@ -205,7 +222,9 @@ function Wait-AndroidEmulatorSlot {
                 }
                 return @{ Lease = $leaseAnswer; Waited = $waited; WaitedSec = $waitedSec; TimedOut = $false }
             }
-            if ($leaseAnswer.Exit -ne 3 -or $leaseAnswer.Outcome -cne 'emulator-slot') {
+            # Waiting cannot free an emulator this session holds itself.
+            $ownHold = $null -ne $leaseAnswer.Data -and $leaseAnswer.Data.PSObject.Properties['ownHolds'] -and @($leaseAnswer.Data.ownHolds).Count -gt 0
+            if ($leaseAnswer.Exit -ne 3 -or $leaseAnswer.Outcome -cne 'emulator-slot' -or $ownHold) {
                 return @{ Lease = $leaseAnswer; Waited = $waited; WaitedSec = [Math]::Round($waitClock.Elapsed.TotalSeconds, 1); TimedOut = $false }
             }
             $held = if ($null -ne $leaseAnswer.Data -and $null -ne $leaseAnswer.Data.heldCount) { [int]$leaseAnswer.Data.heldCount } else { 0 }

@@ -83,8 +83,15 @@ try {
     $env:SZA_PORTFOLIO_ROOT = $portfolio
     $env:USERPROFILE = $profileDir
     $env:SZA_DEVICE_HOLDER = $null
-    # A robot pass would put every emulator claim under the slot cap; case 22 sets it itself.
+    # An agent's claim is under the emulator slot cap, so the suite runs as the owner's console: no robot mark, no agent
+    # runtime variable and no host walk. Case 22 sets the agent marks itself.
     $env:SZA_TICKET_SOURCE = $null
+    foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+        if ($name -match '^(?:CLAUDECODE|CLAUDE_CODE_SESSION_ID|CODEX_(?!HOME$)|ANTIGRAVITY_|COPILOT_|MUSE_PLUGIN_ROOT|GEMINI_CLI|SZA_AGENT_RUNTIME)') {
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+    }
+    $env:SZA_AGENT_HOST_WALK = '0'
     Use-Session 'sess-A' $projA
     . (Join-Path $harness 'devices\_device-lease.ps1')
     Assert-That ((Get-AgentSessionId) -ceq 'sess-A') 'the identity chain must answer the SZA_AGENT_ID variable first'
@@ -424,7 +431,7 @@ try {
             Remove-Variable -Scope Global -Name SzaRestLog, SzaRestEmulators
         }
     }
-    Run-Case '22. robot emulator claims obey registry cap, owner is exempt, already-mine and post-release succeed' {
+    Run-Case '22. agent emulator claims obey registry cap, the owner console is exempt, already-mine and post-release succeed' {
         $regPath = Join-Path $portfolio 'repos.json'
         $prevSource = $env:SZA_TICKET_SOURCE
         $prevFree = $env:SZA_DEVICE_FREE_MEMORY_GB
@@ -451,9 +458,18 @@ try {
             Assert-That ($rSelfSame.Exit -eq 3 -and $rSelfSame.Outcome -ceq 'emulator-slot' -and $rSelfSame.Text -like '*emulator slot*' -and $rSelfSame.Text -like '*seeded*') "robot claim of held AVD at cap 1 must report emulator slot and holder: $($rSelfSame.Exit) $($rSelfSame.Outcome) $($rSelfSame.Text)"
 
             $env:SZA_TICKET_SOURCE = $null
+            $env:CLAUDECODE = '1'
+            Use-Session 'sess-interactive' $projB
+            $rAgent = Invoke-DeviceLease -Verb Claim -Id 'avd:Agent_New' -Reason 'interactive agent'
+            Assert-That ($rAgent.Exit -eq 3 -and $rAgent.Outcome -ceq 'emulator-slot') "an interactive agent must be refused at cap 1: $($rAgent.Exit) $($rAgent.Outcome) $($rAgent.Text)"
+            $rRest = Invoke-DeviceLease -Verb Claim -Id 'avd:Agent_New' -Reason 'device-rest' -Uncapped
+            Assert-That ($rRest.Exit -eq 0 -and $rRest.Outcome -ceq 'claimed') "a claim that shuts a target down takes no slot: $($rRest.Exit) $($rRest.Text)"
+            $null = Invoke-DeviceLease -Verb Release -Id 'avd:Agent_New'
+            $env:CLAUDECODE = $null
+
             Use-Session 'sess-owner' $projB
             $rOwner = Invoke-DeviceLease -Verb Claim -Id 'avd:Owner_OK' -Reason 'owner session'
-            Assert-That ($rOwner.Exit -eq 0 -and $rOwner.Outcome -ceq 'claimed') "owner session must bypass cap: $($rOwner.Exit) $($rOwner.Text)"
+            Assert-That ($rOwner.Exit -eq 0 -and $rOwner.Outcome -ceq 'claimed') "the owner console must bypass cap: $($rOwner.Exit) $($rOwner.Text)"
 
             $env:SZA_TICKET_SOURCE = 'robot'
             Use-Session 'sess-owner' $projB

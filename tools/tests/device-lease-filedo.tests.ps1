@@ -72,6 +72,13 @@ try {
     $env:SZA_AGENT_ID = 'sess-A'
     $env:SZA_DEVICE_HOLDER = $null
     $env:SZA_TICKET_SOURCE = $null
+    # An agent's claim is under the emulator slot cap (TASK-FLOW 0.99 section 74): the suite runs as the owner's console.
+    foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+        if ($name -match '^(?:CLAUDECODE|CLAUDE_CODE_SESSION_ID|CODEX_(?!HOME$)|ANTIGRAVITY_|COPILOT_|MUSE_PLUGIN_ROOT|GEMINI_CLI|SZA_AGENT_RUNTIME)') {
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+    }
+    $env:SZA_AGENT_HOST_WALK = '0'
     $env:FILEDO_STATE_DIR = $state
     $env:FILEDO_CLI_STATS_LOG = 'off'
     $env:FILEDO_CLI_DISABLE = $null

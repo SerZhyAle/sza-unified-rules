@@ -29,7 +29,7 @@ namespace PQShell.Modern.FlowBoard
     /// </summary>
     public sealed class TicketFlowBoardPanelModule : IPqPanelModule, IDisposable
     {
-        private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromSeconds(4);
+        private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromSeconds(10);
 
         private sealed class ViewSlot
         {
@@ -478,7 +478,7 @@ namespace PQShell.Modern.FlowBoard
                 StopRefreshTimer();
                 return;
             }
-            _ = RefreshAsync();
+            if (PQShell.Modern.Host.ShellActivity.OnScreen) _ = RefreshAsync();
         }
     }
 }

@@ -54,6 +54,9 @@ is withdrawn through the store's own rule.
   `robots.txt` location, any console verification token.
 - Live: `https://serzhyale.github.io/robots.txt` status, the product sitemap status.
 - Channels with ids; listing fields; forbidden-terms lists; positioning sources.
+- The venue directory (contract `OUTREACH-REGISTRY` rules 13 to 17): each planned venue's entry - sign-in,
+  AI-text rule, form traps. After a post or a fresh look, write back only that venue's entry (`posts`,
+  `rulesReadOn`, `signIn.observedOn`, `howTo`). Never a password, token or cookie.
 
 A number that cannot be read is written "unknown". Never a range, never an estimate, never a competitor's star
 count from memory.
@@ -145,6 +148,7 @@ signed-in Chrome session.
 - [ ] Every outreach text claim-checked at the released tag before use, privacy and network claims first; the
       check dated in the text's header.
 - [ ] No AI label and no AI note anywhere unless the venue's rule asks; where it asks, the literally true label.
+- [ ] Venue directory entry read before the post and written back after it (`OUTREACH-REGISTRY` rule 16).
 - [ ] Venue live guidelines re-read before each post; a moved or removed post re-read and reconsidered, never
       reposted blind.
 - [ ] A venue the automation refuses is the owner's step; never routed around.
