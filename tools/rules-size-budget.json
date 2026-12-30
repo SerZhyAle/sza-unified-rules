@@ -45,7 +45,7 @@
     {"file":"skills/spec-draft/SKILL.md","bytes":15564,"date":"2026-12-28","reason":"CANONR-1394: document robot filing throttle exit 4, -CriticalDefect, and -FollowUpKind split"},
     {"file":"skills/spec-next/SKILL.md","bytes":3866,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/spec-quiz/SKILL.md","bytes":23295,"date":"2026-12-28","reason":"CANONR-1403: re-check damaged-file DO lines against disk before presenting them"},
-    {"file":"skills/spec-to-audit/SKILL.md","bytes":15710,"date":"2026-12-28","reason":"2026-12-28 CANONR-1376: prevent data loss in scripted bulk edits; metric: tickets parked with a restore request"},
+    {"file":"skills/spec-to-audit/SKILL.md","bytes":16037,"date":"2026-12-30","reason":"2026-12-30 CANONR-1503: state the plan form plan-tick reads; metric: red plan-tick calls of robots"},
     {"file":"skills/sq/SKILL.md","bytes":614,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},
     {"file":"skills/store-publish/SKILL.md","bytes":24613,"date":"2026-12-22","reason":"CANONR-0680: baseline at present size, growth stops"},
     {"file":"skills/task-flow-init/SKILL.md","bytes":12336,"date":"2026-12-24","reason":"2026-12-24: disable-model-invocation added (owner order: shrink the start context)"},

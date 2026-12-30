@@ -69,6 +69,8 @@ Three passes, then self-review:
 
 **Steps a weaker model can take:** write each step mechanically - it names the file and the action and leaves nothing to decide. Wherever a command can prove the step, give its block one line `**Check:**` with that PowerShell command in backticks, run from the repository root and done within 5 s. It must exit non-zero while the step is not done: `Test-Path` or `Select-String` alone exits `0` on a miss. A plan written this way is a reason to lower the ticket's grade, so a cheaper model takes the implementation.
 
+**Plan form `plan-tick.ps1` reads** - write it so before the first tick: in the ticket file, a `## Tactical Plan` heading with `- [ ] **Step 1: <title>**` bullets (ticked with `-Steps 1`); in `PHASE_<NN>__*.md`, `### Step 01.1 - <title>` followed by the line ``**Status:** `[ ]` not done`` (ticked with `-Phase 01 -Steps 1`).
+
 **Gate:** Tactical plans record `**Files touched:**` or `**Domains:**` (top 40 lines); self-review maps every item, verifies consumed symbols exist/are produced earlier, ends steps in static checks (exit 0), ticks pre-implementation blockers, and rechecks `**Complexity:**`.
 
 ## Stage 3 - Implement

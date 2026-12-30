@@ -124,6 +124,13 @@ Add-Msg $preInvStore 'msg-preinv-1' 'attention' 'agent' 'agent-agy' 'Read before
 $stopEvStore = New-MsgStore 'stopev'
 Add-Msg $stopEvStore 'msg-stopev-1' 'attention' 'agent' 'agent-agy' 'Unread at stop.'
 
+# A project message names the registry key, which differs from the profile name (CANONR-1505).
+$regStore = New-MsgStore 'registry'
+Add-Msg $regStore 'msg-reg-1' 'stop' 'project' 'reg-key' 'By registry key.'
+$regState = Join-Path $work 'reg-state'
+Write-Utf8 (Join-Path $work 'repos.json') (@{ repos = @(@{ key = 'reg-key'; path = $fakeRepo }) } | ConvertTo-Json -Depth 4)
+Write-Utf8 (Join-Path $regState 'cli-settings.json') (@{ agents = @{ messagesDir = $regStore; idEnv = @('SZA_AGENT_ID'); activityRegistry = @{ path = (Join-Path $work 'repos.json'); subDir = 'temp/AGENT-CHAT' } } } | ConvertTo-Json -Depth 5)
+
 $missingState = Join-Path $work 'no-filedo-state'
 $on = @{ SZA_OWN_PROGRAMS_GUARD = '1' }
 $baseMsgEnv = @{
@@ -185,6 +192,7 @@ $cases = @(
     @{ name = 'agent-msg stop allows mcp filedo agents read'; env = (MsgEnv $stopStore); payload = @{ toolCall = @{ name = 'call_mcp_tool'; args = @{ ServerName = 'filedo'; ToolName = 'agents'; Arguments = @{ action = 'read' } } }; cwd = $fakeRepo }; want = 'allow'; spawns = 1 }
     @{ name = 'agent-msg stop allows active ticket spec edit'; env = (MsgEnv $stopStore); payload = @{ toolCall = @{ name = 'edit_file'; args = @{ Path = (Join-Path $fakeRepo 'PLAN\DEMO-0001_demo.md') } }; cwd = $fakeRepo }; want = 'allow'; spawns = 1 }
     @{ name = 'agent-msg active pause denies edit_file'; env = (MsgEnv $pauseActiveStore); payload = @{ toolCall = @{ name = 'edit_file'; args = @{ Path = (Join-Path $fakeRepo 'src\app.ps1') } }; cwd = $fakeRepo }; want = 'deny'; match = 'msg-pause-act'; spawns = 1 }
+    @{ name = 'agent-msg project stop by registry key denies edit_file'; env = @{ SZA_AGENT_ID = 'agent-agy'; FILEDO_STATE_DIR = $regState }; payload = @{ toolCall = @{ name = 'edit_file'; args = @{ Path = (Join-Path $fakeRepo 'src\app.ps1') } }; cwd = $fakeRepo }; want = 'deny'; match = 'msg-reg-1'; spawns = 1 }
     @{ name = 'agent-msg expired pause allows edit_file'; env = (MsgEnv $pauseExpStore); payload = @{ toolCall = @{ name = 'edit_file'; args = @{ Path = (Join-Path $fakeRepo 'src\app.ps1') } }; cwd = $fakeRepo }; want = 'allow'; spawns = 1 }
     @{ name = 'agent-msg info merges with rules budget warning'; env = (MsgEnv $infoBudgetStore); payload = @{ toolCall = @{ name = 'edit_file'; args = @{ Path = (Join-Path $fakeRepo 'CLAUDE.md'); Target = 'END'; Replacement = ('y' * 100) } }; cwd = $fakeRepo }; want = 'allow'; match = 'msg-info-b[\s\S]*20000'; spawns = 2 }
     @{ name = 'agent-msg info merges with read_file overwrite'; env = (MsgEnv $infoReadStore); payload = @{ toolCall = @{ name = 'read_file'; args = @{ Path = $longFile } }; cwd = $fakeRepo }; want = 'allow'; match = 'msg-info-r'; requireOverwrite = $true; spawns = 2 }

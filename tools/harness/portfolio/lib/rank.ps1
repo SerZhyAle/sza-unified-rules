@@ -357,12 +357,13 @@ function Get-PqRank {
     # The provider, memoised per (repo, exclusion, forced id), with the exclusion counts taken once per repository.
     $memo = @{}
     $ask = {
-        param([string]$Key, [string[]]$Extra, [string]$ForceId)
+        param([string]$Key, [string[]]$Extra, [string]$ForceId, [bool]$AllowFinishingNewEpic = $false)
         $st = $active[$Key]
         $ids = @(@($repoExclude[$Key]) + @($Extra) | Where-Object { $_ } | Sort-Object -Unique)
-        $mk = "$Key|$($ids -join ',')|$ForceId"
+        $mk = "$Key|$($ids -join ',')|$ForceId|$(if ($AllowFinishingNewEpic) { '1' } else { '0' })"
         if ($memo.ContainsKey($mk)) { return $memo[$mk] }
-        $r = & $HeadProvider $repos[$Key].record $ids $ForceId
+        $r = if ($AllowFinishingNewEpic) { & $HeadProvider $repos[$Key].record $ids $ForceId $true }
+             else { & $HeadProvider $repos[$Key].record $ids $ForceId }
         if ($null -eq $r) { $r = @{ ok = $false; head = $null; payload = $null; why = 'pickerFailed' } }
         $memo[$mk] = $r
         if (-not $r.ok) { $st.failed = $true; return $r }
@@ -503,7 +504,8 @@ function Get-PqRank {
                     return @{ head = $null; why = 'xrepo' }
                 }
             }
-            $r = & $ask $Entry.repo $extra $Entry.id
+            $allowPinFin = [bool](Get-PqRankValue $Entry 'pinned' $false)
+            $r = & $ask $Entry.repo $extra $Entry.id $allowPinFin
             if (-not $r.ok) { return @{ head = $null; why = 'pickerFailed' } }
             return @{ head = $r.head; why = $(if ($null -eq $r.head) { [string]$r.why } else { $null }) }
         }

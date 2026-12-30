@@ -386,6 +386,12 @@ function global:Invoke-VolStubAdb {
                 @{ cmd = 'settings delete system volume_music_speaker'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
                 @{ cmd = 'cmd media_session volume --stream 3 --get && input keyevent 24'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
                 @{ cmd = 'sh -c "cmd media_session volume --stream 3 --set 2"'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
+                @{ cmd = '/system/bin/input keyevent 24'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
+                @{ cmd = '/system/bin/cmd media_session volume --stream 3 --set 7'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
+                @{ cmd = 'su 0 input keyevent 24'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
+                @{ cmd = '/system/bin/sh -c "/system/bin/media volume --set 7"'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
+                @{ cmd = 'su root /system/bin/settings put system volume_music 7'; iv = $true; m = $true; r = $true; mk = 'volume.music' }
+                @{ cmd = '/system/bin/input keyevent 25'; iv = $true; m = $true; r = $false; mk = 'volume.music' }
                 @{ cmd = 'dumpsys audio'; iv = $false; m = $false; r = $false; mk = $null }
                 @{ cmd = 'settings put system font_scale 1.2'; iv = $false; m = $false; r = $false; mk = 'settings.system.font_scale' }
             )

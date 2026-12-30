@@ -56,8 +56,9 @@ function Invoke-SpecNextRankProjection {
     $queueRel = @{}
     $queueSide = @{}
     $queueSeq = 0
-    $portfolioOrder = @{ key = $null; file = $null; ids = [string[]]@() }
+    $portfolioOrder = @{ key = $null; file = $null; ids = [string[]]@(); pinnedIds = [string[]]@() }
     $portfolioRank = @{}
+    $portfolioPinnedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $ranked = @()
 
     $releasePrepState = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir') -EmitWarning
@@ -98,6 +99,7 @@ function Invoke-SpecNextRankProjection {
         $relOffQueue = 9500
         if ($env:SZA_PQ_PICKER -cne '1') { $portfolioOrder = Get-PortfolioQueueOrder -ProjectRoot $projectRoot }
         foreach ($orderedId in $portfolioOrder.ids) { $portfolioRank[[string]$orderedId] = $portfolioRank.Count }
+        foreach ($pinnedId in @($portfolioOrder.pinnedIds)) { if ($pinnedId) { $null = $portfolioPinnedSet.Add([string]$pinnedId) } }
         $nightPriorityId = Get-PortfolioNightPriorityId -ProjectRoot $projectRoot -RepoKey ([string]$portfolioOrder.key)
 
         if ($eligible.Count -eq 1) {
@@ -106,6 +108,7 @@ function Invoke-SpecNextRankProjection {
         else {
             $ranked = @($eligible | Sort-Object `
                 @{ Expression = { if ($nightPriorityId -and [string]$_.id -ceq $nightPriorityId) { 0 } else { 1 } }; Descending = $false }, `
+                @{ Expression = { if ($portfolioPinnedSet.Contains([string]$_.id)) { 0 } else { 1 } }; Descending = $false }, `
                 @{ Expression = { if ($null -ne $finishingBuckets -and $finishingBuckets.ContainsKey([string]$_.id)) { [int]$finishingBuckets[[string]$_.id] } else { 0 } }; Descending = $false }, `
                 @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { 0 } else { 1 } }; Descending = $false }, `
                 @{ Expression = { if ($portfolioRank.ContainsKey([string]$_.id)) { $portfolioRank[[string]$_.id] } else { 0 } }; Descending = $false }, `
@@ -263,7 +266,8 @@ function Invoke-SpecNextRankProjection {
                     else {
                         $inChain = ($null -ne $finishingMap -and $finishingMap.chainIds.Contains($cid))
                         $isBlocker = ($null -ne $finishingMap -and $finishingMap.blockerIds.Contains($cid))
-                        $v = Get-SpecAutoSkip -Record $cand -SpecText $specText -SelfId $cid -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState -InReleaseChain $inChain -IsBlocker $isBlocker
+                        $isPinned = $portfolioPinnedSet.Contains($cid)
+                        $v = Get-SpecAutoSkip -Record $cand -SpecText $specText -SelfId $cid -Catalog $autoSkipCatalog -ReleasePrepState $releasePrepState -InReleaseChain $inChain -IsBlocker $isBlocker -IsPinned $isPinned
                         $verdictReason = $v.AutoSkip
                         $verdictDetail = $v.AutoSkipReason
                     }

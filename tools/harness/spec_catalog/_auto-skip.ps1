@@ -211,7 +211,8 @@ function Get-SpecAutoSkip {
         $Frontmatter,
         $ReleasePrepState = $null,
         [bool] $InReleaseChain = $false,
-        [bool] $IsBlocker = $false
+        [bool] $IsBlocker = $false,
+        [bool] $IsPinned = $false
     )
     if ($null -eq $Frontmatter) { $Frontmatter = Get-SpecFrontmatter -SpecText $SpecText }
     if (-not $SelfId) { $SelfId = [string](Get-AutoSkipField $Record 'id') }
@@ -293,7 +294,7 @@ function Get-SpecAutoSkip {
             $autoSkip = $stageHold.reason
             $autoSkipReason = $stageHold.detail
         }
-        elseif ([bool](Get-ReleasePrepProp $ReleasePrepState 'open' $false) -and
+        elseif (-not $IsPinned -and [bool](Get-ReleasePrepProp $ReleasePrepState 'open' $false) -and
             (Test-ReleasePrepTicketIsNewEpic -Record $Record -SpecText $SpecText -InReleaseChain $InReleaseChain -IsBlocker $IsBlocker)) {
             $autoSkip = 'finishing-new-epic'
             $autoSkipReason = 'Held while repository is finishing a release (new epic; lift release-prep or run by explicit id)'

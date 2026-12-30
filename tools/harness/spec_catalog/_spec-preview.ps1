@@ -68,7 +68,8 @@ function Get-SpecPreview {
         $Catalog,
         $ReleasePrepState = $null,
         [Nullable[bool]] $InReleaseChain = $null,
-        [Nullable[bool]] $IsBlocker = $null
+        [Nullable[bool]] $IsBlocker = $null,
+        [bool] $IsPinned = $false
     )
 
     # 2. Spec body.
@@ -117,7 +118,7 @@ function Get-SpecPreview {
         }
         catch { }
     }
-    $verdict = Get-SpecAutoSkip -Record $Record -SpecText $specText -SelfId $Id -Catalog $Catalog -Frontmatter $frontmatter -ReleasePrepState $ReleasePrepState -InReleaseChain $effInChain -IsBlocker $effIsBlocker
+    $verdict = Get-SpecAutoSkip -Record $Record -SpecText $specText -SelfId $Id -Catalog $Catalog -Frontmatter $frontmatter -ReleasePrepState $ReleasePrepState -InReleaseChain $effInChain -IsBlocker $effIsBlocker -IsPinned $IsPinned
 
     # 9. Research item counts, by the closing gate's definition (S1621). An item counts as open iff its status line
     # says so - heading found by text, never by the number 6. The subset naming no carrier ticket is exactly what

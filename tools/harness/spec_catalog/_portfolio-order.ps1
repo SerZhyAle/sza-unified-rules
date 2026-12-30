@@ -44,7 +44,7 @@ function Invoke-SzaDirtyAutoFlush {
 
 function Get-PortfolioQueueOrder {
     param([Parameter(Mandatory)][string] $ProjectRoot, [string] $PortfolioRoot = '')
-    $out = @{ key = $null; file = $null; ids = [string[]]@() }
+    $out = @{ key = $null; file = $null; ids = [string[]]@(); pinnedIds = [string[]]@() }
     try {
         $root = $PortfolioRoot
         if ([string]::IsNullOrWhiteSpace($root)) { $root = [string]$env:SZA_PORTFOLIO_ROOT }
@@ -89,12 +89,16 @@ function Get-PortfolioQueueOrder {
             $m = [regex]::Match(($body -split '\s+', 2)[0], '^(?<repo>[a-z][a-z0-9-]*):(?<id>[^\s:#_*]+)(?:_[^\s#]*)?$')
             # A repeated id is dropped here, in file order and before the sort: its first line in the file is its place.
             if ($m.Success -and $m.Groups['repo'].Value -ceq $out.key -and $seen.Add($m.Groups['id'].Value)) {
-                $rows.Add([pscustomobject]@{ package = $package; line = $lineNo; id = $m.Groups['id'].Value })
+                $isPinned = [regex]::IsMatch($line, '(?:^|\s)#\s*pin\b')
+                $rows.Add([pscustomobject]@{ package = $package; line = $lineNo; id = $m.Groups['id'].Value; pinned = $isPinned })
             }
         }
-        $out.ids = [string[]]@($rows | Sort-Object -Stable -Property package, line | ForEach-Object { [string]$_.id })
+        $sortedRows = @($rows | Sort-Object -Stable -Property package, line)
+        $out.ids = [string[]]@($sortedRows | ForEach-Object { [string]$_.id })
+        $out.pinnedIds = [string[]]@($sortedRows | Where-Object { $_.pinned } | ForEach-Object { [string]$_.id })
     } catch {
         $out.ids = [string[]]@()   # any doubt reads as "the queue file gives no order": the caller keeps the repository's own plan
+        $out.pinnedIds = [string[]]@()
     }
     return $out
 }

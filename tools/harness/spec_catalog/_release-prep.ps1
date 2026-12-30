@@ -1,4 +1,4 @@
-# Shared per-repository release preparation state and stage-header helpers (TASK-FLOW 0.82 section 57, CANONR-0709).
+﻿# Shared per-repository release preparation state and stage-header helpers (TASK-FLOW 0.82 section 57, CANONR-0709).
 #
 # Dot-sourced, never invoked: defines functions only, sets no strict mode and holds no mutable state across calls,
 # so both strict-mode callers (spec-next-preflight.ps1, _rank-projection.ps1, pq.ps1, ship-package.ps1) and
@@ -29,6 +29,9 @@ $script:ReleasePrepEligibleStatuses = @(
     'Partial', 'Broken', 'BlockByOtherTask'
 )
 $script:ReleasePrepUnstartedStatuses = @('Draft', 'Approved', 'Tactical')
+$script:ReleasePrepClosedStatuses = @('Implemented', 'Verified', 'BlockNeedUserTest', 'Archived', 'Closed')
+$script:ReleasePrepClosedStatusLineRx = [regex]::new('"status"\s*:\s*"(?:Implemented|Verified|BlockNeedUserTest|Archived|Closed)"', [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+$script:ReleasePrepDefaultJournal = $null
 $script:ReleasePrepReleaseWords = [Collections.Generic.HashSet[string]]::new([string[]]@('release', 'releases', 'publish', 'publication'), [StringComparer]::OrdinalIgnoreCase)
 $script:ReleasePrepNotReleaseWords = [Collections.Generic.HashSet[string]]::new([string[]]@('gate', 'gates', 'walk', 'walks', 'check', 'checks', 'verify', 'verification', 'test', 'tests', 'audit', 'audits'), [StringComparer]::OrdinalIgnoreCase)
 $script:ReleasePrepDefectWords = [Collections.Generic.HashSet[string]]::new([string[]]@('bug', 'bugfix', 'hotfix', 'defect', 'crash', 'regression'), [StringComparer]::OrdinalIgnoreCase)
@@ -627,6 +630,227 @@ function Test-ReleasePrepTicketIsNewEpic {
     return ((Get-ReleasePrepComplexityGrade -SpecText $SpecText) -ge 50)
 }
 
+function Get-ReleasePrepDefaultJournalPath {
+    if ($null -ne $script:ReleasePrepDefaultJournal) { return $script:ReleasePrepDefaultJournal }
+    $defaults = $ExecutionContext.SessionState.PSVariable.GetValue('script:SzaProfileDefaults')
+    if ($null -eq $defaults) {
+        $profileScript = Join-Path $PSScriptRoot '..\_profile.ps1'
+        if (Test-Path -LiteralPath $profileScript -PathType Leaf) {
+            try {
+                $defaults = New-Module -ArgumentList $profileScript -ReturnResult -ScriptBlock {
+                    param($ScriptPath)
+                    . $ScriptPath
+                    $script:SzaProfileDefaults
+                }
+            }
+            catch { $defaults = $null }
+        }
+    }
+    $journal = ''
+    if ($null -ne $defaults) {
+        $pathsObj = Get-ReleasePrepProp $defaults 'paths' $null
+        $journal = [string](Get-ReleasePrepProp $pathsObj 'journal' '')
+    }
+    $script:ReleasePrepDefaultJournal = $journal
+    return $journal
+}
+
+function Read-ReleasePrepCachedText {
+    param([Parameter(Mandatory)][string]$FullPath, $Store = $null)
+    $info = [IO.FileInfo]::new($FullPath) # native-guard: loop site, a wrapper call costs about 21 ms per pass
+    if (-not $info.Exists) { return '' }
+    $held = $null
+    if ($null -ne $Store -and $Store.Map.TryGetValue($info.FullName, [ref]$held) -and
+        $held.Length -eq $info.Length -and $held.Ticks -eq $info.LastWriteTimeUtc.Ticks) {
+        return [string]$held.Text
+    }
+    try { return (Read-ReleasePrepSharedText -Path $FullPath) } catch { return '' }
+}
+
+function Get-ReleasePrepExternalBlockerIds {
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [AllowNull()][AllowEmptyString()][string]$PortfolioRoot = '',
+        [AllowNull()][AllowEmptyCollection()][object[]]$Repos = $null
+    )
+    try {
+        if (-not (Test-Path -LiteralPath 'Function:\Get-QualifiedBlockerLinks')) { return [string[]]@() }
+        $rawRepos = $null
+        if ($null -ne $Repos -and @($Repos).Count -gt 0) {
+            $rawRepos = @($Repos)
+        }
+        else {
+            $pRoot = $PortfolioRoot
+            if ([string]::IsNullOrWhiteSpace($pRoot)) { $pRoot = [string]$env:SZA_PORTFOLIO_ROOT }
+            if ([string]::IsNullOrWhiteSpace($pRoot)) { $pRoot = Join-Path (Join-Path $env:USERPROFILE '.sza') 'portfolio' }
+            $regFile = Join-Path $pRoot 'repos.json'
+            if (-not [IO.File]::Exists($regFile)) { return [string[]]@() } # native-guard: once per finishing lookup
+            $regStore = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
+            $regText = Read-ReleasePrepCachedText -FullPath ([IO.Path]::GetFullPath($regFile)) -Store $regStore
+            if (-not $regText) { return [string[]]@() }
+            $regDoc = ConvertFrom-Json -InputObject $regText -ErrorAction Stop
+            $rawRepos = @(Get-ReleasePrepProp $regDoc 'repos' @())
+        }
+        if ($null -eq $rawRepos -or $rawRepos.Count -eq 0) { return [string[]]@() }
+
+        $wantRoot = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\', '/')
+        $normRepos = [Collections.Generic.List[object]]::new()
+        $selfKey = ''
+        foreach ($r in $rawRepos) {
+            if ($null -eq $r) { continue }
+            $rk = [string](Get-ReleasePrepProp $r 'key' '')
+            $rp = [string](Get-ReleasePrepProp $r 'path' '')
+            if (-not $rk -or -not $rp) { continue }
+            try { $nr = [IO.Path]::GetFullPath($rp).TrimEnd('\', '/') } catch { continue }
+            $normRepos.Add([pscustomobject]@{ key = $rk; path = $nr })
+            if (-not $selfKey -and $nr -ieq $wantRoot) { $selfKey = $rk }
+        }
+        if ($normRepos.Count -le 1 -or -not $selfKey) { return [string[]]@() }
+
+        $memo = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaRankMemo')
+        $memoKey = ''
+        if ($null -ne $memo) {
+            $memoKey = 'extBlockerMap|' + (@($normRepos | Sort-Object { $_.key } | ForEach-Object { "$($_.key)=$($_.path)" }) -join ';')
+            if ($memo.ContainsKey($memoKey)) {
+                $cachedMap = $memo[$memoKey]
+                if ($cachedMap.ContainsKey($selfKey)) { return [string[]]@($cachedMap[$selfKey]) }
+                return [string[]]@()
+            }
+        }
+        $scanAll = ($null -ne $memo)
+        $selfNeedle = "$selfKey`:"
+        $defaultJournal = Get-ReleasePrepDefaultJournalPath
+        $hasTextCache = (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache')
+
+        $scanRepos = [Collections.Generic.List[object]]::new()
+        $initialBatchPaths = [Collections.Generic.List[string]]::new()
+        $defaultJournalSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($nr in $normRepos) {
+            if (-not $scanAll -and $nr.key -ieq $selfKey) { continue }
+            if (-not [IO.Directory]::Exists($nr.path)) { continue } # native-guard: once per registered repo per scan
+            $scanRepos.Add($nr)
+            $pp = Join-Path $nr.path '.sza-profile.json'
+            if ([IO.File]::Exists($pp)) { $initialBatchPaths.Add([IO.Path]::GetFullPath($pp)) } # native-guard: once per registered repo per scan
+            if ($defaultJournal) {
+                $djFull = if ([IO.Path]::IsPathFullyQualified($defaultJournal)) { [IO.Path]::GetFullPath($defaultJournal) } else { [IO.Path]::GetFullPath((Join-Path $nr.path $defaultJournal)) }
+                if ([IO.File]::Exists($djFull)) { # native-guard: once per registered repo per scan
+                    $initialBatchPaths.Add($djFull)
+                    $null = $defaultJournalSet.Add($djFull)
+                }
+            }
+        }
+        if ($hasTextCache -and $initialBatchPaths.Count -gt 0) {
+            Add-SzaFileDoTextCache -Path ([string[]]$initialBatchPaths.ToArray())
+        }
+        $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
+
+        $journalTargets = [Collections.Generic.List[object]]::new()
+        $customJournalPaths = [Collections.Generic.List[string]]::new()
+        foreach ($nr in $scanRepos) {
+            $jRel = $defaultJournal
+            $pp = [IO.Path]::GetFullPath((Join-Path $nr.path '.sza-profile.json'))
+            if ([IO.File]::Exists($pp)) { # native-guard: once per registered repo per scan
+                $pText = Read-ReleasePrepCachedText -FullPath $pp -Store $store
+                if ($pText) {
+                    try {
+                        $pObj = ConvertFrom-Json -InputObject $pText -ErrorAction Stop
+                        $pPaths = Get-ReleasePrepProp $pObj 'paths' $null
+                        $pj = [string](Get-ReleasePrepProp $pPaths 'journal' '')
+                        if ($pj) { $jRel = $pj }
+                    }
+                    catch { }
+                }
+            }
+            if (-not $jRel) { continue }
+            $jFull = if ([IO.Path]::IsPathFullyQualified($jRel)) { [IO.Path]::GetFullPath($jRel) } else { [IO.Path]::GetFullPath((Join-Path $nr.path $jRel)) }
+            if ([IO.File]::Exists($jFull)) { # native-guard: once per registered repo per scan
+                $journalTargets.Add([pscustomobject]@{ key = $nr.key; path = $nr.path; journal = $jFull })
+                if (-not $defaultJournalSet.Contains($jFull)) { $customJournalPaths.Add($jFull) }
+            }
+        }
+        if ($hasTextCache -and $customJournalPaths.Count -gt 0) {
+            Add-SzaFileDoTextCache -Path ([string[]]$customJournalPaths.ToArray())
+        }
+        $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
+
+        $extMap = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        $addExt = {
+            param([string]$TargetKey, [string]$TicketId)
+            if (-not $TargetKey -or -not $TicketId) { return }
+            if (-not $extMap.ContainsKey($TargetKey)) {
+                $extMap[$TargetKey] = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            }
+            $null = $extMap[$TargetKey].Add($TicketId)
+        }
+
+        $openRows = [Collections.Generic.List[object]]::new()
+        $specPaths = [Collections.Generic.List[string]]::new()
+        foreach ($jt in $journalTargets) {
+            $jText = Read-ReleasePrepCachedText -FullPath $jt.journal -Store $store
+            if (-not $jText) { continue }
+            foreach ($line in ($jText -split "`r?`n")) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                if ($script:ReleasePrepClosedStatusLineRx.IsMatch($line)) { continue }
+                try { $rec = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }
+                $status = [string](Get-ReleasePrepProp $rec 'status' '')
+                if (-not $status -or $script:ReleasePrepClosedStatuses -ccontains $status) { continue }
+                $note = [string](Get-ReleasePrepProp $rec 'statusNote' '')
+                if ($note -and ($note.IndexOf('blocker', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                    $note.IndexOf('блокер', [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+                    if ($scanAll -or $note.IndexOf($selfNeedle, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                        foreach ($pair in @(Get-QualifiedBlockerLinks -SpecText '' -StatusNote $note)) {
+                            $bk, $bi = ([string]$pair) -split ':', 2
+                            if ($bk -and $bi -and $bk -ine $jt.key) { & $addExt $bk $bi }
+                        }
+                    }
+                }
+                $fileRel = [string](Get-ReleasePrepProp $rec 'file' '')
+                if ($fileRel) {
+                    $sFull = if ([IO.Path]::IsPathFullyQualified($fileRel)) { [IO.Path]::GetFullPath($fileRel) } else { [IO.Path]::GetFullPath((Join-Path $jt.path $fileRel)) }
+                    if ([IO.File]::Exists($sFull)) { # native-guard: loop site, a wrapper call costs about 21 ms per pass
+                        $openRows.Add([pscustomobject]@{ key = $jt.key; file = $sFull })
+                        $specPaths.Add($sFull)
+                    }
+                }
+            }
+        }
+        if ($hasTextCache -and $specPaths.Count -gt 0) {
+            Add-SzaFileDoTextCache -Path ([string[]]$specPaths.ToArray())
+        }
+        $store = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
+
+        foreach ($row in $openRows) {
+            $sText = Read-ReleasePrepCachedText -FullPath $row.file -Store $store
+            if (-not $sText) { continue }
+            if ($sText.IndexOf('blocker', [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+                $sText.IndexOf('блокер', [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            if (-not $scanAll -and $sText.IndexOf($selfNeedle, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            foreach ($pair in @(Get-QualifiedBlockerLinks -SpecText $sText -StatusNote '')) {
+                $bk, $bi = ([string]$pair) -split ':', 2
+                if ($bk -and $bi -and $bk -ine $row.key) { & $addExt $bk $bi }
+            }
+        }
+
+        if ($scanAll) {
+            $resultMap = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($k in @($extMap.Keys)) {
+                $arr = [string[]]@($extMap[$k] | Sort-Object)
+                $resultMap[$k] = $arr
+            }
+            $memo[$memoKey] = $resultMap
+            if ($resultMap.ContainsKey($selfKey)) { return [string[]]@($resultMap[$selfKey]) }
+            return [string[]]@()
+        }
+        if ($extMap.ContainsKey($selfKey)) {
+            return [string[]]@($extMap[$selfKey] | Sort-Object)
+        }
+        return [string[]]@()
+    }
+    catch {
+        return [string[]]@()
+    }
+}
+
 function Get-ReleasePrepFinishingMap {
     param(
         [AllowNull()][AllowEmptyCollection()][object[]]$Records = @(),
@@ -732,6 +956,7 @@ function Get-ReleasePrepFinishingMap {
         $blockersOf[$id] = $list
     }
 
+    $hasExplicitExternal = $PSBoundParameters.ContainsKey('ExternalBlockerIds')
     foreach ($extId in @($ExternalBlockerIds)) {
         if (-not $extId) { continue }
         $resolved = if ($byId.ContainsKey($extId)) { [string](Get-ReleasePrepProp $byId[$extId] 'id' $extId) } elseif ($aliasToId.ContainsKey($extId)) { $aliasToId[$extId] } else { '' }
@@ -771,6 +996,27 @@ function Get-ReleasePrepFinishingMap {
         if ($blockersOf.ContainsKey($cur)) {
             foreach ($bId in $blockersOf[$cur]) {
                 if ($chainIds.Add($bId)) { $queue.Enqueue($bId) }
+            }
+        }
+    }
+
+    if (-not $hasExplicitExternal -and [bool](Get-ReleasePrepProp $State 'open' $false)) {
+        $hasNewEpicCandidate = $false
+        for ($i = 0; $i -lt $eligible.Count; $i++) {
+            $rec = $eligible[$i]
+            $id = [string](Get-ReleasePrepProp $rec 'id' '')
+            if ($chainIds.Contains($id)) { continue }
+            if (Test-ReleasePrepTicketIsDefect -Record $rec -Facts $factsList[$i]) { continue }
+            if (Test-ReleasePrepTicketIsNewEpic -Record $rec -SpecText $specTexts[$id] -Facts $factsList[$i] -InReleaseChain $false -IsBlocker ($blockerIds.Contains($id)) -NotReleaseOrDefect) {
+                $hasNewEpicCandidate = $true
+                break
+            }
+        }
+        if ($hasNewEpicCandidate) {
+            foreach ($extId in @(Get-ReleasePrepExternalBlockerIds -ProjectRoot $ProjectRoot)) {
+                if (-not $extId) { continue }
+                $resolved = if ($byId.ContainsKey($extId)) { [string](Get-ReleasePrepProp $byId[$extId] 'id' $extId) } elseif ($aliasToId.ContainsKey($extId)) { $aliasToId[$extId] } else { '' }
+                if ($resolved) { $null = $blockerIds.Add($resolved) }
             }
         }
     }

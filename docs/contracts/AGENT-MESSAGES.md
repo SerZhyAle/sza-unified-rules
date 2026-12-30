@@ -51,6 +51,10 @@ existing per-project activity streams:
   (`hooks/muse-tool-call.ps1`, `.muse-plugin/plugin.json`), and Codex (`templates/codex-hooks.json`,
   `tools/install-codex-hooks.ps1`, requiring `/hooks` trust approval, with `filedo:FILEDO-1914` answer-note
   fallback).
+- A `project` target is matched against `SZA_PROJECT_KEY`, else the key of the repository in the activity registry
+  (`repos.json`), else the profile name. The queue runner gives every pass `SZA_AGENT_ID` and `SZA_PROJECT_KEY`.
+- The agents' own rule (when to write, whom to address, what the reader does) is the section `Messages between agents`
+  of `templates/agent-rules.md`; `tools/agent-messages-live-check.ps1` proves delivery and confirmation on real passes.
 
 ## Pointers and references
 

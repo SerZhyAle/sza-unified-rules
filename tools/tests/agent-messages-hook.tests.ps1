@@ -480,6 +480,22 @@ try {
     $rCliCfg = Invoke-HookInProcess $guardHook (Claude-Payload 'Edit' @{ file_path = (Join-Path $fakeRepo 'src\app.ps1'); old_string = 'a'; new_string = 'b' } $fakeRepo)
     Assert-True 'cli-settings.json resolves messagesDir and *Env' ($rCliCfg.Code -eq 0 -and $rCliCfg.Out -match 'msg-cfg-01') "out=$($rCliCfg.Out)"
 
+    # A project message names the registry key, which differs from the profile name (CANONR-1505)
+    $regStore = New-MsgStore 'registry'
+    $regState = Join-Path $scratch 'fd-state-reg'
+    $regFile = Join-Path $scratch 'repos.json'
+    Add-MsgFile -StoreRoot $regStore -FileName "$(StampUtc $now)_stop_project_reg-key_msg-reg-01.json" -Body (
+        New-MsgBody -Id 'msg-reg-01' -Kind 'stop' -TargetType 'project' -TargetValue 'reg-key' -Text 'By registry key.'
+    ) | Out-Null
+    Write-Utf8NoBom -Path $regFile (@{ repos = @(@{ key = 'other'; path = 'Z:\none' }, @{ key = 'reg-key'; path = $fakeRepo.ToUpperInvariant() }) } | ConvertTo-Json -Depth 4)
+    Write-Utf8NoBom -Path (Join-Path $regState 'cli-settings.json') (@{
+        agents = @{ messagesDir = $regStore; idEnv = @('CUSTOM_TEST_ID'); activityRegistry = @{ path = $regFile; subDir = 'temp/AGENT-CHAT' } }
+    } | ConvertTo-Json -Depth 5)
+    $env:FILEDO_STATE_DIR = $regState
+    $rReg = Invoke-HookInProcess $guardHook (Claude-Payload 'Edit' @{ file_path = (Join-Path $fakeRepo 'src\app.ps1'); old_string = 'a'; new_string = 'b' } $fakeRepo)
+    Assert-True 'project message matches the registry key of the repository' ($rReg.Code -eq 2 -and $rReg.Err -match 'msg-reg-01') "code=$($rReg.Code) err=$($rReg.Err)"
+    $env:FILEDO_STATE_DIR = $fdState
+
     # SZA_AGENT_MESSAGES_DIR overrides cli-settings.json
     $emptyOverride = New-MsgStore 'override-empty'
     $env:SZA_AGENT_MESSAGES_DIR = $emptyOverride

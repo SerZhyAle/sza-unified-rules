@@ -209,13 +209,15 @@ function Test-AndroidVolumeKey {
 
 function Test-AndroidVolumeShellSegment {
     param([string]$Segment)
-    $s = $Segment.Trim()
-    while ($s -match '^(?:(?:sh|su)(?:\s+(?!-c\b)\S+)*\s+-c)\s+(?<inner>.+)$') {
+    # A device-side path or an su/sh wrapper must not hide the command (same forms as guard-host-gui).
+    $binPath = '^/(?:system/)?bin/'
+    $s = $Segment.Trim() -replace $binPath, ''
+    while ($s -match '^(?:(?:sh|su)(?:\s+(?!-c\b)\S+)*\s+-c|su\s+(?:0|root))\s+(?<inner>.+)$') {
         $inner = $Matches['inner'].Trim()
         if ($inner.Length -ge 2 -and (($inner.StartsWith('"') -and $inner.EndsWith('"')) -or ($inner.StartsWith("'") -and $inner.EndsWith("'")))) {
             $inner = $inner.Substring(1, $inner.Length - 2).Trim()
         }
-        $s = $inner
+        $s = $inner -replace $binPath, ''
     }
     if (-not $s) {
         return [pscustomobject]@{ isVolume = $false; mutates = $false; raises = $false; stream = $null; reason = '' }

@@ -194,6 +194,17 @@ exit 0
     Assert-Equal (@(Add-PassStablePrefixFlag -ChildArgs @('-p', 'x') -HelpLists $true) -join '|') '-p|x' 'SZA_PQ_STABLE_PREFIX=0 keeps the earlier arguments'
     $env:SZA_PQ_STABLE_PREFIX = $null
 
+    # --- 7. CANONR-1505: a Codex launch hands the pass identity to its FileDO server ------------------------------
+    $toml = Join-Path $scratch 'codex-config.toml'
+    $idArg = "mcp_servers.filedo.env_vars=['SZA_AGENT_ID','SZA_PROJECT_KEY','SZA_PASS_TICKET']"
+    [IO.File]::WriteAllText($toml, "model = `"x`"`n[mcp_servers.filedo]`ncommand = `"filedo`"`nargs = [`"mcp`"]`n`n[mcp_servers.other]`nenv_vars = [`"A`"]`n")
+    Assert-Equal (@(Add-PassCodexMessageIdentity -ChildArgs @('exec', 'x') -ConfigPath $toml) -join '|') "exec|x|--config|$idArg" 'a Codex launch names the identity variables'
+    Assert-Equal (@(Add-PassCodexMessageIdentity -ChildArgs @('exec', 'x', '--config', $idArg) -ConfigPath $toml) -join '|') "exec|x|--config|$idArg" 'the identity is never given twice'
+    [IO.File]::WriteAllText($toml, "[mcp_servers.filedo]`ncommand = `"filedo`"`nenv_vars = [`"A`"]`n")
+    Assert-Equal (@(Add-PassCodexMessageIdentity -ChildArgs @('exec', 'x') -ConfigPath $toml) -join '|') 'exec|x' 'env_vars of the owner config stay as they are'
+    [IO.File]::WriteAllText($toml, "[mcp_servers.other]`ncommand = `"y`"`n")
+    Assert-Equal (@(Add-PassCodexMessageIdentity -ChildArgs @('exec', 'x') -ConfigPath $toml) -join '|') 'exec|x' 'no filedo server, no argument'
+
 }
 finally {
     $env:SZA_PROJECT_ROOT = $priorProject

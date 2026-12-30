@@ -15,6 +15,10 @@
          pq finish -Json reports releaseChain and heldNewEpics; pq finish alpha -Lift clears it and overrides stale
          finishing-new-epic skip-cache entries.
       6. PQShell parity: PortfolioState.vb and MainForm.vb expose finishing chain count/summary and keep release-prep markers.
+      7. Pinned unstarted epic (# pin) bypasses finishing-new-epic only in dispatcher (list and rank) and local picker,
+         while stage-release-prep-docs and stage-after-release remain enforced.
+      8. Cross-repository blocker epic is dispatched in both local picker and dispatcher (list and rank) while the
+         waiting ticket in another registered repository is open, and held again once that waiting ticket closes.
 
     Throwaway sandbox directory and SZA_PORTFOLIO_ROOT; touches no real repository or portfolio state.
     -KeepScratch leaves the sandbox for inspection.
@@ -312,6 +316,197 @@ try {
                      $psVb.Contains('Function GetReleasePrepState(')) 'PortfolioState.vb missing finishing or release-prep members'
         Assert-That ($mfVb.Contains('finishing, prep: {r.ReleasePrepPhase}') -and
                      $mfVb.Contains('Release preparation open - finishing release')) 'MainForm.vb missing finishing display strings'
+    }
+
+    Test-Case '7. pinned unstarted epic bypasses finishing-new-epic only (not stage-release-prep-docs or window-freeze)' {
+        $prevPortfolio = [Environment]::GetEnvironmentVariable('SZA_PORTFOLIO_ROOT')
+        $prevProject = [Environment]::GetEnvironmentVariable('SZA_PROJECT_ROOT')
+        $prevPicker = [Environment]::GetEnvironmentVariable('SZA_PQ_PICKER')
+        try {
+            $pinPortfolio = Join-Path $scratch 'portfolio-pin'
+            New-Item -ItemType Directory -Path $pinPortfolio -Force | Out-Null
+            $pinTickets = @(
+                [pscustomobject]@{ id = 'PP0001'; slug = 'pinned-new-epic';    status = 'Draft'; pri = 80; source = 'robot'; kind = 'finding'; complexity = '75 - pinned new epic' }
+                [pscustomobject]@{ id = 'PP0002'; slug = 'pinned-docs-stage';  status = 'Draft'; pri = 90; source = 'robot'; kind = 'finding'; stage = 'release-prep-docs'; complexity = '60 - docs stage' }
+                [pscustomobject]@{ id = 'PP0003'; slug = 'pinned-after-rel';   status = 'Draft'; pri = 85; source = 'robot'; kind = 'finding'; stage = 'after-release'; complexity = '60 - after release' }
+                [pscustomobject]@{ id = 'PP0004'; slug = 'unpinned-new-epic';  status = 'Draft'; pri = 95; source = 'robot'; kind = 'finding'; complexity = '75 - unpinned new epic' }
+            )
+            $repoPin = New-SandboxRepo (Join-Path $scratch 'repo-pin') 'PP' $pinTickets
+            $null = Open-ReleasePrepState -SpecsDir (Join-Path $repoPin 'PLAN') -Phase 'runs' -Note 'pin test'
+            $pinQp = Join-Path $pinPortfolio 'PORTFOLIO_QUEUE.md'
+            Write-Utf8 $pinQp "1`npinrepo:PP0002_pinned-docs-stage  # pin`npinrepo:PP0003_pinned-after-rel  # pin`npinrepo:PP0001_pinned-new-epic  # pin`npinrepo:PP0004_unpinned-new-epic`n"
+            $pinRegList = [ordered]@{
+                schemaVersion = '1.0'
+                permissionMode = 'acceptEdits'
+                maxWorkers = 2
+                queueOrder = 'list'
+                repos = @([ordered]@{ key = 'pinrepo'; path = $repoPin; enabled = $true; rank = 10 })
+            }
+            $pinRegRank = [ordered]@{
+                schemaVersion = '1.0'
+                permissionMode = 'acceptEdits'
+                maxWorkers = 2
+                queueOrder = 'rank'
+                repos = @([ordered]@{ key = 'pinrepo'; path = $repoPin; enabled = $true; rank = 10 })
+            }
+            Write-Utf8 (Join-Path $pinPortfolio 'repos.json') (($pinRegList | ConvertTo-Json -Depth 6) + "`n")
+            [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $pinPortfolio)
+            $pinListObj = (Read-PqRegistry).registry
+            $pinRankObj = (ConvertFrom-Json -InputObject ($pinRegRank | ConvertTo-Json -Depth 6))
+
+            # Dispatcher list mode in phase runs: PP0001 offered, PP0002 stage-release-prep-docs, PP0004 finishing-new-epic.
+            $rList = Get-PqNextRank -Registry $pinListObj -HarnessRoot $harness -Slots 4 -CheckXrepo
+            $listCands = @($rList.candidates | Where-Object { $_.repo -ceq 'pinrepo' } | ForEach-Object { $_.id })
+            Assert-That ($listCands -ccontains 'PP0001') "list mode must dispatch pinned PP0001, got $($listCands -join ',')"
+            Assert-That ($listCands -cnotcontains 'PP0002' -and $listCands -cnotcontains 'PP0004') "list mode must hold PP0002 and PP0004, got $($listCands -join ',')"
+            $w2 = @($rList.walk | Where-Object { $_.id -ceq 'PP0002' })
+            $w4 = @($rList.walk | Where-Object { $_.id -ceq 'PP0004' })
+            Assert-That ($w2.Count -eq 1 -and $w2[0].state -ceq 'notOffered' -and $w2[0].why -ceq 'stage-release-prep-docs') "PP0002 must stay stage-release-prep-docs, got $($w2 | ConvertTo-Json -Compress)"
+            Assert-That ($w4.Count -eq 1 -and $w4[0].state -ceq 'notOffered' -and $w4[0].why -ceq 'finishing-new-epic') "PP0004 must stay finishing-new-epic, got $($w4 | ConvertTo-Json -Compress)"
+
+            # Dispatcher rank mode in phase runs.
+            $rRank = Get-PqNextRank -Registry $pinRankObj -HarnessRoot $harness -Slots 4 -CheckXrepo
+            $rankCands = @($rRank.candidates | Where-Object { $_.repo -ceq 'pinrepo' } | ForEach-Object { $_.id })
+            Assert-That ($rankCands -ccontains 'PP0001') "rank mode must dispatch pinned PP0001, got $($rankCands -join ',')"
+            Assert-That ($rankCands -cnotcontains 'PP0002' -and $rankCands -cnotcontains 'PP0004') "rank mode must hold PP0002 and PP0004, got $($rankCands -join ',')"
+            $rw2 = @($rRank.walk | Where-Object { $_.id -ceq 'PP0002' })
+            $rw4 = @($rRank.walk | Where-Object { $_.id -ceq 'PP0004' })
+            Assert-That ($rw2.Count -eq 1 -and $rw2[0].state -ceq 'notOffered' -and $rw2[0].why -ceq 'stage-release-prep-docs') "rank mode PP0002 must stay stage-release-prep-docs, got $($rw2 | ConvertTo-Json -Compress)"
+            Assert-That ($rw4.Count -eq 1 -and $rw4[0].state -ceq 'notOffered' -and $rw4[0].why -ceq 'finishing-new-epic') "rank mode PP0004 must stay finishing-new-epic, got $($rw4 | ConvertTo-Json -Compress)"
+
+            # Local picker (SZA_PQ_PICKER unset): PP0001 passes, PP0002 stays stage-release-prep-docs, PP0004 stays finishing-new-epic.
+            [Environment]::SetEnvironmentVariable('SZA_PQ_PICKER', $null)
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $repoPin)
+            $mod = Get-PqPreflightModule -HarnessRoot $harness -InitRepoPath $repoPin
+            $localRuns = & $mod { Invoke-SpecNextRankProjection -CompleteScan }
+            $ls2 = @($localRuns.auto_skipped | Where-Object { $_.id -ceq 'PP0002' })
+            $ls4 = @($localRuns.auto_skipped | Where-Object { $_.id -ceq 'PP0004' })
+            $ls1 = @($localRuns.auto_skipped | Where-Object { $_.id -ceq 'PP0001' })
+            Assert-That ($ls1.Count -eq 0) "local picker must not skip pinned PP0001, got $($ls1 | ConvertTo-Json -Compress)"
+            Assert-That ($ls2.Count -eq 1 -and $ls2[0].reason -ceq 'stage-release-prep-docs') "local picker must keep PP0002 stage-release-prep-docs, got $($ls2 | ConvertTo-Json -Compress)"
+            Assert-That ($ls4.Count -eq 1 -and $ls4[0].reason -ceq 'finishing-new-epic') "local picker must keep PP0004 finishing-new-epic, got $($ls4 | ConvertTo-Json -Compress)"
+            Assert-That ($localRuns.selected.id -ceq 'PP0003') "local picker expected PP0003 selected first in runs (pinned above PP0001), got $($localRuns.selected.id)"
+
+            # Phase window-freeze: PP0001 still offered, pinned PP0003 held as stage-after-release, unpinned PP0004 held as finishing-new-epic.
+            $null = Set-ReleasePrepPhase -SpecsDir (Join-Path $repoPin 'PLAN') -Phase 'window-freeze'
+            $rFreeze = Get-PqNextRank -Registry $pinListObj -HarnessRoot $harness -Slots 4 -CheckXrepo
+            $frCands = @($rFreeze.candidates | Where-Object { $_.repo -ceq 'pinrepo' } | ForEach-Object { $_.id })
+            Assert-That ($frCands -ccontains 'PP0001' -and $frCands -cnotcontains 'PP0003' -and $frCands -cnotcontains 'PP0004') "window-freeze expected only PP0001, got $($frCands -join ',')"
+            $fw3 = @($rFreeze.walk | Where-Object { $_.id -ceq 'PP0003' })
+            $fw4 = @($rFreeze.walk | Where-Object { $_.id -ceq 'PP0004' })
+            Assert-That ($fw3.Count -eq 1 -and $fw3[0].state -ceq 'notOffered' -and $fw3[0].why -ceq 'stage-after-release') "PP0003 must stay stage-after-release in window-freeze, got $($fw3 | ConvertTo-Json -Compress)"
+            Assert-That ($fw4.Count -eq 1 -and $fw4[0].state -ceq 'notOffered' -and $fw4[0].why -ceq 'finishing-new-epic') "PP0004 must stay finishing-new-epic in window-freeze, got $($fw4 | ConvertTo-Json -Compress)"
+
+            $localFreeze = & $mod { Invoke-SpecNextRankProjection -CompleteScan }
+            $lf1 = @($localFreeze.auto_skipped | Where-Object { $_.id -ceq 'PP0001' })
+            $lf3 = @($localFreeze.auto_skipped | Where-Object { $_.id -ceq 'PP0003' })
+            $lf4 = @($localFreeze.auto_skipped | Where-Object { $_.id -ceq 'PP0004' })
+            Assert-That ($localFreeze.selected.id -ceq 'PP0002') "local picker expected PP0002 selected first in window-freeze (docs open, pinned above PP0001), got $($localFreeze.selected.id)"
+            Assert-That ($lf1.Count -eq 0) "local picker must not skip pinned PP0001 in window-freeze, got $($lf1 | ConvertTo-Json -Compress)"
+            Assert-That ($lf3.Count -eq 1 -and $lf3[0].reason -ceq 'stage-after-release') "local picker must keep PP0003 stage-after-release in window-freeze, got $($lf3 | ConvertTo-Json -Compress)"
+            Assert-That ($lf4.Count -eq 1 -and $lf4[0].reason -ceq 'finishing-new-epic') "local picker must keep PP0004 finishing-new-epic in window-freeze, got $($lf4 | ConvertTo-Json -Compress)"
+            $localFreezePin = & $mod { Invoke-SpecNextRankProjection -Exclude @('PP0002') -CompleteScan }
+            Assert-That ($localFreezePin.selected.id -ceq 'PP0001') "local picker expected PP0001 selected in window-freeze after excluding PP0002, got $($localFreezePin.selected.id)"
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $prevPortfolio)
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $prevProject)
+            [Environment]::SetEnvironmentVariable('SZA_PQ_PICKER', $prevPicker)
+        }
+    }
+
+    Test-Case '8. cross-repository blocker epic is dispatched in both dispatcher and picker' {
+        $prevPortfolio = [Environment]::GetEnvironmentVariable('SZA_PORTFOLIO_ROOT')
+        $prevProject = [Environment]::GetEnvironmentVariable('SZA_PROJECT_ROOT')
+        $prevPicker = [Environment]::GetEnvironmentVariable('SZA_PQ_PICKER')
+        try {
+            $xPortfolio = Join-Path $scratch 'portfolio-xrepo'
+            New-Item -ItemType Directory -Path $xPortfolio -Force | Out-Null
+            $targetTickets = @(
+                [pscustomobject]@{ id = 'TT0001'; slug = 'xrepo-blocker-epic';  status = 'Approved'; pri = 70; source = 'robot'; kind = 'finding'; complexity = '75 - blocks waiter:WW0001' }
+                [pscustomobject]@{ id = 'TT0002'; slug = 'unblocked-new-epic';  status = 'Approved'; pri = 90; source = 'robot'; kind = 'finding'; complexity = '75 - unblocked control' }
+                [pscustomobject]@{ id = 'TT0003'; slug = 'closed-waiter-epic';  status = 'Approved'; pri = 85; source = 'robot'; kind = 'finding'; complexity = '75 - only closed waiter' }
+            )
+            $waiterTickets = @(
+                [pscustomobject]@{ id = 'WW0001'; slug = 'open-waiting-task';   status = 'BlockByOtherTask'; pri = 80; source = 'robot'; kind = 'finding'; blocker = 'target:TT0001'; statusNote = 'Blocker: target:TT0001' }
+                [pscustomobject]@{ id = 'WW0002'; slug = 'closed-waiting-task'; status = 'Verified';         pri = 80; source = 'robot'; kind = 'finding'; blocker = 'target:TT0003' }
+            )
+            $repoTarget = New-SandboxRepo (Join-Path $scratch 'repo-target') 'TT' $targetTickets
+            $repoWaiter = New-SandboxRepo (Join-Path $scratch 'repo-waiter') 'WW' $waiterTickets
+            $null = Open-ReleasePrepState -SpecsDir (Join-Path $repoTarget 'PLAN') -Phase 'runs' -Note 'xrepo test'
+
+            $xQp = Join-Path $xPortfolio 'PORTFOLIO_QUEUE.md'
+            Write-Utf8 $xQp "1`ntarget:TT0002_unblocked-new-epic`ntarget:TT0003_closed-waiter-epic`ntarget:TT0001_xrepo-blocker-epic`nwaiter:WW0001_open-waiting-task`n"
+            $xRegList = [ordered]@{
+                schemaVersion = '1.0'
+                permissionMode = 'acceptEdits'
+                maxWorkers = 2
+                queueOrder = 'list'
+                repos = @(
+                    [ordered]@{ key = 'target'; path = $repoTarget; enabled = $true; rank = 10 }
+                    [ordered]@{ key = 'waiter'; path = $repoWaiter; enabled = $true; rank = 20 }
+                )
+            }
+            $xRegRank = [ordered]@{
+                schemaVersion = '1.0'
+                permissionMode = 'acceptEdits'
+                maxWorkers = 2
+                queueOrder = 'rank'
+                repos = @(
+                    [ordered]@{ key = 'target'; path = $repoTarget; enabled = $true; rank = 10 }
+                    [ordered]@{ key = 'waiter'; path = $repoWaiter; enabled = $true; rank = 20 }
+                )
+            }
+            Write-Utf8 (Join-Path $xPortfolio 'repos.json') (($xRegList | ConvertTo-Json -Depth 6) + "`n")
+            [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $xPortfolio)
+            $xListObj = (Read-PqRegistry).registry
+            $xRankObj = (ConvertFrom-Json -InputObject ($xRegRank | ConvertTo-Json -Depth 6))
+
+            # 1. Local picker selects TT0001 and skips TT0002/TT0003 as finishing-new-epic.
+            $pkT = Invoke-PqPicker -RepoPath $repoTarget -RankProjection
+            Assert-That ($pkT.ok -and $pkT.payload.selected.id -ceq 'TT0001') "target picker expected TT0001, got $($pkT.payload.selected.id)"
+            $skT2 = @($pkT.payload.auto_skipped | Where-Object { $_.id -ceq 'TT0002' -and $_.reason -ceq 'finishing-new-epic' })
+            $skT3 = @($pkT.payload.auto_skipped | Where-Object { $_.id -ceq 'TT0003' -and $_.reason -ceq 'finishing-new-epic' })
+            Assert-That ($skT2.Count -eq 1 -and $skT3.Count -eq 1) "TT0002 and TT0003 must be finishing-new-epic, got $($pkT.payload.auto_skipped | ConvertTo-Json -Compress)"
+
+            # 2. Dispatcher list and rank modes offer target:TT0001 and hold TT0002/TT0003.
+            $xList = Get-PqNextRank -Registry $xListObj -HarnessRoot $harness -Slots 4 -CheckXrepo
+            $xlCands = @($xList.candidates | Where-Object { $_.repo -ceq 'target' } | ForEach-Object { $_.id })
+            Assert-That (($xlCands -join ',') -ceq 'TT0001') "list mode expected target candidate TT0001, got $($xlCands -join ',')"
+            $xw2 = @($xList.walk | Where-Object { $_.id -ceq 'TT0002' })
+            $xw3 = @($xList.walk | Where-Object { $_.id -ceq 'TT0003' })
+            Assert-That ($xw2.Count -eq 1 -and $xw2[0].why -ceq 'finishing-new-epic' -and $xw3.Count -eq 1 -and $xw3[0].why -ceq 'finishing-new-epic') 'list mode must hold TT0002 and TT0003 as finishing-new-epic'
+
+            $xRank = Get-PqNextRank -Registry $xRankObj -HarnessRoot $harness -Slots 4 -CheckXrepo
+            $xrCands = @($xRank.candidates | Where-Object { $_.repo -ceq 'target' } | ForEach-Object { $_.id })
+            Assert-That (($xrCands -join ',') -ceq 'TT0001') "rank mode expected target candidate TT0001, got $($xrCands -join ',')"
+            $xrw2 = @($xRank.walk | Where-Object { $_.id -ceq 'TT0002' })
+            $xrw3 = @($xRank.walk | Where-Object { $_.id -ceq 'TT0003' })
+            Assert-That ($xrw2.Count -eq 1 -and $xrw2[0].why -ceq 'finishing-new-epic' -and $xrw3.Count -eq 1 -and $xrw3[0].why -ceq 'finishing-new-epic') 'rank mode must hold TT0002 and TT0003 as finishing-new-epic'
+
+            # 3. Dependency arrange keeps target:TT0001 before waiter:WW0001.
+            $xArr = Invoke-PqDependencyArrange -Path $xQp -Registry $xListObj
+            Assert-That $xArr.ok "xrepo arrange failed: $($xArr.message)"
+            $xq = Read-PqQueueFile -Path $xQp
+            $xKeys = @($xq.rows | ForEach-Object { "$($_.repo):$($_.id)" })
+            $iT1 = [array]::IndexOf($xKeys, 'target:TT0001')
+            $iW1 = [array]::IndexOf($xKeys, 'waiter:WW0001')
+            Assert-That ($iT1 -ge 0 -and $iW1 -gt $iT1) "expected target:TT0001 before waiter:WW0001, got $($xKeys -join ',')"
+
+            # 4. Closing waiter:WW0001 causes target:TT0001 to be held as finishing-new-epic again.
+            $wLedger = Join-Path $repoWaiter 'PLAN/spec-catalog.jsonl'
+            $wUpdated = [IO.File]::ReadAllText($wLedger).Replace('"id":"WW0001","name":"open-waiting-task","status":"BlockByOtherTask"', '"id":"WW0001","name":"open-waiting-task","status":"Implemented"')
+            Write-Utf8 $wLedger $wUpdated
+            $pkTAfter = Invoke-PqPicker -RepoPath $repoTarget -RankProjection
+            Assert-That ($pkTAfter.ok -and $null -eq $pkTAfter.payload.selected) "expected no target candidate after WW0001 closed, got $($pkTAfter.payload.selected.id)"
+            $skT1After = @($pkTAfter.payload.auto_skipped | Where-Object { $_.id -ceq 'TT0001' -and $_.reason -ceq 'finishing-new-epic' })
+            Assert-That ($skT1After.Count -eq 1) "TT0001 must be held as finishing-new-epic after WW0001 closes, got $($pkTAfter.payload.auto_skipped | ConvertTo-Json -Compress)"
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $prevPortfolio)
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $prevProject)
+            [Environment]::SetEnvironmentVariable('SZA_PQ_PICKER', $prevPicker)
+        }
     }
 }
 finally {

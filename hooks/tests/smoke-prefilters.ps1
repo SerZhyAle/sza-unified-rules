@@ -724,7 +724,16 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $amUnconfState 'cli-settings.json'), '{"agents":{}}', $utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $amConfState 'cli-settings.json'), (@{ agents = @{ messagesDir = $amAttnStore } } | ConvertTo-Json -Compress), $utf8NoBom)
 
+    # The shape of a live settings file: the nested activityRegistry object stands before messagesDir (CANONR-1505).
+    $amRegState = Join-Path $amRoot 'reg-state'
+    $amRegStore = Join-Path $amRoot 'reg-store'
+    $amRegFile = Join-Path $amRoot 'repos.json'
+    foreach ($d in @($amRegState, (Join-Path $amRegStore 'messages'))) { [void][System.IO.Directory]::CreateDirectory($d) }
+    [System.IO.File]::WriteAllText($amRegFile, ([ordered]@{ repos = @([ordered]@{ key = 'other'; path = 'Z:\none' }, [ordered]@{ key = 'reg-key'; path = $amRepo; rank = 1 }) } | ConvertTo-Json -Depth 4), $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $amRegState 'cli-settings.json'), ([ordered]@{ gateway = @{ enabled = $true }; agents = [ordered]@{ activityRegistry = [ordered]@{ path = $amRegFile; subDir = 'temp/AGENT-CHAT' }; messagesDir = $amRegStore; idEnv = @('SZA_AGENT_ID') } } | ConvertTo-Json -Depth 5), $utf8NoBom)
+
     $amStamp = '20261229T080000000Z'
+    [System.IO.File]::WriteAllText((Join-Path $amRegStore 'messages' "${amStamp}_stop_project_reg-key_m8.json"), '{}', $utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $amOtherProj 'messages' "${amStamp}_stop_project_other-proj_m1.json"), '{}', $utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $amOtherAgent 'messages' "${amStamp}_stop_agent_agent-beta_m2.json"), '{}', $utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $amOtherTicket 'messages' "${amStamp}_stop_ticket_DEMO-9999_m3.json"), '{}', $utf8NoBom)
@@ -773,6 +782,8 @@ try {
         "run_am hit_pause   pretool stub_ok   '$($amPauseStore.Replace('\', '/'))' '' ''"
         "run_am hit_info    pretool stub_ok   '$($amInfoStore.Replace('\', '/'))' '' ''"
         "run_am hit_attn    pretool stub_ok   ''                                '$($amConfState.Replace('\', '/'))' ''"
+        "run_am hit_reg     pretool stub_ok   ''                                '$($amRegState.Replace('\', '/'))' ''"
+        "run_am reg_other   pretool stub_ok   ''                                '$($amRegState.Replace('\', '/'))' 'export SZA_PROJECT_KEY=other'"
         "run_am hit_stop_ev stop    stub_ok   '$($amInfoStore.Replace('\', '/'))' '' ''"
         "run_am deny_prop   pretool stub_deny '$($amStopStore.Replace('\', '/'))' '' ''"
         "run_am err_open    pretool stub_err  '$($amStopStore.Replace('\', '/'))' '' ''"
@@ -793,6 +804,8 @@ try {
         @{ id = 'hit_pause';   label = 'am: matching pause reaches pretool';        expect = '0:STARTED pretool' }
         @{ id = 'hit_info';    label = 'am: matching info reaches pretool';         expect = '0:STARTED pretool' }
         @{ id = 'hit_attn';    label = 'am: attention via cli-settings reaches';    expect = '0:STARTED pretool' }
+        @{ id = 'hit_reg';     label = 'am: nested registry settings, registry key'; expect = '0:STARTED pretool' }
+        @{ id = 'reg_other';   label = 'am: env project key wins over registry';    expect = '0:' }
         @{ id = 'hit_stop_ev'; label = 'am: matching info reaches stop mode';       expect = '0:STARTED stop' }
         @{ id = 'deny_prop';   label = 'am: pretool propagates exit 2 refusal';     expect = '2:DENIED pretool' }
         @{ id = 'err_open';    label = 'am: pretool fails open on exit 1';          expect = '0:' }

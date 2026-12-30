@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1229.7",
-      "builtAt": "2026-12-29T23:58:36+01:00",
-      "note": "CANONR-0707, CANONR-0714, CANONR-1485, CANONR-1486, CANONR-1487, CANONR-1489, CANONR-1490, CANONR-1491: Documentation and full runs move to release preparation"
+      "version": "2026.1230.1",
+      "builtAt": "2026-12-30T17:08:00+01:00",
+      "note": "CANONR-1142, CANONR-1467, CANONR-1488, CANONR-1492, CANONR-1493, CANONR-1494, CANONR-1495, CANONR-1496, CANONR-1497, CANONR-1498, CANONR-1499, CANONR-1500, CANONR-1501, CANONR-1502, CANONR-1503, CANONR-1504, CANONR-1505: Track portfolio .ps1 script migration to FileDO"
     }
   ]
 }

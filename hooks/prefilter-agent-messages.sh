@@ -98,6 +98,43 @@ cfg_messages_dir=""
 cfg_id_env=()
 cfg_project_env=()
 cfg_ticket_env=()
+cfg_registry_path=""
+
+# The text of the object that opens right before $1, nested objects included: `activityRegistry` is an object, and
+# a cut at the first closing brace lost every setting after it (CANONR-1505).
+balanced_object() {
+  local rest="$1" acc="" seg ch depth=1
+  while [ -n "$rest" ]; do
+    seg="${rest%%[\{\}]*}"
+    acc+="$seg"
+    ch="${rest:${#seg}:1}"
+    [ -n "$ch" ] || break
+    rest="${rest:$(( ${#seg} + 1 ))}"
+    if [ "$ch" = "{" ]; then
+      depth=$(( depth + 1 ))
+    else
+      depth=$(( depth - 1 ))
+      [ "$depth" -gt 0 ] || break
+    fi
+    acc+="$ch"
+  done
+  REPLY="$acc"
+}
+
+# The registry key of the repository root $1 (the project name `filedo agents list` prints), or empty.
+registry_key_for() {
+  REPLY=""
+  [ -n "$cfg_registry_path" ] && [ -f "$cfg_registry_path" ] && [ -n "$1" ] || return 0
+  local raw="" root="${1%/}" head tail
+  IFS= read -r -d '' raw < "$cfg_registry_path" 2>/dev/null || true
+  unescape_json_path "${raw,,}"
+  raw="$REPLY"
+  REPLY=""
+  [[ $raw == *"\"${root,,}\""* ]] || return 0
+  head="${raw%%"\"${root,,}\""*}"
+  tail="${head##*\{}"
+  extract_json_string "{$tail" "key"
+}
 
 load_cli_settings() {
   [ "$cfg_loaded" -eq 0 ] || return 0
@@ -124,8 +161,9 @@ load_cli_settings() {
   cfg_flat="${cfg_flat//$'\n'/ }"
 
   local agents_blob=""
-  if [[ $cfg_flat =~ \"agents\"[[:space:]]*:[[:space:]]*\{([^}]*)\} ]]; then
-    agents_blob="${BASH_REMATCH[1]}"
+  if [[ $cfg_flat =~ \"agents\"[[:space:]]*:[[:space:]]*\{ ]]; then
+    balanced_object "${cfg_flat#*"${BASH_REMATCH[0]}"}"
+    agents_blob="$REPLY"
   fi
   [ -n "$agents_blob" ] || return 0
 
@@ -137,6 +175,13 @@ load_cli_settings() {
   load_env_names_field "$agents_blob" "idEnv" cfg_id_env
   load_env_names_field "$agents_blob" "projectEnv" cfg_project_env
   load_env_names_field "$agents_blob" "ticketEnv" cfg_ticket_env
+  if [[ $agents_blob =~ \"activityRegistry\"[[:space:]]*:[[:space:]]*\{([^\{\}]*)\} ]]; then
+    extract_json_string "${BASH_REMATCH[1]}" "path"
+    if [ -n "$REPLY" ]; then
+      unescape_json_path "$REPLY"
+      cfg_registry_path="$REPLY"
+    fi
+  fi
 }
 
 # 1. Resolve <messagesDir> (SZA_AGENT_MESSAGES_DIR first, else FileDO cli-settings.json).
@@ -304,6 +349,10 @@ if [ -n "$env_prefix" ] && [ "${env_prefix,,}" != "sza" ]; then
 fi
 first_env_val "${proj_cands[@]}"
 raw_proj="$REPLY"
+if [ -z "$raw_proj" ] && [[ " ${cand_types[*]} " == *" project "* ]]; then
+  registry_key_for "$repo_root"
+  raw_proj="$REPLY"
+fi
 if [ -z "$raw_proj" ] && [ -n "$profile_project" ]; then
   raw_proj="$profile_project"
 fi

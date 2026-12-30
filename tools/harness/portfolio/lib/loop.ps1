@@ -206,11 +206,12 @@ function Get-PqNextRank {
     $queue = Read-PqQueueFile @queueArgs
     $pickerCache = if ($null -ne $PickerCache) { $PickerCache } else { @{} }
     $provider = {
-        param($Repo, $Ex, $ForceId)
+        param($Repo, $Ex, $ForceId, [bool]$AllowFinishingNewEpic = $false)
         $a = @{ RepoPath = [string]$Repo.path; HarnessRoot = $HarnessRoot; Cache = $pickerCache; RankProjection = $true }
         if (@($Ex).Count -gt 0) { $a.Exclude = [string[]]@($Ex) }
         if ($ForceId) { $a.ForceId = $ForceId }
         if ($NamedTicket) { $a.AllowStageHeld = $true }
+        elseif ($AllowFinishingNewEpic) { $a.AllowFinishingNewEpic = $true }
         Get-PqPickerHead @a
     }
 
@@ -1682,11 +1683,13 @@ function Invoke-PqPassChild {
     if ($PermitRepo) {
         $psi.Environment['SZA_PQ_PERMIT_OWNER_PID'] = [string]$PID
         $psi.Environment['SZA_PQ_PERMIT_REPO'] = $PermitRepo
+        # The project key the message hooks and `filedo agents` match a project message against (AGENT-MESSAGES rule 5).
+        $psi.Environment['SZA_PROJECT_KEY'] = $PermitRepo
         $psi.Environment['SZA_PQ_PERMIT_ID'] = $TicketId
         $psi.Environment['SZA_PQ_PERMIT_PASS'] = $PermitPass
     }
     else {
-        foreach ($permitVar in @('SZA_PQ_PERMIT_OWNER_PID', 'SZA_PQ_PERMIT_REPO', 'SZA_PQ_PERMIT_ID', 'SZA_PQ_PERMIT_PASS')) { [void]$psi.Environment.Remove($permitVar) }
+        foreach ($permitVar in @('SZA_PQ_PERMIT_OWNER_PID', 'SZA_PQ_PERMIT_REPO', 'SZA_PQ_PERMIT_ID', 'SZA_PQ_PERMIT_PASS', 'SZA_PROJECT_KEY')) { [void]$psi.Environment.Remove($permitVar) }
     }
     if ($Compact) { $psi.Environment['SZA_PQ_COMPACT'] = '1' } else { [void]$psi.Environment.Remove('SZA_PQ_COMPACT') }
     [void]$psi.Environment.Remove('SZA_PROFILE_PATH')

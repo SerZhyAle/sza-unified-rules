@@ -178,6 +178,7 @@ function Build-SzaPassEnvironment {
     $inheritedVars = @(
         'SZA_HARNESS_ROOT',
         'SZA_PROJECT_ROOT',
+        'SZA_PROJECT_KEY',
         'SZA_PORTFOLIO_ROOT',
         'SZA_PASS_ALLOWED_DOMAINS',
         'SZA_PASS_DOMAIN_MODE',

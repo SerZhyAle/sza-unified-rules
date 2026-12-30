@@ -238,7 +238,16 @@ and entries; never editing `config.toml`):
   `--dangerously-bypass-hook-trust` for headless automation; project-local `.codex/hooks.json` also requires
   project trust);
 - when Codex hooks are untrusted or disabled, the `filedo:FILEDO-1914` MCP answer-note remains the fallback
-  coordination channel.
+  coordination channel. Codex starts its MCP servers without the pass's own variables, so FileDO knows the caller only
+  when the server's `env_vars` name them: the queue runner adds `--config mcp_servers.filedo.env_vars=[..]` to a Codex
+  launch (`Add-PassCodexMessageIdentity` in `tools/harness/batch/_pass-bookkeeping.ps1`; verified live 2026-12-30).
+
+## Live check of the message channel
+
+`tools/agent-messages-live-check.ps1` sends `info`, `pause` and `stop` to real Claude Code, Codex and Antigravity
+passes and judges by the disk: delivered, confirmed, and the marker file written only for `info`. It spends model
+quota, so it belongs to no tier. Run it after a change of these hooks, of the message rule in
+`templates/agent-rules.md`, or of a runtime's hook support.
 
 ## Testing them
 

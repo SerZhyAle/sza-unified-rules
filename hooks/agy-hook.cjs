@@ -297,6 +297,7 @@ function readAgentMessagesConfig() {
   let idEnv = [];
   let projectEnv = [];
   let ticketEnv = [];
+  let registryPath = '';
 
   let settingsPath = '';
   const stateDir = String(process.env.FILEDO_STATE_DIR || '').trim();
@@ -322,6 +323,8 @@ function readAgentMessagesConfig() {
           idEnv = toEnvNameList(agents.idEnv);
           projectEnv = toEnvNameList(agents.projectEnv);
           ticketEnv = toEnvNameList(agents.ticketEnv);
+          const registry = agents.activityRegistry;
+          if (registry && typeof registry.path === 'string') registryPath = registry.path.trim();
         }
       }
     } catch {}
@@ -335,8 +338,22 @@ function readAgentMessagesConfig() {
     messagesDir,
     idEnv,
     projectEnv,
-    ticketEnv
+    ticketEnv,
+    registryPath
   };
+}
+
+// The registry key of a repository root - the project name `filedo agents list` prints - or ''.
+function registryKeyFor(registryPath, repoRoot) {
+  if (!registryPath || !repoRoot) return '';
+  try {
+    const norm = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const doc = JSON.parse(fs.readFileSync(registryPath, 'utf8').replace(/^\uFEFF/, ''));
+    const hit = (doc.repos || []).find(r => r && norm(r.path) === norm(repoRoot));
+    return hit && hit.key ? String(hit.key).trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 function findProfileInfo(startDir) {
@@ -461,6 +478,9 @@ function hasMatchingAgentMessage(payload, args) {
       projCandidates.push(`${prefix}_PROJECT_KEY`, `${prefix}_PROJECT_NAME`);
     }
     let project = firstEnvValue(projCandidates);
+    if (!project && candidates.some(c => c.targetType === 'project')) {
+      project = registryKeyFor(cfg.registryPath, profile.repoRoot);
+    }
     if (!project && profile.projectName) project = profile.projectName;
     if (!project && profile.repoRoot) {
       try { project = path.basename(profile.repoRoot.replace(/[\\/]+$/, '')); } catch {}

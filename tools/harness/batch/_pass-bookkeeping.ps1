@@ -135,6 +135,21 @@ function Add-PassStablePrefixFlag([string[]]$ChildArgs, [bool]$HelpLists) {
     return [string[]](@($ChildArgs) + $flag)
 }
 
+# CANONR-1505: Codex starts an MCP server without the pass's own variables, so FileDO could not tell whose messages to
+# show and a Codex pass heard nothing. The names (never the values) go to the server's env_vars for this launch only.
+# Nothing is added when the config has no filedo server or already lists env_vars for it, or the arguments name them.
+function Add-PassCodexMessageIdentity([string[]]$ChildArgs, [string]$ConfigPath = '') {
+    if (@($ChildArgs) -match 'mcp_servers\.filedo\.env_vars') { return [string[]]$ChildArgs }
+    if (-not $ConfigPath) {
+        $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+        $ConfigPath = Join-Path $codexHome 'config.toml'
+    }
+    try { $toml = [System.IO.File]::ReadAllText($ConfigPath) } catch { return [string[]]$ChildArgs }
+    $section = [regex]::Match($toml, '(?ms)^\s*\[mcp_servers\.filedo\]\s*?$(.*?)(?=^\s*\[|\z)')
+    if (-not $section.Success -or $section.Groups[1].Value -match '(?m)^\s*env_vars\s*=') { return [string[]]$ChildArgs }
+    return [string[]](@($ChildArgs) + @('--config', "mcp_servers.filedo.env_vars=['SZA_AGENT_ID','SZA_PROJECT_KEY','SZA_PASS_TICKET']"))
+}
+
 # The per-ticket words taken out of the system prompt go to the pass preamble (path relative to -Root).
 function Add-PassPreambleLane($Pass, [string]$Root, [int]$TicketGrade, [int]$RouteMax) {
     $line = "lane: grade $TicketGrade, ceiling $RouteMax" + [Environment]::NewLine

@@ -295,6 +295,38 @@ function Resolve-CompactPlanSurface {
     return $null
 }
 
+function Get-PlanFormHint {
+    <#
+        The whole accepted plan form plus the step ids the ticket really has, appended to every
+        "cannot find the plan or the step" refusal so one refusal is enough to fix the call.
+    #>
+    param($Compact, $Folder)
+    $files = @()
+    if ($Compact) { $files += $Compact.FullName }
+    if ($Folder) { $files += @(Get-ChildItem -LiteralPath $Folder.FullName -Filter 'PHASE_*.md' -File | ForEach-Object { $_.FullName }) }
+    $found = @(foreach ($file in $files) {
+            $ids = @(foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+                    if ($line -match '^(?:###\s+|\s*-\s*\[(?:[ xX~]|manual\s*-\s*deferred)\]\s*\*{0,2})Step\s+(\d{1,3}(?:\.\d{1,3})?[a-z]?)(?![\w.])') { $Matches[1] }
+                })
+            if ($ids.Count) { "$(Split-Path -Leaf $file): $($ids -join ', ')" }
+        })
+    $foundText = if ($found.Count) { $found -join '; ' } else { 'none' }
+    return @(
+        ''
+        'Accepted forms:'
+        '  in the ticket file (no -Phase):'
+        '    ## Tactical Plan'
+        '    - [ ] **Step 1: <title>**'
+        '      **Check:** `<command>`        (optional)'
+        '    tick: -Steps 1,2 -State Done   (plain bullets without Step N: -Checkbox "<label fragment>")'
+        '  in PHASE_<NN>__*.md, or under ''# Phase <NN>'' in the ticket file:'
+        '    ### Step 01.1 - <title>'
+        '    **Status:** `[ ]` not done'
+        '    tick: -Phase 01 -Steps 1 -State Done'
+        "Step ids found: $foundText"
+    ) -join "`n"
+}
+
 function Get-BulletStepCheck {
     <#
         Extracts the first `**Check:** \`<cmd>\`` line belonging to a compact Tactical Plan bullet
@@ -414,13 +446,13 @@ if ($PSCmdlet.ParameterSetName -eq 'Checkbox') {
     } elseif ($PSBoundParameters.ContainsKey('Phase')) {
         $boxSurface = Resolve-PhaseSurface -Folder $planFolder -Compact $compactFile -PhaseNumber $phaseNumber
         if (-not $boxSurface) {
-            Write-Error "plan-tick: no phase $phaseNumber to match -Checkbox against - looked for PHASE_$($phaseNumber)__*.md and for a '# Phase $phaseNumber' block in $($Id)_<slug>.md." -ErrorAction Continue
+            Write-Error "plan-tick: no phase $phaseNumber to match -Checkbox against - looked for PHASE_$($phaseNumber)__*.md and for a '# Phase $phaseNumber' block in $($Id)_<slug>.md.$(Get-PlanFormHint $compactFile $planFolder)" -ErrorAction Continue
             exit 2
         }
     } else {
         $boxSurface = Resolve-CompactPlanSurface -Compact $compactFile
         if (-not $boxSurface) {
-            Write-Error "plan-tick: -Checkbox -Target Phase needs -Phase when $($Id)_<slug>.md has no '## ... Tactical Plan' section." -ErrorAction Continue
+            Write-Error "plan-tick: -Checkbox -Target Phase needs -Phase when $($Id)_<slug>.md has no '## ... Tactical Plan' section.$(Get-PlanFormHint $compactFile $planFolder)" -ErrorAction Continue
             exit 2
         }
     }
@@ -550,10 +582,10 @@ if (-not $surface) {
     if ($hasPhase) {
         $folderName = if ($planFolder) { $planFolder.Name } else { "$($Id)_<slug>/" }
         $compactName = if ($compactFile) { $compactFile.Name } else { "$($Id)_<slug>.md" }
-        Write-Error "plan-tick: no phase $phaseNumber - looked for PHASE_$($phaseNumber)__*.md in $folderName and for a '# Phase $phaseNumber' block in $compactName." -ErrorAction Continue
+        Write-Error "plan-tick: no phase $phaseNumber - looked for PHASE_$($phaseNumber)__*.md in $folderName and for a '# Phase $phaseNumber' block in $compactName.$(Get-PlanFormHint $compactFile $planFolder)" -ErrorAction Continue
     } else {
         $compactName = if ($compactFile) { $compactFile.Name } else { "$($Id)_<slug>.md" }
-        Write-Error "plan-tick: -Steps needs -Phase when $compactName has no '## ... Tactical Plan' section." -ErrorAction Continue
+        Write-Error "plan-tick: -Steps needs -Phase when $compactName has no '## ... Tactical Plan' section.$(Get-PlanFormHint $compactFile $planFolder)" -ErrorAction Continue
     }
     exit 2
 }
@@ -670,9 +702,9 @@ if ($isCompactPlan) {
 $missing = @($requested | Where-Object { -not $markerIndexByStep.ContainsKey($_) })
 if ($missing.Count -gt 0) {
     if ($isCompactPlan) {
-        Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName (compact Tactical Plan expects '- [ ] **Step N: ..**' bullets; use -Checkbox for plain bullets) - nothing was written." -ErrorAction Continue
+        Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName (compact Tactical Plan expects '- [ ] **Step N: ..**' bullets; use -Checkbox for plain bullets) - nothing was written.$(Get-PlanFormHint $compactFile $planFolder)" -ErrorAction Continue
     } else {
-        Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName - nothing was written." -ErrorAction Continue
+        Write-Error "plan-tick: no step marker for $($missing -join ', ') in $phaseFileName - nothing was written.$(Get-PlanFormHint $compactFile $planFolder)" -ErrorAction Continue
     }
     exit 1
 }

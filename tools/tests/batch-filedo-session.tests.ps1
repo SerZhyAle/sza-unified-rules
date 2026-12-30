@@ -205,6 +205,8 @@ try {
     Case 'Build-SzaPassEnvironment expands %NAME% and Start-SzaSessionHostPass forwards args safely'
     $secret = 'super-secret-env-token-1442'
     $env:TEST_PROVIDER_SECRET_1442 = $secret
+    $priorProjectKey = $env:SZA_PROJECT_KEY
+    $env:SZA_PROJECT_KEY = 'demo-key'
     $agentRec = [pscustomobject][ordered]@{
         name        = 'codex'
         env         = [pscustomobject][ordered]@{ API_KEY = '%TEST_PROVIDER_SECRET_1442%' }
@@ -222,6 +224,8 @@ try {
         -Reservation ([pscustomobject]@{ session_id = 'sid-999' }) -CompileLockName 'Build' `
         -Pass @{ preamble = 'temp/T0001/preamble.txt'; result = 'temp/T0001/result.json' } `
         -EnablePromptCaching5m $true -PassTemp 'T:\DevTemp'
+    $env:SZA_PROJECT_KEY = $priorProjectKey
+    Check ($bundle.Env['SZA_PROJECT_KEY'] -ceq 'demo-key') 'project key of the message channel missing'
     Check ($bundle.Env['API_KEY'] -ceq $secret) 'env secret not expanded'
     Check ($bundle.SecretValues -ccontains $secret) 'secret value not tracked'
     Check ($bundle.Env['FMS_AGENT_ID'] -ceq 'sid-999' -and $bundle.Env['SZA_AGENT_ID'] -ceq 'sid-999') 'agent id missing'

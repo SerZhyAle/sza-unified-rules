@@ -124,8 +124,22 @@ function Get-PqRankReuseSlot {
         $envParts.Sort([StringComparer]::Ordinal)
         $ids = [string[]]@(@($Exclude) | ForEach-Object { ([string]$_) -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique)
 
+        $extBlockersPart = ''
+        if (-not $Question) {
+            $rpFile = [IO.Path]::Combine([string]$paths.SpecsDir, 'release-prep.json')
+            if ([IO.File]::Exists($rpFile)) { # native-guard: once per repository per rank
+                $rpDoc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($rpFile)) -ErrorAction Stop # native-guard: once per repository per rank
+                $rpOpenProp = if ($null -ne $rpDoc) { $rpDoc.PSObject.Properties['open'] } else { $null }
+                if ($null -ne $rpOpenProp -and $rpOpenProp.Value -is [bool] -and [bool]$rpOpenProp.Value) {
+                    if (-not (Test-Path -LiteralPath 'Function:\Get-ReleasePrepExternalBlockerIds')) { return $null }
+                    $pqRootForExt = if (Test-Path -LiteralPath 'Function:\Get-PqRoot') { Get-PqRoot } else { '' }
+                    $extBlockersPart = 'ext=' + (@(Get-ReleasePrepExternalBlockerIds -ProjectRoot $root -PortfolioRoot $pqRootForExt | Sort-Object -Unique) -join ',')
+                }
+            }
+        }
+
         $asked = "$($root.ToLowerInvariant())|$($harness.ToLowerInvariant())|$($ids -join ',')|$Question"
-        $key = @($script:PqRankReuseSchema, $asked, (Get-PqRankReuseCode $harness $fast), $stamp[0], (Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture), ($envParts -join "`n"), ($heldParts -join "`n")) -join "`n"
+        $key = @($script:PqRankReuseSchema, $asked, (Get-PqRankReuseCode $harness $fast), $stamp[0], (Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture), ($envParts -join "`n"), ($heldParts -join "`n"), $extBlockersPart) -join "`n"
         $dirName = Join-Path (Split-Path -Parent (Get-PqPath -Kind rankCache)) 'rank-projection'
         $name = '{0}-{1}.json' -f (Get-PqRankReuseHash $root.ToLowerInvariant()).Substring(0, 16), (Get-PqRankReuseHash $asked).Substring(0, 16)
         return @{ file = (Join-Path $dirName $name); key = (Get-PqRankReuseHash $key); newest = [long]$stamp[1]; held = $held }

@@ -2507,6 +2507,11 @@ while ($true) {
             $childArgs = @(Add-PassStablePrefixFlag -ChildArgs $childArgs -HelpLists (Test-ChildHelpLists '--exclude-dynamic-system-prompt-sections'))
         }
 
+        # CANONR-1505: a Codex pass hears the messages of other agents only when its FileDO server knows the pass.
+        if ([IO.Path]::GetFileNameWithoutExtension([string]$claude) -ieq 'codex' -or @($childArgs) -match '(?i)[\\/]codex\.js$') {
+            $childArgs = @(Add-PassCodexMessageIdentity -ChildArgs $childArgs)
+        }
+
         # The cost ceiling judges a Claude launch whose running cost the runner can compute (HARNESS-PROFILE rule 17), and
         # the CLI enforces it too: --max-budget-usd with what is left of it for the chain (TASK-FLOW 0.56 item E), so a
         # launch stops at the line even between two probes. Not for z.ai and the like, which the CLI would price as Claude.
@@ -2639,8 +2644,11 @@ while ($true) {
             # It also stops an id leaked into this runner's environment from making every child one
             # agent.
             $psi.Environment[(Get-SzaEnvName 'AGENT_ID')] = $sessionId
-        } elseif ($psi.Environment.ContainsKey((Get-SzaEnvName 'AGENT_ID'))) {
-            $psi.Environment.Remove((Get-SzaEnvName 'AGENT_ID'))
+            # The unprefixed name too: FileDO and the message hooks know no project prefix (idEnv), as in the session host.
+            $psi.Environment['SZA_AGENT_ID'] = $sessionId
+        } else {
+            [void]$psi.Environment.Remove((Get-SzaEnvName 'AGENT_ID'))
+            [void]$psi.Environment.Remove('SZA_AGENT_ID')
         }
         $psi.Environment[$rtVar] = $childRuntime
         $psi.Environment['SZA_AGENT_RUNTIME'] = $childRuntime

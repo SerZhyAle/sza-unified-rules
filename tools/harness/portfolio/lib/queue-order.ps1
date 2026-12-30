@@ -116,6 +116,12 @@ function Get-PqFinishingContext {
                 }
             }
         }
+        if (Test-Path -LiteralPath 'Function:\Get-ReleasePrepExternalBlockerIds') {
+            $pqRootForExt = if (Test-Path -LiteralPath 'Function:\Get-PqRoot') { Get-PqRoot } else { '' }
+            foreach ($eid in @(Get-ReleasePrepExternalBlockerIds -ProjectRoot $rp -PortfolioRoot $pqRootForExt -Repos @($Registry.repos))) {
+                if ($eid -and -not $extIds.Contains($eid)) { $extIds.Add($eid) }
+            }
+        }
         # CANONR-1299: the map of an unchanged repository is taken from the store. What the caller passes in is part of
         # the question; what is read from the repository is covered by its stamp, taken before the reads here.
         $slot = $null
