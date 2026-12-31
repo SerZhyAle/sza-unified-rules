@@ -41,7 +41,7 @@ UI/share/service, restarting an exchange server, or opening/navigating a shared 
 | one named phone or watch | `-Verb Claim -Id <adb serial> -Reason "<ticket, scenario>"` |
 | a phone or watch that answers under two serials (USB and wireless) | `-Id <serial one>,<serial two>` - all or none |
 | any free emulator of a list | `-Id avd:<name one>,avd:<name two> -Any` - the first free one; read `id` of the answer |
-| a running emulator you found | its AVD name first: `adb -s <serial> emu avd name` (the first line), then `-Id avd:<name>` |
+| a running emulator you found | its AVD name first: `adb -s <serial> emu avd name` locally or the remote boot result's `avd` (the first line), then `-Id avd:<name>` |
 | a Windows PC or server host | `-Verb Claim -Id node:<id> -Reason "<ticket, scenario>"` |
 | a lab browser profile | `-Verb Claim -Id browser:<name> -Reason "<ticket, scenario>"` |
 | named nodes from a local node map (`nodes.json`) | `-Verb Claim -NodeMap "<lab>\nodes.json" -Node <id1>,<id2> [-Id browser:<name>] -Reason "<scenario>"` |
@@ -49,7 +49,13 @@ UI/share/service, restarting an exchange server, or opening/navigating a shared 
 The key of an emulator is `avd:<name>`, claimed **before** the process starts: its serial is a port and the port moves, and
 the AVD name is what stays. Start the emulator only after the claim. When `-NodeMap` and `-Node` are passed, each node resolves `leaseKey` (if present), else `avd:<avd>`, else
 `adbSerial`, else `browser:<id>` (when `kind` is `browser`), else `node:<id>`; unresolved `<..>` placeholders are refused
-with exit 1. Several keys/nodes in one `Claim` call are taken all or nothing. A key is a plain name (letters, digits, `.` `_` `:` `-`). After a successful `Claim` of a physical Android serial (skipping `avd:`, `emulator-`, `node:`, `browser:`, `host:`), `device-lease.ps1` probes adb only when already running (or `SZA_ANDROID_ADB` is set), deduplicates USB/Wi-Fi aliases, and mutes stream-3 media volume to `0` (recording the original in `device-prepare:` / JSON `prepared`, never touching ring/alarm); offline targets or absent adb still exit `0`. Nothing here talks to SSH.
+with exit 1. Several keys/nodes in one `Claim` call are taken all or nothing. A key is a plain name (letters, digits, `.` `_` `:` `-`). After a successful `Claim` of a physical Android serial (skipping `avd:`, `emulator-`, `node:`, `browser:`, `host:`), `device-lease.ps1` probes adb only when already running (or `SZA_ANDROID_ADB` is set), deduplicates USB/Wi-Fi aliases, and mutes stream-3 media volume to `0` (recording the original in `device-prepare:` / JSON `prepared`, never touching ring/alarm); offline targets or absent adb still exit `0`. Claim alone opens no tunnel.
+
+Use `android-device boot -Avd <name> -Json` to claim and place an emulator. The first `hosts[].emulator` in the portfolio's
+`stage.json` sets `sdk`, `avdHome`, `memoryMb`, `cap` and `tunnelPort`. Match platform-tools versions on both computers.
+A remote boot uses that host's cap. `-LocalOnly` requests a local start. For direct adb use `-P <adbServerPort>` from
+the boot result, or set `ANDROID_ADB_SERVER_PORT` for that Gradle run. In `finally`, release the returned `leaseKey`.
+The last remote release stops the host's adb server and the local SSH tunnel.
 
 ## Step 3 - Read the exit code
 
@@ -80,7 +86,7 @@ VM (a `node:` key with a `vm` in `stage.json`), whose session resumes at the nex
 serial force-stops the app under test (never clearing app data), verifies `dumpsys audio` shows no active playback or
 recording, keeps stream-3 media volume muted at `0` (re-muting if drifted, never raising back to non-zero or touching
 ring/alarm), and turns the screen off (`KEYCODE_SLEEP`). Read its `device-rest:` line; `left running` or `left active`
-with an error is yours to finish (`adb -s <serial> emu kill`, or stop the remaining audio/recording). Physical runs
+with an error is yours to finish (`adb -s <serial> emu kill` on its host, or stop the remaining audio/recording). Physical runs
 refuse volume raises; prove playback via `dumpsys audio` (`state:started`) and `dumpsys media_session` instead of
 audible sound. `-KeepRunning`
 only when the owner is using the target or another session takes it next. `-Package` overrides the Android package(s)

@@ -17,7 +17,8 @@
         devices are preferred over emulators on automatic selection.
       - `boot -Avd <name>`: claims the `avd:<name>` lease, starts the emulator detached on the AVD's own port, waits
         for boot completed and returns the serial; an AVD already running is returned with its real serial. The lease
-        stays held. Use it instead of `emulator.exe`.
+        stays held. Use it instead of `emulator.exe`. With an emulator host in `stage.json` that has the AVD, it starts
+        there; the serial works with every verb, and the answer names `host` and `adbServerPort` (for your own adb).
       - Full state restoration: `state-begin` snapshots display density/size, font scale, rotation lock,
         system/app locales, night mode, stream-3 media volume (muting physical devices to 0), and
         declared DataStore files; `push` tracks newly added test files; `state-check` / `restore` puts
@@ -67,6 +68,9 @@
 
 .PARAMETER MemoryMb
     For `boot`: guest RAM in MB (`-memory`, 512..16384); without it the AVD's own setting.
+
+.PARAMETER LocalOnly
+    For `boot`: start on this computer even when an emulator host is configured (as SZA_EMULATOR_HOST=local).
 
 .PARAMETER Package
     Override Android applicationId (bypasses `.sza-profile.json` `android.packageId`).
@@ -266,6 +270,7 @@ param(
     [switch]$NoSnapshot,
     [switch]$NoSnapshotSave,
     [int]$MemoryMb = 0,
+    [switch]$LocalOnly,
     [string]$Package = '',
     [switch]$Release,
     [string]$Module = '',
@@ -335,6 +340,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_android-ui.ps1')
 . (Join-Path $PSScriptRoot '_android-state.ps1')
 . (Join-Path $PSScriptRoot '_android-boot.ps1')
+. (Join-Path $PSScriptRoot '_android-remote.ps1')
 if (-not (Test-Path -LiteralPath 'Function:\Resolve-SzaFileDoCli')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
@@ -514,7 +520,10 @@ function Test-AndroidSharedStoragePath {
 }
 
 function Test-AndroidFileDoReady {
-    param([Parameter(Mandatory)][string]$Operation, [switch]$RequireAndroidHost)
+    param([Parameter(Mandatory)][string]$Operation, [string]$Id = '', [switch]$RequireAndroidHost)
+    if ($Id -and $null -ne ($onHost = Get-AndroidRemoteEmulator -Serial $Id)) {
+        return @{ ok = $false; reason = "no matching command: filedo reaches the local adb server only, $Id runs on $($onHost.host.name)" }
+    }
     if ($env:FILEDO_CLI_DISABLE -eq '1') {
         return @{ ok = $false; reason = 'not running: FILEDO_CLI_DISABLE=1' }
     }
@@ -556,7 +565,7 @@ function Get-AndroidLogcatLines {
         $fallbackReason = "no matching command: tail $TailLines is outside FileDO android log limit 1..5000"
     }
     else {
-        $ready = Test-AndroidFileDoReady -Operation 'android log'
+        $ready = Test-AndroidFileDoReady -Operation 'android log' -Id $Id
         if (-not $ready.ok) {
             $fallbackReason = $ready.reason
         }
@@ -600,7 +609,7 @@ function Invoke-AndroidPullTransfer {
         $fallbackReason = 'refused: non-absolute remote path'
     }
     else {
-        $ready = Test-AndroidFileDoReady -Operation 'copy' -RequireAndroidHost
+        $ready = Test-AndroidFileDoReady -Operation 'copy' -Id $Id -RequireAndroidHost
         if (-not $ready.ok) {
             $fallbackReason = $ready.reason
         }
@@ -636,7 +645,7 @@ function Invoke-AndroidPushTransfer {
         $fallbackReason = "refused: '$RemotePath' is outside FileDO Android shared storage"
     }
     else {
-        $ready = Test-AndroidFileDoReady -Operation 'copy' -RequireAndroidHost
+        $ready = Test-AndroidFileDoReady -Operation 'copy' -Id $Id -RequireAndroidHost
         if (-not $ready.ok) {
             $fallbackReason = $ready.reason
         }
@@ -676,7 +685,7 @@ function Invoke-AndroidPushTransfer {
 function Invoke-AndroidApkInstall {
     param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$ApkPath)
     $fallbackReason = ''
-    $ready = Test-AndroidFileDoReady -Operation 'android packages'
+    $ready = Test-AndroidFileDoReady -Operation 'android packages' -Id $Id
     if (-not $ready.ok) {
         $fallbackReason = $ready.reason
     }
@@ -1294,30 +1303,70 @@ switch ($Verb.ToLowerInvariant()) {
         $repoKey = if ($env:SZA_PQ_PERMIT_REPO) { [string]$env:SZA_PQ_PERMIT_REPO } else { Split-Path -Leaf (Get-SzaProjectRoot) }
         $passId = [string]$env:SZA_PQ_PERMIT_PASS
         $waitMarkerPath = if ($env:SZA_PASS_TICKET) { Join-Path (Join-Path (Get-SzaPath 'tempDir') $env:SZA_PASS_TICKET) 'device-wait.json' } else { '' }
-        $slotWait = Wait-AndroidEmulatorSlot `
-            -AvdKey $avdKey `
-            -WaitSec $effectiveWaitSec `
-            -IsRobot $isRobot `
-            -PassTicket $passTicket `
-            -RepoKey $repoKey `
-            -PassId $passId `
-            -WaitMarkerPath $waitMarkerPath `
-            -Claim { Invoke-DeviceLease -Verb Claim -Id $avdKey -Reason 'android-device boot' -Holder $script:DeviceHolder }
-        $leaseAnswer = $slotWait.Lease
-        if ($leaseAnswer.Exit -ne 0) {
-            if ($leaseAnswer.Exit -ne 3) { Fail 1 $leaseAnswer.Text }
-            Fail 3 $leaseAnswer.Text
-        }
-        if ($leaseAnswer.Outcome -eq 'claimed') { $script:autoLeaseKeys = @($avdKey) }
-        # A slot was obtained after all: an earlier marker of this pass no longer speaks for it.
-        if ($waitMarkerPath -and [IO.File]::Exists($waitMarkerPath)) { [IO.File]::Delete($waitMarkerPath) }
-
+        # Placement comes before the claim: the slot cap is counted per host (CANONR-1520). An AVD that already runs
+        # keeps its host, which the remote record says.
         $adbBin = Require-Adb
         Start-AndroidAdbServerDetached -AdbPath $adbBin
         $serial = Find-AndroidAvdSerial -AdbPath $adbBin -Avd $Avd
+        $place = @{ Host = $null; Reason = $null }
+        $side = ''
+        if (-not $serial) {
+            $place = Resolve-AndroidBootHost -Avd $Avd -AdbPath $adbBin -LocalOnly:$LocalOnly
+            $side = if ($null -ne $place.Host) { 'remote' } else { 'local' }
+        }
+        $claimSlot = {
+            $slotWait = Wait-AndroidEmulatorSlot `
+                -AvdKey $avdKey `
+                -WaitSec $effectiveWaitSec `
+                -IsRobot $isRobot `
+                -PassTicket $passTicket `
+                -RepoKey $repoKey `
+                -PassId $passId `
+                -WaitMarkerPath $waitMarkerPath `
+                -Claim { Invoke-DeviceLease -Verb Claim -Id $avdKey -Reason 'android-device boot' -Holder $script:DeviceHolder -EmulatorSide $side }
+            $leaseAnswer = $slotWait.Lease
+            if ($leaseAnswer.Exit -ne 0) {
+                if ($leaseAnswer.Exit -ne 3) { Fail 1 $leaseAnswer.Text }
+                Fail 3 $leaseAnswer.Text
+            }
+            if ($leaseAnswer.Outcome -eq 'claimed') { $script:autoLeaseKeys = @($avdKey) }
+        }
+        . $claimSlot
+        # A slot was obtained after all: an earlier marker of this pass no longer speaks for it.
+        if ($waitMarkerPath -and [IO.File]::Exists($waitMarkerPath)) { [IO.File]::Delete($waitMarkerPath) }
+
         $proc = $null
+        $remoteBoot = $null
         $started = $false
         if (-not $serial) {
+            $localReason = $place.Reason
+            if ($null -ne $place.Host) {
+                # Marked before the start, so that other claims count this lease on the host.
+                Add-AndroidRemoteEmulator -HostConfig $place.Host -Avd $Avd -Port 0
+                $remoteBoot = Start-AndroidRemoteBoot -HostConfig $place.Host -Avd $Avd -AdbPath $adbBin -Flags $bootFlags
+                if ($remoteBoot.ok) {
+                    $serial = "emulator-$($remoteBoot.port)"
+                    $started = $true
+                }
+                else {
+                    # The slot was the host's: a local start needs a local one.
+                    $localReason = $remoteBoot.reason
+                    $remoteBoot = $null
+                    $null = Remove-AndroidRemoteEmulator -Avd $Avd
+                    $side = 'local'
+                    if ($script:autoLeaseKeys -contains $avdKey) {
+                        $null = Invoke-DeviceLease -Verb Release -Id $avdKey -Holder $script:DeviceHolder
+                        $script:autoLeaseKeys = @()
+                    }
+                    . $claimSlot
+                }
+            }
+            if ($localReason) { [Console]::Error.WriteLine("android-device: boot starts $Avd on this computer ($localReason)") }
+        }
+        if (-not $serial) {
+            # This session holds the AVD's lease and the host does not list it: the record is stale, and would send the
+            # local emulator's calls to the host.
+            if ($null -ne (Get-AndroidRemoteEmulator -Avd $Avd)) { $null = Remove-AndroidRemoteEmulator -Avd $Avd }
             $emulatorBin = Find-AndroidEmulator -AdbPath $adbBin
             if (-not $emulatorBin) { Fail 1 'emulator.exe not found (checked SZA_ANDROID_EMULATOR, ANDROID_HOME, ANDROID_SDK_ROOT, the adb SDK folder, SDK default)' }
             $port = Request-AndroidEmulatorPort -Avd $Avd -OnlineSerials @(Get-AndroidEmulatorSerials -AdbPath $adbBin)
@@ -1335,15 +1384,24 @@ switch ($Verb.ToLowerInvariant()) {
         if ($failure) {
             # Only an emulator this run started is stopped.
             if ($null -ne $proc -and -not $proc.HasExited) { try { $proc.Kill($true) } catch { } }
+            if ($null -ne $remoteBoot) { Stop-AndroidRemoteBoot -HostConfig $place.Host -Avd $Avd -Port $remoteBoot.port -ProcessId $remoteBoot.processId }
             Fail 7 "boot of '$Avd' failed: $failure"
         }
         $script:result.device = $serial
         $script:keepAutoLeaseOnExit = $true
         # An AVD that already runs keeps the flags it was started with.
         $appliedFlags = if ($started) { $bootFlags } else { @() }
-        if ($Json) { Emit-Ok @{ serial = $serial; avd = $Avd; started = $started; leaseKey = $avdKey; flags = @($appliedFlags) } }
+        # Not $remote: that is the -Remote text parameter.
+        $onHost = Get-AndroidRemoteEmulator -Serial $serial
+        $hostName = if ($null -ne $onHost) { [string]$onHost.host.name } else { 'local' }
+        $serverPort = if ($null -ne $onHost) { [int]$onHost.host.tunnelPort } elseif ($env:ANDROID_ADB_SERVER_PORT -match '^\d+$') { [int]$env:ANDROID_ADB_SERVER_PORT } else { 5037 }
+        if ($null -ne $onHost -and -not $started -and ($LocalOnly -or $env:SZA_EMULATOR_HOST -ieq 'local')) {
+            [Console]::Error.WriteLine("android-device: $Avd already runs on $hostName; the local start was not applied")
+        }
+        if ($Json) { Emit-Ok @{ serial = $serial; avd = $Avd; started = $started; leaseKey = $avdKey; flags = @($appliedFlags); host = $hostName; adbServerPort = $serverPort } }
         if (-not $started -and $bootFlags.Count -gt 0) { Write-InfoLine "$Avd already runs; not applied: $($bootFlags -join ' ')" 'Yellow' }
-        Write-InfoLine "BOOTED $Avd on $serial (lease $avdKey held)" 'Green'
+        $where = if ($null -ne $onHost) { " on $hostName, adb server port $serverPort" } else { '' }
+        Write-InfoLine "BOOTED $Avd on $serial$where (lease $avdKey held)" 'Green'
         exit 0
     }
 

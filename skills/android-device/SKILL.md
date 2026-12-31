@@ -21,6 +21,13 @@ pwsh -NoProfile -File tools/harness.ps1 devices/android-device <verb> [options]
 it claims `avd:<name>` (exit `3`: cap full, `-WaitSec` waits; robots wait >=600 s), starts on the AVD's port and returns the serial for
 `-DeviceId`. Optional: `-ReadOnly`, `-NoAudio`, `-NoSnapshot`, `-NoSnapshotSave`, `-MemoryMb <n>`.
 
+Read `data.host` and `data.adbServerPort`. The first `hosts[].emulator` in the portfolio's `stage.json` supplies
+`sdk`, `avdHome`, `memoryMb`, `cap` and `tunnelPort`. Keep platform-tools at the same version on both PCs.
+If the host is unreachable, lacks the AVD or has a different adb, boot explains the local fallback.
+Use `-LocalOnly` for a new local start. Pass the serial as usual. For direct calls use
+`adb -P <adbServerPort> -s <serial>` or scope `ANDROID_ADB_SERVER_PORT` to that Gradle invocation.
+Release the returned `leaseKey` in `finally`, even after a failed install.
+
 1. **Pre-flight & device selection:** run `ready -Json` (pass `-ClaimFree` or `-DeviceId <serial>`). Physical devices
    are preferred before emulators; mutating verbs claim a machine-wide lease via [device-lease](../device-lease/SKILL.md)
    and exit `3` naming the live holder if another session holds the target.
@@ -46,7 +53,7 @@ it claims `avd:<name>` (exit `3`: cap full, `-WaitSec` waits; robots wait >=600 
 
 ## Rules that stay in force
 
-- **FileDO first for files, logs and packages:** for standalone file transfer, log reads, and package checks or
+- **FileDO first for local files, logs and packages:** For a remote AVD use the harness, which routes by serial. For standalone file transfer, log reads, and package checks or
   update-in-place APK installs, prefer FileDO MCP (`copy` with `host="adb:<serial>"`, `android_log`,
   `android_packages`) or `filedo` CLI (`filedo copy --host adb:<serial>`, `filedo android log --host adb:<serial>`,
   `filedo android packages --host adb:<serial> [--name <text>|--install <apk>] --json`). Use single-host

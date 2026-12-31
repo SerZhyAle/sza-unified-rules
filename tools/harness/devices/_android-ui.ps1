@@ -510,6 +510,8 @@ function Read-AndroidUiTreeViaCli {
         [Parameter(Mandatory)][string]$Id,
         [int]$TimeoutMs = 15000
     )
+    # The android CLI talks to the local adb server, which does not know a remote emulator.
+    if ((Test-SzaFunction Get-AndroidRemoteEmulator) -and $null -ne (Get-AndroidRemoteEmulator -Serial $Id)) { return $null }
     $cli = Get-AndroidCliPath
     if (-not $cli) { return $null }
     $out = Join-Path ([System.IO.Path]::GetTempPath()) ("sza_layout_$([guid]::NewGuid().ToString('N')).json")

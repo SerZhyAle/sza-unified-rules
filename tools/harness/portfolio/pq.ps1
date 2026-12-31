@@ -53,7 +53,7 @@
                                                     <repo:id> target also lifts persistent thrash quarantine (0.59)
     pq agents [-Order <p1,p2,..>] [-Release <p>] [-Json]
                                                    the model providers (openai, anthropic, anthropic-api, gemini, zai, mistral,
-                                                   meta, gemini-plan) and the order they spend tokens in; bare, list them with their
+                                                   meta, gemini-plan, local) and the order they spend tokens in; bare, list them with their
                                                    position, CLI and usage-limit hold; with -Order choose the
                                                    providers and their order (the first works until its limit is
                                                    spent, the next takes over only then) - a provider without a

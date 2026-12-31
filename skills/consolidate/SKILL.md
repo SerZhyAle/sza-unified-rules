@@ -38,6 +38,9 @@ For each open proposal and recommendation-eligible canon ticket:
    Each names one metric it should move, deletes at least as much text as it adds (removing replaced text in the
    same edit), and is reviewed after about 2,000 closed tickets (by count, not date) for removal if the metric
    did not move. Machinery defects, data loss, money, safety, and the owner's own orders do not wait.
+5. **Vision stories:** move each good entry under `## Vision scenarios` in `rules/contrib/*.md` into
+   `rules/vision/scenarios.md` (a new story takes the next free number of its group, an id is never reused, doubles
+   are merged), a habit into `rules/vision/habits.md`; then delete it from the record. `rules/VISION.md` itself changes only on the owner's word.
 
 ## Step 3 - Close
 

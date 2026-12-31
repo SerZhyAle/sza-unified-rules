@@ -302,6 +302,7 @@ if (-not (Test-SzaFunction Set-SzaFileDoText)) {
 . (Join-Path $PSScriptRoot '_pass-usage.ps1')
 . (Join-Path $PSScriptRoot '_pass-bookkeeping.ps1')
 . (Join-Path $PSScriptRoot '_pass-processes.ps1')
+. (Join-Path $PSScriptRoot '_long-run-allowance.ps1')
 . (Join-Path $PSScriptRoot '_session-host-pass.ps1')
 . (Join-Path $PSScriptRoot '..\portfolio\lib\safety-net.ps1')
 . (Join-Path $PSScriptRoot '_context-handoff.ps1')
@@ -2227,6 +2228,8 @@ while ($true) {
     # The ceiling of this ticket's level, and what its handoff chain spent before this launch (HARNESS-PROFILE rule 17).
     $launchCeiling = Resolve-PassCeiling -Ceiling $passCeiling -Level $childComplexity
     $chainSpent = if ($chainSpend.ContainsKey($id)) { $chainSpend[$id] } else { $null }
+    # The wait for the ticket's own long run is left out of the minutes below (TASK-FLOW 0.101 section 76).
+    $longRun = New-LongRunAllowance -Dir (Join-Path (Join-Path $tempDir $id) 'long-run')
     try {
         # --- run it in its own process --------------------------------------------------------
         $ticketRec = if ($ticket -and $ticket.file) { $ticket } else { Get-TicketRecord -Id $id }
@@ -2446,6 +2449,7 @@ while ($true) {
                     -StatusGraceMinutes $StatusGraceMinutes `
                     -LaunchCeiling $launchCeiling `
                     -ChainSpent $chainSpent `
+                    -LongRun $longRun `
                     -Reservation $reservation `
                     -LeaseScript $leaseScript `
                     -LeaseDir (Get-LeaseStoreDir) `
@@ -2826,6 +2830,11 @@ while ($true) {
             $runningUsd = $null
 
             while ($true) {
+                $longRunAdded = Update-LongRunAllowance -State $longRun
+                if ($longRunAdded -gt 0) {
+                    $deadline = $deadline.AddMinutes($longRunAdded)
+                    $transcriptCapDeadline = $transcriptCapDeadline.AddMinutes($longRunAdded)
+                }
                 $remainingMs = [int](($deadline - (Get-Date)).TotalMilliseconds)
                 if ($remainingMs -le 0) {
                     # S0031: check if child transcript was active in the last 15 minutes before declaring timeout
@@ -2872,7 +2881,7 @@ while ($true) {
                         $runningUsd = $null
                     }
                 }
-                $launchMinutes = ($observedAt - $launchStart).TotalMinutes
+                $launchMinutes = ($observedAt - $launchStart).TotalMinutes - $longRun.minutes
                 # The chain is measured, not the launch alone (TASK-FLOW 0.56 item D).
                 $chainNow = Get-PassCeilingSpend -Spent $chainSpent -Minutes $launchMinutes -Usd $runningUsd
                 $reached = Test-PassCeiling -Minutes $chainNow.minutes -Usd $chainNow.usd -Ceiling $launchCeiling
@@ -2884,7 +2893,7 @@ while ($true) {
                 if ($reached) {
                     # TASK-FLOW 0.56 item B: no handoff marker - the pass ends here and nothing is relaunched.
                     $costText = if ($null -eq $chainNow.usd) { 'unknown' } else { '{0:0.0000}' -f $chainNow.usd }
-                    $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD {2} over the pass' -f $reached, $chainNow.minutes, $costText
+                    $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD {2} over the pass{3}' -f $reached, $chainNow.minutes, $costText, (Get-LongRunAllowanceText $longRun)
                     Write-Host ("  {0}: {1}. Waiting up to 60 seconds for the child to exit; the pass then ends without a relaunch." -f $id, $ceilingBoundary)
                     if (-not $proc.WaitForExit(60000)) {
                         Stop-ProcessTree -ProcessId $proc.Id
@@ -2921,6 +2930,10 @@ while ($true) {
                     } else {
                         $sliceMs = [Math]::Min($sliceMs, 200)
                     }
+                }
+                if ($longRun.running) {
+                    # A limit that stands still while the run is alive must not turn the last slice into a busy loop.
+                    $sliceMs = [Math]::Max($sliceMs, [Math]::Min($pollIntervalMs, 15000))
                 }
                 if ($proc.WaitForExit($sliceMs)) { break }
 
@@ -2980,7 +2993,10 @@ while ($true) {
                         -TranscriptLength $tLen -TranscriptLastWriteUtc $tWriteUtc `
                         -TaskLogLength $taskStamp.Length -TaskLogLastWriteUtc $taskStamp.LastWriteUtc `
                         -GraceMinutes $IdleStallGraceMinutes
-                    if ($stallEval.Stalled) {
+                    if ($longRun.running) {
+                        # The background task it waits for is the ticket's long run: the quiet clock starts after it.
+                        if ($idleStallState.markerActive) { $idleStallState.quietSinceUtc = [datetime]::UtcNow }
+                    } elseif ($stallEval.Stalled) {
                         $idleStallVerdict = $stallEval
                         Write-Host ''
                         Write-Host ("  run-spec-queue: {0}{1} stalled in agy idle-waiting state (`"{2}`") with no stdout/stderr/transcript/task-log growth for {3:N1} min - killing the process tree (recorded idle-stall)." -f `
@@ -3478,7 +3494,7 @@ while ($true) {
         # The next launch starts with what its chain has spent (TASK-FLOW 0.56 item D); a chain already at its
         # ceiling is not relaunched - its next launch would be stopped at once - and the pass ends as ceiling-hit.
         $launchUsd = if ($null -ne $passUsage -and $null -ne $passUsage.costUsd) { $passUsage.costUsd } else { $null }
-        $chainSpend[$id] = Get-PassCeilingSpend -Spent $chainSpent -Minutes ($elapsedSeconds / 60.0) -Usd $launchUsd
+        $chainSpend[$id] = Get-PassCeilingSpend -Spent $chainSpent -Minutes ([Math]::Max(0.0, $elapsedSeconds / 60.0 - $longRun.minutes)) -Usd $launchUsd
         $chainReached = Test-PassCeiling -Minutes $chainSpend[$id].minutes -Usd $chainSpend[$id].usd -Ceiling $launchCeiling
         if ($chainReached) {
             $relaunch = $false

@@ -9,6 +9,7 @@
          target down passes.
       2. One emulator at a time in a session; a phone and a watch together (TASK-FLOW 0.100 section 75).
       3. The `boot` verb does not wait for an emulator its own session holds.
+      4. The cap is counted per host: the remote emulator host and this computer (TASK-FLOW 0.101).
 
     Exit codes: 0 all passed; 1 a case failed.
 #>
@@ -27,9 +28,9 @@ function Assert-Case([string]$Name, [bool]$Ok, [string]$Detail) {
 }
 
 # The environment of this run: no agent mark, a store and AVD folders under the scratch folder. All of it is restored.
-$marks = '^(?:CLAUDECODE|CLAUDE_CODE_SESSION_ID|CODEX_(?!HOME$)|ANTIGRAVITY_|COPILOT_|MUSE_PLUGIN_ROOT|GEMINI_CLI|SZA_AGENT_RUNTIME|SZA_TICKET_SOURCE|SZA_AGENT_ID|SZA_AGENT_HOST_WALK|SZA_PORTFOLIO_ROOT|SZA_DEVICE_HOLDER|FILEDO_CLI_DISABLE|ANDROID_AVD_HOME)'
+$marks = '^(?:CLAUDECODE|CLAUDE_CODE_SESSION_ID|CODEX_(?!HOME$)|ANTIGRAVITY_|COPILOT_|MUSE_PLUGIN_ROOT|GEMINI_CLI|SZA_AGENT_RUNTIME|SZA_TICKET_SOURCE|SZA_AGENT_ID|SZA_AGENT_HOST_WALK|SZA_PORTFOLIO_ROOT|SZA_DEVICE_HOLDER|FILEDO_CLI_DISABLE|ANDROID_AVD_HOME|SZA_STAGE_CONFIG)'
 $saved = @{}
-foreach ($name in @('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'SZA_TICKET_SOURCE', 'SZA_AGENT_ID', 'SZA_AGENT_HOST_WALK', 'SZA_PORTFOLIO_ROOT', 'SZA_DEVICE_HOLDER', 'FILEDO_CLI_DISABLE', 'ANDROID_AVD_HOME')) { $saved[$name] = $null }
+foreach ($name in @('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'SZA_TICKET_SOURCE', 'SZA_AGENT_ID', 'SZA_AGENT_HOST_WALK', 'SZA_PORTFOLIO_ROOT', 'SZA_DEVICE_HOLDER', 'FILEDO_CLI_DISABLE', 'ANDROID_AVD_HOME', 'SZA_STAGE_CONFIG')) { $saved[$name] = $null }
 foreach ($name in @([Environment]::GetEnvironmentVariables().Keys | Where-Object { $_ -match $marks })) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $null)
 }
@@ -107,6 +108,51 @@ try {
         [pscustomobject]@{ Exit = 3; Outcome = 'emulator-slot'; Text = 'own'; Data = [pscustomobject]@{ heldCount = 1; cap = 1; ownHolds = @('avd:Alpha') } }
     }
     Assert-Case 'boot does not wait for the session''s own emulator' ($script:claims -eq 1 -and -not $held.TimedOut) "claims=$($script:claims)"
+
+    # Per host: the registry cap (absent = one) is this computer's, stage.json's emulator.cap is the host's.
+    $null = Invoke-DeviceLease -Verb Release -All
+    $env:SZA_AGENT_ID = 'sess-other'
+    $null = Invoke-DeviceLease -Verb Release -All
+    $root = $env:SZA_PORTFOLIO_ROOT
+    $stage = Join-Path $root 'stage.json'
+    $record = Join-Path $root 'remote-emulators.json'
+    [IO.File]::WriteAllText($stage, '{"hosts":[{"name":"box","ssh":"box","emulator":{"cap":1}}]}')
+    [IO.File]::WriteAllText($record, '{"schema":1,"host":{"name":"box"},"avds":{"Far":{"port":5570},"Far2":{"port":5572}}}')
+    function Invoke-As([string]$Session, [string]$Key, [string]$Side = '') {
+        $env:SZA_AGENT_ID = $Session
+        Invoke-DeviceLease -Verb Claim -Id $Key -EmulatorSide $Side
+    }
+    function Clear-Sessions { foreach ($s in 'sess-a', 'sess-b') { $env:SZA_AGENT_ID = $s; $null = Invoke-DeviceLease -Verb Release -All } }
+
+    $near = Invoke-As 'sess-a' 'avd:Near'
+    $far = Invoke-As 'sess-b' 'avd:Far'
+    Assert-Case 'hosts: local full, remote free' ($near.Exit -eq 0 -and $far.Exit -eq 0) "near=$($near.Exit) far=$($far.Exit) $($far.Text)"
+    Clear-Sessions
+    $far = Invoke-As 'sess-a' 'avd:Far'
+    $near = Invoke-As 'sess-b' 'avd:Near'
+    Assert-Case 'hosts: remote full, local free' ($far.Exit -eq 0 -and $near.Exit -eq 0) "far=$($far.Exit) near=$($near.Exit) $($near.Text)"
+    $null = Invoke-DeviceLease -Verb Release -All
+    $two = Invoke-As 'sess-b' 'avd:Far2'
+    Assert-Case 'hosts: the host cap binds remote leases' ($two.Exit -eq 3 -and $two.Data.cap -eq 1 -and @($two.Data.slotHolders) -contains 'avd:Far') "$($two.Exit) $($two.Text)"
+    $placed = Invoke-As 'sess-b' 'avd:Unmarked' 'remote'
+    Assert-Case 'hosts: a placement on the host is counted there' ($placed.Exit -eq 3) "$($placed.Exit) $($placed.Text)"
+    $own = Invoke-As 'sess-a' 'avd:Near'
+    Assert-Case 'hosts: one emulator per session spans both' ($own.Exit -eq 3 -and @($own.Data.ownHolds) -contains 'avd:Far') "$($own.Exit) $($own.Text)"
+
+    $tokens = Join-Path $root 'resources\emulator'
+    $null = [IO.Directory]::CreateDirectory($tokens)
+    [IO.File]::WriteAllText((Join-Path $tokens 't.json'), "{`"pid`":$PID,`"sessionId`":`"sess-a`"}")
+    $near = Invoke-As 'sess-b' 'avd:Near'
+    Assert-Case 'hosts: the token of a remote pass takes no local slot' ($near.Exit -eq 0) "$($near.Exit) $($near.Text)"
+    Clear-Sessions
+    [IO.File]::Delete((Join-Path $tokens 't.json'))
+
+    [IO.File]::Delete($stage)
+    [IO.File]::Delete($record)
+    $far = Invoke-As 'sess-a' 'avd:Far'
+    $near = Invoke-As 'sess-b' 'avd:Near'
+    Assert-Case 'hosts: no configuration, one cap for all' ($far.Exit -eq 0 -and $near.Exit -eq 3 -and $near.Data.cap -eq 1) "far=$($far.Exit) near=$($near.Exit) $($near.Text)"
+    Clear-Sessions
 }
 finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }

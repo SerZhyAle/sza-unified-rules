@@ -21,6 +21,9 @@ if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoText')) {
 if (-not (Test-Path -LiteralPath 'Function:\Get-LimitSignal')) {
     . (Join-Path $PSScriptRoot '_limit-hold.ps1')
 }
+if (-not (Test-Path -LiteralPath 'Function:\Update-LongRunAllowance')) {
+    . (Join-Path $PSScriptRoot '_long-run-allowance.ps1')
+}
 
 function Get-SzaSessionHostConfig {
     <#
@@ -1033,6 +1036,7 @@ function Wait-SzaSessionHostPass {
         [double]$StatusGraceMinutes = 5.0,
         [AllowNull()]$LaunchCeiling = $null,
         [AllowNull()]$ChainSpent = $null,
+        [AllowNull()]$LongRun = $null,
         [AllowNull()]$Reservation = $null,
         [string]$LeaseScript = '',
         [string]$LeaseDir = '',
@@ -1289,6 +1293,12 @@ function Wait-SzaSessionHostPass {
         }
 
         $observedAt = Get-Date
+        $longRunMinutes = 0.0
+        if ($null -ne $LongRun) {
+            # TASK-FLOW 0.101 section 76: the wait for the ticket's own long run is not the pass's time.
+            $deadline = $deadline.AddMinutes((Update-LongRunAllowance -State $LongRun -Now $observedAt))
+            $longRunMinutes = $LongRun.minutes
+        }
         if ($observedAt -ge $deadline) {
             $timedOut = $true
             $outcome = 'timeout'
@@ -1298,11 +1308,11 @@ function Wait-SzaSessionHostPass {
         }
 
         if ($null -ne $LaunchCeiling) {
-            $launchMinutes = ($observedAt - $started).TotalMinutes
+            $launchMinutes = ($observedAt - $started).TotalMinutes - $longRunMinutes
             $chainNow = Get-PassCeilingSpend -Spent $ChainSpent -Minutes $launchMinutes -Usd $null
             $reached = Test-PassCeiling -Minutes $chainNow.minutes -Usd $chainNow.usd -Ceiling $LaunchCeiling
             if ($reached) {
-                $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD unknown over the pass' -f $reached, $chainNow.minutes
+                $ceilingBoundary = '{0} ceiling reached at {1:0.00} minutes, USD unknown over the pass{2}' -f $reached, $chainNow.minutes, (Get-LongRunAllowanceText $LongRun)
                 Write-Host ("  {0}: {1}. Stopping session {2}." -f $TicketId, $ceilingBoundary, $SessionId)
                 $stopInfo = & $stopAndDrain
                 $sessionStopped = $stopInfo.Stopped

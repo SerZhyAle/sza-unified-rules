@@ -38,6 +38,8 @@
 #          resources.emulator cap under a machine-wide mutex and exits 3 ('emulator-slot') when other live
 #          emulator leases reach the cap. A second emulator also needs free physical memory of at least
 #          resources.emulatorSecondMinFreeGb (default 12), and two is the most; below it or unreadable the cap is one.
+#          The cap is per host (TASK-FLOW 0.101): an emulator of the remote record (or -EmulatorSide remote) is counted
+#          against the stage.json `emulator.cap`, every other one against the registry cap.
 #          Already-mine claims stay idempotent. The owner's claim at a console with no agent runtime is exempt, and
 #          so is a claim made only to shut the target down (-Uncapped, the Rest verb).
 #          Release is owner-checked;
@@ -245,9 +247,51 @@ function Test-DeviceEmulatorWatchAvd([string]$Avd) {
     return ($Avd -match '(?i)wear|watch')
 }
 
-# -Keys are the avd:/emulator- keys being claimed.
-function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [AllowNull()]$ResourcesSnapshot = $null, [string[]]$Keys = @()) {
-    $cap = Get-DeviceEmulatorCap
+# The remote emulator record (CANONR-1520): the AVD names and serials that run on the emulator host. Read here, so a
+# claim needs no other library; a missing or broken file means every emulator is local.
+function Get-DeviceRemoteEmulatorMarks {
+    $marks = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    try {
+        $path = Join-Path (Get-PqRoot) 'remote-emulators.json'
+        if (-not [IO.File]::Exists($path)) { return , $marks } # native-guard: read inside claim mutex
+        # native-guard: read inside claim mutex
+        $doc = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        foreach ($name in @($doc['avds'].Keys)) {
+            [void]$marks.Add("avd:$name")
+            $port = [int]$doc['avds'][$name]['port']
+            if ($port -gt 0) { [void]$marks.Add("emulator-$port") }
+        }
+    }
+    catch { }
+    return , $marks
+}
+
+# `emulator.cap` of the first stage.json host that has an `emulator` object; 1 without one.
+function Get-DeviceRemoteEmulatorCap {
+    try {
+        $path = if ($env:SZA_STAGE_CONFIG) { $env:SZA_STAGE_CONFIG } else { Join-Path (Get-PqRoot) 'stage.json' }
+        # native-guard: read inside claim mutex
+        $doc = [IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        foreach ($entry in @($doc['hosts'])) {
+            if ($null -eq $entry['emulator']) { continue }
+            $cap = 0
+            if ([int]::TryParse([string]$entry['emulator']['cap'], [ref]$cap) -and $cap -ge 1 -and $cap -le 16) { return $cap }
+            break
+        }
+    }
+    catch { }
+    return 1
+}
+
+# -Keys are the avd:/emulator- keys being claimed. The cap is per host: -Side names the host the last key goes to
+# ('local' or 'remote'), else the remote record does. Only that host's emulators are counted.
+function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [AllowNull()]$ResourcesSnapshot = $null, [string[]]$Keys = @(), [string]$Side = '') {
+    $marks = Get-DeviceRemoteEmulatorMarks
+    if (-not $Side) { $Side = if ($Keys.Count -gt 0 -and $marks.Contains($Keys[-1])) { 'remote' } else { 'local' } }
+    $isRemote = $Side -eq 'remote'
+    $cap = if ($isRemote) { Get-DeviceRemoteEmulatorCap } else { Get-DeviceEmulatorCap }
+    $remoteSessions = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $localSessions = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $others = [Collections.Generic.List[object]]::new()
     $seenLeaseIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $coveredSessions = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -255,8 +299,11 @@ function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [Allow
 
     foreach ($l in @(Get-DeviceLeases -Holder $Holder | Where-Object { -not $_.mine -and $_.liveness -ne 'foreign-stale' -and (Test-DeviceEmulatorLeaseKey ([string]$_.id)) })) {
         $lid = [string]$l.id
-        if ($seenLeaseIds.Add($lid)) { $others.Add($l) }
         $lsid = ([string]$l.sessionId).Trim()
+        if ($marks.Contains($lid)) { if ($lsid) { [void]$remoteSessions.Add($lsid) } }
+        elseif ($lsid) { [void]$localSessions.Add($lsid) }
+        if ($marks.Contains($lid) -ne $isRemote) { continue }
+        if ($seenLeaseIds.Add($lid)) { $others.Add($l) }
         if ($lsid) { [void]$coveredSessions.Add($lsid) }
     }
 
@@ -288,7 +335,7 @@ function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [Allow
                         if ($avd) { $lid = "avd:$avd" }
                     }
                     if (-not $lid) { $lid = ([string](Get-SzaSessionProp -Object $dev -Name 'serial' '')).Trim() }
-                    if (-not $lid -or -not (Test-DeviceEmulatorLeaseKey $lid)) { continue }
+                    if (-not $lid -or -not (Test-DeviceEmulatorLeaseKey $lid) -or $marks.Contains($lid) -ne $isRemote) { continue }
                     $lsid = ([string](Get-SzaSessionProp -Object $lObj -Name 'sessionId' '')).Trim()
                     $lHolder = ([string](Get-SzaSessionProp -Object $lObj -Name 'holder' '')).Trim()
                     if ($lsid -eq $SessionId -and $lHolder -eq $Holder) { continue }
@@ -319,7 +366,7 @@ function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [Allow
 
     $otherLiveTokensCount = 0
     $tokenDir = Join-Path (Get-PqRoot) 'resources\emulator'
-    if ([IO.Directory]::Exists($tokenDir)) { # native-guard: check inside claim mutex
+    if (-not $isRemote -and [IO.Directory]::Exists($tokenDir)) { # native-guard: check inside claim mutex
         # native-guard: per-claim resource token listing inside mutex
         foreach ($tf in [IO.Directory]::GetFiles($tokenDir, '*.json')) {
             $tok = Read-DeviceLease $tf
@@ -341,13 +388,15 @@ function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [Allow
             if (-not $alive) { continue }
             $tsid = ([string](Get-PqValue $tok 'sessionId' '')).Trim()
             if ($tsid -and $tsid -ceq $SessionId) { continue }
+            # The pass whose emulator runs on the host takes no local slot with its token.
+            if ($tsid -and $remoteSessions.Contains($tsid) -and -not $localSessions.Contains($tsid)) { [void]$coveredSessions.Add($tsid); continue }
             if ($tsid) { [void]$coveredSessions.Add($tsid) }
             $otherLiveTokensCount++
         }
     }
 
     $extraHostEmuCount = 0
-    if ($null -ne $ResourcesSnapshot -and [bool](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'ok' $false)) {
+    if (-not $isRemote -and $null -ne $ResourcesSnapshot -and [bool](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'ok' $false)) {
         if (([string](Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'slotsStatus' '')).Trim() -ceq 'ok') {
             foreach ($slotEntry in @(Get-SzaSessionProp -Object $ResourcesSnapshot -Name 'slots' @())) {
                 if ($null -eq $slotEntry) { continue }
@@ -368,7 +417,7 @@ function Get-DeviceEmulatorSlotBlock([string]$SessionId, [string]$Holder, [Allow
 
     $heldCount = [Math]::Max($others.Count, $otherLiveTokensCount) + $extraHostEmuCount
     # Memory is read only when a second emulator is asked for.
-    if ($heldCount -gt 0) { $cap = Get-DeviceEmulatorBootCap $cap $ResourcesSnapshot }
+    if ($heldCount -gt 0 -and -not $isRemote) { $cap = Get-DeviceEmulatorBootCap $cap $ResourcesSnapshot }
     if ($heldCount -lt $cap) {
         # TASK-FLOW 0.100 section 75: a session runs its emulators one after another; a phone and a watch may run
         # together while no other session holds a slot. Only avd: keys count: an emulator- serial may name the same one.
@@ -1050,7 +1099,9 @@ function Invoke-DeviceLease {
         [string]$OwnerSessionId = '',
         [string]$Holder = '',
         # A claim that only shuts its target down takes no emulator slot (TASK-FLOW 0.99 section 74 item B).
-        [switch]$Uncapped
+        [switch]$Uncapped,
+        # The host a `boot` placed the emulator on; empty = the remote record says.
+        [ValidateSet('', 'local', 'remote')][string]$EmulatorSide = ''
     )
     if (-not [string]::IsNullOrWhiteSpace($OwnerSessionId) -and ($Verb -ne 'Release' -or -not $All)) {
         return (New-DeviceLeaseResult 1 'bad-session' 'device-lease: -OwnerSessionId needs -Verb Release -All.' $null)
@@ -1091,7 +1142,7 @@ function Invoke-DeviceLease {
                         # With -Any one key is taken, so each is judged alone; else they are taken together, in order.
                         for ($n = 0; $n -lt $fresh.Count; $n++) {
                             $together = @(if ($Any) { $fresh[$n] } else { $fresh[0..$n] })
-                            $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap -Keys $together
+                            $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap -Keys $together -Side $EmulatorSide
                             if ($null -ne $block) { $blocked.Add(@{ id = $fresh[$n]; slotBlock = $block; holder = $null }) }
                         }
                     }
@@ -1117,7 +1168,7 @@ function Invoke-DeviceLease {
                     foreach ($key in $ids) {
                         $r = $null
                         if ($isCapped -and (Test-DeviceEmulatorLeaseKey $key) -and -not (Test-DeviceLeaseAlreadyMine $key $sessionId $Holder)) {
-                            $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap -Keys @($key)
+                            $block = Get-DeviceEmulatorSlotBlock -SessionId $sessionId -Holder $Holder -ResourcesSnapshot $filedoResSnap -Keys @($key) -Side $EmulatorSide
                             if ($null -ne $block) { $r = @{ state = 'lost'; id = $key; slotBlock = $block; holder = $null } }
                         }
                         if ($null -eq $r) { $r = Request-DeviceLease $key $sessionId $Reason $project $Holder }

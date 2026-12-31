@@ -1583,6 +1583,8 @@ $script:PqProviders = @(
     # separate from Antigravity and the Gemini app. Its own sign-in: Antigravity's credentials must never be used in another
     # program (Antigravity Additional Terms). The requests follow Google's unpaid-services data terms.
     @{ id = 'gemini-plan'; agent = 'gemini-plan'; label = 'Google AI Ultra plan (OpenCode)'; aliases = @('geminiplan', 'googleplan', 'ultraplan', 'opencode') }
+    # Models on the owner's own video card behind a llama.cpp server on this computer: free, one pass at a time.
+    @{ id = 'local'; agent = 'local'; label = 'Local models (llama.cpp)'; aliases = @('local', 'llamacpp', 'llama', 'qwen') }
 )
 
 function Resolve-PqProvider([string]$Name) {
@@ -1667,6 +1669,12 @@ function Find-PqProviderCli([string]$Id) {
             # owner's API key (docs.z.ai, Claude Code). ZCode's own CLI is not used: it needs the desktop app's runtime.
             if (-not (Find-PqApplication 'claude')) { return @{ found = $false; command = $null; prefix = @(); note = 'claude is not on PATH (z.ai runs through Claude Code)' } }
             if (-not (Get-PqEnvValue 'ZAI_API_KEY')) { return @{ found = $false; command = $null; prefix = @(); note = 'set the user environment variable ZAI_API_KEY to a key from z.ai/manage-apikey' } }
+            return @{ found = $true; command = 'claude'; prefix = @(); note = '' }
+        }
+        'local' {
+            # Claude Code pointed at the llama.cpp server of this computer. A server that is down is no missing CLI: the pass
+            # ends on a refused connection, which the record's detector turns into a hold.
+            if (-not (Find-PqApplication 'claude')) { return @{ found = $false; command = $null; prefix = @(); note = 'claude is not on PATH (the local models run through Claude Code)' } }
             return @{ found = $true; command = 'claude'; prefix = @(); note = '' }
         }
         'mistral' {
@@ -1989,6 +1997,29 @@ function New-PqProviderRecord([string]$Id, [string]$Agent = '') {
                 # Seen on 2026-11-10 (a real pass, exit 0, 197 s): "API Error: Request rejected (429) · [1308][Usage limit reached
                 # for 5 hour. Your limit will reset at 2026-11-11 00:34:51]". The clock is China time, UTC+8.
                 limitDetector = [ordered]@{ kind = 'transcript'; pattern = '(?i)usage limit reached|limit (will )?reset|limit exhausted|rate limit reached|insufficient balance|no resource package|package has expired'; status = 'proven'; resetOffset = '+08:00' }
+            }
+        }
+        'local' {
+            # A llama.cpp router (llama-server --models-preset) that keeps one model in memory, so maxParallel is 1: two passes
+            # on two models would swap them on every request. The token is a placeholder, the server asks for none. The server
+            # is stopped when the computer runs short of memory; the refused connection is read as a spent limit, so the
+            # ticket goes to the next provider and the server is probed again ten minutes later.
+            $rec = [ordered]@{
+                name = 'local'; command = 'claude'
+                argsTemplate = @('-p', '{prompt}', '--permission-mode', '{permissionMode}', '--model', '{model}', '--effort', '{effort}')
+                headlessMatch = '(?i)\bclaude(\.exe)?\s.*(-p|--print)\b'; promptForm = 'slash'
+                env = [ordered]@{
+                    ANTHROPIC_BASE_URL = 'http://127.0.0.1:8931'; ANTHROPIC_AUTH_TOKEN = 'local'; API_TIMEOUT_MS = '3000000'
+                    ANTHROPIC_DEFAULT_OPUS_MODEL = 'muse-glimmer'; ANTHROPIC_DEFAULT_SONNET_MODEL = 'muse-glimmer'; ANTHROPIC_DEFAULT_HAIKU_MODEL = 'muse-glimmer'
+                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'; CLAUDE_CODE_MAX_OUTPUT_TOKENS = '16000'; CLAUDE_CODE_AUTO_COMPACT_WINDOW = '110000'
+                }
+                model = 'muse-glimmer'; effort = 'medium'; maxParallel = 1; contractFile = 'CLAUDE.md'; costTier = 'subscription'
+                limitPollMinutes = 10
+                limitDetector = [ordered]@{ kind = 'transcript'; pattern = '(?i)connection[ ]refused|ECONNREFUSED[)]|unable[ ]to[ ]connect'; status = 'unproven' }
+                routes = @(
+                    [ordered]@{ max = 14; model = 'qwen4'; effort = 'low' }
+                    [ordered]@{ max = 24; model = 'muse-glimmer'; effort = 'medium' }
+                )
             }
         }
         'mistral' {

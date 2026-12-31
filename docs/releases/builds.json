@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1230.2",
-      "builtAt": "2026-12-30T22:10:05+01:00",
-      "note": "CANONR-1506, CANONR-1507, CANONR-1508, CANONR-1509, CANONR-1510, CANONR-1511, CANONR-1513"
+      "version": "2026.1231.1",
+      "builtAt": "2026-12-31T04:04:19+01:00",
+      "note": "CANONR-1512, CANONR-1514, CANONR-1516, CANONR-1517, CANONR-1518, CANONR-1519, CANONR-1520, CANONR-1521, CANONR-1522, CANONR-1523: Run Android emulators on a second computer"
     }
   ]
 }

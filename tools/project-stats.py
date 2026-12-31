@@ -22,9 +22,10 @@ After storing, the history is rendered as a self-contained offline page,
 network), from the template project-stats-page.html.tmpl beside this file.
 --render-only renders the existing history without collecting.
 
---backfill YYYY-MM-DD also rebuilds the ticket numbers of the days from that
-date to yesterday from the created and closed dates in the local ticket ledgers.
-Files and lines of those days stay unknown. A rebuilt snapshot says
+--backfill YYYY-MM-DD also rebuilds the days from that date to yesterday:
+ticket numbers from the created and closed dates in the local ticket ledgers,
+commit, file and line numbers from git history (the last commit made by that
+day, so work not yet committed then is not counted). A rebuilt snapshot says
 "source": "tickets"; a later backfill replaces it, a collected one is never
 replaced.
 
@@ -38,6 +39,7 @@ Python 3.10+ stdlib only. Exit codes:
 from __future__ import annotations
 
 import argparse
+import bisect
 import html
 import importlib.util
 import json
@@ -132,6 +134,8 @@ CONFIG_FILE = "project-stats.json"
 DEFAULT_CONFIG: dict[str, Any] = {"hourlyRate": 40, "currency": "USD"}
 HOURS_PER_PERSON_MONTH = 152
 MAX_LANGUAGES = 12
+# Extensions of one language are one entry on the page.
+LANGUAGE_ALIASES = {"cjs": "js", "mjs": "js", "pyw": "py", "htm": "html", "xhtml": "html", "cc": "cpp", "cxx": "cpp"}
 _UNSET = object()
 
 
@@ -166,6 +170,11 @@ def count_lines(path: Path) -> int | None:
         data = path.read_bytes()
     except OSError:
         return None
+    return lines_in(data)
+
+
+def lines_in(data: bytes) -> int | None:
+    """Line count of a file's bytes, or None for a binary one."""
     if data.startswith(UTF16_BOMS):
         text = data.decode("utf-16", errors="replace")
         return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
@@ -186,17 +195,20 @@ def list_files(repo: Path) -> list[str]:
 
 
 def count_files(repo: Path) -> dict[str, Any]:
+    # Deleted but still indexed files and submodule folders are not files on disk.
+    present = ((rel, repo / rel) for rel in list_files(repo))
+    return tally(((rel, path) for rel, path in present if path.is_file()), count_lines)
+
+
+def tally(entries: Any, lines_of: Any) -> dict[str, Any]:
+    """File and line counts of (relative path, content reference) pairs."""
     code_files = harness_files = code_lines = source_lines = doc_lines = 0
     lang_lines: dict[str, int] = {}
-    for rel in list_files(repo):
-        path = repo / rel
-        # Deleted but still indexed files and submodule folders are not files on disk.
-        if not path.is_file():
-            continue
+    for rel, ref in entries:
         kind = classify(rel)
         if kind == "code":
             code_files += 1
-            lines = count_lines(path) or 0
+            lines = lines_of(ref) or 0
             code_lines += lines
             name = rel.lower().rsplit("/", 1)[-1]
             ext = name.rsplit(".", 1)[-1] if "." in name else "other"
@@ -207,7 +219,7 @@ def count_files(repo: Path) -> dict[str, Any]:
         elif kind == "harness":
             harness_files += 1
         elif kind == "docs":
-            doc_lines += count_lines(path) or 0
+            doc_lines += lines_of(ref) or 0
     languages = dict(sorted(lang_lines.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_LANGUAGES])
     return {
         "codeFiles": code_files,
@@ -455,6 +467,76 @@ def ticket_days(repo: Path) -> list[tuple[str, str | None, str | None]] | None:
     return result
 
 
+def git_bytes(repo: Path, *args: str, feed: bytes | None = None) -> bytes:
+    return subprocess.run(["git", "-C", str(repo), *args], input=feed, capture_output=True, check=True).stdout
+
+
+def commit_blobs(repo: Path, commit: str) -> list[tuple[str, str]]:
+    """(path, blob id) of every regular file of a commit."""
+    result = []
+    for item in git_bytes(repo, "ls-tree", "-r", "-z", "--full-tree", commit).split(b"\0"):
+        head, _, name = item.partition(b"\t")
+        fields = head.split()
+        # Submodules are not blobs; a symbolic link holds a path, not content.
+        if len(fields) == 3 and fields[1] == b"blob" and fields[0] != b"120000":
+            result.append((name.decode("utf-8", errors="surrogateescape"), fields[2].decode("ascii")))
+    return result
+
+
+def read_blob_lines(repo: Path, oids: list[str], cache: dict[str, int | None]) -> None:
+    """Adds the line count of every blob to the cache."""
+    if not oids:
+        return
+    data = git_bytes(repo, "cat-file", "--batch", feed="".join(oid + "\n" for oid in oids).encode("ascii"))
+    at = 0
+    for oid in oids:
+        end = data.index(b"\n", at)
+        header = data[at:end].split()
+        at = end + 1
+        if len(header) != 3:
+            cache[oid] = None
+            continue
+        size = int(header[2])
+        cache[oid] = lines_in(data[at:at + size])
+        at += size + 1
+
+
+def rebuild_files(repo: Path, days: list[str], config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Day -> file and line counts of the last commit made by that day; no entry before the first commit."""
+    log = full_history_git(repo, "log", "--format=%cs %H", "HEAD")
+    if log is None:
+        return {}
+    # Oldest first; the stable sort keeps history order inside one day.
+    history = sorted((line.split() for line in reversed(log.splitlines())), key=lambda item: item[0])
+    dates = [made for made, _ in history]
+    lines: dict[str, int | None] = {}
+    counted: dict[str, dict[str, Any]] = {}
+    result = {}
+    for day in days:
+        index = bisect.bisect_right(dates, day)
+        if not index:
+            continue
+        commit = history[index - 1][1]
+        if commit not in counted:
+            blobs = commit_blobs(repo, commit)
+            wanted = {oid for rel, oid in blobs if oid not in lines and classify(rel) in ("code", "docs")}
+            read_blob_lines(repo, sorted(wanted), lines)
+            counts = tally(blobs, lines.get)
+            # The page draws no language by day; leaving it out keeps the history small.
+            del counts["languages"]
+            counted[commit] = {**counts, "estimates": estimate(counts["sourceLines"], config)}
+        result[day] = counted[commit]
+    return result
+
+
+def rebuild_days(repo: Path, days: list[str], config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Day -> rebuilt snapshot: ticket numbers from the ledgers, the rest from git history."""
+    result = rebuild_tickets(repo, days)
+    for day, counts in rebuild_files(repo, days, config).items():
+        result.setdefault(day, {"source": REBUILT}).update(counts)
+    return result
+
+
 def rebuild_tickets(repo: Path, days: list[str]) -> dict[str, dict[str, Any]]:
     """Day -> snapshot with ticket counts and/or cumulative git commits; no entry before first record."""
     tickets = ticket_days(repo) or []
@@ -594,7 +676,11 @@ def currency_of(snapshot: dict[str, Any]) -> str:
 
 def languages_of(snapshot: dict[str, Any]) -> dict[str, int]:
     raw = part(snapshot, "languages")
-    clean = {str(ext): int(round(v)) for ext, val in raw.items() if (v := number(val)) is not None and v > 0}
+    clean: dict[str, int] = {}
+    for ext, val in raw.items():
+        if (v := number(val)) is not None and v > 0:
+            key = LANGUAGE_ALIASES.get(str(ext), str(ext))
+            clean[key] = clean.get(key, 0) + int(round(v))
     return dict(sorted(clean.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_LANGUAGES])
 
 
@@ -803,7 +889,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--render-only", action="store_true", help="Render the existing history, collect nothing")
     parser.add_argument(
         "--backfill", metavar="YYYY-MM-DD", type=date.fromisoformat,
-        help="Also rebuild the ticket and commit numbers from this date to yesterday from local ledgers and git history",
+        help="Also rebuild the numbers from this date to yesterday from local ledgers and git history",
     )
     args = parser.parse_args(argv)
     if args.backfill and args.render_only:
@@ -865,7 +951,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.backfill:
         span = (date.today() - args.backfill).days
         past = [(args.backfill + timedelta(days=n)).isoformat() for n in range(span)]
-        rebuilt = {key: rebuild_tickets(repo, past) for key, repo in repos if key in collected}
+        from concurrent.futures import ThreadPoolExecutor
+
+        wanted = [(key, repo) for key, repo in repos if key in collected]
+        try:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                rebuilt = dict(pool.map(lambda item: (item[0], rebuild_days(item[1], past, config)), wanted))
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f"project-stats: cannot rebuild past days: {error}", file=sys.stderr)
+            return 1
 
     try:
         # Read after the slow collection, so the read-to-replace window stays short.

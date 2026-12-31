@@ -375,8 +375,8 @@ did not run. The routine publishes nothing, answers nobody and confirms no ledge
 `pq project-stats` (`-Json`, `-NoOpen`) collects today's statistics of every registered project into
 `<portfolioRoot>/reports/project-stats-history.json` and renders `project-stats.html` beside it; without `-Json`
 or `-NoOpen` it opens the page: a sortable table, a ranking and a daily trend of the chosen figure, a release timeline.
-`python tools/project-stats.py --backfill <YYYY-MM-DD>` also rebuilds the ticket numbers of earlier days from the dates
-in the local ticket ledgers; files and lines have no past values. The daily collection does not depend on running robots: the same installer registers it as
+`python tools/project-stats.py --backfill <YYYY-MM-DD>` also rebuilds earlier days: ticket numbers from the dates in
+the local ticket ledgers, commits, files and lines from the last commit of each day. An open page reloads itself. The daily collection does not depend on running robots: the same installer registers it as
 
 ```powershell
 pwsh -NoProfile -File install-daily-routine.ps1 -TaskName 'SZA project stats' -ScriptPath <this folder>/project-stats-daily.ps1
@@ -718,6 +718,7 @@ You choose who spends tokens, and in what order. Six providers are known:
 | `mistral` | `mistral` | the **Mistral Vibe** extension in VS Code, signed in (the subscription at admin.mistral.ai/subscription); the pass is `vibe-acp-pass.ps1` driving the extension's `vibe-acp.exe` |
 | `meta` (also `muse`) | `muse` | **Muse Code** (`irm https://dev.meta.ai/install.ps1 \| iex`), signed in with `muse login` on a Muse Code subscription; the pass is `muse-exec-pass.ps1` driving `muse exec` |
 | `gemini-plan` (also `opencode`) | `gemini-plan` | **OpenCode 2** (`npm install -g @opencode/cli`), signed in once with `opencode auth login google-ai-plan` on a Google AI Ultra plan; Google asks to sign in again every 7 days |
+| `local` (also `llama`) | `local` | Claude Code and a **llama.cpp** router (`llama-server --models-preset`) on `http://127.0.0.1:8931` that serves `muse-glimmer` and `qwen4`; free, one pass at a time, grades to 24. A stopped server holds the provider, which is probed again after 10 minutes |
 
 ```powershell
 pq agents                                  # the providers, with their place in the order, CLI and limit hold

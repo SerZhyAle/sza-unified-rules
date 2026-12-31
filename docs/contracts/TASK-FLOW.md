@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.100, draft |
+| Version | 0.102, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -172,6 +172,12 @@
   (reader auto-flush). Fast suites: `tools/tests/pq-async-queue-sync-e2e.tests.ps1`, `pq-dirty-spool`,
   `pq-sync-flusher`, `pq-writers-async-mode`, `pq-readers-auto-flush`. Release suites that assert inline projection
   (`block-links`, `lease-queue-visibility`, `catalog-lock-order`, `portfolio-queue`) pin `SZA_SYNC_MODE=sync`.
+- 0.102 (2026-12-31, CANONR-1520, section 77): the emulator cap is counted per host - this computer against
+  `resources.emulator`, the remote emulator host against its `emulator.cap` (`devices/_device-lease.ps1`; `boot` places
+  before it claims). Fast suite `tools/tests/emulator-slot-cap.tests.ps1`.
+- 0.101 (2026-12-31, CANONR-1516, section 76): the minutes of a ticket's live `long-run.ps1` run count neither against
+  `runner.passCeiling.minutes` nor against the run timeout, up to 180 minutes per launch
+  (`batch/_long-run-allowance.ps1`, both wait loops of the runner). Fast suite `tools/tests/long-run-allowance.tests.ps1`.
 - 0.100 (2026-12-30, owner decision, section 75): an agent session holds one emulator at a time; a phone and a watch
   run together while no other session holds a slot (`devices/_device-lease.ps1`, watch read from the AVD's
   `config.ini`); `_android-boot.ps1` does not wait on the session's own lease. Fast suite

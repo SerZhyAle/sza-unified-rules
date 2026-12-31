@@ -14,6 +14,10 @@
     children after -TimeoutMinutes. In a queue pass it belongs to the pass's job, so a run the pass leaves
     behind is stopped by the end-of-pass sweep: wait for the verdict before ending the turn.
 
+    In a queue pass the minutes of a live run count neither against runner.passCeiling nor against the run timeout,
+    up to 180 minutes per launch (_long-run-allowance.ps1); the runner looks in the default folder only, so a run
+    under -Dir is counted. The cost ceiling still applies.
+
     The command is an executable, a .cmd or a .ps1 (run by pwsh -NoProfile -File).
 
 .PARAMETER Name
@@ -23,7 +27,7 @@
     How long this call waits. Default 540, under the 600 s tool cap; give the tool call a timeout of 600000 ms.
 
 .PARAMETER TimeoutMinutes
-    Limit of the whole run. Default 40. Read at the start only.
+    Limit of the whole run. Default 40; name a larger one for a longer check. Read at the start only.
 
 .PARAMETER Tail
     Lines of stdout (and of stderr, when not empty) printed when the call ends. Default 40.

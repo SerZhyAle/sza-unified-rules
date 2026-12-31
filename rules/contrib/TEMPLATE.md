@@ -42,6 +42,16 @@ CONFIRM (matches the core - keep only if it settles an open tension, otherwise d
 
 Core docs verified with nothing to add: <list>.
 
+## Vision scenarios
+
+The only place where a project adds a story to the portfolio vision (`rules/VISION.md` section 7) or reports a new level of a
+story that is already in `rules/vision/scenarios.md`. A consolidation round moves an entry into the catalogue and deletes it
+here. A project with nothing to tell writes "None - <why>".
+
+- **<new story: the wish in one sentence, in the person's words>** Devices: .. Level: `gap` / `listed` / `walked` / `published`.
+  Proof: .. (VISION section 4 says which proof each level needs)
+- **<ID of a story from the catalogue>** Level: .. Proof: ..
+
 ## Candidate core edits (PROPOSED - apply only on owner instruction)
 
 - **<target doc + section>**: the universal rule to fold in; the failure it prevents; evidence.

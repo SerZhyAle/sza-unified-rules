@@ -20,6 +20,7 @@
      11  every project reaches the page script with one value per day
      13  --backfill rebuilds past ticket numbers from the ledger dates and never replaces a collected day
      14  language breakdown, commit metrics, lastCommit, and publicationSource reach snapshot and page data
+     15  --backfill rebuilds past file and line numbers from the last commit of each day
 #>
 [CmdletBinding()]
 param(
@@ -148,6 +149,39 @@ try {
         Assert-That ($days[$d[4]].source -eq 'tickets' -and -not $days[$d[4]].Contains('codeLines')) 'mark of a rebuilt day'
         Assert-That (((Get-PageData).rebuilt -join ' ') -eq "$($d[4]) $($d[2])") 'rebuilt span on the page'
         Set-File $ledger $before
+    }
+
+    Run-Case '15 backfill of files and lines from git history' {
+        $old = Join-Path $scratch 'past'
+        $root = Join-Path $scratch 'past-portfolio'
+        Set-File (Join-Path $root 'repos.json') (@{ repos = @(@{ key = 'past'; path = $old }) } | ConvertTo-Json -Depth 4)
+        $null = [IO.Directory]::CreateDirectory($old)
+        & git -C $old init -q
+        $today = [datetime]::ParseExact($day, 'yyyy-MM-dd', $null)
+        $d = 0..4 | ForEach-Object { $today.AddDays(-$_).ToString('yyyy-MM-dd') }
+        $commit = {
+            param([string]$On)
+            $env:GIT_COMMITTER_DATE = "${On}T12:00:00+00:00"
+            try {
+                & git -C $old add -A
+                & git -C $old -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=none commit -q -m c
+                Assert-That ($LASTEXITCODE -eq 0) 'fixture commit'
+            }
+            finally { Remove-Item Env:GIT_COMMITTER_DATE }
+        }
+        Set-File (Join-Path $old 'a.py') "1`n2`n"
+        & $commit $d[3]
+        Set-File (Join-Path $old 'b.py') "1`n2`n3`n"
+        Set-File (Join-Path $old 'notes.md') ("x`n" * 100)
+        & $commit $d[1]
+        Set-File (Join-Path $old 'uncommitted.py') "1`n"
+        $null = & $python $script --portfolio-root $root --backfill $d[4]
+        Assert-That ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+        $days = (Get-Content -Raw (Join-Path $root 'reports\project-stats-history.json') | ConvertFrom-Json -AsHashtable -DateKind String).projects.past
+        Assert-That (-not $days.Contains($d[4])) 'day before the first commit'
+        $actual = ($d[3], $d[2], $d[1], $d[0] | ForEach-Object { "$($days[$_].codeFiles)/$($days[$_].codeLines)/$($days[$_].docLines)" }) -join ' '
+        Assert-That ($actual -eq '1/2/0 1/2/0 2/5/100 3/6/100') "files by day: $actual"
+        Assert-That ($days[$d[2]].source -eq 'tickets' -and $days[$d[2]].estimates.personHours -gt 0) 'rebuilt mark and estimate'
     }
 
     Run-Case '4 tickets without a ledger' {

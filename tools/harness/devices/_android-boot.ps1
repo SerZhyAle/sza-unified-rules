@@ -32,9 +32,7 @@ function Find-AndroidEmulator {
 # Every emulator serial adb knows, `offline` (still booting) included.
 function Get-AndroidEmulatorSerials {
     param([Parameter(Mandatory)][string]$AdbPath)
-    $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('devices')
-    if ($res.ExitCode -ne 0) { throw "adb devices returned exit $($res.ExitCode)" }
-    return @($res.Lines | ForEach-Object { if ($_ -match '^(emulator-\d+)\t') { $Matches[1] } })
+    return @(Get-AndroidDeviceLines -AdbPath $AdbPath | ForEach-Object { if ($_ -match '^(emulator-\d+)\t') { $Matches[1] } })
 }
 
 # The serial that runs this AVD, or $null. A console that does not answer yet is not a match.
@@ -49,8 +47,10 @@ function Find-AndroidAvdSerial {
 
 # The AVD's own console port: the recorded one while it is free, else the first port that no AVD has recorded and
 # nothing listens on. The answer is recorded before the lock is given back. Returns 0 when no port is left.
+# -PreferScanned (a remote emulator): a port of 5554..5584, the ones an adb server finds again after its restart, if
+# need be swapped with an AVD that neither runs nor is leased; a boot holds the lease of its AVD before it asks here.
 function Request-AndroidEmulatorPort {
-    param([Parameter(Mandatory)][string]$Avd, [string[]]$OnlineSerials = @())
+    param([Parameter(Mandatory)][string]$Avd, [string[]]$OnlineSerials = @(), [switch]$PreferScanned)
     $root = Get-PqRoot
     $path = Join-Path $root 'emulator-ports.json'
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))).Substring(0, 16)
@@ -69,8 +69,23 @@ function Request-AndroidEmulatorPort {
             param([int]$Port)
             "emulator-$Port" -notin $OnlineSerials -and $Port -notin $listening -and ($Port + 1) -notin $listening
         }
-        if ($map.ContainsKey($Avd) -and (& $free ([int]$map[$Avd]))) { return [int]$map[$Avd] }
+        $own = if ($map.ContainsKey($Avd)) { [int]$map[$Avd] } else { 0 }
+        $ownFree = $own -ne 0 -and (& $free $own)
+        if ($ownFree -and (-not $PreferScanned -or $own -le 5584)) { return $own }
         $taken = @($map.Keys | Where-Object { $_ -ine $Avd } | ForEach-Object { [int]$map[$_] })
+        if ($PreferScanned -and -not @(for ($p = 5554; $p -le 5584; $p += 2) { if ($p -notin $taken -and (& $free $p)) { $p } }).Count) {
+            $leased = @(Get-DeviceLeases | Where-Object { $_.liveness -ne 'foreign-stale' } | ForEach-Object { [string]$_.id })
+            $idle = @($map.Keys | Where-Object { $_ -ine $Avd -and [int]$map[$_] -le 5584 -and "avd:$_" -notin $leased -and (& $free ([int]$map[$_])) } |
+                    Sort-Object { [int]$map[$_] } -Descending) | Select-Object -First 1
+            if ($idle) {
+                $port = [int]$map[$idle]
+                if ($own) { $map[$idle] = $own } else { $map.Remove($idle) }
+                $map[$Avd] = $port
+                Set-SzaFileDoTextAtomic -Path $path -Content ($map | ConvertTo-Json -Compress)
+                return $port
+            }
+            if ($ownFree) { return $own }
+        }
         for ($port = 5554; $port -le 5682; $port += 2) {
             if ($port -in $taken -or -not (& $free $port)) { continue }
             $map[$Avd] = $port

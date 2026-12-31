@@ -92,6 +92,8 @@ function Invoke-AndroidAdb {
     .DESCRIPTION
         A call over its limit throws System.TimeoutException naming the command and the limit (-NoThrow returns
         TimedOut instead). Only the client process is killed: a tree kill would take down an adb server it forked.
+        With _android-remote.ps1 loaded, a serial its state file marks remote goes to the emulator host's adb server;
+        `emu` verbs do not cross the tunnel and run on the host.
     #>
     param(
         [Parameter(Mandatory)][string]$AdbPath,
@@ -100,6 +102,22 @@ function Invoke-AndroidAdb {
         [switch]$IncludeStderr,
         [switch]$NoThrow
     )
+    if ($Arguments.Count -gt 2 -and $Arguments[0] -eq '-s' -and $Arguments[1] -match '^emulator-\d+$' -and
+        (Test-SzaFunction Get-AndroidRemoteEmulator) -and $null -ne ($remote = Get-AndroidRemoteEmulator -Serial $Arguments[1])) {
+        if ($TimeoutMs -le 0) { $TimeoutMs = Get-AndroidAdbTimeoutMs -Arguments $Arguments }
+        if ($Arguments[2] -eq 'emu') {
+            $answer = Invoke-AndroidRemoteAdb -HostConfig $remote.host -Arguments $Arguments -TimeoutMs $TimeoutMs
+            if ($answer.TimedOut -and -not $NoThrow) {
+                throw [System.TimeoutException]::new("adb $($Arguments -join ' ') on $($remote.host.name) timed out after $TimeoutMs ms")
+            }
+            return $answer
+        }
+        $tunnel = Open-AndroidRemoteTunnel -HostConfig $remote.host
+        if (-not $tunnel.ok) {
+            return @{ ExitCode = 1; Lines = @(if ($IncludeStderr) { $tunnel.reason }); TimedOut = $false }
+        }
+        $Arguments = @(Get-AndroidRemoteAdbPrefix -HostConfig $remote.host) + $Arguments
+    }
     if (Test-SzaFunction $AdbPath) {
         $raw = if ($IncludeStderr) { @(& $AdbPath @Arguments 2>&1) } else { @(& $AdbPath @Arguments 2>$null) }
         $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
@@ -148,16 +166,30 @@ function Invoke-AndroidAdbBounded {
     return @{ Ok = (-not $res.TimedOut -and $res.ExitCode -eq 0); ExitCode = $res.ExitCode; Output = ($res.Lines -join "`n"); TimedOut = $res.TimedOut }
 }
 
+function Get-AndroidDeviceLines {
+    <#
+    .SYNOPSIS
+        The `<serial>TAB<state>` lines of `adb devices`, with the emulators the state file marks remote.
+    #>
+    param([Parameter(Mandatory)][string]$AdbPath)
+    $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('devices')
+    if ($res.ExitCode -ne 0) { throw "adb devices returned exit $($res.ExitCode)" }
+    $lines = @($res.Lines | Where-Object { $_ -match '^\S[^\t]*\t' })
+    $state = if (Test-SzaFunction Get-AndroidRemoteState) { Get-AndroidRemoteState } else { $null }
+    if ($null -eq $state) { return $lines }
+    # A recorded serial names the remote emulator only, as in Invoke-AndroidAdb.
+    $recorded = @($state.avds.Values | ForEach-Object { "emulator-$($_['port'])" })
+    $there = @(Get-AndroidRemoteDeviceLines -AdbPath $AdbPath -HostConfig $state.host)
+    return @($lines | Where-Object { ($_ -split "`t")[0] -notin $recorded }) + @($there | Where-Object { ($_ -split "`t")[0] -in $recorded })
+}
+
 function Get-AndroidOnlineDevices {
     <#
     .SYNOPSIS
         Returns serials of all online adb targets (`device` state), splitting strictly on TAB.
     #>
     param([Parameter(Mandatory)][string]$AdbPath)
-    $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('devices')
-    if ($res.ExitCode -ne 0) { throw "adb devices returned exit $($res.ExitCode)" }
-    $lines = $res.Lines | Where-Object { $_ -and $_ -notmatch '^\s*List of devices' }
-    $devs = foreach ($line in $lines) {
+    $devs = foreach ($line in @(Get-AndroidDeviceLines -AdbPath $AdbPath)) {
         $parts = ($line -split "`t", 2) | Where-Object { $_ }
         if ($parts.Count -ge 2 -and $parts[1].Trim() -eq 'device') { $parts[0].Trim() }
     }
@@ -213,6 +245,7 @@ function Get-AndroidAvdName {
         [Parameter(Mandatory)][string]$AdbPath,
         [Parameter(Mandatory)][string]$Serial
     )
+    if ((Test-SzaFunction Get-AndroidRemoteEmulator) -and $null -ne ($remote = Get-AndroidRemoteEmulator -Serial $Serial)) { return $remote.avd }
     $res = Invoke-AndroidAdb -AdbPath $AdbPath -Arguments @('-s', $Serial, 'emu', 'avd', 'name')
     if ($res.ExitCode -ne 0) { return $null }
     $first = ($res.Lines | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $_ -ne 'OK' } | Select-Object -First 1)

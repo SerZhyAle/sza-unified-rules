@@ -24,6 +24,12 @@ doc that owns a detail. These pages are the reference the skills render from.
 **Always in context:** [INVARIANTS.md](INVARIANTS.md) - the rules whose violation is expensive or
 irreversible. In a repo that has adopted the canon they are injected at session start.
 
+**What it is all for:** [VISION.md](VISION.md) - the portfolio vision: three promises to a person with several devices, twelve
+rules of a story, when we may say that it works, how a product aligns, how people see their files, and the four
+production levels (for whom a build is made). Its catalogues
+are [vision/scenarios.md](vision/scenarios.md) (stories) and [vision/habits.md](vision/habits.md) (habits); like `contrib/`,
+they stay outside the digest.
+
 **Standing up a project:** [NEW_PROJECT_CHECKLIST.md](NEW_PROJECT_CHECKLIST.md) - the ordered front door
 that sequences every doc below into one runbook.
 
@@ -188,5 +194,6 @@ One name per concept, so every project and every agent means the same thing:
 - **Overlay fact** - one of the four per-type specifics: source root & release-mechanics folder, version
   shape, channels + listing files, frozen anchors.
 - **Contribution (`contrib/`)** - a per-project facts file recording that project's overlay facts and
-  divergences, edited in place; reconciled into the core on 2026-07-23 and kept as the per-project record.- **Product compass / persona** - the non-technical target users (the grandmother, the gym-goer) whose
+  divergences, edited in place; reconciled into the core on 2026-07-23 and kept as the per-project record.
+- **Product compass / persona** - the non-technical target users (the grandmother, the gym-goer) whose
   happy-path defines what counts as a defect.

@@ -5,14 +5,14 @@
 
 .DESCRIPTION
     Registers a user-level Windows Scheduled Task that runs `project-stats-daily.ps1 -Quiet`
-    at a repeating interval (default every 30 minutes), with StartWhenAvailable so a missed run
+    at a repeating interval (default every 10 minutes), with StartWhenAvailable so a missed run
     executes after wake/logon. Runs headless while the user is signed in.
 
 .PARAMETER TaskName
     The name of the scheduled task ('SZA project stats' by default).
 
 .PARAMETER EveryMinutes
-    Repetition interval in minutes (5 to 1440, default 30).
+    Repetition interval in minutes (5 to 1440, default 10).
 
 .PARAMETER Uninstall
     Remove the scheduled task instead of registering it.
@@ -24,7 +24,7 @@
     Print help text and exit 0.
 
 .EXAMPLE
-    pwsh -NoProfile -File install-project-stats.ps1                    # install every 30 min
+    pwsh -NoProfile -File install-project-stats.ps1                    # install every 10 min
     pwsh -NoProfile -File install-project-stats.ps1 -EveryMinutes 60   # install every 60 min
     pwsh -NoProfile -File install-project-stats.ps1 -Uninstall         # remove
 
@@ -36,7 +36,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string] $TaskName = 'SZA project stats',
-    [int] $EveryMinutes = 30,
+    [int] $EveryMinutes = 10,
     [switch] $Uninstall,
     [switch] $DryRun,
     [switch] $Help

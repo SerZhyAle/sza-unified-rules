@@ -134,6 +134,8 @@ function Import-DeviceRestLib {
 function Resolve-EmulatorAvdKey([string]$Key) {
     if ($Key -notmatch '^emulator-\d+$') { return $null }
     . Import-DeviceRestLib
+    $remote = Get-AndroidRemoteEmulator -Serial $Key
+    if ($null -ne $remote) { return "avd:$($remote.avd)" }
     # Avoid starting the adb server when no emulator process runs and no test stub is configured.
     if (-not $env:SZA_ANDROID_ADB -and (@(Get-SzaFileDoProcesses -Name 'qemu-system-*').Count -eq 0)) { return $null }
     $adb = Find-AndroidAdb

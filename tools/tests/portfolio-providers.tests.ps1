@@ -277,6 +277,15 @@ exit 1
     Check ($null -ne $span -and $span.UtcDateTime.ToString('yyyy-MM-dd HH:mm') -ceq '2026-12-25 03:00') "reset read as '$span'"
     Write-Host ' PASS' -ForegroundColor Green
 
+    Case 'the local provider builds a one-pass record for light grades, and a stopped server holds it'
+    $local = (New-PqProviderRecord 'local').record
+    Check ((Resolve-PqProvider 'llama').id -ceq 'local' -and $local.name -ceq 'local' -and $local.maxParallel -eq 1) "record is $($local.name) x$($local.maxParallel)"
+    Check ((Get-PqAgentRoute $local 10).model -ceq 'qwen4' -and (Get-PqAgentRoute $local 24).model -ceq 'muse-glimmer' -and (Get-PqAgentCeiling $local) -eq 24) 'the grade routes moved'
+    Check ('API Error: Connection refused (ECONNREFUSED)' -match $local.limitDetector.pattern -and -not ($local.limitDetector.pattern -match $local.limitDetector.pattern)) 'the detector misses a stopped server or matches its own source'
+    $localChk = Test-PqRegistry -Registry ([pscustomobject][ordered]@{ schemaVersion = '1.0'; gradeScale = 100; repos = @(); agents = @($local); agentOrder = @('local') })
+    Check $localChk.ok "local record failed registry validation: $(@($localChk.errors | ForEach-Object { $_.message }) -join '; ')"
+    Write-Host ' PASS' -ForegroundColor Green
+
     Case 'legacy registry converts max and escalateBy in memory, takes grade 45, refuses 55, and writers never write converted values'
     $legacyRegPath = Join-Path $scratch 'legacy-repos.json'
     $legacyRepoDir = Join-Path $scratch 'repo-legacy'

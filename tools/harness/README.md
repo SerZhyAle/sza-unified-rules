@@ -87,7 +87,8 @@ release refused. An optional `-Holder <label>` (else `SZA_DEVICE_HOLDER`) splits
 so subagents with distinct labels neither share a claim nor release each other's. There is no queue: a lost claim means a different target or a deferred stage. Ownership and liveness come from
 `locks/agent-lock.ps1` (the `Device` timings), so a lease is judged by its session, never by the clock alone.
 `Release` first gives this PC's memory back (`devices/_device-rest.ps1`): it shuts the emulator down and saves the stage VM
-named by `vm` in `stage.json`, unless `-KeepRunning`; `Rest` does it for a target nobody holds.
+named by `vm` in `stage.json`, unless `-KeepRunning`; `Rest` does it for a target nobody holds. A remote emulator is shut
+down on its host, and the last one takes the host's adb server and the tunnel with it.
 `pwsh -NoProfile -File tools/tests/device-lease.tests.ps1` checks it over a throwaway portfolio root.
 FileDO keeps the same store (`DEVICE-LEASE`): when the installed `filedo` has the lease commands and its `devices.leasesDir`
 is this store, the tool hands it claims, releases and sweeps, with the same answers
@@ -157,7 +158,10 @@ A move to `Implemented`, `Verified`, `Archived` or a `Block*` status ends the re
 A check that outlives one tool call of the agent runs through `batch/long-run.ps1`: it starts the command detached
 and each call waits up to 9 minutes, ending with exit 75 while the run goes on and with the command's own exit code
 once it has finished (`long-run.ps1 -Help`). The run stays in the pass's job, so the end-of-pass sweep stops one the
-pass left behind.
+pass left behind. While it is alive its minutes count neither against `runner.passCeiling.minutes` nor against the run
+timeout, up to 180 minutes per launch (`batch/_long-run-allowance.ps1`), so a release preflight of about 100 minutes
+reaches its verdict with no profile change; start it with a `-TimeoutMinutes` above its length, because the default is
+40. The cost ceiling is unchanged and still ends the pass.
 
 For canon lifecycle passes, the repository runner prepares the ticket context after reserving the
 lease. The agent reads that context and records its change summary and file list for the runner.
@@ -263,6 +267,16 @@ in `.sza-profile.json` under `android`, and invoke `tools/harness.ps1 devices/an
   exit 7 and a reason naming the command and the limit; only the adb client is killed, never the server.
 - **Emulator start:** `boot -Avd <name>` claims `avd:<name>`, starts the emulator detached on the AVD's own port (the
   map is `<portfolio root>/emulator-ports.json`), waits for boot completed and returns the serial; the lease stays held.
+- **Emulator host (optional):** add the following member to the host in `<portfolio root>/stage.json` (`hosts` array).
+  The first such entry wins. Use the same platform-tools version on both computers. The SDK and AVD paths belong to the host.
+  ```json
+  "emulator": { "sdk": "D:/Android/Sdk", "avdHome": "D:/Android/avd", "memoryMb": 1536, "cap": 2, "tunnelPort": 15037 }
+  ```
+  `boot -Avd <name> -Json` reports `data.host` and `data.adbServerPort`. An unreachable host, missing AVD or adb version
+  mismatch gives a reason and a local start. `-LocalOnly` or `SZA_EMULATOR_HOST=local` requests a local start.
+  An already running AVD stays where it is. Pass `data.serial` to every verb as usual. For direct calls use
+  `adb -P <adbServerPort> -s <serial> shell getprop sys.boot_completed` or set `ANDROID_ADB_SERVER_PORT` for that Gradle
+  process only. Release `data.leaseKey` in a `finally` block. The last remote release closes the tunnel and host adb server.
 - **Step instead of pause:** action verbs (`start`, `tap`, `tap-id`, `tap-label`, `type`, `set-text`, `swipe`,
   `key`, `rotary`) wait until the screen changes and settles (with `-FixedPauseMs` only for never-resting
   screens) and return the updated node tree, optional screenshot (`-Shot`), and app logcat errors since the

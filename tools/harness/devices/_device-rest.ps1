@@ -8,6 +8,8 @@
 # Browser profiles and physical PCs hold no memory of this PC and are left alone. The caller holds the lease while this
 # runs, so no sibling can claim a target that is going down.
 #
+# A remote emulator (remote-emulators.json, _android-remote.ps1) is shut down on its host.
+#
 # Dot-source it after _device-lease.ps1 (Get-PqRoot); it defines functions only and prints nothing.
 #
 #   Invoke-StageVm -Vm <name> -Action <start|restart|save>
@@ -25,6 +27,7 @@
 #       -> one line of text per target it put to rest, quieted, or could not; never throws
 
 . (Join-Path $PSScriptRoot '_android-core.ps1')
+. (Join-Path $PSScriptRoot '_android-remote.ps1')
 if (-not (Test-Path -LiteralPath 'Function:\Resolve-SzaFileDoCli')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
 }
@@ -113,6 +116,15 @@ function Get-DeviceRestStages {
 }
 
 function Stop-LeasedEmulator([string]$Key) {
+    # A remote emulator has no local qemu-system process and may not show in the local device list.
+    $remote = if ($Key -like 'avd:*') { Get-AndroidRemoteEmulator -Avd $Key.Substring(4) } else { Get-AndroidRemoteEmulator -Serial $Key }
+    if ($null -ne $remote) {
+        $stop = Stop-AndroidRemoteEmulator -Emulator $remote
+        $what = "$Key ($($remote.serial) on $($remote.host.name))"
+        if ($stop.state -eq 'stopped') { return "device-rest: $what shut down." }
+        if ($stop.state -eq 'closing') { return "device-rest: $what is still closing." }
+        return "device-rest: $what left running: $($stop.reason)"
+    }
     # adb would start its server only to answer "nothing"; no emulator process means nothing to stop.
     if (-not $env:SZA_ANDROID_ADB -and (@(Get-SzaFileDoProcesses -Name 'qemu-system-*').Count -eq 0)) { return }
     $adb = Find-AndroidAdb

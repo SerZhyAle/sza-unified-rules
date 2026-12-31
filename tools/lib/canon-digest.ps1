@@ -17,8 +17,8 @@ if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildFiles')) {
 }
 
 function Get-SzaCanonRuleDocs([string]$RulesDir) {
-    # [string[]] full paths of the digest-covered rule docs, in digest order. README.md, the spread prompt and
-    # contrib/ stay outside: one project's record must never mark every repo stale.
+    # [string[]] full paths of the digest-covered rule docs, in digest order. README.md, the spread prompt, contrib/
+    # and vision/ stay outside: one project's record or one more story must never mark every repo stale.
     $excluded = @('README.md', 'SPREAD_BACK_PROMPT.md')
     $files = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildFiles') {
         @(Get-SzaFileDoChildFiles -Path $RulesDir -Filter '*.md')

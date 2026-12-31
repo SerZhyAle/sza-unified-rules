@@ -22,14 +22,15 @@ Reference for the [spec-to-audit](../SKILL.md#unattended-pass---headless-queue-r
 A check that outlives one foreground tool call (a release preflight, above 10 minutes) is not a blocker and is not left out. Run it through the harness (`CANONR-1290`); it is the one way a pass may leave a command running between tool calls:
 
 ```powershell
-pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/batch/long-run.ps1" -Name preflight -TimeoutMinutes 40 -- pwsh -NoProfile -File scripts/Release.ps1
+pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/batch/long-run.ps1" -Name preflight -TimeoutMinutes 150 -- pwsh -NoProfile -File scripts/Release.ps1
 pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/batch/long-run.ps1" -Name preflight    # repeat while it exits 75
 ```
 
-- Each call waits up to 9 minutes: give the tool call a timeout of `600000` ms. Exit `75` means still running - call again with `-Name` only; any other code is the verdict (`124` killed at `-TimeoutMinutes`, `70` lost).
+- Each call waits up to 9 minutes: give the tool call a timeout of `600000` ms. Exit `75` means still running - call again with `-Name` only; any other code is the verdict (`124` killed at `-TimeoutMinutes`, `70` lost). Set `-TimeoutMinutes` above the expected length; the default is 40.
 - A build goes inside: `-- pwsh -NoProfile -File <with-build-permit.ps1> -- <command>`.
 - Never end the turn while it runs: the end-of-pass sweep stops it.
-- Only for a run the ticket names (between releases nothing above 5 s runs otherwise), and it counts against `runner.passCeiling`.
+- Only for a run the ticket names (between releases nothing above 5 s runs otherwise). While it is alive its minutes do not count against `runner.passCeiling` or the run timeout, up to 180 minutes per launch (`TASK-FLOW` 0.101 section 76); the USD ceiling still counts, so between the waiting calls do nothing else.
+- So a preflight longer than the pass ceiling is no reason to split or park the ticket: start it early in the pass, wait for its verdict, then work on the result.
 
 ## Honest yield and self-escalation
 

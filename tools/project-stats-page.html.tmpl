@@ -896,14 +896,15 @@ function drawTrend(list) {
   const range = first < 0 ? [] : days.map((_, i) => i).slice(first);
   const enough = range.length > 1;
   for (const l of document.querySelectorAll('#trend label')) l.hidden = !enough;
-  const usesRebuilt = m.startsWith('tickets') || m === 'commitsTotal';
   const overlapsRebuilt = data.rebuilt && range.length && days[range[0]] <= data.rebuilt[1] && days[range.at(-1)] >= data.rebuilt[0];
-  $('#rebuilt').hidden = !(usesRebuilt && overlapsRebuilt);
-  if (usesRebuilt && overlapsRebuilt) {
-    const what = m === 'commitsTotal' ? 'the full git history' : 'the created and closed dates in the ticket ledgers';
+  $('#rebuilt').hidden = !overlapsRebuilt;
+  if (overlapsRebuilt) {
+    const what = m.startsWith('tickets') ? 'the created and closed dates in the ticket ledgers'
+      : m === 'commitsTotal' ? 'the full git history'
+      : 'the last commit made by each day; work not committed by then is not counted';
     $('#rebuilt').textContent = `${data.rebuilt[0]} to ${data.rebuilt[1]} is rebuilt from ${what}.`;
   }
-  const dividerDay = usesRebuilt && overlapsRebuilt && days[range.at(-1)] > data.rebuilt[1] ? data.rebuilt[1] : null;
+  const dividerDay = overlapsRebuilt && days[range.at(-1)] > data.rebuilt[1] ? data.rebuilt[1] : null;
   grid.innerHTML = '';
   if (!list.length) { host.innerHTML = noMatch; return; }
   if (!enough) {
@@ -1273,6 +1274,14 @@ $('#resetView').addEventListener('click', () => {
   draw();
 });
 $('#exportCsv').addEventListener('click', exportCsv);
+// The collector rewrites this file in the background: an open tab picks the new numbers up by itself,
+// but never while the reader is using it.
+let lastTouch = Date.now();
+for (const type of ['pointermove', 'keydown', 'wheel']) addEventListener(type, () => { lastTouch = Date.now(); }, { passive: true });
+const openedAt = Date.now();
+setInterval(() => {
+  if (Date.now() - openedAt >= 3e5 && Date.now() - lastTouch >= 6e4 && !$('#search').value) location.reload();
+}, 15000);
 addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if ($('#search').value) { $('#search').value = ''; draw(); }
