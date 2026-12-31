@@ -296,6 +296,33 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
 NEW_PROJECT_CHECKLIST, RELEASE_AND_DISTRIBUTION (single-edition fan-out confirmed above), AUTHOR (same
 owner profile these rules were written from).
 
+## Vision scenarios
+
+Answered by filedo:FILEDO-2129 on 2026-12-31 from code, screen texts and tickets; nothing was walked. FileDO Commander is a full
+member of the circle of linked devices: it works in their folders, shares its own and sends commands. FileDO carries no exchange
+server. It has no list of functions for Commander, so the code is the proof (paths in `filedo_commander/`).
+
+- **REC-2, TIDY-1** Level: `listed`. Proof: the shared folder of a linked phone opens as a place; there
+  Commander deletes, moves, renames and makes folders, and the question names the device and its Recycle Bin or says that nothing
+  can be undone (`CommanderWindow.Remote.vb`)
+- **TIDY-2** Level: `listed`. Proof: Commander asks one linked device to copy straight to another, shows the progress and can stop it
+  (`DevicePeerCopy.vb`, filedo:FILEDO-1929); a phone as the source was not tried
+- **TIDY-5** Level: `gap`. Missing: the other device's bin holds the file, and nothing brings it back from afar; a contract comes first
+- **CMD-1, CMD-4, CMD-5, CMD-6, CMD-7** Level: `listed` as the sender only. Proof: `ExternalControlControllerView.vb`. Commander carries
+  none of these commands out, so a computer with FileDO alone does not obey (`commander-commands.json`). The question before
+  sleep does not say whether the computer can be woken: filedo:FILEDO-2237
+- **CMD-3** Level: `gap`. The open question is answered: only something awake in the same home network can wake a computer. At home the
+  asking device does it itself; away from home an awake linked device at home passes the wish on; otherwise only a timer set
+  beforehand helps. It works from sleep and hibernation, not after a normal shutdown. Missing: the contract, canon:CANONR-1533
+- **JOIN-5** Level: `listed`, but not with one button in Commander, which removes one program of the computer at a time:
+  filedo:FILEDO-2236
+- **What fills the disk of my home computer? I see it from where I am and free the space.** Devices: any device, home computer. Level:
+  `gap`. Proof: Commander shows the free space of a linked drive and deletes there; the engine counts folder sizes on another
+  computer (`filedo sizes --host`). Missing: the folder tree with sizes leaves linked devices out
+- **Is the old copy on the other computer really the same? I ask before I delete it here.** Devices: two computers. Level: `gap`. Proof:
+  the engine compares folders of two computers (`filedo compare --from-host --to-host`). Missing: a window that asks it for linked
+  devices
+
 ## Open questions for the owner (still open)
 - None. The one live decision (localized "Version History" vs one English source) was **resolved by the
   owner on 2026-07-23: migrate to an English-source-rendered-per-locale changelog** (see Spread-back

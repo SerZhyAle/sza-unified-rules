@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2026.1231.1",
-      "builtAt": "2026-12-31T04:04:19+01:00",
-      "note": "CANONR-1512, CANONR-1514, CANONR-1516, CANONR-1517, CANONR-1518, CANONR-1519, CANONR-1520, CANONR-1521, CANONR-1522, CANONR-1523: Run Android emulators on a second computer"
+      "version": "2026.1231.2",
+      "builtAt": "2026-12-31T13:49:44+01:00",
+      "note": "CANONR-1515, CANONR-1526, CANONR-1527, CANONR-1528, CANONR-1529, CANONR-1530, CANONR-1531, CANONR-1532, CANONR-1533, CANONR-1534: Ticket store program research and record model"
     }
   ]
 }

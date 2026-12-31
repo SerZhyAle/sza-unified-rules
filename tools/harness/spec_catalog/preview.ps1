@@ -77,17 +77,19 @@ $root = (Get-SzaProjectRoot)
 # verdict. The journals are read through `_lib.ps1` - the same reader and the same paths (SPEC_CATALOG_DIR included)
 # select.ps1 used when this step spawned it - loaded inside a script block, so its strict mode ends with the block.
 try {
+    $libPath = Join-Path $PSScriptRoot '_lib.ps1'
     $journalReader = & {
-        . (Join-Path $PSScriptRoot '_lib.ps1')
+        . $libPath
         Repair-PendingOverviewRefresh -Quiet -SkipPortfolio
         $active = Read-JsonlFile -Path (Get-CatalogPath)
         # The archive is read only if a lookup misses the active journal (New-AutoSkipCatalog), after this block
-        # has returned - so the loader carries the reader and the path with it rather than naming them.
-        $readJsonl = ${function:Read-JsonlFile}
+        # has returned. The loader dot-sources _lib.ps1 again in its own scope, so Read-JsonlFile and every helper it
+        # calls (Get-SzaJsonlCache, Get-SzaFileDoText, ...) exist there. Carrying only Read-JsonlFile left the cache
+        # helper unresolved and failed every archive-only lookup (CANONR-1534).
         $archivePath = Get-ArchivePath
         [PSCustomObject]@{
             Active        = $active
-            ArchiveLoader = { $archived = & $readJsonl -Path $archivePath; $archived }.GetNewClosure()
+            ArchiveLoader = { . $libPath; $archived = Read-JsonlFile -Path $archivePath; $archived }.GetNewClosure()
         }
     }
     $catalog = New-AutoSkipCatalog -Active $journalReader.Active -ArchiveLoader $journalReader.ArchiveLoader

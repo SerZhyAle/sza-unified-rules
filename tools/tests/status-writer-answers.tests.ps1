@@ -100,12 +100,19 @@ try {
         $res = Invoke-Gate 'S1003'
         Assert-That ($res.exitCode -eq 0) "expected exit 0, got $($res.exitCode): $($res.output)"
         Assert-That (([regex]::Matches($res.output, '(?m)^advice:')).Count -eq 2) $res.output
-        # A small file cited from another ticket's scratch folder is moved into this ticket's folder.
-        New-Item -ItemType Directory -Path (Join-Path $repo 'temp\S1000') -Force | Out-Null
-        [IO.File]::WriteAllText((Join-Path $repo 'temp\S1000\o.txt'), 'x', $utf8)
-        Write-CaseSpec 'S1005' "## 2. Plan`n`n- List: temp/S1000/o.txt"
+        # CANONR-1528: only the ticket's own scratch file moves; another ticket's stays as written and does not refuse.
+        foreach ($owner in 'S1000', 'S1005') {
+            New-Item -ItemType Directory -Path (Join-Path $repo "temp\$owner") -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $repo "temp\$owner\$owner.txt"), 'x', $utf8)
+        }
+        Write-CaseSpec 'S1005' "## 2. Plan`n`n- Own: temp/S1005/S1005.txt`n- Red gate caused by temp/S1000/S1000.txt"
         $null = & (Join-Path $catalog 'relocate-temp-evidence.ps1') -Id 'S1005' *>&1
-        Assert-That ([IO.File]::ReadAllText((Join-Path $repo 'PLAN\S1005_t.md')) -match 'PLAN/S1005_t/attachments/o\.txt') 'not moved'
+        $text = [IO.File]::ReadAllText((Join-Path $repo 'PLAN\S1005_t.md'))
+        Assert-That ($text -match 'PLAN/S1005_t/attachments/S1005\.txt') 'own file not moved'
+        Assert-That ($text -match 'caused by temp/S1000/S1000\.txt') "foreign citation rewritten: $text"
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $repo 'PLAN\S1005_t\attachments\S1000.txt'))) 'foreign file copied'
+        $res = Invoke-Gate 'S1005'
+        Assert-That ($res.exitCode -eq 0 -and $res.output -match "advice: another ticket's scratch") "gate: $($res.output)"
     }
 
     Run-Case 'an evidence word, a bare claim or a missing file is still refused' {

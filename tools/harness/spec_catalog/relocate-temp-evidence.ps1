@@ -9,9 +9,12 @@ param(
 # Implemented / Verified branch only.
 #
 # Contract:
-#   - For every citation of an existing FILE under a ticket's scratch directory - this ticket's or, since
-#     CANONR-0675, another ticket's (<tempDir>/<ticket id>/...) outside section 0 of the spec or anywhere in its phase files, copy the
-#     file into <specsDir>/<Id>_<slug>/attachments/ and rewrite the citation to the copy.
+#   - For every citation of an existing FILE under THIS ticket's scratch directory (<tempDir>/<id>/..., its
+#     formerIds included) outside section 0 of the spec or anywhere in its phase files, copy the file into
+#     <specsDir>/<Id>_<slug>/attachments/ and rewrite the citation to the copy.
+#   - CANONR-1528: another ticket's scratch path is a mention, not this ticket's evidence. It stays as
+#     written and nothing is copied: a foreign source file under the plans directory was compiled by the
+#     product's gate.
 #   - Only files up to 64 KB move - the cap check-evidence-durable states for durable evidence.
 #     A larger file, a missing file and a bare directory citation are left untouched, and the gate
 #     refuses them with its own remedy: those need a human choice (an extract, or a reproducing
@@ -52,6 +55,8 @@ $specPath = if ($useCtx) { [string]$chkCtx.SpecPath } else { Join-Path $repoRoot
 if (-not $useCtx -and -not (Test-SzaFileDoPath -Path $specPath)) { exit 0 }
 
 $maxBytes = 64KB
+$ownIds = @($Id)
+if ($record.PSObject.Properties['formerIds']) { $ownIds += @($record.formerIds | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
 $tempRel = (Get-SzaPath 'tempDir' -Relative).TrimEnd('/')
 # The citation grammar: a ticket's scratch directory, then a relative path made of the
 # characters a path token carries in Markdown prose - stops at whitespace, a backtick, a quote,
@@ -112,6 +117,7 @@ foreach ($target in $targets) {
                 param($m)
                 $rest = $m.Groups['rest'].Value.TrimEnd('.', ':')
                 $trail = $m.Groups['rest'].Value.Substring($rest.Length)
+                if ($ownIds -notcontains $m.Groups['owner'].Value) { return $m.Value }
                 $sourceRel = "$tempRel/$($m.Groups['owner'].Value)/$rest"
                 $sourceFull = Join-Path $repoRoot ($sourceRel -replace '/', [IO.Path]::DirectorySeparatorChar)
                 if (-not (Test-SzaFileDoPath -Path $sourceFull -PathType Leaf)) { return $m.Value }

@@ -92,6 +92,31 @@ portfolio product whose artifact is a web application, neither an installed prog
 
 INVARIANTS (beyond the overlay E equivalents below), NEW_PROJECT_CHECKLIST (overlay choice aside), AI_USAGE.
 
+## Vision scenarios
+
+Answered by fms-web:FMSWEB-0399 on 2026-12-31 from code, screen texts and tickets; nothing was walked. FastMediaSorter for Web is the
+door where nothing can be installed. A linked page looks, puts in order and commands; it shares no folder and carries out no command.
+
+- **REC-2, TIDY-1** Level: `listed`. Proof: in the folder of a linked device the page uploads, downloads, copies, moves, renames and
+  deletes (`web/ui/folder-view.js`). Until fms-web:FMSWEB-0401 is done, uploading replaces a file of the same name without a question
+- **SEE-1** Level: `gap` in the browser. Proof: a remote file is read whole before it is shown, at most 16 MB; above that the page offers
+  the download (`web/app/folder-session.js`). Missing: reading in parts, in the product's own viewer and player, fms-web:FMSWEB-0402
+- **SEE-3, SEE-5, TIDY-4** Level: `listed`, only for songs and photos up to 16 MB, opened one by one. Proof: the preview and the move in the
+  folder of a linked device (`web/ui/folder-view.js`). Missing: small pictures, the next one, one key to sort, fms-web:FMSWEB-0402
+- **REC-3** Level: `listed`. Proof: the clipboard section of the page and two shortcuts of the installed page (`web/manifest.webmanifest`)
+- **TIDY-3** Level: `listed`. Proof: the page asks another device for its scheduled jobs (`web/app/schedule-session.js`)
+- **CMD-1, CMD-2, CMD-4 to CMD-9** Level: `listed` as the sender only. Proof: `web/app/external-control-panel.js`. The question before sleep does
+  not say whether the computer can be woken: canon:CANONR-1530
+- **JOIN-1, JOIN-2, JOIN-8** Level: `gap` for a new browser: the link works only after signing in with a login. fms-web:FMSWEB-0403
+- **On a computer where I may install nothing I open the browser, reach my files, close the page, and the link is gone.** Devices: a
+  borrowed or office computer, any device of mine. Level: `listed`. Proof: the temporary link (`web/app/circle-session.js`). Weak places:
+  coming in needs a login, and a large file does not open. Not checked: what stays in that browser afterwards
+- **My Mac, my Linux laptop or a borrowed Chromebook is one of my devices too, although none of my programs exists for it.** Devices: any
+  computer with a browser, home computer. Level: `listed`. Proof: the same page; tests run in Chrome and Edge on Windows only
+- **I put on new glasses and watch the film from my home computer in their own browser, before I install anything.** Devices: glasses, home
+  computer. Level: `gap`. Proof: the page has a cinema for a headset (`web/ui/vr-cinema.js`). Missing: it opens no file of a linked device;
+  after fms-web:FMSWEB-0402
+
 ## Open questions for the owner
 
 - Stack (S0003), public name, remote and visibility (S0021), site (S0022), where the exchange page lives (S0004),

@@ -31,6 +31,8 @@ param(
 #   - CANONR-0675: a citation of a bare scratch folder or a glob is advice, not a refusal, when its line is a
 #     backup or plan instruction and carries no evidence word. Such a line claims nothing a later reader has to
 #     open. A citation of a file - existing or missing - is refused as before.
+#   - CANONR-1528: only this ticket's scratch (formerIds included) is its evidence. A citation of another ticket's
+#     scratch is advice: the relocator leaves it as written, and the audit gate already refuses borrowed checks.
 #
 # Exit codes: 0 = no temp/ evidence and no dangling own-folder citation outside §0. 1 = blockers
 # reported. 2 = bad invocation.
@@ -82,6 +84,11 @@ if ($specDirExists) {
     }
 }
 
+$ownIds = @($Id)
+if ($record.PSObject.Properties['formerIds']) { $ownIds += @($record.formerIds | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+$ownAlternation = (@($ownIds | ForEach-Object { [regex]::Escape($_) }) -join '|')
+$foreignCitation = [regex]::new('(?i)' + [regex]::Escape($tempRel) + '/(?!(?:' + $ownAlternation + ')/)' + (Get-SzaTicketIdFragment) + '/[^\s`''"\)\]\[<>|,;]*')
+
 # CANONR-0675: what one citation on a line names, and whether the line only instructs.
 $citationToken = [regex]::new($scratchCitation + '(?<rest>[^\s`''"\)\]\[<>|,;]*)')
 $evidenceWord = '(?i)\b(?:PASS(?:ED)?|exit|actual|captured|inspected|verified|saved|screenshots?)\b'
@@ -103,6 +110,7 @@ function Test-FolderCitation([string] $Line) {
 $blockers = New-Object System.Collections.Generic.List[string]
 $advice = New-Object System.Collections.Generic.List[string]
 $dangling = New-Object System.Collections.Generic.List[string]
+$foreign = New-Object System.Collections.Generic.List[string]
 
 # S0084: a citation of a file in the ticket's own folder must name a file that exists. The scratch rule above stops a
 # spec citing disposable evidence; this one stops it citing durable evidence that is not there - the case the
@@ -130,6 +138,12 @@ foreach ($target in $targets) {
         if ($inSectionZero -and $line -match '^##\s+(?:[1-9]\d*\.|(?:Last Audit|Blocked tickets)\b)') { $inSectionZero = $false }
         if ($inSectionZero) { continue }
 
+        $written = $line
+        if ($foreignCitation.IsMatch($line)) {
+            $foreign.Add(('{0}:{1}: {2}' -f ($target.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'), ($i + 1), $line.Trim()))
+            $line = $foreignCitation.Replace($line, '')
+        }
+
         if ($AssumeRelocated -and $line -match $scratchCitation) {
             # The relocator's rule: an existing file of 64 KB or less moves; anything else stays cited.
             $line = $citationToken.Replace($line, {
@@ -143,7 +157,7 @@ foreach ($target in $targets) {
 
         if ($line -match $scratchCitation) {
             $rel = $target.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
-            $entry = '{0}:{1}: {2}' -f $rel, ($i + 1), $line.Trim()
+            $entry = '{0}:{1}: {2}' -f $rel, ($i + 1), $written.Trim()
             # The cited paths are cut first: a folder named backup-before is not an instruction to back up.
             if ($citationToken.Replace($line, '') -match $instructionLine -and $line -notmatch $evidenceWord -and (Test-FolderCitation $line)) {
                 $advice.Add($entry)
@@ -207,6 +221,7 @@ if ($blockers.Count -gt 0) {
 }
 
 foreach ($a in $advice) { Write-Output "advice: scratch folder in an instruction line, not evidence - $a" }
+foreach ($a in $foreign) { Write-Output "advice: another ticket's scratch, left as written and not this ticket's evidence - $a" }
 Write-Output "PASS $Id"
 Write-Output ("Scanned {0} file(s); no load-bearing {1}/ evidence outside section 0." -f $targets.Count, $tempRel)
 exit 0
