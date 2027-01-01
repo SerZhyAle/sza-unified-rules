@@ -65,6 +65,7 @@ $script:PqSessionResourcesSupportCache = $null
 . (Join-Path $PSScriptRoot 'device-wait.ps1')
 # Background pre-rating of the next ungraded tickets (CANONR-1261).
 . (Join-Path $PSScriptRoot 'pre-rate.ps1')
+. (Join-Path $PSScriptRoot '..\..\lib\ticket-engine.ps1')
 
 # Drain pending dirty-spool markers from the dispatcher loop (TASK-FLOW 0.88 section 63 item F).
 function Invoke-PqLoopDirtyDrain {
@@ -4174,9 +4175,18 @@ function Start-PqLoop {
                             if ([IO.File]::Exists($stopPath) -or $null -ne (Get-PqApplicableStop -Stops @(Get-PqStopFiles) -Slot $slot)) { $trigger = 'owner'; $interrupted = $true; break } # native-guard: loop or wait path, the wrapper costs about 21 ms a call
                             if ($null -ne $Until -and [DateTime]::Now -ge $Until) { $trigger = 'until'; $interrupted = $true; break }
                             $sliceWaitMs = [Math]::Min([int]$script:PqIdleWaitSliceMs, [Math]::Max(50, [int]($sliceEnd - $waitSw.ElapsedMilliseconds)))
-                            if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
-                            else { Start-Sleep -Milliseconds $sliceWaitMs }
+                            # CANONR-1539: a status move ends the wait at once; a text edit is left to the poll below.
+                            $moved = Wait-SzaTicketMove -Milliseconds $sliceWaitMs
+                            if ($null -eq $moved) {
+                                if ($sliceWaitMs -ge 1000) { Wait-SzaFileDoDuration -Duration "${sliceWaitMs}ms" }
+                                else { Start-Sleep -Milliseconds $sliceWaitMs }
+                            }
                             $null = Invoke-PqLoopDirtyDrain -Registry $Registry -HarnessRoot $harness -DebounceMs 2500 -MaxWaitMs 10000 -Log
+                            if ($moved) {
+                                $trigger = 'change'; $interrupted = $true; $settling = $false; $settlePolls = 0
+                                Add-PqPollStat -Stats $pollStats -Log $log -Rerank
+                                break
+                            }
                         }
                         if ($interrupted) { break }
                         try { Update-PqWorkerSeen -Slot $slot } catch { }

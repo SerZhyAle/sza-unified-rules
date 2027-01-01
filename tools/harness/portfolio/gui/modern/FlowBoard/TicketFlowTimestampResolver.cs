@@ -359,9 +359,7 @@ namespace PQShell.Modern.FlowBoard
                 {
                     return string.Empty;
                 }
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-                return reader.ReadToEnd();
+                return PQShell.Modern.Data.TicketLedgerSource.ReadText(path);
             }
             catch
             {

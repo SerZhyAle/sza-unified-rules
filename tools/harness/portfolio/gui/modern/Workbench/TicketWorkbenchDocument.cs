@@ -494,7 +494,7 @@ namespace PQShell.Modern.Workbench
                 string content;
                 try
                 {
-                    content = ReadSharedUtf8Text(journalPath);
+                    content = PQShell.Modern.Data.TicketLedgerSource.ReadText(journalPath);
                 }
                 catch
                 {
@@ -560,10 +560,6 @@ namespace PQShell.Modern.Workbench
             }
 
             string fileRel = GetJsonString(el, "file");
-            if (string.IsNullOrWhiteSpace(fileRel))
-            {
-                fileRel = GetJsonString(el, "specFile");
-            }
             if (!string.IsNullOrWhiteSpace(fileRel))
             {
                 string candidateFull = Path.IsPathFullyQualified(fileRel)

@@ -285,17 +285,12 @@ if ($NewStatus -ne 'BlockByOtherTask') { exit 0 }
 
 # CANONR-0689: a busy device or stage is not a ticket dependency. Judged clause by clause on the
 # incoming note only; "the device-lease script must learn X" names a feature, not a busy machine.
-$busy = '(?:leased|held|busy|occupied|taken)'
-$machine = '(?:device|stage|emulator|phone|watch)'
-$lease = '(?:lease(?!d)s?(?![\s-]+(?:script|feature|tool|command|gate|file|header|logic|code|module|registry|support|CLI)s?\b))'
-$busyPatterns = @(
-    "\b(?:node:\S+|STAGING2?)(?![A-Za-z0-9]).*\b(?:$busy|$lease)\b"
-    "\b(?:$busy|$lease)\b.*\b(?:node:\S+|STAGING2?)(?![A-Za-z0-9])"
-    "\b$machine[\s-]+$lease\b"
-    "\b$lease\s+(?:on|of|for)\s+(?:the\s+|a\s+)?$machine\b"
-    "\b$machine\b.{0,30}?\b(?:is|are|was|were|still)\s+(?:leased|busy|occupied)\b"
-)
-foreach ($clause in ($note -split '[;\r\n]|\.\s')) {
+# The wording is data: block-note-patterns.json.
+$busyData = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'block-note-patterns.json')) | ConvertFrom-Json).busyMachine
+$busyPatterns = @(foreach ($pattern in $busyData.patterns) {
+    $pattern.Replace('{busy}', $busyData.busy).Replace('{machine}', $busyData.machine).Replace('{lease}', $busyData.lease)
+})
+foreach ($clause in ($note -split $busyData.clauseSplit)) {
     if (@($busyPatterns | Where-Object { $clause -match $_ }).Count -eq 0) { continue }
     Write-Output ""
     Write-Output ("{0} -> BlockByOtherTask names a busy resource as the reason: {1}" -f $Id, $clause.Trim())

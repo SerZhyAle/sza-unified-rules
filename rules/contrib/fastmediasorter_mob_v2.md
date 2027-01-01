@@ -184,3 +184,10 @@ notes), NEW_PROJECT_CHECKLIST, AUTHOR (same owner these rules were written from)
 Pages workflow; nothing epub/filedo/the core don't cover), LOCALIZATION (the `set-android-string.ps1` +
 `check_strings_localized.ps1` parity tooling and EN/RU/UK set are already the core's Android reference; this
 repo uses the ISO `uk`, confirming the core against filedo's non-ISO `ua`).
+
+## Vision scenarios
+
+Answered by fms-a:FMSAND-6172 on 2026-12-31. FMS Android is the main door for See: the phone, the watch, the TV and the glasses. Release
+53 (2.61.2311.613), the first with the linking, was sent to the store that day; nothing is `published` before it is public.
+
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-01.

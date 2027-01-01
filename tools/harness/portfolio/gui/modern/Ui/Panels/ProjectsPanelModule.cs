@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using PQShell.Modern.CodeChanges;
 using PQShell.Modern.Dashboard;
 using PQShell.Modern.Data;
 using PQShell.Modern.Host;
 using PQShell.Modern.Modules;
+using PQShell.Modern.Sessions;
 using PQShell.Modern.Tables;
 using PQShell.Modern.Workbench;
 using Sza.UiKit.Model;
@@ -26,6 +28,7 @@ namespace PQShell.Modern.Ui.Panels
         private readonly PqModuleDescriptor _descriptor;
         private readonly ITicketWorkbenchOpener? _workbenchOpener;
         private readonly ICodeChangesNavigator? _codeChangesNavigator;
+        private IProjectSessionLauncher? _sessionLauncher;
         private List<PortfolioRepoItem> _lastRepos = new List<PortfolioRepoItem>();
         private Dictionary<string, string> _lastQueueTopTickets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private IReadOnlyDictionary<string, DashboardProjectMetrics> _metrics = new Dictionary<string, DashboardProjectMetrics>(StringComparer.Ordinal);
@@ -65,6 +68,11 @@ namespace PQShell.Modern.Ui.Panels
 
         /// <summary>Tickets of all projects that wait for the owner's answer; 0 until a wide table was read.</summary>
         internal int OpenQuestionCount => _metrics.Values.Sum(m => m.Questions);
+
+        public void SetSessionLauncher(IProjectSessionLauncher? launcher)
+        {
+            _sessionLauncher = launcher;
+        }
 
         public PageContent GetOrCreateContent(PqModuleHostMode hostMode)
         {
@@ -278,6 +286,31 @@ namespace PQShell.Modern.Ui.Panels
                     SingleSelection = true,
                     Description = "Open this project directory in VS Code."
                 },
+                CreateSessionCommand(
+                    ProjectSessionCommands.NewSessionId,
+                    "New project session..",
+                    "action.add",
+                    "Choose an agent and what it is asked to do in this project, then start it in the Session Deck.",
+                    (launcher, repo) => launcher.OpenProjectSessionAsync(repo.Key, repo.Path, CancellationToken.None)),
+                CreateSessionCommand(
+                    ProjectSessionCommands.ClaudeTerminalId,
+                    "Open Claude terminal here",
+                    "pq.terminal",
+                    "Start Claude in this project folder at once, in a Session Deck tab.",
+                    (launcher, repo) => launcher.StartClaudeTerminalAsync(repo.Key, repo.Path, CancellationToken.None)),
+                new KitCommand("projects.local-chat", "Chat with local models", ctx =>
+                {
+                    PortfolioRepoItem? repo = SelectedRepo(ctx);
+                    if (repo != null) PqShellLauncher.OpenLocalChat(repo.Path, _coordinator.Console);
+                    return Task.CompletedTask;
+                })
+                {
+                    Glyph = "action.chat",
+                    Place = CommandPlace.RowMenu,
+                    NeedsSelection = true,
+                    SingleSelection = true,
+                    Description = "Talk to a local model in this project. It asks before every edit and command; robots leave it to you while the window is open."
+                },
                 new KitCommand("projects.code-changes", "Inspect Code Changes", ctx =>
                 {
                     string? key = SelectedRepoKey(ctx);
@@ -372,6 +405,43 @@ namespace PQShell.Modern.Ui.Panels
                 details: wide ? null : BuildRepoDetails,
                 defaultCommand: "projects.open-queue");
             return (table, spec);
+        }
+
+        private KitCommand CreateSessionCommand(
+            string id,
+            string caption,
+            string glyph,
+            string description,
+            Func<IProjectSessionLauncher, PortfolioRepoItem, Task<SelectiveSessionLaunchResult>> start)
+        {
+            return new KitCommand(id, caption, async ctx =>
+            {
+                PortfolioRepoItem? repo = SelectedRepo(ctx);
+                IProjectSessionLauncher? launcher = _sessionLauncher;
+                if (repo == null || launcher == null) return;
+                SelectiveSessionLaunchResult result = await start(launcher, repo).ConfigureAwait(true);
+                _coordinator.Console.Append(result.Message, result.Launched ? CommandLogTone.Success : CommandLogTone.Warning);
+                // A cancelled launch window needs no message on top; a start without a window does.
+                if (!result.Launched && id == ProjectSessionCommands.ClaudeTerminalId)
+                {
+                    ctx.Session.Notify(result.Message, Tone.Warning);
+                }
+            })
+            {
+                Glyph = glyph,
+                Place = CommandPlace.RowMenu,
+                NeedsSelection = true,
+                SingleSelection = true,
+                CanRun = ctx => SessionDisabledReason(ctx).Length == 0,
+                DisabledReason = SessionDisabledReason,
+                Description = description
+            };
+        }
+
+        private string SessionDisabledReason(CommandContext ctx)
+        {
+            PortfolioRepoItem? repo = SelectedRepo(ctx);
+            return ProjectSessionCommands.DisabledReason(repo?.Key, repo?.Path, _sessionLauncher != null);
         }
 
         private PageContent BuildPage(string contextKey)

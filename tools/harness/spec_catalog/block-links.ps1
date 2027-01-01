@@ -107,9 +107,11 @@ if (-not $Sweep -and -not $Id) {
 . (Join-Path $PSScriptRoot '_blocker-links.ps1')
 . (Join-Path $PSScriptRoot '_block-cycles.ps1')
 . (Join-Path $PSScriptRoot '_block-funnel.ps1')
+. (Join-Path $PSScriptRoot '_block-links-hook.ps1')
 
-# Pending dirty markers first, so a standalone run judges current state (a no-op inside the flusher's own drain).
-if ($Check -or $Sweep -or $Link -or $Release) {
+# Pending dirty markers first, so a standalone run judges current state (a no-op inside the flusher's own drain). The
+# warm process of pqtickets runs the links of the write it has just made, so it does not wait for the queue (CANONR-1546).
+if (($Check -or $Sweep -or $Link -or $Release) -and -not (Test-SzaTicketWarm)) {
     . (Join-Path $PSScriptRoot '_portfolio-order.ps1')
     Invoke-SzaDirtyAutoFlush
 }
@@ -460,7 +462,13 @@ function Invoke-BlLink([string] $TicketId, [string] $WasStatus) {
             continue
         }
         if (-not $b.record -or -not $b.record.file) { Write-BlLine "$TicketId -> $($b.ref): no back-link ($($b.why))." 'Yellow'; continue }
-        $local = ($b.root -and (ConvertTo-BlPathKey $b.root) -eq (ConvertTo-BlPathKey $script:SelfRoot))
+        # A spec file that is not where the ledger names it is a state no retry mends. A failure here would keep
+        # the repository's whole dirty marker, and every flush would run all its operations again.
+        if (-not (Test-SzaFileDoPath -Path $b.record.file -PathType Leaf)) {
+            Write-BlLine "$TicketId -> $($b.ref): no back-link (its spec file is missing: $($b.record.file))." 'Yellow'
+            continue
+        }
+        $local =($b.root -and (ConvertTo-BlPathKey $b.root) -eq (ConvertTo-BlPathKey $script:SelfRoot))
         if ($local) { $ref = $TicketId }
         elseif ($script:SelfKey) { $ref = "$($script:SelfKey):$TicketId" }
         else { Write-BlLine "$TicketId -> $($b.ref): this repository is not in the portfolio registry, so the other repository cannot name it; no back-link." 'Yellow'; continue }
@@ -514,7 +522,11 @@ function Invoke-BlCheck([string] $TicketId, [string] $WasStatus) {
     foreach ($try in @($target, 'Draft' | Select-Object -Unique)) {
         try {
             $env:SZA_PROJECT_ROOT = $script:SelfRoot
-            $out = & $script:PwshExe -NoProfile -File $update -Id $TicketId -Status $try -ExpectedStatus BlockByOtherTask -StatusNote $note 2>&1 | Out-String
+            $out = if (Test-SzaTicketWarm) {
+                Invoke-SzaWarmScript -Script $update -Parameters @{ Id = $TicketId; Status = $try; ExpectedStatus = 'BlockByOtherTask'; StatusNote = $note } | Out-String
+            } else {
+                & $script:PwshExe -NoProfile -File $update -Id $TicketId -Status $try -ExpectedStatus BlockByOtherTask -StatusNote $note 2>&1 | Out-String
+            }
             $code = $LASTEXITCODE
         } finally { $env:SZA_PROJECT_ROOT = $saved }
         if ($code -eq 0) {
@@ -559,11 +571,20 @@ function Invoke-BlRelease([string] $TicketId) {
         $was = @($foreign[$k] | ForEach-Object { $_.was }) -join ','
         if ($was) { $argv += @('-Was', $was) }
         if ($DryRun) { $argv += '-DryRun' }
-        $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH
-        try {
-            $env:SZA_PROJECT_ROOT = $root; $env:SZA_PROFILE_PATH = $null
-            $out = & $script:PwshExe @argv 2>&1 | Out-String
-        } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile }
+        $out = $null
+        if (Test-SzaTicketWarm) {
+            # CANONR-1546: a project whose write mode is `program` checks its own tickets in the program.
+            . (Join-Path $PSScriptRoot '..\lib\ticket-write-client.ps1')
+            $out = Get-SzaProgramBlockCheck -Harness (Split-Path -Parent $PSScriptRoot) -Root $root `
+                -Id (@($foreign[$k] | ForEach-Object { $_.id }) -join ',') -Was $was -DryRun:$DryRun
+        }
+        if ($null -eq $out) {
+            $saved = $env:SZA_PROJECT_ROOT; $savedProfile = $env:SZA_PROFILE_PATH
+            try {
+                $env:SZA_PROJECT_ROOT = $root; $env:SZA_PROFILE_PATH = $null
+                $out = & $script:PwshExe @argv 2>&1 | Out-String
+            } finally { $env:SZA_PROJECT_ROOT = $saved; $env:SZA_PROFILE_PATH = $savedProfile }
+        }
         $byId = @{}
         foreach ($m in [regex]::Matches($out, 'BLOCKLINKS-RESULT (\{.*\})')) {
             $one = $m.Groups[1].Value | ConvertFrom-Json

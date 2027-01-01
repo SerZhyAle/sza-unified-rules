@@ -409,6 +409,25 @@ try {
     foreach ($site in @('$runRow.progressed = $true', '-Moved $advanced', '(-not $advanced -or', 'Test-PqDrainCarry $sNow $advanced')) {
         Assert-Equal $loopText.Contains($site) $true "progressed loop: $site"
     }
+
+    # The counted steps themselves, in both plan layouts (CANONR-1525): the runner's own function, read through the parser.
+    $runnerAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $harness 'batch/run-spec-queue.ps1'), [ref]$null, [ref]$null)
+    $countAst = $runnerAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Get-TicketStepMarkCount' }, $true)
+    . ([scriptblock]::Create($countAst.Extent.Text))
+    function Get-TicketRecord { param([string] $Id) return [pscustomobject]@{ id = $Id; file = "PLAN/$Id.md" } }
+    function Get-Marks([string] $Id) { $n = Get-TicketStepMarkCount -Id $Id; if ($null -eq $n) { return 'none' }; return "$n" }
+    $RepoRoot = $repo
+    $compactPlan = "**Status:** In Progress`n`n## Tactical Plan`n`n- [x] **Step 1: one**`n- [X] **Step 1.2: two**`n- [~] **Step 3: begun**`n- [ ] **Step 4: open**`n- [x] a criterion, not a step`n"
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN/S0051.md'), $compactPlan, $utf8)
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN/S0052.md'), $compactPlan, $utf8)
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN/S0053.md'), "**Status:** In Progress`n", $utf8)
+    foreach ($d in @('S0052/attachments', 'S0053')) { $null = [IO.Directory]::CreateDirectory((Join-Path $repo "PLAN/$d")) }
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN/S0052/report.md'), "a report, no plan`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN/S0053/PHASE_01__a.md'), "### Step 01.1 - a`n**Status:** ``[x]`` done`n### Step 01.2 - b`n**Status:** ``[ ]`` not done`n", $utf8)
+    Assert-Equal (Get-Marks 'S0051') '2' 'counted steps: the bullets of a compact plan, no other checkbox'
+    Assert-Equal (Get-Marks 'S0052') '2' 'counted steps: a compact plan beside a folder without a plan'
+    Assert-Equal (Get-Marks 'S0053') '1' 'counted steps: the Status lines of a phase file'
+    Assert-Equal (Get-Marks 'S0054') 'none' 'counted steps: no spec file, no count'
 }
 catch {
     $script:failed++

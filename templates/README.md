@@ -9,6 +9,7 @@ against the live tree - these are starting points, not render targets, so the co
 | [agent-rules.md](agent-rules.md) | `AGENTS.md` delegating stub, area-rules snippet, non-Claude global project-rules block, and product command line | the [adopt-canon](../skills/adopt-canon/SKILL.md) skill and `tools/install-agent-rules.ps1` |
 | [agy-hooks.json](agy-hooks.json) | `~/.gemini/config/plugins/sza/hooks.json` | `tools/install-agy-hooks.ps1` and `deploy.ps1` (checked by `tools/check-rules.ps1`) |
 | [codex-hooks.json](codex-hooks.json) | `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`) | `tools/install-codex-hooks.ps1` (merges managed entries; requires `/hooks` trust in Codex) |
+| [talk-record.md](talk-record.md) | a temporary file, filled in Russian: the body of a `talk-` record in the canon ledger | the agent of an owner chat, through `tools/talk.ps1` (the rule is in [agent-rules.md](agent-rules.md)) |
 | [github-pages.yml](github-pages.yml) | `.github/workflows/pages.yml` of a repo whose `site/` Pages serves | the product session, from [SITE_CONFIGURATION.md](../rules/SITE_CONFIGURATION.md) section 4 and the [Google Play reference](../skills/store-publish/references/google-play.md) |
 
 ## The stamp

@@ -18,6 +18,12 @@ What it refuses:
   3. Running a scratch `.ps1` script under `temp/` (or any `*selftest*.ps1` script) whose body loads
      WPF/WinForms or invokes `SelfTest*` / `--selftest` / `-SelfTest`. Only `pwsh`/`powershell` or a direct
      path call runs it; a path named as an argument of another command (cp, rm, python) is allowed.
+     3b. Running ANY .ps1 - a project's checked-in script too, also behind `long-run.ps1 -- ..` - whose code shows a
+     window, captures the screen or injects input: a screen or input API call (`CopyFromScreen`, `PrintWindow`,
+     `SendInput`, `SetCursorPos`, `SetForegroundWindow`, `SendKeys`, gdigrab), or a WPF/WinForms load together with a
+     `Show` / `Run` / `Activate` / assembly load. A library it dot-sources from its own folder counts. A window moved off
+     the screen edge is still a window. Also a test run that selects window tests (`Kind=UiForm`). Passes with
+     `# owner-word: <what the owner wrote>`. Owner order 2026-12-31: a help generator did this on the owner's desktop.
   4. Shutdown, restart, sleep, hibernation, sign-out or screen-off of THIS PC: `filedo power` without `--host`,
      `shutdown`, `Restart-Computer`, `Stop-Computer`, `SetSuspendState`, `nircmd`, and the `device` verbs of CyrFlip
      and the Share Manager. A hook cannot know what the owner said, so the command carries it: it passes with
@@ -41,7 +47,9 @@ What it allows (load-bearing):
   - A console self-test: python running a readable .py file that names no GUI toolkit (CANONR-0722).
   - Calls delegated through `windows-stage.ps1` (which run on STAGING/STAGING2, not the host), including a variable set once in the same command to a plain literal ending in `windows-stage.ps1` (CANONR-1100).
   - Read-only / search / VCS / formatting commands (`git`, `rg`, `grep`, `echo`, `cat`, etc.).
-  - Checked-in test suites under `tools/tests/` or `hooks/tests/` and normal builds without `-SelfTest`.
+  - Checked-in test suites under `tools/tests/` or `hooks/tests/`, the harness's own scripts (`tools/harness/`) and
+    normal builds without `-SelfTest`.
+  - A script that sends its window work to the stage itself: its code (not a comment) names `windows-stage`.
   - A console self-test: a readable .ps1 file (pwsh/powershell -File, or a direct path) that names no
     window toolkit and starts no window program (CANONR-0806).
   - Heredoc bodies (stripped before scanning), and PowerShell literal here-string bodies of a command that
@@ -297,6 +305,46 @@ function Test-ConsolePowerShellSelfTest([string]$segment, [string]$dir) {
     catch { return $false }
 }
 
+$reWindowApi = '(?i)(?:\.\s*CopyFromScreen\s*\(|(?:\]::|\bextern\s+\w+\s+)(?:PrintWindow|SendInput|SetCursorPos|mouse_event|keybd_event|SetForegroundWindow)\s*\(|-f\s+gdigrab\b|SendKeys\]::Send)'
+$reWindowLoad = '(?i)(?:Add-Type\b[^\n]*(?:PresentationFramework|System\.Windows\.Forms)|LoadWithPartialName\s*\([^\n)]*(?:PresentationFramework|System\.Windows\.Forms))'
+$reWindowUse = '(?i)(?:\.\s*Show(?:Dialog)?\s*\(|Application\]::Run\s*\(|\.\s*Activate\s*\(|Assembly\]::Load(?:From|File)\s*\()'
+$reWindowTests = '(?i)\b(?:Kind|Category|TestCategory)\s*=\s*UiForm\b'
+# A script in a position where the command runs it; a path that is only an argument of a script does not count.
+$reRunScript = '(?i)(?:^|\s--\s+|\b(?:pwsh|powershell)(?:\.exe)?["'']?[\s,](?:[^;|]*?[\s"'',])?(?:-f(?:ile)?["'']?[\s,]+|-c(?:ommand)?\s+["'']?(?:[&.]\s*)?))(?:"(?<p>[^"]+?\.ps1)"|''(?<p>[^'']+?\.ps1)''|(?<p>[^\s"'',;]+\.ps1))(?=$|[\s"'',;])'
+
+function Read-ScriptCode([string]$path) {
+    $len = Get-HookFileLength $path
+    if ($len -lt 0 -or $len -gt 1048576) { return '' }
+    $code = [regex]::Replace((Read-HookText $path), '(?s)<#.*?#>', '')
+    return [regex]::Replace($code, '(?m)^\s*#.*$', '')
+}
+
+# The first script of the segment that shows a window, captures the screen or injects input; '' when none does.
+function Find-WindowScript([string]$segment, [string]$dir) {
+    foreach ($m in [regex]::Matches($segment, $reRunScript)) {
+        try {
+            $path = ConvertFrom-MsysPath $m.Groups['p'].Value
+            if (-not [IO.Path]::IsPathRooted($path)) {
+                if (-not $dir) { continue }
+                $path = [IO.Path]::GetFullPath($path, (ConvertFrom-MsysPath $dir))
+            }
+            if (($path -replace '\\', '/') -match '(?i)/(?:(?:tools|hooks)/tests|tools/harness)/') { continue }
+            if (-not [IO.File]::Exists($path)) { continue } # native-guard: hook hot path, the wrapper costs about 21 ms per call
+            $code = Read-ScriptCode $path
+            if ($code -match '(?i)\bwindows-stage\b') { continue }
+            foreach ($lib in [regex]::Matches($code, '(?m)^\s*\.\s[^\n]*?(?<n>[\w./\\-]+\.ps1)')) {
+                $libPath = Join-Path (Split-Path $path) $lib.Groups['n'].Value.TrimStart('\', '/')
+                if ([IO.File]::Exists($libPath)) { $code += "`n" + (Read-ScriptCode $libPath) } # native-guard: hook hot path
+            }
+            if ($code -match $reWindowApi -or $code -match $reWindowTests -or ($code -match $reWindowLoad -and $code -match $reWindowUse)) {
+                return $m.Groups['p'].Value
+            }
+        }
+        catch { continue }
+    }
+    return ''
+}
+
 # True when the call changes the power state of this PC. $Called: a call operator stands before the text, so a quoted
 # name is a program and not a string.
 function Test-HostPowerCall([string]$text, [bool]$called) {
@@ -543,7 +591,7 @@ $emulatorAdvice = "Start it with the boot verb, which claims the avd:<name> slot
 
 $ownerWord = $cmd -match '(?im)#\s*owner-word:\s*(?!<)\S[^\r\n]{2,}'
 
-$stageAdvice = 'Run it on the stage pool (STAGING/STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
+$stageAdvice = 'Run it on the stage pool (HW11, STAGING, STAGING2) via tools/harness/devices/windows-stage.ps1 (skill windows-stage), or set SZA_ALLOW_HOST_GUI=1 only on the owner''s explicit word.'
 
 $segments = @(Split-CommandSegments $scanned)
 $varWrites = @{}
@@ -703,6 +751,16 @@ for ($segIdx = 0; $segIdx -lt $segments.Count; $segIdx++) {
     # Check 2: inline WPF/WinForms load, window/dialog show, or SelfTest* invocation.
     if ($s -match $reWpfWinFormsLoad -or $s -match $reWindowShow -or $s -match $reSelfTestCall) {
         Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4): running a WPF/WinForms or SelfTest* harness directly on the host desktop is forbidden (neither -WindowStyle Hidden nor 'shows no window' comments prove headless). $advice")
+    }
+
+    # Check 3b: any script that shows a window, and a test run that selects window tests (owner order 2026-12-31).
+    if (-not $ownerWord -and $s -notmatch '(?i)windows-host\.ps1') {
+        $windowScript = Find-WindowScript $invocation $(if ($runDir) { $runDir } else { $cwd })
+        $windowTests = $invocation -match '(?i)\bdotnet(?:\.exe)?\s+(?:test|vstest)\b' -and $invocation -match $reWindowTests
+        if ($windowScript -or $windowTests) {
+            $what = if ($windowScript) { "'$windowScript' shows windows, captures the screen or injects input" } else { 'this test run selects window tests' }
+            Deny("Blocked by sza guard-host-gui (canon TESTING_AND_QA.md section 4, owner order 2026-12-31): $what. The owner works on this PC, and a window placed off screen still takes the focus. Build here, then push the build and the script to a stage machine and pull the results back: tools/harness/devices/windows-stage.ps1 run -Base . -Push <items> -Command <script call> -Pull <results> (skill windows-stage). A busy or unreachable stage means later, never here. Only when the owner asked for this run on this PC, end the command with '# owner-word: <what the owner wrote>'.")
+        }
     }
 
     # Check 3: scratch (.ps1 under temp/) or *selftest*.ps1 script invocation. Only a segment that RUNS the

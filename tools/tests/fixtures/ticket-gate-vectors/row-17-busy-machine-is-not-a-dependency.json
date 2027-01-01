@@ -1,0 +1,71 @@
+{
+  "check": 17,
+  "name": "block note: busy machine is not a dependency",
+  "vectors": [
+    {
+      "id": "pass-feature-about-leases",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "Blocker: VEC-0002; the device-lease script must learn watches",
+      "write": false,
+      "neighbours": [
+        {
+          "id": "VEC-0002",
+          "status": "Draft"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockByOtherTask: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-leased-emulator",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "Blocker: VEC-0002; the emulator is leased by another session",
+      "write": false,
+      "neighbours": [
+        {
+          "id": "VEC-0002",
+          "status": "Draft"
+        }
+      ],
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockByOtherTask (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockByOtherTask names a busy resource as the reason: the emulator is leased by another session",
+          "",
+          "A busy machine is not a ticket dependency: keep the status, take another target or come back later.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockByOtherTask': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    },
+    {
+      "id": "refuse-held-stage-node",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "STAGING2 is held until the lab run ends",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockByOtherTask (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockByOtherTask names a busy resource as the reason: STAGING2 is held until the lab run ends",
+          "",
+          "A busy machine is not a ticket dependency: keep the status, take another target or come back later.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockByOtherTask': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

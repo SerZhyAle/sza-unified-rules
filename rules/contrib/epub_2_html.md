@@ -158,23 +158,10 @@ Web Store + Edge. No single existing overlay describes it; the four facts below 
 
 ## Vision scenarios
 
-Answered by epub2html:D2HTML-0495 on 2026-12-31 from code, screen texts and inventories; nothing was walked. The product
-stays outside the circle: no link, no account, no device list. The hint of `rules/VISION.md` section 8 (a book read further on
-the phone) holds, but an earlier step is missing: the finished book itself does not reach the phone.
+Answered by epub2html:D2HTML-0495 on 2026-12-31. The product stays outside the circle: no link, no account, no device list. Its part is
+the book in the reader's own language; the finished book itself does not reach the phone yet.
 
-- **The home computer turned a foreign book or comic into my language overnight; in the morning, on the way, I read it on my
-  phone.** Devices: home computer, phone. Level: `gap`. Proof: translating and reading the text in pictures are there
-  (`docs/cli-commands.json`: `convert`). Missing: the result is a folder of web pages (one sample comic is 76 files), the desktop
-  app writes no single file, and FMS Android lists `.html` among source code. epub2html:D2HTML-0497
-- **I began a book at the computer and read on from the same place on the phone.** Devices: computer, phone. Level: `gap`. Proof:
-  FMS Android opens EPUB and PDF (fms-a: `documents.epub-drm-free-viewing`,
-  `network-cloud.from-my-devices-computer-cards-and-tap-to`) and each program remembers the place for itself. Missing: nothing
-  carries it to another device, the same part SEE-7 lacks; FMS Android keeps a film's minute and a book's chapter in one
-  store, so one mechanism answers both. fms-a:FMSAND-6175
-- **A book lies on my other computer; I open it here in my language.** Devices: two computers. Level: `listed`. Proof:
-  `docs/cli-commands.json`: `convert` takes a network path and writes the result beside the book. Goes wrong today: deleting that
-  result promises a Recycle Bin that is not there, and a sleeping computer is reported as a missing file.
-  epub2html:D2HTML-0496. Not checked: opening the book from a linked computer through the FMS Windows viewer
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-01.
 
 ## No delta
 NEW_PROJECT_CHECKLIST, SUPPORT_AND_FEEDBACK, SITE_CONFIGURATION, AUTHOR (all confirmed, nothing to add beyond

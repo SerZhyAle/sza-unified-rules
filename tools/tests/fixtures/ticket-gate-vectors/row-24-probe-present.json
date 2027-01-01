@@ -1,0 +1,118 @@
+{
+  "check": 24,
+  "name": "probe present",
+  "vectors": [
+    {
+      "id": "pass-probe-in-source",
+      "from": "In Progress",
+      "to": "BlockNeedUserTest",
+      "note": "open the list on the device",
+      "write": false,
+      "ticket": {
+        "spec": [
+          "**Device check:** open the list and see the new row",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "profile": {
+        "probes": {
+          "enabled": true,
+          "scanRoots": [
+            "src"
+          ]
+        },
+        "locks": {
+          "pathRules": [
+            {
+              "pattern": "^src/",
+              "domain": null
+            }
+          ]
+        }
+      },
+      "files": {
+        "src/Main.kt": [
+          "fun run() {",
+          "    Timber.d(\"VEC-0001: list opened\")",
+          "}"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> BlockNeedUserTest: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-no-probe",
+      "from": "In Progress",
+      "to": "BlockNeedUserTest",
+      "note": "open the list on the device",
+      "write": false,
+      "ticket": {
+        "spec": [
+          "**Device check:** open the list and see the new row",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "profile": {
+        "probes": {
+          "enabled": true,
+          "scanRoots": [
+            "src"
+          ]
+        },
+        "locks": {
+          "pathRules": [
+            {
+              "pattern": "^src/",
+              "domain": null
+            }
+          ]
+        }
+      },
+      "files": {
+        "src/Main.kt": [
+          "fun run() {",
+          "}"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockNeedUserTest (check-probe-present.ps1):",
+          "FAIL VEC-0001",
+          "- no Timber.d(\"VEC-0001: ..\") under src, and no row in PLAN/probe-baseline.txt.",
+          "",
+          "BlockNeedUserTest means a human still has to watch this run on a device.",
+          "Without the probe the log cannot tell 'the scenario went through the new code'",
+          "from 'the scenario never reached it', so the device pass proves nothing.",
+          "Do one of:",
+          "  1. add one probe at the entry of the flow this ticket changed:  Timber.d(\"VEC-0001: <what ran>\")",
+          "  2. if the ticket changed no executable path (docs, scripts, resources only), add a row",
+          "     to PLAN/probe-baseline.txt: \"VEC-0001  <why a probe cannot exist, and what the human reads instead>\"",
+          "",
+          "Insert the probe BEFORE flipping the status - that is the order CLAUDE.md Rule 2 already prescribes.",
+          "",
+          "Why this is a gate and not a sweep (S2324): measured 2026-09-02, 20 tickets sat",
+          "in BlockNeedUserTest with no probe, and the set had turned over rather than shrunk",
+          "- it gained three in a single day. A backlog that refills needs a gate at the",
+          "moment the invariant becomes violable, which is this transition. Nothing caught it",
+          "before because post-change.ps1 scopes the tree gate and downgrades this half to an",
+          "advisory, leaving the project-wide run as the only fatal one - red for whichever",
+          "session happened to run it, over debt belonging to tickets it could not fix.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockNeedUserTest': check-probe-present.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

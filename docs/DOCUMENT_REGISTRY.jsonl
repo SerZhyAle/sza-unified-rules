@@ -129,6 +129,7 @@
 {"path": "skills/windows-stage/SKILL.md", "topic": "Windows stage - visual work runs off the owner's desktop", "area": "skills", "update_triggers": ["Changes to tools/harness/devices/windows-stage.ps1 verbs, TESTING_AND_QA section 4, or the stage machine"], "role": "source"}
 {"path": "templates/README.md", "topic": "templates", "area": "templates", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "templates/agent-rules.md", "topic": "Agent-rules snippets", "area": "templates", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "templates/talk-record.md", "topic": "Первое видение", "area": "templates", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "tools/harness/README.md", "topic": "SZA harness - the development-process layer, shipped", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "tools/harness/all_features/README.md", "topic": "ALL_FEATURES inventory - schema notes", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "tools/harness/document_registry/README.md", "topic": "Document registry - how a page gets announced", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
@@ -142,3 +143,4 @@
 {"path": "tools/harness/temp/README.md", "topic": "Temp lifecycle (`tools/harness/temp/`)", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "tools/memory/README.md", "topic": "tools/memory - three scopes for the agent's memory", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "tools/tests/data/inbox-ticket-vector/ticket-vector-s0045-a/text.md", "topic": "Phone ticket (voice note entry)", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "tools/tests/fixtures/ticket-gate-vectors/README.md", "topic": "Ticket gate vectors", "area": "tools", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

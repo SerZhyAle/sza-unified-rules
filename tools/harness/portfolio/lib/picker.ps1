@@ -23,6 +23,9 @@
 #   Get-PqLedgerStatuses -RepoPath [-HarnessRoot] [-TimeoutSeconds]
 #       @{ id = status } for the whole ledger (archive included) from one select.ps1 run, or $null when it cannot be read.
 #
+# The ticket program (pqtickets) is asked before the scripts for a project whose pick mode is `program`; whatever it
+# declines or does not answer is asked of the scripts as before (Read-PqTicketProgram).
+#
 # A rank projection runs the catalog preflight in a fresh script scope. Its complete scan answers later head requests
 # about the same repository in one rank without another read. Full previews keep process isolation and their timeout.
 
@@ -32,6 +35,10 @@ if (-not (Test-SzaFunction Stop-SzaFileDoProcess)) { . (Join-Path $PSScriptRoot 
 function Get-PqHarnessRoot([string]$HarnessRoot) {
     if ($HarnessRoot) { return $HarnessRoot }
     return [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+}
+
+function Test-PqOwnHarness([string]$HarnessRoot) {
+    return [IO.Path]::GetFullPath($HarnessRoot).TrimEnd('\', '/') -ieq (Get-PqHarnessRoot).TrimEnd('\', '/')
 }
 
 # Session and runtime variables of the agent that started the dispatcher. A child that inherits them speaks as that
@@ -493,6 +500,64 @@ function Invoke-PqPreflightInProcess {
     }
 }
 
+# One answer of the ticket program about a repository, or $null: the scripts answer. $null while the project's pick mode
+# is `files` (then the program is not even asked), when the program does not run, when it says supported:false (release
+# preparation, a profile key it does not know ..) and on any error. A caller with a picker or a harness of its own does
+# not come here. Each new reason is one line of tickets/fallback.jsonl.
+$script:PqProgramModes = $null
+$script:PqProgramRetryAt = [datetime]::MinValue
+$script:PqProgramSaid = @{}
+# A ledger, a lease folder or a chat folder named by the environment is one the program does not see.
+$script:PqProgramBlindEnvPattern = '_(TICKET_LEASE_ROOT|SPEC_CATALOG_DIR|AGENT_CHAT_ROOT)$'
+
+function Get-PqProgramProject([string]$RepoPath) {
+    if ($env:SZA_TICKET_ENGINE -eq 'off') { return '' }
+    $root = $env:SZA_PORTFOLIO_ROOT
+    if ([string]::IsNullOrWhiteSpace($root)) { $root = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.sza/portfolio' }
+    $file = [IO.FileInfo]::new((Join-Path $root 'tickets/mode.json'))
+    if (-not $file.Exists) { return '' }
+    $registry = [IO.FileInfo]::new((Join-Path $root 'repos.json'))
+    $stamp = "$($file.FullName)|$($file.Length)|$($file.LastWriteTimeUtc.Ticks)|$($registry.LastWriteTimeUtc.Ticks)"
+    if ($null -eq $script:PqProgramModes -or $script:PqProgramModes.stamp -cne $stamp) {
+        $map = @{}
+        $modes = ([IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json -AsHashtable)['projects']
+        $on = @(foreach ($key in $modes.Keys) { if ($modes[$key]['pick'] -ceq 'program') { $key } })
+        if ($on.Count -gt 0) {
+            foreach ($repo in @(([IO.File]::ReadAllText($registry.FullName) | ConvertFrom-Json).repos)) {
+                if ($repo.path -and $on -ccontains [string]$repo.key) { $map[[IO.Path]::GetFullPath([string]$repo.path).TrimEnd('\', '/')] = [string]$repo.key }
+            }
+        }
+        $script:PqProgramModes = @{ stamp = $stamp; map = $map }
+    }
+    return [string]$script:PqProgramModes.map[[IO.Path]::GetFullPath($RepoPath).TrimEnd('\', '/')]
+}
+
+function Read-PqTicketProgram {
+    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Action, [hashtable]$Arguments = @{})
+    $own = $false
+    try {
+        $key = Get-PqProgramProject $RepoPath
+        if (-not $key) { return $null }
+        # A program that did not answer a moment ago is not waited for again at every project of one rank.
+        if ([datetime]::UtcNow -lt $script:PqProgramRetryAt) { return $null }
+        foreach ($name in [Environment]::GetEnvironmentVariables().Keys) { if ($name -cmatch $script:PqProgramBlindEnvPattern) { return $null } }
+        $own = -not (Test-SzaFunction Invoke-SzaTicketEngine)
+        if ($own) { . (Join-Path $PSScriptRoot '..\..\lib\ticket-engine.ps1') }
+        $answer = Invoke-SzaTicketEngine -Action $Action -Arguments ($Arguments + @{ project = $key }) -TimeoutMs 3000 -TextDates
+        $reason = if ($null -eq $answer) { 'the program does not answer' }
+        elseif ($answer.supported -ne $true -or $answer.project -cne $key) { "$($answer.reason) $($answer.detail)".Trim() }
+        if (-not $reason) { $script:PqProgramSaid.Remove("$key $Action"); return $answer }
+        if ($null -eq $answer) { $script:PqProgramRetryAt = [datetime]::UtcNow.AddSeconds(30) }
+        if ($script:PqProgramSaid["$key $Action"] -cne $reason) {
+            $script:PqProgramSaid["$key $Action"] = $reason
+            Add-SzaTicketFallback "$Action ${key}: $reason"
+        }
+        return $null
+    }
+    catch { return $null }
+    finally { if ($own -and (Test-SzaFunction Close-SzaTicketEngine)) { Close-SzaTicketEngine } }
+}
+
 function Invoke-PqPicker {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
@@ -503,14 +568,17 @@ function Invoke-PqPicker {
         [switch]$RankProjection
     )
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
-    $useChild = -not $RankProjection -or [bool]$ScriptPath -or $TimeoutSeconds -ne 300 -or
-        [IO.Path]::GetFullPath($HarnessRoot).TrimEnd('\', '/') -ine (Get-PqHarnessRoot).TrimEnd('\', '/')
+    $useChild = -not $RankProjection -or [bool]$ScriptPath -or $TimeoutSeconds -ne 300 -or -not (Test-PqOwnHarness $HarnessRoot)
     if (-not $ScriptPath) { $ScriptPath = Join-Path $HarnessRoot 'spec_catalog\spec-next-preflight.ps1' }
     # Read-only: -NoDrift, and never the picker's claim switch (R2).
     $arguments = @('-NoDrift', '-Format', 'json')
     $ids = @(@($Exclude) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($ids.Count -gt 0) { $arguments += @('-Exclude', ($ids -join ',')) }
     $watch = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $useChild) {
+        $said = Read-PqTicketProgram -RepoPath $RepoPath -Action next -Arguments @{ exclude = $ids }
+        if ($null -ne $said) { return @{ ok = $true; payload = $said; code = 0; error = $null; message = $null; ms = [int]$watch.ElapsedMilliseconds } }
+    }
     try {
         if ($useChild) {
             $r = Invoke-PqRepoChild -RepoPath $RepoPath -Script $ScriptPath -Arguments $arguments -TimeoutSeconds $TimeoutSeconds -ExtraEnv @{ SZA_PQ_PICKER = '1' }
@@ -786,6 +854,14 @@ function Get-PqLedgerStatuses {
         catch { }
     }
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
+    if (Test-PqOwnHarness $HarnessRoot) {
+        $said = Read-PqTicketProgram -RepoPath $RepoPath -Action statuses
+        if ($null -ne $said) {
+            $map = [hashtable]::new([StringComparer]::Ordinal)
+            foreach ($p in $said.statuses.PSObject.Properties) { $map[$p.Name] = [string]$p.Value }
+            return $map
+        }
+    }
     $script = Join-Path $HarnessRoot 'spec_catalog\select.ps1'
     $savedOrigin = $env:SZA_CMD_TIMING_ORIGIN
     $env:SZA_CMD_TIMING_ORIGIN = 'runner'
@@ -806,6 +882,10 @@ function Get-PqLedgerStatuses {
 function Get-PqTicketRecord {
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Id, [string]$HarnessRoot, [int]$TimeoutSeconds = 120)
     $HarnessRoot = Get-PqHarnessRoot $HarnessRoot
+    if (Test-PqOwnHarness $HarnessRoot) {
+        $said = Read-PqTicketProgram -RepoPath $RepoPath -Action record -Arguments @{ id = $Id }
+        if ($null -ne $said -and $null -ne $said.record) { return $said.record }
+    }
     $script = Join-Path $HarnessRoot 'spec_catalog\select.ps1'
     $savedOrigin = $env:SZA_CMD_TIMING_ORIGIN
     $env:SZA_CMD_TIMING_ORIGIN = 'runner'

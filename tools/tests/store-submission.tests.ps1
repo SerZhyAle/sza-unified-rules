@@ -1,54 +1,21 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 # CANONR-0499: stub suite for tools/Store-Submission.ps1 covering WINDOWS-STORE 0.4 rules 19-26
-# and 0.7 item E (refusals, manual fallback, metadata caps/replace, >65 KB UTF-8 stdin,
+# and 0.7 item E in process (refusals, manual fallback, metadata caps/replace, listing languages,
 # commit confirmation / pre-authorization, robot guard, hygiene, and rule-26 evidence).
+# The cases that start child processes are in store-submission-process.tests.ps1.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $submissionScript = Join-Path $PSScriptRoot '..\Store-Submission.ps1'
+. (Join-Path $PSScriptRoot '_store-submission-fixtures.ps1')
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('sza-store-submission-' + [guid]::NewGuid().ToString('N'))
 $savedTicketSource = $env:SZA_TICKET_SOURCE
-$savedPath = $env:PATH
 # Package reads use the native fallback, which keeps the suite fast (FileDO would start twice a case); one case
 # below goes through FileDO, the way a release reads a package.
 $savedFileDo = $env:FILEDO_CLI_DISABLE
 $env:FILEDO_CLI_DISABLE = '1'
 
-function Assert-Sub($Condition, [string]$Message) {
-    if (-not $Condition) { throw $Message }
-}
-
-function New-StubMsix {
-    param(
-        [string]$Path,
-        [string]$Name = 'SZA.Sample',
-        [string]$Publisher = 'CN=F98ACEDB-1E22-4C39-AF63-F9FCFE807DCD',
-        [string]$Version = '2.0.0.0',
-        [switch]$Signed,
-        [switch]$NoManifest
-    )
-    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
-    $fs = [IO.File]::Create($Path)
-    $zip = [IO.Compression.ZipArchive]::new($fs, [IO.Compression.ZipArchiveMode]::Create)
-    try {
-        if (-not $NoManifest) {
-            $e = $zip.CreateEntry('AppxManifest.xml')
-            $w = [IO.StreamWriter]::new($e.Open(), [Text.UTF8Encoding]::new($false))
-            try {
-                $w.Write("<Package><Identity Name=`"$Name`" Publisher=`"$Publisher`" Version=`"$Version`" /></Package>")
-            } finally { $w.Dispose() }
-        }
-        if ($Signed) {
-            $null = $zip.CreateEntry('AppxSignature.p7x')
-        }
-    } finally {
-        $zip.Dispose()
-        $fs.Dispose()
-    }
-}
-
 try {
-    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $null = [IO.Directory]::CreateDirectory($scratch)
 
     $env:SZA_TICKET_SOURCE = ''
@@ -78,107 +45,6 @@ try {
     function Read-StoreCommitConfirmation {
         param([string]$StoreId, [string]$PackageVersion)
         return $script:confirmReply
-    }
-
-    # CANONR-0606: the msstore CLI pretty-prints the JSON and wraps each logical line at the
-    # 80-column console width - a separator space that fits inside the width stays at the end of
-    # the line, one that would fall past it is consumed by the break, and a whitespace-free run
-    # longer than 80 columns (escaped non-Latin text, a SAS upload URL) is folded at column 80.
-    function Wrap-Cli80 {
-        param([Parameter(Mandatory)][AllowEmptyString()][string]$Line)
-        if ($Line.Length -le 80) { return @($Line) }
-        $out = [System.Collections.Generic.List[string]]::new()
-        $buf = ''
-        foreach ($word in ($Line -split ' ')) {
-            if (-not $buf) { $buf = $word; continue }
-            if ($buf.Length + 1 + $word.Length -le 80) { $buf = "$buf $word"; continue }
-            if ($word.Length -gt 80) {
-                if ($buf.Length + 1 -le 80) { $buf = "$buf " }
-                $out.Add($buf)
-                $rest = $word
-                while ($rest.Length -gt 80) { $out.Add($rest.Substring(0, 80)); $rest = $rest.Substring(80) }
-                $buf = $rest
-                continue
-            }
-            if ($buf.Length + 1 -le 80) { $buf = "$buf " }
-            $out.Add($buf)
-            $buf = $word
-        }
-        if ($buf) {
-            while ($buf.Length -gt 80) { $out.Add($buf.Substring(0, 80)); $buf = $buf.Substring(80) }
-            $out.Add($buf)
-        }
-        return @($out)
-    }
-
-    function New-SubmissionJson {
-        param(
-            [string]$Status = 'Published',
-            [string]$Id = '11111111-2222-3333-4444-555555555555',
-            [string]$Price = 'Free',
-            [string]$PkgVersion = '1.0.0.0',
-            [switch]$Mandatory,
-            [switch]$Consumables,
-            [switch]$NoPrice,
-            [string]$ExistingNotes = '',
-            [string]$FriendlyName = "Submission 8`r`nsecond",
-            [string]$StatusDetails = '',
-            [object[]]$Packages = $null,
-            [switch]$Wrap80
-        )
-        $obj = [ordered]@{
-            Id           = $Id
-            FriendlyName = $FriendlyName
-            Status       = $Status
-            sellerId     = 'SELLER-SECRET-DO-NOT-ECHO'
-            tenantId     = 'TENANT-SECRET-DO-NOT-ECHO'
-            clientId     = 'CLIENT-SECRET-DO-NOT-ECHO'
-            fileUploadUrl = 'https://storeblob.blob.core.windows.net/upload/pkg.zip?sv=2026&sig=SECRETVALUE'
-            AgeRatings   = @{ RatingId = 'IARC-3PLUS' }
-            Availability = @{ Markets = @('US', 'UA') }
-            Listings     = [ordered]@{
-                'en-us' = [ordered]@{
-                    BaseListing = [ordered]@{
-                        Title            = 'Sample'
-                        Description      = 'Standing description'
-                        ShortDescription = 'Standing short'
-                        ReleaseNotes     = $ExistingNotes
-                        Features         = @('Feature A')
-                        Keywords         = @('utility')
-                        Images           = @(@{ FileName = 'shot1.png'; ImageType = 'Screenshot' })
-                    }
-                    UnknownLocaleMeta = 'keep-me'
-                }
-                'uk' = [ordered]@{
-                    BaseListing = [ordered]@{
-                        Title            = 'Sample'
-                        Description      = 'Ukrainian description'
-                        ShortDescription = 'Ukrainian short'
-                        ReleaseNotes     = $ExistingNotes
-                        Features         = @('Функція 1')
-                        Keywords         = @('утиліта')
-                        Images           = @(@{ FileName = 'shot_uk.png'; ImageType = 'Screenshot' })
-                    }
-                }
-            }
-            UnknownRootField = @{ PreserveMe = $true }
-        }
-        if (-not $NoPrice) { $obj['Pricing'] = @{ PriceId = $Price; IsAdvancedPricingModel = $true } }
-        if ($null -ne $Packages) {
-            $obj['ApplicationPackages'] = @($Packages)
-        } else {
-            $pkgObj = @{ Version = $PkgVersion; FileName = 'Sample.msix' }
-            if ($Mandatory) { $pkgObj['MandatoryUpdate'] = $true }
-            $obj['ApplicationPackages'] = @($pkgObj)
-        }
-        if ($Consumables) { $obj['HasStoreManagedConsumables'] = $true }
-        if ($StatusDetails) { $obj['StatusDetails'] = $StatusDetails }
-        if ($Wrap80) {
-            $json = ConvertTo-Json -InputObject $obj -Depth 12
-            $physical = foreach ($logical in ($json -split "`r?`n")) { Wrap-Cli80 -Line $logical }
-            return (@($physical) -join "`n")
-        }
-        return (ConvertTo-Json -InputObject $obj -Depth 12 -Compress)
     }
 
     function Reset-MockStore {
@@ -459,6 +325,51 @@ try {
     [IO.File]::WriteAllText($listingJson, (ConvertTo-Json @{ 'fr' = @{ ReleaseNotes = 'Nouveautes' } }))
     Reset-MockStore
     Run-Case 'missing draft locale (rule 7/24)' 1 'no listing column for: fr' @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingJson = $listingJson } | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 0) 'a language the live listing lacks must refuse before the upload'
+
+    # CANONR-1584: the Store's own language key wins over the built-in map; the map is the fallback.
+    [IO.File]::WriteAllText($listingJson, (ConvertTo-Json @{ 'pt' = @{ ReleaseNotes = 'Notas novas' } }))
+    $ptParams = @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingJson = $listingJson }
+    $ptTable = @(
+        @{ Name = 'exact key'; Store = @('pt'); Map = $null; Target = 'pt' }
+        @{ Name = 'built-in map as fallback'; Store = @('pt-br'); Map = $null; Target = 'pt-br' }
+        @{ Name = 'exact key when both stand'; Store = @('pt-br', 'pt'); Map = $null; Target = 'pt' }
+        @{ Name = 'explicit map'; Store = @('pt', 'pt-pt'); Map = @{ pt = 'pt-PT' }; Target = 'pt-pt' }
+        @{ Name = 'explicit map names an absent column'; Store = @('pt'); Map = @{ pt = 'pt-br' }; Target = 'pt' }
+    )
+    foreach ($row in $ptTable) {
+        $script:extraListingKeys = $row.Store
+        Reset-MockStore
+        $callParams = $ptParams.Clone()
+        if ($row.Map) { $callParams['LocaleMap'] = $row.Map }
+        Run-Case "pt: $($row.Name)" 0 "updating: $($row.Target)\.ReleaseNotes" $callParams | Out-Null
+        $sentPt = $script:lastStdin | ConvertFrom-Json
+        foreach ($key in $row.Store) {
+            $wantNotes = if ($key -ceq $row.Target) { 'Notas novas' } else { '' }
+            Assert-Sub ($sentPt.Listings.$key.BaseListing.ReleaseNotes -ceq $wantNotes) "pt: $($row.Name): wrong notes in $key"
+        }
+    }
+    $script:extraListingKeys = @()
+    Reset-MockStore
+    Run-Case 'pt missing under both keys' 1 'no listing column for: pt \(looked for pt, pt-br\); the Store has: en-us, uk;.*nothing was uploaded' $ptParams | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cnotmatch '^submission get ' }).Count -eq 0) 'pt missing under both keys must only read the Store'
+
+    $script:extraListingKeys = @('pt-br')
+    [IO.File]::WriteAllText($listingJson, (ConvertTo-Json @{ 'pt' = @{ ReleaseNotes = 'A' }; 'pt-br' = @{ ReleaseNotes = 'B' } }))
+    Reset-MockStore
+    Run-Case 'two source languages for one column' 1 'two source languages in one column: .*-> pt-br; nothing was uploaded' $ptParams | Out-Null
+    Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 0) 'a language collision must refuse before the upload'
+    $script:extraListingKeys = @()
+
+    # A live listing that names no language leaves the verdict to the draft check, which records its refusal.
+    [IO.File]::WriteAllText($listingJson, (ConvertTo-Json @{ 'fr' = @{ ReleaseNotes = 'Nouveautes' } }))
+    Reset-MockStore
+    $emptyLive = New-SubmissionJson | ConvertFrom-Json
+    $emptyLive.Listings = [pscustomobject]@{}
+    $script:storeState.GetResponse = "Could not find a Pending Submission, but found the Last Published Submission`n" + ($emptyLive | ConvertTo-Json -Depth 12 -Compress)
+    $evLang = Join-Path $scratch 'evidence-language.jsonl'
+    Run-Case 'draft lacks the language' 1 'draft has no listing column for: fr;' ($ptParams + @{ EvidencePath = $evLang }) | Out-Null
+    Assert-Sub (([IO.File]::ReadAllText($evLang)) -match '"refusal":"missing-listing-language"') 'the draft language refusal must be recorded'
 
     # Deck dir test + replace guard (rule 12) + whole-object preservation
     $deckDir = Join-Path $scratch 'decks'
@@ -604,6 +515,31 @@ try {
     } | Out-Null
     Assert-Sub (@($script:calls | Where-Object { $_ -cmatch '^submission publish ABCDEFGHIJKL$' }).Count -eq 1) 'submission publish not called once'
 
+    # CANONR-1584: the owner's words typed in an attended session, recorded apart from a pre-authorization.
+    $evSession = Join-Path $scratch 'evidence-session.jsonl'
+    $sessionParams = @{ ProductName = 'Sample'; Package = $goodPkg; IdentityFile = $identityFile; ListingPath = 'none'; EvidencePath = $evSession }
+    $words = 'ABCDEFGHIJKL 2.0.0.0'
+    Reset-MockStore
+    foreach ($bad in @(
+        @{ Name = 'without -Commit'; Pattern = 'requires -Commit'; P = @{ SessionConfirmation = $words; SessionConfirmationRef = 'chat' } }
+        @{ Name = 'beside -PreAuthorized'; Pattern = 'excludes -PreAuthorized'; P = @{ Commit = $true; PreAuthorized = $true; PreAuthorizationRef = 'E0156'; SessionConfirmation = $words; SessionConfirmationRef = 'chat' } }
+        @{ Name = 'without a reference'; Pattern = 'go together'; P = @{ Commit = $true; SessionConfirmation = $words } }
+        @{ Name = 'reference alone'; Pattern = 'go together'; P = @{ Commit = $true; SessionConfirmationRef = 'chat' } }
+        @{ Name = 'for another version'; Pattern = 'commit not confirmed.*nothing was uploaded'; P = @{ Commit = $true; SessionConfirmation = 'ABCDEFGHIJKL 1.9.0.0'; SessionConfirmationRef = 'chat' } }
+        @{ Name = 'that only says yes'; Pattern = 'commit not confirmed.*nothing was uploaded'; P = @{ Commit = $true; SessionConfirmation = 'yes'; SessionConfirmationRef = 'chat' } }
+    )) {
+        Run-Case "session confirmation $($bad.Name)" 1 $bad.Pattern ($sessionParams + $bad.P) | Out-Null
+    }
+    $goodSession = $sessionParams + @{ Commit = $true; SessionConfirmation = $words; SessionConfirmationRef = 'SAMPLE-0001 session 2027-01-01' }
+    $env:SZA_TICKET_SOURCE = 'robot'
+    Run-Case 'session confirmation in a robot pass' 1 'forbidden inside an unattended robot pass' $goodSession | Out-Null
+    $env:SZA_TICKET_SOURCE = ''
+    Assert-Sub ($script:calls.Count -eq 0 -and -not (Test-Path -LiteralPath $evSession)) 'a refused session confirmation must not touch the Store'
+    Run-Case 'session confirmation commits' 0 'Store submission 22222222-3333-4444-5555-666666666666 committed' $goodSession | Out-Null
+    $evSessionText = [IO.File]::ReadAllText($evSession)
+    Assert-Sub ($evSessionText -match '"mode":"committed"' -and $evSessionText -match '"ownerConfirmation":"session","ownerConfirmationRef":"SAMPLE-0001 session 2027-01-01"' -and $evSessionText -notmatch 'preAuthoriz') "session evidence wrong: $evSessionText"
+    Assert-Sub (([IO.File]::ReadAllText($evPath)) -match '"mode":"committed".*"ownerConfirmation":"console"') 'console confirmation missing from evidence'
+
     # Post-commit *Failed status: exit 1, recorded, zero retry
     Reset-MockStore -PostCommitStatus 'CertificationFailed' -PostCommitDetails 'Package error at https://storeblob.blob.core.windows.net/x?sig=LEAK sellerId=12345'
     $failMsg = Run-Case 'post-commit CertificationFailed stops without retry' 1 'ended in CertificationFailed' @{
@@ -616,219 +552,10 @@ try {
     Assert-Sub ($evText -notmatch 'SELLER-SECRET|TENANT-SECRET|CLIENT-SECRET|sig=SECRETVALUE|sig=LEAK|blob\.core\.windows\.net|fileUploadUrl') 'evidence JSONL leaked identifier or upload URL'
     Assert-Sub ($evText -match '"preAuthorized":true' -and $evText -match '"mode":"committed"' -and $evText -match '"mode":"failed"') 'evidence JSONL missing expected records'
 
-    # --- 7. Process-level tests: >65,000-char UTF-8 stdin, -Json, non-interactive commit refusal, manual fallback ---
-    $stubDir = Join-Path $scratch 'stub'
-    $null = [IO.Directory]::CreateDirectory($stubDir)
-    $pyHelper = Join-Path $stubDir 'msstore_stdin.py'
-    $liveFile = Join-Path $scratch 'stub-live.txt'
-    $draftFile = Join-Path $scratch 'stub-draft.txt'
-    $stdinLenFile = Join-Path $scratch 'stub-stdin-len.txt'
-    [IO.File]::WriteAllText($pyHelper, @'
-import sys, os, json
-payload = sys.stdin.buffer.read().decode('utf-8')
-with open(os.environ['SZA_TEST_STDIN_LEN'], 'w', encoding='utf-8') as f:
-    f.write(str(len(payload)))
-pretty = json.dumps(json.loads(payload), indent=2, ensure_ascii=True)
-with open(os.environ['SZA_TEST_DRAFT_FILE'], 'w', encoding='utf-8') as f:
-    f.write('Found a Pending Submission\n' + pretty)
-print('Updated')
-'@, [Text.UTF8Encoding]::new($false))
-
-    @'
-@echo off
-if "%SZA_TEST_STUB_MODE%"=="manual" (
-    echo SellerId is not set
-    exit /b 1
-)
-if "%1"=="submission" if "%2"=="get" (
-    if exist "%SZA_TEST_DRAFT_FILE%" (
-        type "%SZA_TEST_DRAFT_FILE%"
-    ) else (
-        type "%SZA_TEST_LIVE_FILE%"
-    )
-    exit /b 0
-)
-if "%1"=="publish" (
-    copy /y "%SZA_TEST_PUB_DRAFT_FILE%" "%SZA_TEST_DRAFT_FILE%" >nul
-    echo Draft created
-    exit /b 0
-)
-if "%1"=="submission" if "%2"=="updateMetadata" (
-    python "%~dp0msstore_stdin.py"
-    exit /b %ERRORLEVEL%
-)
-exit /b 1
-'@ | Set-Content -LiteralPath (Join-Path $stubDir 'msstore.cmd') -Encoding ascii
-
-    $pubDraftFile = Join-Path $scratch 'stub-pub-draft.txt'
-    $env:PATH = "$stubDir;$savedPath"
-    $env:SZA_TEST_LIVE_FILE = $liveFile
-    $env:SZA_TEST_DRAFT_FILE = $draftFile
-    $env:SZA_TEST_PUB_DRAFT_FILE = $pubDraftFile
-    $env:SZA_TEST_STDIN_LEN = $stdinLenFile
-    $liveObjJson = New-SubmissionJson -Status 'Published' -PkgVersion '1.0.0.0'
-    $scriptFull = (Resolve-Path -LiteralPath $submissionScript).Path
-
-    # 7a: Process run with >65,000-char UTF-8 (Cyrillic + Chinese) metadata + -Json output via wide console
-    $bigListingJson = Join-Path $scratch 'big-listing.json'
-    $bigFiller = 'Привет мир 你好世界 ' * 400
-    [IO.File]::WriteAllText($bigListingJson, (ConvertTo-Json @{ 'en-us' = @{ Description = $bigFiller.Substring(0, 4500); ReleaseNotes = 'Привет мир 你好世界' }; 'uk' = @{ ReleaseNotes = 'Оновлення' } }), [Text.UTF8Encoding]::new($false))
-    $padObj = $liveObjJson | ConvertFrom-Json
-    for ($pi = 1; $pi -le 5; $pi++) {
-        $padObj | Add-Member -Name "LargeExistingPad$pi" -Value ('X' * 14000) -MemberType NoteProperty -Force
-    }
-    $paddedLiveJson = $padObj | ConvertTo-Json -Depth 12
-    $pubDraftObj = $paddedLiveJson | ConvertFrom-Json
-    $pubDraftObj.Status = 'PendingCommit'
-    $pubDraftObj.Id = '33333333-4444-5555-6666-777777777777'
-    $pubDraftObj.ApplicationPackages = @(@{ Version = '2.0.0.0'; FileName = 'Sample.msix' })
-    $pubDraftJson = $pubDraftObj | ConvertTo-Json -Depth 12
-    [IO.File]::WriteAllText($liveFile, "Could not find a Pending Submission, but found the Last Published Submission`n$paddedLiveJson", [Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText($pubDraftFile, "Found a Pending Submission`n$pubDraftJson", [Text.UTF8Encoding]::new($false))
-    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
-
-    $env:SZA_TEST_STUB_MODE = 'ok'
-    $procOut = & pwsh -NoProfile -File $scriptFull -IdentityFile $identityFile -ProductName Sample -Package $goodPkg -ListingJson $bigListingJson -ReplaceExisting -Json 2>&1
-    $procExit = $LASTEXITCODE
-    Assert-Sub ($procExit -eq 0) "process prepare-only >65KB failed ($procExit): $($procOut -join ' | ')"
-    $procJson = ($procOut | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1) | ConvertFrom-Json
-    Assert-Sub ($procJson.mode -ceq 'prepared' -and $procJson.submissionId -ceq '33333333-4444-5555-6666-777777777777') 'process -Json output unexpected'
-    Assert-Sub (($procOut -join ' ') -notmatch 'SELLER-SECRET|TENANT-SECRET|CLIENT-SECRET|sig=SECRETVALUE') 'process -Json leaked secret/SAS'
-    $stdinLen = [int]([IO.File]::ReadAllText($stdinLenFile).Trim())
-    Assert-Sub ($stdinLen -gt 65000) "stdin payload was not >65000 chars (got $stdinLen)"
-
-    # 7d: CANONR-1412 wide-console overflow detection (margin hit -> Exact=$false)
-    $overflowFile = Join-Path $scratch 'stub-overflow.txt'
-    [IO.File]::WriteAllText($overflowFile, ('{"v":"' + ('A' * 450) + '"}'), [Text.UTF8Encoding]::new($false))
-    $env:SZA_TEST_LIVE_FILE = $overflowFile
-    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
-    $wcOverflow = Invoke-StoreCliWideConsole -ExecutablePath (Join-Path $stubDir 'msstore.cmd') -Arguments @('submission', 'get', 'ABCDEFGHIJKL') -Width 400 -Height 400
-    Assert-Sub (-not $wcOverflow.Exact -and $wcOverflow.ExactReason -match 'margin') "wide-console overflow must return Exact=false (got Exact=$($wcOverflow.Exact) Reason=$($wcOverflow.ExactReason))"
-    $env:SZA_TEST_LIVE_FILE = $liveFile
-
-    # 7b + 7c: Child pwsh with redirected stdin tests non-interactive -Commit refusal (exit 1) and manual fallback (exit 2, single line)
-    [IO.File]::WriteAllText($liveFile, "Could not find a Pending Submission, but found the Last Published Submission`n$liveObjJson", [Text.UTF8Encoding]::new($false))
-    $pubDraftSmall = New-SubmissionJson -Status 'PendingCommit' -Id '33333333-4444-5555-6666-777777777777' -PkgVersion '2.0.0.0'
-    [IO.File]::WriteAllText($pubDraftFile, "Found a Pending Submission`n$pubDraftSmall", [Text.UTF8Encoding]::new($false))
-    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
-    $childCmd = @"
-`$ErrorActionPreference = 'Stop'
-`$env:SZA_TEST_STUB_MODE = 'ok'
-`$cOut = @(& '$($scriptFull.Replace("'","''"))' -IdentityFile '$($identityFile.Replace("'","''"))' -ProductName Sample -Package '$($goodPkg.Replace("'","''"))' -ListingPath none -Commit 2>&1)
-if (`$LASTEXITCODE -ne 1 -or (`$cOut -join ' ') -notmatch 'commit not confirmed') { throw "redirected commit failed: `$LASTEXITCODE `$(`$cOut -join ' | ')" }
-`$env:SZA_TEST_STUB_MODE = 'manual'
-`$mOut = @(& '$($scriptFull.Replace("'","''"))' -IdentityFile '$($identityFile.Replace("'","''"))' -ProductName Sample -Package '$($goodPkg.Replace("'","''"))' -ListingPath none 2>&1 | Where-Object { "`$_" })
-if (`$LASTEXITCODE -ne 2 -or `$mOut.Count -ne 1 -or `$mOut[0] -notmatch 'manual') { throw "manual fallback failed: `$LASTEXITCODE lines=`$(`$mOut.Count) `$(`$mOut -join ' | ')" }
-"@
-    $encodedChild = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCmd + "`nexit 0"))
-    $childRes = '' | & pwsh -NoProfile -EncodedCommand $encodedChild 2>&1
-    Assert-Sub ($LASTEXITCODE -eq 0) "process 7b/7c failed ($LASTEXITCODE): $($childRes -join ' | ')"
-
-    # 7e: CANONR-1482 .ps1 stand-in via -MsstoreCommand (space in path, Unicode, exit propagation, end-to-end)
-    $ps1Stub = Join-Path $stubDir 'msstore stub.ps1'
-    $ps1Log = Join-Path $scratch 'stub-ps1-calls.log'
-    [IO.File]::WriteAllText($ps1Stub, @'
-[CmdletBinding(PositionalBinding = $false)]
-param(
-    [Parameter(ValueFromPipeline = $true)][object]$StdinLine,
-    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
-)
-begin { $stdinBuf = [System.Collections.Generic.List[string]]::new() }
-process { if ($null -ne $StdinLine) { $stdinBuf.Add("$StdinLine") } }
-end {
-    $utf8NoBom = [Text.UTF8Encoding]::new($false)
-    if ($env:SZA_TEST_PS1_LOG) {
-        [IO.File]::AppendAllText($env:SZA_TEST_PS1_LOG, ($Rest -join ' ') + "`n", $utf8NoBom)
-    }
-    if ($Rest.Count -ge 2 -and $Rest[0] -ceq 'submission' -and $Rest[1] -ceq 'get') {
-        if ($env:SZA_TEST_PS1_MODE -eq 'fail') {
-            Write-Output 'SellerId is not set'
-            exit 4
-        }
-        $src = if ($env:SZA_TEST_DRAFT_FILE -and (Test-Path -LiteralPath $env:SZA_TEST_DRAFT_FILE)) {
-            $env:SZA_TEST_DRAFT_FILE
-        } else {
-            $env:SZA_TEST_LIVE_FILE
-        }
-        Write-Output ([IO.File]::ReadAllText($src, $utf8NoBom))
-        exit 0
-    }
-    if ($Rest.Count -ge 1 -and $Rest[0] -ceq 'publish') {
-        [IO.File]::Copy($env:SZA_TEST_PUB_DRAFT_FILE, $env:SZA_TEST_DRAFT_FILE, $true)
-        Write-Output 'Draft created'
-        exit 0
-    }
-    if ($Rest.Count -ge 2 -and $Rest[0] -ceq 'submission' -and $Rest[1] -ceq 'updateMetadata') {
-        $payload = ($stdinBuf -join "`n")
-        $obj = $payload | ConvertFrom-Json -ErrorAction Stop
-        $pretty = $obj | ConvertTo-Json -Depth 12
-        [IO.File]::WriteAllText($env:SZA_TEST_DRAFT_FILE, "Found a Pending Submission`n$pretty", $utf8NoBom)
-        Write-Output 'Updated'
-        exit 0
-    }
-    exit 1
-}
-'@, [Text.UTF8Encoding]::new($false))
-
-    $utf8NoBomTest = [Text.UTF8Encoding]::new($false)
-    $env:SZA_TEST_PS1_LOG = $ps1Log
-    $env:SZA_TEST_PS1_MODE = 'ok'
-    $unicodePayload = [ordered]@{
-        en = 'Hello world'
-        ru = 'Привет мир'
-        uk = 'Оновлення'
-        zh = '你好世界 13 种语言'
-    } | ConvertTo-Json -Depth 4
-    [IO.File]::WriteAllText($liveFile, "Found a Pending Submission`n$unicodePayload", $utf8NoBomTest)
-    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
-    if (Test-Path -LiteralPath $ps1Log) { Remove-Item -LiteralPath $ps1Log -Force }
-
-    $ps1Wc = Invoke-StoreCliWideConsole -ExecutablePath $ps1Stub -Arguments @('submission', 'get', 'ABCDEFGHIJKL')
-    Assert-Sub ($ps1Wc.ExitCode -eq 0) "ps1 wide-console get exited $($ps1Wc.ExitCode): $($ps1Wc.ExactReason)"
-    Assert-Sub $ps1Wc.Exact "ps1 wide-console get was not exact: $($ps1Wc.ExactReason)"
-    $ps1Parsed = ConvertFrom-StoreCliJson -Text $ps1Wc.Text -What 'ps1 wide-console unicode'
-    if (-not $ps1Parsed.Ok) { throw "ps1 wide-console JSON did not parse: $($ps1Parsed.Error)" }
-    Assert-Sub ($ps1Parsed.Data.ru -ceq 'Привет мир' -and $ps1Parsed.Data.uk -ceq 'Оновлення' -and $ps1Parsed.Data.zh -ceq '你好世界 13 种语言') 'ps1 wide-console non-Latin text mismatch'
-
-    $env:SZA_TEST_PS1_MODE = 'fail'
-    $ps1Fail = Invoke-StoreCliWideConsole -ExecutablePath $ps1Stub -Arguments @('submission', 'get', 'ABCDEFGHIJKL')
-    Assert-Sub ($ps1Fail.ExitCode -eq 4) "ps1 wide-console fail exited $($ps1Fail.ExitCode) (expected 4): $($ps1Fail.ExactReason)"
-    Assert-Sub ($ps1Fail.Text -match 'SellerId is not set') "ps1 wide-console fail missing stderr/stdout text: $($ps1Fail.Text)"
-
-    $env:SZA_TEST_PS1_MODE = 'ok'
-    [IO.File]::WriteAllText($liveFile, "Could not find a Pending Submission, but found the Last Published Submission`n$liveObjJson", $utf8NoBomTest)
-    [IO.File]::WriteAllText($pubDraftFile, "Found a Pending Submission`n$pubDraftSmall", $utf8NoBomTest)
-    if (Test-Path -LiteralPath $draftFile) { Remove-Item -LiteralPath $draftFile -Force }
-    if (Test-Path -LiteralPath $ps1Log) { Remove-Item -LiteralPath $ps1Log -Force }
-
-    $ps1E2EOut = & pwsh -NoProfile -File $scriptFull -MsstoreCommand $ps1Stub -IdentityFile $identityFile -ProductName Sample -Package $goodPkg -ListingDir $deckDir -ReplaceExisting -Json 2>&1
-    $ps1E2EExit = $LASTEXITCODE
-    Assert-Sub ($ps1E2EExit -eq 0) "ps1 stub end-to-end prepare failed ($ps1E2EExit): $($ps1E2EOut -join ' | ')"
-    $ps1E2EJson = ($ps1E2EOut | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1) | ConvertFrom-Json
-    Assert-Sub ($ps1E2EJson.mode -ceq 'prepared' -and $ps1E2EJson.submissionId -ceq '33333333-4444-5555-6666-777777777777') 'ps1 stub end-to-end -Json output unexpected'
-    $ps1Calls = @([IO.File]::ReadAllLines($ps1Log, $utf8NoBomTest) | Where-Object { $_.Trim() })
-    Assert-Sub (@($ps1Calls | Where-Object { $_ -cmatch '^submission get ' }).Count -eq 3) "expected 3 submission get calls in ps1 stub log, got: $($ps1Calls -join '; ')"
-    Assert-Sub (@($ps1Calls | Where-Object { $_ -cmatch '^publish ' }).Count -eq 1) "expected 1 publish call in ps1 stub log, got: $($ps1Calls -join '; ')"
-    Assert-Sub (@($ps1Calls | Where-Object { $_ -cmatch '^submission updateMetadata ' }).Count -eq 1) "expected 1 updateMetadata call in ps1 stub log, got: $($ps1Calls -join '; ')"
-    $ps1DraftParsed = ConvertFrom-StoreCliJson -Text ([IO.File]::ReadAllText($draftFile, $utf8NoBomTest)) -What 'ps1 stub updated draft'
-    if (-not $ps1DraftParsed.Ok) { throw "ps1 stub updated draft did not parse: $($ps1DraftParsed.Error)" }
-    Assert-Sub ($ps1DraftParsed.Data.Listings.'en-us'.BaseListing.Description -ceq 'Standing description') 'ps1 stub updated draft lost en-us Description'
-    Assert-Sub ($ps1DraftParsed.Data.Listings.uk.BaseListing.Description -ceq 'Ukrainian description') 'ps1 stub updated draft lost uk Description'
-    Assert-Sub ($ps1DraftParsed.Data.Listings.'en-us'.BaseListing.ReleaseNotes -ceq 'New notes') 'ps1 stub updated draft missing en-us ReleaseNotes'
-    Assert-Sub ($ps1DraftParsed.Data.Listings.uk.BaseListing.ReleaseNotes -ceq 'Нові нотатки') 'ps1 stub updated draft missing uk ReleaseNotes'
-
-    Write-Host 'PASS: store-submission rules 19-26, 0.7 pre-auth, >65KB UTF-8 stdin, refusals, manual fallback, hygiene'
+    Write-Host 'PASS: store-submission rules 19-26, 0.7 pre-auth, listing languages, session confirmation, refusals, manual fallback, hygiene'
 } finally {
     $env:SZA_TICKET_SOURCE = $savedTicketSource
-    $env:PATH = $savedPath
     $env:FILEDO_CLI_DISABLE = $savedFileDo
-    Remove-Item Env:SZA_TEST_STUB_MODE -ErrorAction SilentlyContinue
-    Remove-Item Env:SZA_TEST_LIVE_FILE -ErrorAction SilentlyContinue
-    Remove-Item Env:SZA_TEST_DRAFT_FILE -ErrorAction SilentlyContinue
-    Remove-Item Env:SZA_TEST_PUB_DRAFT_FILE -ErrorAction SilentlyContinue
-    Remove-Item Env:SZA_TEST_STDIN_LEN -ErrorAction SilentlyContinue
-    Remove-Item Env:SZA_TEST_PS1_MODE -ErrorAction SilentlyContinue
-    Remove-Item Env:SZA_TEST_PS1_LOG -ErrorAction SilentlyContinue
     Remove-Item function:global:msstore -ErrorAction SilentlyContinue
     if ([IO.Directory]::Exists($scratch)) { [IO.Directory]::Delete($scratch, $true) }
 }

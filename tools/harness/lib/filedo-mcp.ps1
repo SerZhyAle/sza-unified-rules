@@ -19,6 +19,10 @@
 # Global: a child script that inherits these functions has a script scope of its own.
 $global:SzaFileDoMcpAfter = 12
 
+# A failed resident client is left alone for this long, then tried again (Test-SzaFileDoMcpReady): one slow start
+# on a loaded computer must not leave a process that runs for days on the one-shot CLI until its restart.
+$global:SzaFileDoResidentRetryMinutes = 10
+
 function Resolve-SzaFileDoMcpThreshold {
     if ($env:FILEDO_CLI_DISABLE -eq '1') { return 0 }
     $mode = $env:FILEDO_CLI_MCP
@@ -394,6 +398,7 @@ function Get-SzaFileDoMcpClient {
             $client = Start-SzaFileDoEngineClient -Exe $cli.Exe
             if ($null -eq $client) {
                 $global:SzaFileDoEngineBrokenExe = $cli.Exe
+                $global:SzaFileDoResidentRetryAt = [DateTime]::UtcNow.AddMinutes($global:SzaFileDoResidentRetryMinutes)
                 Write-Warning "[filedo-cli] resident 'filedo engine serve' failed to start; falling back"
             }
         }
@@ -401,6 +406,7 @@ function Get-SzaFileDoMcpClient {
             $client = Start-SzaFileDoMcpClient -Exe $cli.Exe
             if ($null -eq $client) {
                 $global:SzaFileDoMcpBrokenExe = $cli.Exe
+                $global:SzaFileDoResidentRetryAt = [DateTime]::UtcNow.AddMinutes($global:SzaFileDoResidentRetryMinutes)
                 Write-Warning "[filedo-cli] resident 'filedo mcp' failed to start; falling back to the one-shot CLI"
                 return $null
             }
@@ -464,6 +470,7 @@ function Invoke-SzaFileDoEngineCall {
     if ($null -eq $result) {
         Close-SzaFileDoMcpClient
         $global:SzaFileDoEngineBrokenExe = [string]$Client.Exe
+        $global:SzaFileDoResidentRetryAt = [DateTime]::UtcNow.AddMinutes($global:SzaFileDoResidentRetryMinutes)
         return $null
     }
     return $result
@@ -497,6 +504,7 @@ function Invoke-SzaFileDoMcpTool {
     if ($null -eq $resp -or $resp.Json.PSObject.Properties['error'] -or -not $resp.Json.PSObject.Properties['result'] -or $null -eq $resp.Json.result) {
         Close-SzaFileDoMcpClient
         $global:SzaFileDoMcpBrokenExe = [string]$Client.Exe
+        $global:SzaFileDoResidentRetryAt = [DateTime]::UtcNow.AddMinutes($global:SzaFileDoResidentRetryMinutes)
         return $null
     }
 
@@ -514,6 +522,7 @@ function Invoke-SzaFileDoMcpTool {
     if ($null -eq $parsed -or -not $parsed.PSObject.Properties['exitCode']) {
         Close-SzaFileDoMcpClient
         $global:SzaFileDoMcpBrokenExe = [string]$Client.Exe
+        $global:SzaFileDoResidentRetryAt = [DateTime]::UtcNow.AddMinutes($global:SzaFileDoResidentRetryMinutes)
         return $null
     }
 
@@ -570,6 +579,7 @@ function Test-SzaFileDoMcpToolListed {
         if ($null -eq $names) {
             Close-SzaFileDoMcpClient
             $global:SzaFileDoMcpBrokenExe = [string]$Client.Exe
+            $global:SzaFileDoResidentRetryAt = [DateTime]::UtcNow.AddMinutes($global:SzaFileDoResidentRetryMinutes)
             return $false
         }
         $Client['Tools'] = $names

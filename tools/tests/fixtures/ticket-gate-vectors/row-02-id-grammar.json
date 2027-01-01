@@ -1,0 +1,33 @@
+{
+  "check": 2,
+  "name": "id grammar",
+  "vectors": [
+    {
+      "id": "pass-project-pattern",
+      "from": "Draft",
+      "to": "Tactical",
+      "write": false,
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> Tactical: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-foreign-shape",
+      "from": "Draft",
+      "to": "Tactical",
+      "write": false,
+      "arguments": {
+        "id": "TICKET/1"
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Invalid -Id 'TICKET/1' (must match VEC-####)."
+        ]
+      }
+    }
+  ]
+}

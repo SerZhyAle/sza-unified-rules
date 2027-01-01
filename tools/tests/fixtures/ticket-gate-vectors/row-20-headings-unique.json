@@ -1,0 +1,83 @@
+{
+  "check": 20,
+  "name": "headings unique",
+  "vectors": [
+    {
+      "id": "pass-same-heading-in-two-blocks",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "# Part one",
+          "",
+          "## Notes",
+          "",
+          "a",
+          "",
+          "# Part two",
+          "",
+          "## Notes",
+          "",
+          "b",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> Implemented: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-heading-twice",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Notes",
+          "",
+          "a",
+          "",
+          "## Notes",
+          "",
+          "b",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Implemented (check-headings-unique.ps1):",
+          "FAIL VEC-0001",
+          "- PLAN/VEC-0001_vector.md:10: '## Notes' already appeared at line 6 inside '# VEC-0001_vector'.",
+          "",
+          "A section written twice is not visible to any other check: the shared parser stops",
+          "at the next '## ', so every consumer reads the first copy and ignores the rest.",
+          "Keep ONE copy - the one carrying the confirmed content, which is not always the",
+          "first: in S1884 the complete audit block was the lower one. Then delete the other.",
+          "",
+          "Why this gate exists (S2357): measured 2026-09-02 over all 1395 files under the",
+          "plan root, three carried the defect - and it does not merely add noise, it",
+          "substitutes a verdict. S1884's split '## Last Audit' made check-audit-recorded.ps1",
+          "- the gate whose whole job is to refuse a Verified with no recorded verdict -",
+          "answer PASS on a three-line stub carrying no '**Outcome:**', while the real block",
+          "with its counts and eight device checks sat below, unread by anything.",
+          "",
+          "Cannot set 'VEC-0001' to 'Implemented': check-headings-unique.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

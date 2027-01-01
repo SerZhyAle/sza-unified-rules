@@ -12,6 +12,8 @@
          with dev/contracts/ path, updated pointer passes.
       6. A repository declaring paths.contractsDir in .sza-profile.json: stale pointer in the configured directory
          fails with that path, updated pointer passes.
+      7. A key that is not in the portfolio registry, passed with -Product: its rows are found by their Product cell, a
+         verdict is given and one NOTE line says so; a key that no row carries is exit 2.
     Touches a throwaway catalog, portfolio root and Git repository under the system temp folder; the real catalog is
     never read. Takes -KeepScratch to leave the folder for inspection.
 #>
@@ -42,14 +44,15 @@ function Write-Registry([string]$RowA, [string]$RowB, [string]$Until) {
         '## 2. Adoption', ''
         '| Contract | Product | Role | Implements | Reads | Verified | Notes |', '| --- | --- | --- | --- | --- | --- | --- |'
         $RowA, $RowB
-        '| `FIXA` | two | C | 0.1 | - | 2026-10-01 | another repository |', ''
+        '| `FIXA` | two | C | 0.1 | - | 2026-10-01 | another repository |'
+        '| `FIXA` | new-owner (tool) | P | 0.3 | - | 2026-10-05 | not registered yet |', ''
         '## 3. Exceptions', ''
         '| Contract | Product | Deviation | Reason | Until |', '| --- | --- | --- | --- | --- |'
         $exception
     ) -join "`n")
 }
-function Invoke-Check([string]$Folder = 'repo') {
-    $output = & pwsh -NoProfile -File $checkScript -RepoRoot (Join-Path $scratch $Folder) `
+function Invoke-Check([string]$Folder = 'repo', [string]$Product = '') {
+    $output = & pwsh -NoProfile -File $checkScript -RepoRoot (Join-Path $scratch $Folder) -Product $Product `
         -CatalogRoot (Join-Path $scratch 'catalog') -PortfolioRoot (Join-Path $scratch 'portfolio') 2>&1 | Out-String
     [pscustomobject]@{ code = $LASTEXITCODE; output = $output.Trim() }
 }
@@ -87,6 +90,7 @@ try {
         $r = Invoke-Check
         Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
         Assert-That ($r.output.Contains('CONTRACT-SYNC: PASS - one')) $r.output
+        Assert-That (-not $r.output.Contains('NOTE ')) "a registered key got the note: $($r.output)"
     }
     Test-Case 'a closed exception covers nothing' {
         Write-Registry '| `FIXA` | one | C | 0.3 | - | 2026-10-05 | read |' $partial 'closed'
@@ -96,6 +100,14 @@ try {
     Test-Case 'an unregistered folder is not a verdict' {
         $r = Invoke-Check 'unregistered'
         Assert-That ($r.code -eq 2 -and $r.output.Contains('could not verify')) "exit $($r.code): $($r.output)"
+    }
+    Test-Case 'a key that is not registered yet gets a verdict' {
+        & git -C (Join-Path $scratch 'unregistered') init -q
+        $r = Invoke-Check 'unregistered' 'new-owner'
+        Assert-That ($r.code -eq 0 -and $r.output.Contains('CONTRACT-SYNC: PASS - new-owner: 0 findings; 1 row(s)') -and
+            $r.output.Contains("NOTE 'new-owner' is not registered")) "exit $($r.code): $($r.output)"
+        $r = Invoke-Check 'unregistered' 'nobody'
+        Assert-That ($r.code -eq 2 -and $r.output.Contains("no adoption row carries the key 'nobody'")) "exit $($r.code): $($r.output)"
     }
     Test-Case 'dev/contracts is auto-detected and reports its path' {
         Write-Registry '| `FIXA` | one | C | 0.3 | - | 2026-10-05 | read |' $partial '9999-12-31'

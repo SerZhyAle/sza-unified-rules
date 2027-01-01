@@ -27,7 +27,9 @@
     The repository. Default: SZA_PROJECT_ROOT, then the current folder.
 
 .PARAMETER Product
-    The repository key. Default: the key of the portfolio registry record whose path is RepoRoot.
+    The repository key. Default: the key of the portfolio registry record whose path is RepoRoot. A key that is not
+    registered yet is accepted (RULES.md section 16 of the catalog): its rows are found by their Product cell, and one
+    NOTE line says so.
 
 .PARAMETER Help
     Print this help.
@@ -98,9 +100,13 @@ try {
     $lag = ($json -join "`n" | ConvertFrom-Json).rows
     $versions = @{}
     foreach ($row in $lag) { if ($row.current) { $versions[$row.contract] = $row.current } }
+    # A project may own or adopt a contract before it joins the portfolio registry; the lag report gives such a row no key.
+    $ownCell = if ($Product -cmatch '^[a-z][a-z0-9-]*$') { "^$Product(?:\s+\(.*\))?$" } else { '(?!)' }
+    $unregistered = $false
     $unkeyed = "^(?:``$([regex]::Escape($Product))``" + $(if ($legacy) { "|$legacy" }) + ')(?: \(|$)'
     $mine = @(foreach ($row in $lag) {
         if ($row.key -ceq $Product) { $row; continue }
+        if (-not $row.key -and $row.product -cmatch $ownCell) { $unregistered = $true; $row; continue }
         if (-not $row.key -and $row.product -cmatch $unkeyed) {
             $findings.Add("ROW $($row.contract) '$($row.product)': the Product cell does not start with the key $Product (registry line $($row.line))")
             $row
@@ -189,6 +195,7 @@ try {
 
     $findings | ForEach-Object { Write-Output $_ }
     $review | ForEach-Object { Write-Output $_ }
+    if ($unregistered) { Write-Output "NOTE '$Product' is not registered in the portfolio registry; its rows were found by their Product cell" }
     $total = "$($mine.Count) row(s), $($excepted.Count) exception(s), $copies copied artifact(s), $($review.Count) to review"
     if ($findings.Count) { Write-Output "CONTRACT-SYNC: FAIL - $($Product): $($findings.Count) finding(s); $total"; exit 1 }
     Write-Output "CONTRACT-SYNC: PASS - $($Product): 0 findings; $total"

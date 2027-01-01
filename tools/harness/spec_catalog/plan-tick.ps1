@@ -124,6 +124,22 @@ param(
 if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
+
+# CANONR-1567: while the write mode of this project is `program`, the resident ticket program ticks the plan (this same
+# script, in its warm process, step checks included). No answer or any error: the code below runs as before.
+$programAnswer = $null
+try {
+    . (Join-Path $PSScriptRoot '..\lib\ticket-write-client.ps1')
+    $programAnswer = Get-SzaProgramScript -Harness (Split-Path -Parent $PSScriptRoot) -Name 'plan-tick' -Bound $PSBoundParameters
+} catch { $programAnswer = $null }
+if ($null -ne $programAnswer) {
+    Write-SzaProgramAnswer $programAnswer
+    exit ([int]$programAnswer.exit)
+}
+
+# The warm process of the program loads libraries that turn strict mode on; a run of its own has none.
+Set-StrictMode -Off
+
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
 if (-not (Test-SzaFunction Set-SzaFileDoFileTime)) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')

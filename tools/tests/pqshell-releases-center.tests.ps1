@@ -121,7 +121,9 @@ try {
         'System.Threading.Tasks',
         'netstandard'
     ) + $feSupport.ExtraRefs
-    Add-Type -Path ($sources + @($feSupport.BridgeSourcePath)) -ReferencedAssemblies $refs -CompilerOptions @('/define:PQSHELL_RELEASES_CORE_ONLY', '/nullable:enable', '/warnaserror') -ErrorAction Stop
+    $dataDir = Join-Path (Split-Path -Parent $srcDir) 'Data'
+    $ledgerSources = @((Join-Path $dataDir 'PortfolioModels.cs'), (Join-Path $dataDir 'IPortfolioDataService.cs'))
+    Add-Type -Path ($sources + $ledgerSources + @($feSupport.BridgeSourcePath)) -ReferencedAssemblies $refs -CompilerOptions @('/define:PQSHELL_RELEASES_CORE_ONLY', '/nullable:enable', '/warnaserror') -ErrorAction Stop
 
     $ReaderType = [PQShell.Modern.Releases.ReleaseLedgerAndPrepReader]
     $DescType = [PQShell.Modern.Releases.ReleaseRepoDescriptor]

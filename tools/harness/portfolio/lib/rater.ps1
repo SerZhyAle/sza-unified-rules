@@ -296,6 +296,11 @@ function Test-PqSpecRatingDue([string]$SpecPath, [string]$StaleHash = '') {
 }
 
 function Set-PqSpecComplexity([string]$SpecPath, [string]$Line, [switch]$AllowPinned) {
+    # CANONR-1568: the resident ticket program writes it when the write mode of the ticket's project is `program`.
+    . (Join-Path $PSScriptRoot '..\..\lib\ticket-header-line.ps1')
+    $asked = Invoke-SzaProgramHeaderLine -Root (Get-SzaHeaderLineRoot $SpecPath) -Change @{ Kind = 'Complexity'; Path = [IO.Path]::GetFullPath($SpecPath); Line = $Line; AllowPinned = [bool]$AllowPinned }
+    if ($null -ne $asked -and $asked.lines.Count -eq 1) { return ($asked.lines[0] -ceq 'True') }
+
     $bytes = Read-SzaFileDoBytes -Path $SpecPath
     $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     $skip = if ($bom) { 3 } else { 0 }

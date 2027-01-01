@@ -242,6 +242,8 @@ namespace PQShell.Modern.Ui.Dashboard
             _coordinator.Console.LogChanged += OnLogChanged;
             OnAppearanceChanged(this, EventArgs.Empty);
             ApplyConsoleLayout();
+            PQShell.Modern.Data.TicketLedgerSource.Changed -= OnLedgerChanged;
+            PQShell.Modern.Data.TicketLedgerSource.Changed += OnLedgerChanged;
             _timer.Start();
             _ = RefreshAllAsync();
             if (!_releasesRequested && _activeTab != TabReleases && _coordinator.Steering.LastReleases == null)
@@ -254,10 +256,20 @@ namespace PQShell.Modern.Ui.Dashboard
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             _timer.Stop();
+            PQShell.Modern.Data.TicketLedgerSource.Changed -= OnLedgerChanged;
             _coordinator.Steering.Changed -= OnSteeringChanged;
             _module.Resolver.ThemeOrScaleChanged -= OnAppearanceChanged;
             _host.AutoRefreshChanged -= OnAutoRefreshChanged;
             _coordinator.Console.LogChanged -= OnLogChanged;
+        }
+
+        // The timer covers runs and workers; a ticket change told by the program refreshes at once.
+        private void OnLedgerChanged()
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (_host.AutoRefresh && IsVisible && PQShell.Modern.Host.ShellActivity.OnScreen) _ = RefreshAllAsync();
+            }));
         }
 
         // The button carries the line count. Commands write to the log from any thread, often many lines at once.

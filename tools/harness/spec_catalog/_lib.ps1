@@ -115,7 +115,7 @@ function Import-SzaSpecCatalogPart {
             'Add-BurnedIds Get-MaxTicketNumberInJsonl New-CatalogId Move-PathWithRetry',
             'Update-SpecSelfCitations Find-SpecFolders Move-SpecToStatusHome Invoke-SpecCheckers',
             'Stop-SzaRefusedTransition Add-SzaQuizNoteQuestions Invoke-ProbeRemovalBatch Invoke-ProbeRemovalOnExit',
-            'Assert-ClosingGates Invoke-ProbeExitStep Assert-TransitionChecks Sync-SpecHeaderStatus'
+            'Assert-ClosingGates Invoke-ProbeExitStep Assert-TransitionChecks Sync-SpecHeaderStatus Invoke-SzaSchemeChecks'
         }
         '_research-items.ps1' {
             'Get-ResearchSectionHeadingPattern Get-AuditSectionHeadingPattern Get-OpenStatusPattern Get-CarrierTokenPattern',
@@ -176,7 +176,7 @@ function Import-SzaSpecCatalogPart {
     foreach ($szaPartValue in $szaPartState) { Set-Variable -Scope Script -Name $szaPartValue.Name -Value $szaPartValue.Value }
     foreach ($szaPartName in $szaPartNames) {
         if ($szaPartName -in $szaPartOverridden) { Remove-Item -LiteralPath "Function:\$szaPartName" }
-        else { Set-Item -LiteralPath "Function:\script:$szaPartName" -Value (Get-Item -LiteralPath "Function:\$szaPartName").ScriptBlock }
+        else { Set-Item -LiteralPath "Function:\script:$szaPartName" -Value (Get-Item -LiteralPath "Function:\$szaPartName").ScriptBlock -WhatIf:$false }
     }
 }
 
@@ -240,6 +240,7 @@ function Assert-ClosingGates { $szaArgs = $args; . Import-SzaSpecCatalogPart '_l
 function Invoke-ProbeExitStep { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Invoke-ProbeExitStep @szaArgs }
 function Assert-TransitionChecks { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Assert-TransitionChecks @szaArgs }
 function Sync-SpecHeaderStatus { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Sync-SpecHeaderStatus @szaArgs }
+function Invoke-SzaSchemeChecks { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Invoke-SzaSchemeChecks @szaArgs }
 function Get-ResearchSectionHeadingPattern { $szaArgs = $args; . Import-SzaSpecCatalogPart '_research-items.ps1'; Get-ResearchSectionHeadingPattern @szaArgs }
 function Get-AuditSectionHeadingPattern { $szaArgs = $args; . Import-SzaSpecCatalogPart '_research-items.ps1'; Get-AuditSectionHeadingPattern @szaArgs }
 function Get-OpenStatusPattern { $szaArgs = $args; . Import-SzaSpecCatalogPart '_research-items.ps1'; Get-OpenStatusPattern @szaArgs }
@@ -587,12 +588,23 @@ function Format-CatalogLines {
     # advertised "empty set allowed", so the claim held only until the first empty write.
     param([AllowEmptyCollection()][object[]] $Records = @())
     $sorted = @($Records | Sort-Object -Property id)
-    foreach ($r in $sorted) { Assert-Record -Record $r }
+    # CANONR-1545: the warm process of pqtickets keeps the lines this function has produced. A record that serializes to
+    # one of them as it stands has that line's keys, order and value types: it is shaped and was validated already.
+    # Without the set (every other caller) each record is validated and shaped.
+    $known = [AppDomain]::CurrentDomain.GetData('SzaCatalogLines')
+    # A row that moves shifts the order of every row after it: the set is emptied before it grows without end.
+    if ($null -ne $known -and $known.Count -gt 20000) { $known.Clear() }
+    if ($null -eq $known) { foreach ($r in $sorted) { Assert-Record -Record $r } }
     $lines = [System.Collections.Generic.List[string]]::new($sorted.Length)
     # Use ConvertTo-Json's serializer directly to avoid starting a pipeline per row.
     $jsonContext = [Microsoft.PowerShell.Commands.JsonObject+ConvertToJsonContext]::new(5, $false, $true)
     $fixedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('id','name','status','priority','tier','file','created','updated'), [StringComparer]::Ordinal)
     foreach ($r in $sorted) {
+        if ($null -ne $known) {
+            $plain = [Microsoft.PowerShell.Commands.JsonObject]::ConvertToJson($r, [ref]$jsonContext)
+            if ($known.Contains($plain)) { $lines.Add($plain); continue }
+            Assert-Record -Record $r
+        }
         # Re-shape to a fixed key order for stable diffs.
         $props = $r.PSObject.Properties
         $ordered = [ordered]@{
@@ -616,7 +628,9 @@ function Format-CatalogLines {
         foreach ($k in $extraKeys) {
             $ordered[$k] = $props[$k].Value
         }
-        $lines.Add([Microsoft.PowerShell.Commands.JsonObject]::ConvertToJson($ordered, [ref]$jsonContext))
+        $line = [Microsoft.PowerShell.Commands.JsonObject]::ConvertToJson($ordered, [ref]$jsonContext)
+        $lines.Add($line)
+        if ($null -ne $known) { $null = $known.Add($line) }
     }
     return $lines
 }

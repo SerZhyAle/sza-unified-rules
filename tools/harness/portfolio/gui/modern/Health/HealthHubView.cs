@@ -407,6 +407,9 @@ namespace PQShell.Modern.Health
             AutomationProperties.SetAutomationId(this, "pq.health.header");
         }
 
+        /// <summary>The state of the resident ticket program; empty until asked.</summary>
+        public string ProgramLine { get; set; } = string.Empty;
+
         protected override Size MeasureOverride(Size availableSize)
         {
             RichSurfaceMetricsSnapshot m = resolver.BuildMetricsSnapshot();
@@ -416,6 +419,7 @@ namespace PQShell.Modern.Health
             {
                 rows = 2;
             }
+            if (ProgramLine.Length > 0) rows++;
 
             double height = m.Gap * 2 + rows * Math.Max(20.0, m.LineHeight + 2.0);
             return new Size(width, height);
@@ -488,6 +492,18 @@ namespace PQShell.Modern.Health
                 };
                 dc.DrawText(stFt, new Point(m.Gutter, y + (rowH - stFt.Height) / 2.0));
             }
+
+            if (ProgramLine.Length > 0)
+            {
+                y += rowH;
+                var programFt = new FormattedText(ProgramLine, host.UiCulture, FlowDirection.LeftToRight, body, m.SmallTextSize, textMuted, ppd)
+                {
+                    MaxTextWidth = Math.Max(20.0, width - m.Gutter * 2),
+                    MaxLineCount = 1,
+                    Trimming = TextTrimming.CharacterEllipsis,
+                };
+                dc.DrawText(programFt, new Point(m.Gutter, y + (rowH - programFt.Height) / 2.0));
+            }
         }
     }
 
@@ -532,6 +548,7 @@ namespace PQShell.Modern.Health
 
             headerElement = new HealthHubHeaderElement(this.host, this.resolver, controller);
 
+            Action? refreshProgramLine = null;
             var commands = new[]
             {
                 new KitCommand("health.hub.run-watch", "Run Daily Watch Now", async ctx =>
@@ -549,6 +566,7 @@ namespace PQShell.Modern.Health
                 new KitCommand("health.hub.refresh", "Refresh View", ctx =>
                 {
                     controller.RefreshView();
+                    refreshProgramLine?.Invoke();
                     return Task.CompletedTask;
                 })
                 {
@@ -585,6 +603,16 @@ namespace PQShell.Modern.Health
             var headerSurface = new KitBarSurface(hairlineAtTop: false) { Child = headerDock };
             DockPanel.SetDock(headerSurface, Dock.Top);
             Children.Add(headerSurface);
+
+            void ShowProgramLine() => _ = System.Threading.Tasks.Task.Run(PQShell.Modern.Data.TicketLedgerSource.DescribeProgram)
+                .ContinueWith(t => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    headerElement.ProgramLine = t.IsCompletedSuccessfully ? t.Result : "Ticket program: state unknown";
+                    headerElement.InvalidateMeasure();
+                    headerElement.InvalidateVisual();
+                })), System.Threading.Tasks.TaskScheduler.Default);
+            refreshProgramLine = ShowProgramLine;
+            Loaded += (_, _) => ShowProgramLine();
 
             sharedBanner = new UnreadableSourceBannerElement(this.host, this.resolver);
             DockPanel.SetDock(sharedBanner, Dock.Top);

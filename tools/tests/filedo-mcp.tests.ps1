@@ -506,6 +506,9 @@ try {
     Check 'broken engine serve + mcp falls back to one-shot CLI' ($fbText -ceq 'from-stub-cli') "got=$fbText"
     Check 'broken engine serve + mcp trips both per-exe circuit-breakers' ($eBrokenRec -eq [IO.Path]::GetFullPath($stubBoth) -and $mBrokenRec -eq [IO.Path]::GetFullPath($stubBoth)) "e=$eBrokenRec m=$mBrokenRec"
     Check 'subsequent read after circuit-breakers succeeds cleanly' ((Get-SzaFileDoText -Path $lfPath 3>$null) -ceq 'from-stub-cli')
+    Check 'tripped breakers keep the resident client off until the retry time' (-not (Test-SzaFileDoMcpReady))
+    $global:SzaFileDoResidentRetryAt = [DateTime]::UtcNow.AddSeconds(-1)
+    Check 'the resident client is tried again after the retry time' ((Test-SzaFileDoMcpReady) -and $global:SzaFileDoEngineBrokenExe -ceq '' -and $global:SzaFileDoMcpBrokenExe -ceq '')
 
     # 6b. Engine serve returning schemaVersion != 1 is refused cleanly and falls back to working mcp (live exe via wrapper)
     if ($hasMcp) {

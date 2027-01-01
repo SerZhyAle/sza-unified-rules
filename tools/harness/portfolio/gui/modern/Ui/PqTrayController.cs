@@ -30,6 +30,7 @@ namespace PQShell.Modern.Ui
         private readonly KitTrayIcon _tray;
         private readonly RichSurfacePaletteResolver _resolver;
         private readonly DispatcherTimer _timer;
+        private readonly PqNotificationPresenter _notifications;
         private DateTime _readAt = DateTime.UtcNow;
         private string _painted = string.Empty;
         private bool _exitRequested;
@@ -58,6 +59,7 @@ namespace PQShell.Modern.Ui
 
             Paint();
             _tray.Visible = true;
+            _notifications = new PqNotificationPresenter(_shell, host, _tray, _window.Dispatcher);
             _timer.Start();
         }
 
@@ -82,6 +84,7 @@ namespace PQShell.Modern.Ui
             _window.StateChanged -= OnWindowStateChanged;
             _resolver.ThemeOrScaleChanged -= OnThemeChanged;
             _resolver.Dispose();
+            _notifications.Dispose();
             _tray.Dispose();
         }
 

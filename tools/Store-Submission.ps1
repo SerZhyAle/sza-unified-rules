@@ -19,6 +19,8 @@ param(
     [switch]$Commit,
     [switch]$PreAuthorized,
     [string]$PreAuthorizationRef,
+    [string]$SessionConfirmation,
+    [string]$SessionConfirmationRef,
     [switch]$ResumeChannelDraft,
     [switch]$Poll,
     [string]$MsstoreCommand,
@@ -30,11 +32,14 @@ param(
 #
 # Default run prepares an uncommitted draft (package upload via `publish -nc` + whole-object
 # `submission updateMetadata -s` over UTF-8 stdin + read-back verification) and prints the draft
-# identity and Partner Center URL. A commit happens only behind `-Commit` and either the owner's
-# typed confirmation (`<StoreId> <PackageVersion>`) or a recorded 0.7 pre-authorization
-# (`-PreAuthorized -PreAuthorizationRef <ref>`). Unattended robot passes (`SZA_TICKET_SOURCE=robot`)
-# are always refused `-Commit`. Exit codes: 0 success, 1 refused/failed, 2 channel unavailable
-# (manual Store fallback, release continues).
+# identity and Partner Center URL. A commit happens only behind `-Commit` and one owner act:
+#   - the owner types `<StoreId> <PackageVersion>` at the interactive console;
+#   - the owner typed those same words in an attended agent session, and the agent passes them on
+#     unchanged (`-SessionConfirmation '<StoreId> <PackageVersion>' -SessionConfirmationRef <where, when>`);
+#     it covers this one version only;
+#   - a recorded, standing 0.7 pre-authorization (`-PreAuthorized -PreAuthorizationRef <ref>`).
+# Unattended robot passes (`SZA_TICKET_SOURCE=robot`) are always refused `-Commit`.
+# Exit codes: 0 success, 1 refused/failed, 2 channel unavailable (manual Store fallback, release continues).
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -46,6 +51,7 @@ $script:LastSubmissionResult = $null
 $script:StoreWideConsoleWidth = 32766
 $script:StoreWideConsoleHeight = 4000
 $script:StoreCliMockExact = $null
+# A guess for a source language the Store listing does not hold under its own key (CANONR-1584).
 $script:DefaultLocaleMap = [ordered]@{
     en = 'en-us'; ru = 'ru'; uk = 'uk'; de = 'de'; it = 'it'; es = 'es'; fr = 'fr'
     pt = 'pt-br'; ar = 'ar'; hi = 'hi'; bn = 'bn'; ur = 'ur'; zh = 'zh-hans'
@@ -570,7 +576,6 @@ function Resolve-StoreListingPayload {
     param(
         [string]$ListingJsonPath,
         [string]$ListingDirPath,
-        [hashtable]$CustomLocaleMap,
         [string[]]$TargetFields,
         [bool]$FieldsExplicit,
         [string[]]$BannedTerms
@@ -578,12 +583,7 @@ function Resolve-StoreListingPayload {
     if ($ListingJsonPath -and $ListingDirPath) {
         return @{ Ok = $false; Error = 'specify either -ListingJson or -ListingDir, not both' }
     }
-    $map = [ordered]@{}
-    if ($CustomLocaleMap -and $CustomLocaleMap.Count -gt 0) {
-        foreach ($k in $CustomLocaleMap.Keys) { $map[[string]$k] = ([string]$CustomLocaleMap[$k]).ToLowerInvariant() }
-    } else {
-        foreach ($k in $script:DefaultLocaleMap.Keys) { $map[$k] = $script:DefaultLocaleMap[$k] }
-    }
+    # Keyed by the source language as given; Resolve-StoreListingLocales finds the Store's key for it.
     $perLocale = [ordered]@{}
     $sourceTag = ''
     if ($ListingJsonPath) {
@@ -598,7 +598,6 @@ function Resolve-StoreListingPayload {
         }
         $langProps = if ($rawJson -is [System.Collections.IDictionary]) { $rawJson.Keys } else { @($rawJson.PSObject.Properties | ForEach-Object { $_.Name }) }
         foreach ($langKey in $langProps) {
-            $normLocale = if ($map.Contains([string]$langKey)) { $map[[string]$langKey] } else { ([string]$langKey).ToLowerInvariant() }
             $langObj = Get-StoreObjProp $rawJson ([string]$langKey)
             if ($null -eq $langObj) { continue }
             $baseObj = Get-StoreObjProp $langObj 'BaseListing'
@@ -610,7 +609,7 @@ function Resolve-StoreListingPayload {
                 if ($FieldsExplicit -and ($TargetFields -inotcontains $fName)) { continue }
                 $entry[$fName] = Get-StoreObjProp $srcObj $fName
             }
-            if ($entry.Count -gt 0) { $perLocale[$normLocale] = $entry }
+            if ($entry.Count -gt 0) { $perLocale[[string]$langKey] = $entry }
         }
     } elseif ($ListingDirPath) {
         if (-not (Test-SzaFileDoPath -Path $ListingDirPath -PathType Container)) {
@@ -623,7 +622,6 @@ function Resolve-StoreListingPayload {
         }
         foreach ($df in $deckFiles) {
             $code = $df.BaseName
-            $normLocale = if ($map.Contains($code)) { $map[$code] } else { $code.ToLowerInvariant() }
             $parsedDeck = Read-StoreDeckFile -Path $df.FullName
             $entry = [ordered]@{}
             foreach ($fName in $TargetFields) {
@@ -657,7 +655,7 @@ function Resolve-StoreListingPayload {
                     return @{ Ok = $false; Error = "$($df.FullName) has no @@$fName field (rule 12)" }
                 }
             }
-            if ($entry.Count -gt 0) { $perLocale[$normLocale] = $entry }
+            if ($entry.Count -gt 0) { $perLocale[$code] = $entry }
         }
     } else {
         return @{ Ok = $true; Locales = [ordered]@{}; Source = '' }
@@ -722,6 +720,61 @@ function Resolve-StoreListingPayload {
     return @{ Ok = $true; Locales = $perLocale; Source = $sourceTag }
 }
 
+# CANONR-1584: the languages the Store listing holds decide where the copy goes. Order for one source
+# language: the caller's own map entry, the same key in the Store, then the built-in guess.
+function Resolve-StoreListingLocales {
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Payload,
+        [object]$StoreListings,
+        [hashtable]$CustomLocaleMap
+    )
+    $storeKeys = @(
+        if ($StoreListings -is [System.Collections.IDictionary]) { $StoreListings.Keys | ForEach-Object { [string]$_ } }
+        elseif ($null -ne $StoreListings) { $StoreListings.PSObject.Properties | ForEach-Object { $_.Name } }
+    )
+    $hasCustomMap = [bool]($CustomLocaleMap -and $CustomLocaleMap.Count -gt 0)
+    $locales = [ordered]@{}
+    $sourceOf = @{}
+    $missing = [System.Collections.Generic.List[string]]::new()
+    $missingBase = [System.Collections.Generic.List[string]]::new()
+    $collisions = [System.Collections.Generic.List[string]]::new()
+    foreach ($source in $Payload.Keys) {
+        $wanted = if ($hasCustomMap) {
+            @([string](Get-StoreObjProp $CustomLocaleMap $source), [string]$source)
+        } else {
+            @([string]$source, [string](Get-StoreObjProp $script:DefaultLocaleMap $source))
+        }
+        $wanted = @($wanted | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
+        $target = $null
+        foreach ($candidate in $wanted) {
+            $target = $storeKeys | Where-Object { $_ -ieq $candidate } | Select-Object -First 1
+            if ($target) { break }
+        }
+        if (-not $target) {
+            $missing.Add($(if ($wanted.Count -gt 1) { "$source (looked for $($wanted -join ', '))" } else { $source }))
+        } elseif ($locales.Contains($target)) {
+            $collisions.Add("$($sourceOf[$target]) and $source -> $target")
+        } else {
+            $locales[$target] = $Payload[$source]
+            $sourceOf[$target] = $source
+            if ($null -eq (Get-StoreObjProp (Get-StoreObjProp $StoreListings $target) 'BaseListing')) { $missingBase.Add($target) }
+        }
+    }
+    $refusal = $null
+    $reason = ''
+    if ($missing.Count -gt 0) {
+        $refusal = 'missing-listing-language'
+        $reason = "has no listing column for: $($missing -join ', '); the Store has: $($storeKeys -join ', '); add languages in Partner Center first (rules 7, 24)"
+    } elseif ($missingBase.Count -gt 0) {
+        $refusal = 'missing-listing-language'
+        $reason = "listing has no BaseListing object for: $($missingBase -join ', ')"
+    } elseif ($collisions.Count -gt 0) {
+        $refusal = 'listing-validation'
+        $reason = "listing gets two source languages in one column: $($collisions -join '; ')"
+    }
+    return @{ Locales = $locales; StoreLanguages = $storeKeys; Refusal = $refusal; Reason = $reason }
+}
+
 function Read-StoreEvidenceIds {
     param([string]$Path)
     if (-not $Path -or -not (Test-SzaFileDoPath -Path $Path -PathType Leaf)) { return @() }
@@ -749,7 +802,9 @@ function Write-StoreEvidenceRecord {
         [string]$StatusDetails,
         [string]$Refusal,
         [bool]$PreAuthorizedFlag,
-        [string]$PreAuthRef
+        [string]$PreAuthRef,
+        [ValidateSet('', 'console', 'session')][string]$OwnerConfirmation = '',
+        [string]$OwnerConfirmationRef
     )
     if (-not $Path) { return }
     $parent = Split-Path -Parent $Path
@@ -771,6 +826,8 @@ function Write-StoreEvidenceRecord {
         $record['preAuthorized'] = $true
         $record['preAuthorizationRef'] = $PreAuthRef
     }
+    if ($OwnerConfirmation) { $record['ownerConfirmation'] = $OwnerConfirmation }
+    if ($OwnerConfirmationRef) { $record['ownerConfirmationRef'] = $OwnerConfirmationRef }
     $line = ConvertTo-Json -InputObject $record -Depth 8 -Compress
     Add-SzaFileDoText -Path $Path -Content "$line`n" -NoBom
 }
@@ -865,6 +922,8 @@ function Invoke-StoreSubmission {
         [switch]$Commit,
         [switch]$PreAuthorized,
         [string]$PreAuthorizationRef,
+        [string]$SessionConfirmation,
+        [string]$SessionConfirmationRef,
         [switch]$ResumeChannelDraft,
         [switch]$Poll,
         [string]$MsstoreCommand
@@ -894,6 +953,17 @@ function Invoke-StoreSubmission {
     if ($PreAuthorized -and [string]::IsNullOrWhiteSpace($PreAuthorizationRef)) {
         Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-preauthorization-ref' }
         Write-Output "$($ProductName): -PreAuthorized requires a non-empty -PreAuthorizationRef naming the recorded owner decision (WINDOWS-STORE 0.7 item E)."
+        return 1
+    }
+    $hasSessionConfirmation = -not [string]::IsNullOrWhiteSpace($SessionConfirmation)
+    if ($hasSessionConfirmation -and ($PreAuthorized -or -not $Commit)) {
+        Set-SubmissionResult @{ mode = 'refused'; refusal = 'invalid-input' }
+        Write-Output "$($ProductName): -SessionConfirmation requires -Commit and excludes -PreAuthorized (one release confirmed now, or a standing permission - not both)."
+        return 1
+    }
+    if ($hasSessionConfirmation -eq [string]::IsNullOrWhiteSpace($SessionConfirmationRef)) {
+        Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-session-confirmation' }
+        Write-Output "$($ProductName): -SessionConfirmation and -SessionConfirmationRef go together: the owner's typed words, and where and when the owner typed them (WINDOWS-STORE rule 22)."
         return 1
     }
     if ($Commit -and $env:SZA_TICKET_SOURCE -ceq 'robot') {
@@ -993,6 +1063,11 @@ function Invoke-StoreSubmission {
         return 1
     }
     Set-SubmissionResult @{ packageVersion = $PackageVersion }
+    if ($hasSessionConfirmation -and $SessionConfirmation.Trim() -cne "$StoreId $PackageVersion") {
+        Set-SubmissionResult @{ mode = 'refused'; refusal = 'commit-not-confirmed' }
+        Write-Output "$($ProductName): commit not confirmed: -SessionConfirmation is not '$StoreId $PackageVersion'; nothing was uploaded."
+        return 1
+    }
 
     # Validate listing copy locally before touching the Store (rules 9, 12, 15, 24).
     $listingPayload = [ordered]@{}
@@ -1004,7 +1079,7 @@ function Invoke-StoreSubmission {
     }
     if ($ListingPath -ceq 'json-metadata' -and $hasListingInput) {
         $resolvedListings = Resolve-StoreListingPayload -ListingJsonPath $ListingJson -ListingDirPath $ListingDir `
-            -CustomLocaleMap $LocaleMap -TargetFields $Fields -FieldsExplicit $FieldsExplicit -BannedTerms $ForbiddenTerms
+            -TargetFields $Fields -FieldsExplicit $FieldsExplicit -BannedTerms $ForbiddenTerms
         if (-not $resolvedListings.Ok) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'listing-validation' }
             Write-Output "$($ProductName): listing validation failed: $($resolvedListings.Error)."
@@ -1114,6 +1189,16 @@ function Invoke-StoreSubmission {
             Write-Output $elig.Message
             return 1
         }
+        # CANONR-1584: compare languages before the upload, so a refusal leaves no draft in the Store.
+        # A live listing that names no language gives nothing to compare; the draft check below decides.
+        if ($listingPayload.Count -gt 0) {
+            $liveLocales = Resolve-StoreListingLocales -Payload $listingPayload -StoreListings (Get-StoreObjProp $submission 'Listings') -CustomLocaleMap $LocaleMap
+            if ($liveLocales.Refusal -and $liveLocales.StoreLanguages.Count -gt 0) {
+                Set-SubmissionResult @{ mode = 'refused'; refusal = $liveLocales.Refusal }
+                Write-Output "$($ProductName): live submission $($liveLocales.Reason); nothing was uploaded."
+                return 1
+            }
+        }
     }
 
     if ($resumingDraft) {
@@ -1218,27 +1303,15 @@ function Invoke-StoreSubmission {
             Write-Output "$($ProductName): draft contains no Listings object; nothing was written."
             return 1
         }
-        $missingLocales = [System.Collections.Generic.List[string]]::new()
-        $missingBase = [System.Collections.Generic.List[string]]::new()
-        foreach ($loc in $listingPayload.Keys) {
-            $locObj = Get-StoreObjProp $draftListings $loc
-            if ($null -eq $locObj) { $missingLocales.Add($loc) }
-            elseif ($null -eq (Get-StoreObjProp $locObj 'BaseListing')) { $missingBase.Add($loc) }
-        }
-        if ($missingLocales.Count -gt 0) {
-            Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-listing-language' }
+        $draftLocales = Resolve-StoreListingLocales -Payload $listingPayload -StoreListings $draftListings -CustomLocaleMap $LocaleMap
+        if ($draftLocales.Refusal) {
+            Set-SubmissionResult @{ mode = 'refused'; refusal = $draftLocales.Refusal }
             Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'missing-listing-language'
-            Write-Output "$($ProductName): draft has no listing column for: $($missingLocales -join ', '); add languages in Partner Center first (rules 7, 24)."
+                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal $draftLocales.Refusal
+            Write-Output "$($ProductName): draft $($draftLocales.Reason)."
             return 1
         }
-        if ($missingBase.Count -gt 0) {
-            Set-SubmissionResult @{ mode = 'refused'; refusal = 'missing-listing-language' }
-            Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-                -Mode 'refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'missing-listing-language'
-            Write-Output "$($ProductName): draft listing has no BaseListing object for: $($missingBase -join ', ')."
-            return 1
-        }
+        $listingPayload = $draftLocales.Locales
 
         # Rule 12: replace non-empty standing copy only behind -ReplaceExisting, listing every change.
         $replaceRefusals = [System.Collections.Generic.List[string]]::new()
@@ -1369,8 +1442,11 @@ function Invoke-StoreSubmission {
         return 0
     }
 
-    # Commit path (rule 22 + WINDOWS-STORE 0.7 item E).
-    if (-not $PreAuthorized) {
+    # Commit path (rule 22 + WINDOWS-STORE 0.7 item E). The evidence names which owner act it was.
+    $ownerAct = if ($PreAuthorized) { @{ PreAuthorizedFlag = $true; PreAuthRef = $PreAuthorizationRef } }
+        elseif ($hasSessionConfirmation) { @{ OwnerConfirmation = 'session'; OwnerConfirmationRef = $SessionConfirmationRef } }
+        else { @{ OwnerConfirmation = 'console' } }
+    if (-not $PreAuthorized -and -not $hasSessionConfirmation) {
         $typed = Read-StoreCommitConfirmation -StoreId $StoreId -PackageVersion $PackageVersion
         $expectedConfirm = "$StoreId $PackageVersion"
         if ($typed.Trim() -cne $expectedConfirm) {
@@ -1386,8 +1462,7 @@ function Invoke-StoreSubmission {
     if ($commitRes.ExitCode -ne 0) {
         Set-SubmissionResult @{ mode = 'refused'; refusal = 'store-refused' }
         Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-            -Mode 'store-refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'submission publish failed' `
-            -PreAuthorizedFlag ([bool]$PreAuthorized) -PreAuthRef $PreAuthorizationRef
+            -Mode 'store-refused' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'submission publish failed' @ownerAct
         Write-Output "$($ProductName): msstore submission publish refused commit (exit $($commitRes.ExitCode)); draft $submissionId stands."
         foreach ($d in @(Format-StoreDiagnostics $commitRes.Text)) { Write-Output $d }
         return 1
@@ -1398,8 +1473,7 @@ function Invoke-StoreSubmission {
         if ($pollRes.ExitCode -ne 0) {
             Set-SubmissionResult @{ mode = 'refused'; refusal = 'poll-failed' }
             Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-                -Mode 'poll-failed' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'submission poll failed' `
-                -PreAuthorizedFlag ([bool]$PreAuthorized) -PreAuthRef $PreAuthorizationRef
+                -Mode 'poll-failed' -ListingPathValue $ListingPath -StatusValues @($statusValues) -Refusal 'submission poll failed' @ownerAct
             Write-Output "$($ProductName): msstore submission poll failed (exit $($pollRes.ExitCode)); commit stands at $consoleUrl."
             foreach ($d in @(Format-StoreDiagnostics $pollRes.Text)) { Write-Output $d }
             return 1
@@ -1439,14 +1513,13 @@ function Invoke-StoreSubmission {
         Set-SubmissionResult @{ mode = 'refused'; refusal = 'submission-failed' }
         Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
             -Mode 'failed' -ListingPathValue $ListingPath -StatusValues @($statusValues) -StatusDetails $statusDetailsText `
-            -Refusal $finalStatus -PreAuthorizedFlag ([bool]$PreAuthorized) -PreAuthRef $PreAuthorizationRef
+            -Refusal $finalStatus @ownerAct
         Write-Output "$($ProductName): submission $submissionId ended in $finalStatus ($statusDetailsText); the channel does not retry (rule 26)."
         return 1
     }
 
     Write-StoreEvidenceRecord -Path $EvidencePath -StoreId $StoreId -PackageVersion $PackageVersion -SubmissionId $submissionId `
-        -Mode 'committed' -ListingPathValue $ListingPath -StatusValues @($statusValues) `
-        -PreAuthorizedFlag ([bool]$PreAuthorized) -PreAuthRef $PreAuthorizationRef
+        -Mode 'committed' -ListingPathValue $ListingPath -StatusValues @($statusValues) @ownerAct
     Set-SubmissionResult @{ mode = 'committed' }
     Write-Output "$($ProductName): Store submission $submissionId committed (version $PackageVersion, status $finalStatus, listing path $ListingPath)."
     Write-Output "$($ProductName): console address: $consoleUrl"
@@ -1460,6 +1533,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         -ReplaceExisting:$ReplaceExisting -ForbiddenTerms $ForbiddenTerms -ListingPath $ListingPath `
         -EvidencePath $EvidencePath -ChannelSubmissionIds $ChannelSubmissionIds -CredentialExpiry $CredentialExpiry `
         -Commit:$Commit -PreAuthorized:$PreAuthorized -PreAuthorizationRef $PreAuthorizationRef `
+        -SessionConfirmation $SessionConfirmation -SessionConfirmationRef $SessionConfirmationRef `
         -ResumeChannelDraft:$ResumeChannelDraft -Poll:$Poll -MsstoreCommand $MsstoreCommand)
     $exitCode = [int]$messages[-1]
     if ($Json) {

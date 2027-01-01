@@ -1,0 +1,30 @@
+{
+  "check": 1,
+  "name": "status vocabulary",
+  "vectors": [
+    {
+      "id": "pass-known-word",
+      "from": "Draft",
+      "to": "Tactical",
+      "write": false,
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> Tactical: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-unknown-word",
+      "from": "Draft",
+      "to": "Done",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Cannot validate argument on parameter 'Status'. The argument \"Done\" does not belong to the set \"Draft,Approved,Tactical,In Progress,Implemented,Verified,Partial,Broken,BlockByOtherTask,BlockNeedUserTest,BlockQuestions,BlockExternal,Archived\" specified by the ValidateSet attribute. Supply an argument that is in the set and then try the command again."
+        ]
+      }
+    }
+  ]
+}

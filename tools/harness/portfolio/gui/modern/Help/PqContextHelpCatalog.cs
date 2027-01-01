@@ -452,6 +452,7 @@ namespace PQShell.Modern.Help
             AddPageWithAliases("dialog.providers", "Model Providers", "pqshell-dialog-providers");
             AddPageWithAliases("dialog.provider-routes", "Grade Routes", "pqshell-dialog-routes");
             AddPageWithAliases("dialog.new-spec", "New Specification", "pqshell-dialog-new-spec");
+            AddPageWithAliases("dialog.session-launch", "Start Session", "pqshell-dialog-session-launch");
             AddPageWithAliases("dialog.register", "Register Project", "pqshell-dialog-register");
             AddPageWithAliases("dialog.doctor", "PQ Doctor - Health Check", "pqshell-dialog-doctor");
             AddPageWithAliases("dialog.report-daily", "Daily Activity Report (Last 24 Hours)", "pqshell-dialog-report-daily");

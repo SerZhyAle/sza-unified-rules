@@ -43,7 +43,12 @@ Moved verbatim from [CLAUDE.md](../../CLAUDE.md) on 2026-11-25. The always-on ru
   guide](../../tools/harness/portfolio/README.md)): `lib/` ranks the projects, picks one ticket and calls that
   repository's own `batch/run-spec-queue.ps1` for it. Its registry, queue file, logs and `runs.jsonl` live
   outside every repo, in `SZA_PORTFOLIO_ROOT` or `%USERPROFILE%\.sza\portfolio`; it never writes ticket status
-  itself. `portfolio/gui/` is PQShell, the VB.NET panel over the same commands.
+  itself. `portfolio/gui/modern/` is PQ Control Panel (`PQShellModern.exe`, WPF), the panel over the same
+  commands; `portfolio/gui/src/` is the retired classic one (`PQShell.exe`), installable as `(Legacy)` only.
+- **The ticket program `pqtickets`** (`portfolio/gui/tickets/`, installed by `portfolio/install-ticket-engine.ps1`)
+  answers search, chain and "what now", and per project the picker and writes. Modes (`files` | `program`),
+  `ticket-switch.ps1`, `pqtickets evidence` and the way back (`-Back`, `SZA_TICKET_ENGINE=off`):
+  [operator's guide](../../tools/harness/portfolio/README.md#ticket-store-pqtickets).
 - **This repo is also a consumer of its own harness**, with its own profile, a `PLAN/` ledger and the
   `.claude/commands/` forwarders. `tools/harness.ps1` - and the `r1`-`r3`, `rs`, `rw`, `rm` launchers that go
   through it - resolves the **newest installed plugin cache, not `tools/harness/` in this tree**. To exercise

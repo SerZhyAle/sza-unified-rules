@@ -699,7 +699,7 @@ try {
     $records = @(($listOut -join "`n") | ConvertFrom-Json)
     $rec = @($records | Where-Object { $_.program -ceq 'pqshell' })
     $env:SZA_PORTFOLIO_ROOT = $savedPortfolio
-    Assert-Case 'manifest: app-commands-list.ps1 lists docs/cli-commands.pqshell.json cleanly' ($listExit -eq 0 -and $rec.Count -eq 1 -and $rec[0].state -ceq 'ok' -and $rec[0].product -ceq 'PQShell' -and $rec[0].schemaVersion -eq 1 -and @($rec[0].commands).Count -eq $Catalog::All.Count)
+    Assert-Case 'manifest: app-commands-list.ps1 lists docs/cli-commands.pqshell.json cleanly' ($listExit -eq 0 -and $rec.Count -eq 1 -and $rec[0].state -ceq 'ok' -and $rec[0].product -ceq 'PQShell' -and $rec[0].exe -ceq 'PQShellModern.exe' -and $rec[0].schemaVersion -eq 1 -and @($rec[0].commands).Count -eq $Catalog::All.Count)
     $manifest = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
     $byName = @{}
     foreach ($c in @($manifest.commands)) { $byName[[string]$c.name] = $c }

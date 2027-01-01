@@ -8,8 +8,8 @@ description: 'Check Windows app windows, UI, screenshots and display scaling on 
 The rule is [TESTING_AND_QA.md](../../rules/TESTING_AND_QA.md) section 4: anything that opens a window, injects input or
 takes a screenshot of a Windows app runs on the stage machine. This skill is the procedure.
 
-**Stays on the development PC:** builds, unit tests, offscreen rendering, and I/O or performance measurements - whatever shows no window, injects no input, or measures real-host I/O (the stage is for visualization and processes as such, never I/O benchmarks).
-**Must run on the stage pool (`STAGING`/`STAGING2`):** GUI `--selftest` invocations and ad-hoc WPF/WinForms test
+**Stays on the development PC:** builds, unit tests, rendering that creates no window (one moved off screen is still a window), and I/O or performance measurements - whatever shows no window, injects no input, or measures real-host I/O (the stage is for visualization and processes as such, never I/O benchmarks).
+**Must run on the stage pool (`HW11`, `STAGING`, `STAGING2`):** help, guide and store picture generators, GUI `--selftest` invocations and ad-hoc WPF/WinForms test
 harnesses (`PresentationFramework`, `PresentationCore`, `System.Windows.Forms`, `SelfTest*`) unless mechanically
 proven headless (no window creation or `Show`/`ShowDialog`/`Activate`/`Application.Run` path) - neither
 `-WindowStyle Hidden` nor comments claiming "shows no window" are proof.

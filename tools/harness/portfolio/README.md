@@ -91,14 +91,14 @@ prerequisites. These warnings do not change the drift verdict or edit the plan.
 
 | You want | Edit |
 | --- | --- |
-| the projects in a set order | set the order with `pq rank` (or **▲ / ▼** in PQ Control Panel); the runner follows it at its next rank, `pq arrange` (**Arrange**, also run by **Open Portfolio Queue**) only lines the file up for reading |
-| a project to go before another | move it up with `pq rank` or **▲** |
+| the projects in a set order | set the order with `pq rank` (or **Move up** / **Move down** on a project in PQ Control Panel); the runner follows it at its next rank, `pq arrange` (**Queue**, **Sort** on the Dashboard) only lines the file up for reading |
+| a project to go before another | move it up with `pq rank` or **Move up** |
 | a project paused | move its line under `hold` (`pq hold <key>`); `pq release <key>` takes it out again |
 | one ticket done next in its project | `pq pin <key>:<id>`, or a `<key>:<id>` line at the top of that project's rows; to make it next in the whole portfolio, its project must also be first in the project order (under `pq order list` the pin alone does it) |
 | one order of work across projects, blockers first | `pq order list` (below) |
 | exactly one ticket of a project and nothing else | put its other ticket rows under `hold` and do not add a bare project row |
 | one ticket never taken | its `<key>:<id>` line under `hold` |
-| the tickets of a project in another order | move that project's `<key>:<id>` lines in `PORTFOLIO_QUEUE.md` (**Open Portfolio Queue**); the robots, `/sn` and the `r1`-`r3` launchers all follow that line order |
+| the tickets of a project in another order | move that project's `<key>:<id>` lines in `PORTFOLIO_QUEUE.md` (**Queue**, **Open queue file** on the Dashboard); the robots, `/sn` and the `r1`-`r3` launchers all follow that line order |
 | a ticket that must never run unattended | a one-way step (publication, release, store upload) belongs under `hold`, or in a project that is not enabled |
 
 `pq release` only removes the row from under `hold`: it does not return it to its old package, and the project then
@@ -122,9 +122,9 @@ of the panel, each project's rows together in the order the runner takes them (i
 then line order), a blank line between two projects. Comment-only lines follow the rows; the lines above the first
 package and everything under `hold` are not touched. The runner's order is the same before and after: the order
 between projects is the `rank`, never the position of a line, and the order inside a project is kept. `pq queue`
-(**Open Portfolio Queue**) arranges the file every time it opens it, and the sync adds a new ticket right after the
-last row of its project, so the file and the project list read the same; after **▲ / ▼** press **Arrange** or open
-the file again.
+(**Open queue file** in the panel) arranges the file every time it opens it, and the sync adds a new ticket right after the
+last row of its project, so the file and the project list read the same; after a move
+press **Sort** or open the file again.
 
 ### One list across projects - `pq order list`
 
@@ -254,39 +254,52 @@ survive from disk. Bounded runs (`-MaxTickets`, `-Ticket`) and unsupervised runs
 
 ## PQ Control Panel
 
-`gui/` holds PQ Control Panel (`PQShell.exe`, .NET 8 WinForms), one window over the same commands. It reads the
-portfolio root every 4 seconds (workers, the last passes, `STOP`, `PAUSE`, targeted `STOP-*`, the projects and the top
-of the queue file), caches unchanged files by size and write time, and runs every change through `pq.ps1`, so it writes
-only its own `ui-state.json` and `provider-limits-ui.json` layout state.
+PQ Control Panel is `PQShellModern.exe` (`gui/modern/`, .NET 10 WPF), one window over the same commands. It reads the
+files of the portfolio root (workers, the last passes, `STOP`, `PAUSE`, the projects, the queue file) on a timer and runs
+every change of the queue and the workers through `pq.ps1`; its own layout and settings are in `modern-ui-state.json`.
+Closing or minimizing the window hides it in the notification area, because the panel also answers the phone app; the
+menu of the icon opens any page, pauses, resumes, stops or aborts the workers, and exits the program.
 
-| Part | Does |
+| Page | Does |
 | --- | --- |
-| Start / Stop / Force Kill | `pq start` in a terminal of its own, `pq stop`, `pq stop -Kill`; Stop and Force Kill run at once, also while another command of the panel is still running, and Force Kill always asks first |
-| Charts / Stats | **Charts** (`Ctrl+G`) updates and opens `pq charts`; **Stats** (`Ctrl+T`) runs `pq project-stats -NoOpen -Json` and opens the project statistics page |
-| Pause / Resume / Report / Problems | `pq pause`, `pq resume`, `pq report -Days 1`, `pq problems`, the output in the console; Pause and Resume toggle with the live `PAUSE` state in the banner, and all four run at once as Stop does |
-| the project list (**Projects** tab) | in project order, with the **Rel** column beside **Project** showing each project's `current-next-release` number (`-` when absent); **▲ / ▼** move the selected project (`pq rank -Order ..`), **Queue ▾** on the row under the header holds **Sort Queue** (`pq arrange`), **Preview Plan** and **Open Portfolio Queue**; **Queued** shows runnable and `[idle]` stalled counts (a click lists them in the console) |
-| Ask / Test / Outside / Chain / Unbuilt | per project, what waits for you, from `pq inbox -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): your answers (`BlockQuestions`), your manual test (`BlockNeedUserTest`), someone outside (`BlockExternal`), another ticket (`BlockByOtherTask`), the audit (`Implemented`); a click lists the tickets in the console with what clears them; `?` means the count is unknown and the tooltip says why |
-| Last build / GitHub | per project on the **Projects** tab, from `pq releases -Json` (read on start, by **Refresh (F5)** and every minute when a release ledger changed): the last recorded build and the live/in-flight GitHub publication version with the same state colours as the **Releases** tab (amber build when unpublished; green/amber/red GitHub); blank when no ledger or GitHub channel is declared, `?` before the first read |
-| Actions / Answer questions | **Actions** on a project row (or right-clicking the row) opens a menu of per-project actions: **Answer questions (Quiz)** (`/sza:spec-quiz <project>`, returning eligible answered tickets to the runner subject to holds), **New spec..** (`spec-draft.ps1`), **Open ticket queue**, **Open folder in Explorer**, **Open in VS Code**, **Open Claude session** (a terminal in the project folder running `claude`, no VS Code window), **Hold / Release in queue** (`pq hold` / `pq release`), and **Start worker here** (`pq start -Repo <project>` - pins that project first with automatic general-queue fallback; add `-StrictRepo` on the CLI for strict one-project-only); right-clicking a live **Active Workers** row opens **Open ticket spec**, **Follow live transcript** (`pq tail -Worker <slot>`), and **Stop this worker after pass** (`pq stop -Worker <slot>`); the top-bar **Answer questions** button opens `/sza:spec-quiz --all` for the portfolio |
-| **Queue** tab | the whole queue in the order the robots walk it, from `pq dry-run -All -Json` (read on start, by **Refresh (F5)** and every minute when a ledger or queue file changed): **#**, project, ticket, title, status, **State** (next with its slot, ready, waits on a blocker, idle hold, held, frozen, occupied, ..) and **Frees** (how many rows wait on it); the next rows green, the rows passed over muted, held rows last; until the first reading, the file's rows |
-| **Releases** tab | every project's release ledger from `pq releases -Json` (read on start, when the tab opens after a change, by **Refresh (F5)**, and every minute when a release ledger changed): the **Rel** column beside **Project** (`current-next-release`, `-` when absent), the last build, then one column per channel kind - GitHub, winget, MS Store, Play, Chrome, Edge, VS Code, Other - with the live version and what is in flight, green live, amber in review, red blocked or rejected; the build cell turns amber when a release build is not published anywhere; a double-click opens the project's `RELEASES.md`. Read-only: the ledger is written in each project by `releases/release-ledger.ps1` |
-| Ticket / Project box | `pq pin`, `pq start -Ticket` (**Run now**), `pq hold`, `pq release` on `repo:ticket`, `repo` (for hold/release), or a bare ticket id resolved against the selected project; a click on a project or a double-click on a worker, a pass or a Queue row fills it |
-| double-click on a worker, a pass or a Queue row | also opens that ticket's spec, matching `id` or `formerIds` in the project's ledger and checking `PLAN/DONE` alongside `specArchiveDir`; a row without a ticket opens nothing |
-| Queue top | the order (projects by rank, or the queue's rows across projects) and the next rows of the last walk reading; before it, the first scheduled row of an enabled project nothing holds; **Dry-Run** prints pq's exact plan |
-| New Spec, Register, Doctor | `spec-draft.ps1` (default `Auto` leaves capture unassessed for `pq`'s rater; also supports word levels, an exact pinned grade `0-100`, `Ctrl+V` screenshot/file paste, and `-AllowClosedDuplicate`), `pq register`, `pq doctor -All` |
-| About | what the panel is, the version of the installed build (from `CANON_VERSION` at publish time), the author, the program page, this guide and the online documentation (`ABOUT-PAGE`); `pq -Help` prints the same version and the author line |
-| Providers | which model providers spend tokens and in what order (`pq agents`, see Model providers below); the window title shows a compact provider chain (full chain in tooltips), with each provider marked while its usage limit is spent; **Grade routes..** inside it edits the routes, raters and escalate by (`pq agents -Settings` / `-Apply`) on the `0-100` scale; its **Apply** writes `gradeScale: 100`, converting a registry still on `0-9` |
-| Limits | opens a separate modeless **Subscriptions & Limits** window (`Ctrl+L`) showing every provider quota pool (order, plan/billing type, CLI status, active limit holds, reset/probe countdowns, cached Claude weekly usage, live workers, targeted stops, and 24h passes/limit hits/cost) with resizable columns, a details pane, **Clear limit**, on-demand **Check Claude week**, **Providers..**, and 4 s auto-refresh (`provider-limits-ui.json`); `pq agents -Json` includes per-pool `pools` entries and cached Claude weekly `readAt` without starting probes automatically |
+| **Dashboard** | the everyday screen: the worker commands, the steering row, the tabs **Projects**, **Queue** and **Releases**, the live workers, the last passes and the command log |
+| **Project Workspace** | the registered projects with queue depth and holds; on a row: **Hold project** / **Release project**, **Move up** / **Move down** (the project order), **Stop project**, **Open folder**, **Open ticket queue**, **Open in VS Code**, **Chat with local models**, **Inspect Code Changes**, **Inspect Safety-Net** |
+| **Ticket Flow** | queued, active, held and recently finished tickets of all projects on one board |
+| **Ticket Workbench** | read and edit open tickets, attach evidence, see the pass history, in tabs or separate windows |
+| **Worker Observatory** | live worker slots, their tickets, heartbeats, stop states and transcript |
+| **Terminal Deck** | terminal sessions in tabs and split panes; a session that waits for input raises a notification |
+| **Inbox & Quiz** | everything that waits for you: approvals, questions, owner actions, device tests, external and stalled tickets |
+| **Dependency Graph** | blocker chains across projects, held blockers, cycles and chain roots |
+| **Releases** | every project's release ledger by channel, unbuilt tickets, release preparation, build delivery to the phone |
+| **Health Hub** | provider pools, usage limits, holds and health checks |
+| **Lab Manager** | phones, emulators and Windows stages with their leases and screenshots |
+| **Code Changes** | live code differences of a project, the state of its safety copies, recovery from a copy |
+| **Telemetry** | pass trends, costs, model routes, audits, agent chat |
 
-The bar keeps the everyday commands on one row: **Start Worker** has a **▾** with **Start 1 Pass** and **Start Drain**, only the one of **Pause** / **Resume** that applies is shown, and **More ▾** holds **Register..**, **Doctor**, **Guide** (`F1`) and **About**.
+| Dashboard command | Does |
+| --- | --- |
+| **Start worker**, **Start..** | `pq start`; the menu starts one pass (`-MaxTickets 1`), a drain (`-Drain`) or a worker for one project |
+| **Stop workers**, **Force kill** | `pq stop -Level drain` and `pq stop -Level kill`; Force kill always asks first |
+| **Pause** / **Resume** | `pq pause`, `pq resume`; only the one that applies is shown |
+| **Answer questions**, **New Spec..**, **Dictate** | the questions of the inbox; a new ticket, typed or dictated |
+| **Problems**, **Report**, **Charts**, **Stats** | open problems, what the workers did today, the charts page, the project statistics page |
+| **Providers..**, **Limits..** | which model providers work and in what order (see Model providers below); the usage limit of each |
+| **Tools** | register a project, Doctor, grade routes, voice, theme, guide (`F1`), about |
+| **Pin Top**, **Run now**, **Hold**, **Release**, **Up**, **Down** | steer the ticket in the box beside them |
+| **Queue** | sort the queue file (`pq arrange`), preview the plan (`pq dry-run`), open the file |
 
 ```powershell
-pwsh -NoProfile -File tools/harness/portfolio/gui/build.ps1 publish -Configuration Release   # build and copy the exe (SZA_DELIVERY_ROOT overrides C:\GD\tc\SZA\_APP)
-pwsh -NoProfile -File tools/harness/portfolio/gui/install-gui-shortcut.ps1                   # the desktop shortcut
+pwsh -NoProfile -File tools/harness/portfolio/gui/modern/build.ps1 publish -Configuration Release   # build and copy the exe (SZA_DELIVERY_ROOT overrides C:\GD\tc\SZA\_APP)
+pwsh -NoProfile -File tools/harness/portfolio/gui/install-gui-shortcut.ps1 -Modern                  # the desktop shortcut, and "PQ Control Panel (Legacy)"
+pwsh -NoProfile -File tools/harness/portfolio/install-pqshell-autostart.ps1                         # start at logon, come back after a crash
 ```
 
-The exe finds `pq.ps1` through `SZA_PQ_SCRIPT`, then beside itself or in a checkout above it, then at the canon working
-tree's own path.
+`pqshell.ps1` in the canon root builds the panel, restarts it when the build changed, and shows it. The exe finds `pq.ps1`
+through `SZA_PQ_SCRIPT`, then in a checkout above it, then at the canon working tree's own path.
+
+**The classic panel** (`PQShell.exe`, `gui/src/`, .NET 8 WinForms) is retired (owner decision, 2026-12-31). It stays
+installable as **PQ Control Panel (Legacy)** until the owner says to remove it, and it gets no new functions. No robot,
+scheduled task or phone function needs it; its background service (`--daemon`) serves only its own window.
 
 ## PQ Stop - the emergency window
 
@@ -720,14 +733,22 @@ You choose who spends tokens, and in what order. Six providers are known:
 | `gemini-plan` (also `opencode`) | `gemini-plan` | **OpenCode 2** (`npm install -g @opencode/cli`), signed in once with `opencode auth login google-ai-plan` on a Google AI Ultra plan; Google asks to sign in again every 7 days |
 | `local` (also `llama`) | `local` | Claude Code and a **llama.cpp** router (`llama-server --models-preset`) on `http://127.0.0.1:8931` that serves `muse-glimmer` and `qwen4`; free, one pass at a time, grades to 24. A stopped server holds the provider, which is probed again after 10 minutes |
 
+**Talking to the local models.** **Chat with local models** on a project's row in PQ Control Panel, or
+`pwsh -NoProfile -File tools/harness/portfolio/local-chat.ps1 -Path <project>`, opens an interactive Claude Code
+session in that folder with the `local` record's environment; the window asks which model. It reads freely and asks
+before every edit and command, whatever your own settings allow. While the window is open the robots do not take
+`local` and go to the next provider; a pass that already runs on it finishes first and the window waits for it. A
+server that does not answer is started through `%USERPROFILE%\.sza\local-llm\local-llm.ps1` and stays up after the
+window closes.
+
 ```powershell
 pq agents                                  # the providers, with their place in the order, CLI and limit hold
 pq agents -Order openai,anthropic          # these spend tokens, the first one first
 pq agents -Release openai                  # forget openai's limit hold, try it again now
 ```
 
-The same choice is **Providers..** in PQ Control Panel: check the providers, put them in order with **▲ / ▼**, **Apply**.
-A provider whose CLI is not found cannot be checked and the line says what to install. `-Order` writes `agentOrder` in
+The same choice is **Providers..** in PQ Control Panel: **Enable / Disable** a provider and put them in order with
+**Move up** / **Move down**; each change is saved at once. The line of a provider whose CLI is not found says what to install. `-Order` writes `agentOrder` in
 `repos.json` and, for a provider with no record there yet, the shipped record built against the CLI found on this
 machine; a record you already have is never touched. A running worker applies the new order to the next ticket it takes.
 
@@ -1468,3 +1489,109 @@ and the live monitor page are not part of `pq`. It is a loop, a rank, a few agen
 repositories with a fake runner; it starts no agent. It also covers the shortcuts and `pq tickets`.
 `pwsh -NoProfile -File tools/tests/portfolio-queue.tests.ps1` covers the registry, the project queue file, the picker and the
 rank, case by case.
+## Ticket store (pqtickets)
+
+`pqtickets serve` (`gui/tickets/`) keeps every project's ledgers and tickets loaded and answers on a per-user named
+pipe: `help`, `info`, `get`, `rows`, `counts`, `wait`, `compare`, `stop`. `install-ticket-engine.ps1` registers its
+logon task on the delivered `pqtickets.exe`, beside `pq`'s other programs (`-Remove` takes it away); `lib/ticket-engine.ps1` is the PowerShell client, which returns `$null` when the
+program does not answer (`SZA_TICKET_ENGINE=off` turns it off). It writes only below `<portfolio root>/tickets/`;
+`compare.jsonl` there holds one line per comparison, and `pq doctor` warns about an installed program that does not
+answer or a comparison with differences.
+
+The watch of a running pass and the wait of an idle worker sleep in `wait`: a status move ends them at once (for a
+worker, any status but `Draft` and `In Progress`), a ticket text edit still waits for the quiet poll. Without an answer
+both go on with their own polling and try the program again after 15 s, then after twice as long each time up to five
+minutes; the console says which way is in use. The program runs at normal priority: below normal, a computer full of
+builds leaves it without a processor for longer than its callers wait.
+
+Before and after a pass the runner reads the ticket's ledger row with `get` and `fresh: true`: the program reads changed
+files first, or refuses when it cannot. `select.ps1` starts only when the program does not give the row.
+
+### One record over several projects
+
+Tickets filed under one name on one day in several projects are one record with a part per project - what the campaign
+form of `spec-draft` files, and older sibling copies too. So are the rows of a `## Campaign checklist` table (the
+tracking form). Every part keeps its row, id, status and file; closing one closes no other. `pqtickets now` and
+`pqtickets chain <key>:<id>` show the record: how many parts, how many open, each part with its status, and the
+checklist ticket as `tracker`. The record is `closed` when every part is. Nothing is written for it, and a project that
+is not served by the program keeps its part as an ordinary ticket.
+
+### The flow as data: scheme versions
+
+The store takes fields, link types and status categories of a project from the scheme folder published with `TASK-FLOW`:
+the project's `docs/contracts/task-flow/scheme/`, else `task-flow/scheme/` of the catalog (`SZA_CONTRACTS_ROOT`), else
+the registries built into the program. A new field, link type or status is a data file: the project is read again
+within a minute (`load` does it at once), and `find`, `search` (`--field id=value`, `--link type`, `--status`) and `now`
+carry it. Fields and link types apply as published; a project stays on the scheme version it was first loaded with
+until `scheme activate`. Moves are still judged by the scripts.
+
+`pqtickets scheme check <file> [--project <key>] [--days <n>] [--json]` runs the static, shape and version checks of a
+candidate version and replays it read-only: every ledger row resolves a status, every open ticket keeps a move, and the
+status moves of the last seven days (`runs.jsonl`) are judged again; gates are not run. Exit 1 refuses the version and
+names the tickets it would strand. `scheme activate <file> --project <key>|--all` runs the same check and then pins the
+version's `history/` copy in `<portfolio root>/tickets/scheme.json`, holding the project's catalog lock, so no move is in
+progress; activate from a folder that stays. `scheme back` returns to the version before, `scheme show` says what each
+project follows.
+
+### Change-over: modes, evidence, switch
+
+Each project has two modes, `pick` ("what is next") and `write`, each `files` (the default) or `program`, kept in
+`<portfolio root>/tickets/mode.json`. `pqtickets mode` shows them;
+`pqtickets mode [--pick files|program] [--write files|program] --project <key>|--all` sets them in one atomic write,
+logs the change with its caller to `tickets/mode.jsonl` and ends a `wait` without `kinds` (answer field `modes`). An
+action that depends on a mode answers `supported: false`, reason `mode`, while it is `files`.
+`SZA_TICKET_ENGINE=off` wins over the mode.
+
+`pqtickets evidence [--since <time>]` (default: the last 24 hours) reports the comparison lines and their differences,
+`select` starts of the runner per pass, the time from a status command to the end of a worker's wait, the program's
+memory and processor time, and the fall-backs of the runner's waits (`tickets/fallback.jsonl`). It exits 0 only without
+a difference and with 12 hours covered by comparison lines at most 65 minutes apart.
+
+`ticket-switch.ps1 -Pick program|-Write program -Project <key>|-All` prints the plan; `-Apply` does it, refusing while
+a worker or a pass is alive or `evidence` exits 1, then compares once and prints the command that turns it back.
+`-Back` returns to `files` and is not held by those two checks; it is the way back (`-Back -All -Apply`).
+
+`ticket-proof-run.ps1 -Project <key> -Other <key>` walks test tickets of two test projects through their lives (question,
+wait across the two, plan step, close, archive, reopen, refused changes), repeats the walk on copies with the program off
+and compares exit codes, outputs and trees; then `compare`, `next --compare`, `validate.ps1` and `evidence`. It writes
+real tickets and changes no mode. Exit 1 lists the problems.
+
+### Reading: what is next through the program
+
+`next` gives the queue of a project in the answer shape of `spec-next-preflight.ps1 -Format json`, from the ledger, ticket
+texts, leases, skip cache, run journals and release state as they are at the question. The scripts stay the authority: with
+`pick` = `program` the dispatcher (`lib/picker.ps1`) asks the program first and the scripts whenever it does not answer or
+says `supported: false` - mode `files`, release preparation open, a profile key it does not know, a lease whose holder may be
+gone, old release plan files not yet taken into the ledger. A caller with a picker or harness of its own never asks it. Each
+new reason is one line of `tickets/fallback.jsonl`. `statuses` and `record` answer the dispatcher's other two ledger questions.
+
+`pqtickets next --compare [--project <key>] [--json]` asks both for every project (`picker-answers.ps1` is the scripts' side)
+and prints each difference in head, first ten, skip reasons and leases; a project that declines is named with its reason.
+Exit 1 means a difference. `pqtickets compare` over all projects does the same and writes `nextDifferences`, `nextCompared`,
+`nextDeclined` and `nextFound` to its line of `compare.jsonl`.
+
+### Writing: a status change through the program
+
+With `write` = `program`, `spec_catalog/update.ps1` asks the action `update` first. The program runs that same script
+in one warm PowerShell process per project (`lib/ticket-write-host.ps1`), one change at a time, under the script's own
+catalog lock, so checks, refusal texts, exit codes and written files are the script's. The process is replaced when a
+file of `spec_catalog/` or `lib/` of the caller's harness changes and ends after 15 idle minutes. The release plan, an
+archive move, the move of the spec file and the block links are part of that run. A change with `-Sync`, on an
+alternate catalog, or in sync mode with a portfolio projection is answered `supported: false`; then, and without any
+answer, the script runs as before. `SZA_TICKET_PROGRAM_TRACE` names a file that records which way each asked change
+went.
+
+In that process the block links are written and the waiting tickets released at once, in async mode too, and without a
+new process. A waiting ticket of another project whose write mode is `program` is freed in that project's warm process;
+`SZA_TICKET_LANES` names the projects whose queue a chain of requests already holds, and a nested request waits at most
+3 seconds for a queue before the present command is used.
+
+### Writing: a new ticket through the program
+
+With `write` = `program`, `spec_catalog/insert.ps1` asks the action `insert` and `spec_catalog/capture-draft.ps1` the
+action `capture` first, so `portfolio/spec-draft.ps1` reaches the program through the capture it runs. The same warm
+process runs that script, standing in the caller's folder, so relative `-TextFile`, `-BatchFile` and `-Attach` paths
+keep their meaning, and ids, refusals, the robot filing throttle and every written file are the script's. The portfolio
+projection is only asked for (dirty spool), not made before the answer. `-WhatIf`, `-Confirm` and `-Sync` stay with the
+caller, and so does a project's own `scripts/utils/capture-draft.ps1`. A script that throws inside the program is
+answered with exit 1 and is not run a second time.

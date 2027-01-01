@@ -45,6 +45,21 @@ if ($Help) {
     Show-SzaHelp $PSCommandPath
     exit $LASTEXITCODE
 }
+
+# CANONR-1547: while the write mode of this project is `program`, the resident ticket program makes the ticket (this
+# same script, in its warm process). No answer or any error: the code below runs as before. A call nested in
+# capture-draft does not ask: that capture has already chosen its way.
+if (-not (Get-Variable -Name SzaNewTicketHere -ValueOnly -ErrorAction Ignore)) {
+    $programAnswer = $null
+    try {
+        . (Join-Path $PSScriptRoot '..\lib\ticket-write-client.ps1')
+        $programAnswer = Get-SzaProgramNew -Harness (Split-Path -Parent $PSScriptRoot) -Action insert -Bound $PSBoundParameters
+    } catch { $programAnswer = $null }
+    if ($null -ne $programAnswer) {
+        Write-SzaProgramAnswer $programAnswer
+        exit ([int]$programAnswer.exit)
+    }
+}
 if (-not $Name) {
     Write-Error 'insert.ps1 requires -Name <ticket name>. Run with -Help for the parameter list.' -ErrorAction Continue
     exit 1
@@ -108,6 +123,10 @@ if (-not [bool]$throttle.Allowed) {
 # compute the same id, and the later write would drop the earlier record entirely.
 # Released on the success path below; a throw hits the trap above and exits, and the OS releases
 # the mutex with the process.
+if ($throttleRoot) {
+    . (Join-Path $PSScriptRoot '_row-project.ps1')
+    Initialize-SzaRowTicketFiles
+}
 Enter-CatalogLock
 
 $records = Read-Catalog

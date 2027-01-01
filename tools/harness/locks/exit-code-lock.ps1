@@ -35,8 +35,10 @@
 #>
 param(
     [string]$Name = 'Code',
-    [string]$Reason = ''
+    [string]$Reason = '',
+    [switch]$Help
 )
+if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommandPath; exit 0 }
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\agent-lock.ps1"

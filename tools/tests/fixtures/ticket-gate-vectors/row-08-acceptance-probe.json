@@ -1,0 +1,42 @@
+{
+  "check": 8,
+  "name": "acceptance-probe note contract",
+  "vectors": [
+    {
+      "id": "pass-probe-in-source",
+      "from": "Draft",
+      "to": "In Progress",
+      "note": "Probe literal: VEC-0001: list loaded",
+      "write": false,
+      "files": {
+        "src/App.kt": [
+          "Timber.d(\"VEC-0001: list loaded\")"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> In Progress: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-probe-not-in-source",
+      "from": "Draft",
+      "to": "In Progress",
+      "note": "Probe literal: VEC-0001: list saved",
+      "write": false,
+      "files": {
+        "src/App.kt": [
+          "Timber.d(\"VEC-0001: list loaded\")"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Invalid acceptance-probe contract for VEC-0001: missing-source-template."
+        ]
+      }
+    }
+  ]
+}

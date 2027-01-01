@@ -84,6 +84,8 @@ $script:PqFastFailureSeconds = 120
 . (Join-Path $PSScriptRoot 'claude-mode.ps1')
 # The route breaker: a failing agent and model is skipped for a time (TASK-FLOW 0.75; CANONR-0672).
 . (Join-Path $PSScriptRoot 'breaker.ps1')
+# The owner's window to a provider, which the robots leave alone while it is open (CANONR-1524).
+. (Join-Path $PSScriptRoot 'owner-window.ps1')
 function Get-PqTicketLevelInfo {
     # CANONR-0823: a caller that loops over tickets passes its Get-PqLedgerSnapshot; without it each call reads the
     # whole ledger and archive again.
@@ -758,7 +760,8 @@ function Select-PqAgent {
         $a = $byName[[string]$name]
         if ($null -eq $a) { continue }
         if ($Avoid -and [string]$name -ceq $Avoid -and (Test-PqOtherAgentCanTake $Registry $Avoid $Level $score)) { $fallbacks.Add(@{ from = $name; why = 'yielded' }); continue }
-        if (@($Skip) -ccontains [string]$name) { $fallbacks.Add(@{ from = $name; why = 'stopped' }); continue }
+        # An open owner window keeps the provider for the owner, as the owner's stop does.
+        if (@($Skip) -ccontains [string]$name -or (Test-PqOwnerWindow $name)) { $fallbacks.Add(@{ from = $name; why = 'stopped' }); continue }
         if (Test-PqAgentHeld (Get-PqAgentHold $name) $a) { $fallbacks.Add(@{ from = $name; why = 'limit' }); continue }
         # CANONR-0681: a CLI that did not prove its full mode starts no pass.
         $mode = Get-PqClaudeModeVerdict -Record $a
@@ -838,7 +841,7 @@ function Get-PqLiveProviderSnapshot {
         $a = $byName[$name]
         $live = if ($liveCounts.ContainsKey($name)) { [int]$liveCounts[$name] } else { 0 }
         $max = [int](Get-PqValue $a 'maxParallel' 1)
-        $stopped = $skipSet.Contains($name)
+        $stopped = $skipSet.Contains($name) -or (Test-PqOwnerWindow $name)
         $hold = Get-PqAgentHold $name
         $held = $false
         if ($null -ne $hold) {

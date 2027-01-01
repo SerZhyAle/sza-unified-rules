@@ -1,11 +1,41 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace PQShell.Modern.Data
 {
+    /// <summary>
+    /// The one place of the panel that opens a ticket ledger for reading. The full build plugs the resident program
+    /// (pqtickets) into <see cref="Program"/>; without it, or while it does not answer, the file is read.
+    /// </summary>
+    public static class TicketLedgerSource
+    {
+        /// <summary>The ledger text as the program has it, or null to read the file.</summary>
+        public static Func<string, string?>? Program { get; set; }
+
+        /// <summary>One line about the program for the Health view.</summary>
+        public static Func<string>? ProgramLine { get; set; }
+
+        /// <summary>A ticket changed, as told by the program's <c>wait</c>. Raised on a background thread.</summary>
+        public static event Action? Changed;
+
+        public static void RaiseChanged() => Changed?.Invoke();
+
+        public static string DescribeProgram() => ProgramLine?.Invoke() ?? "Ticket program: not used";
+
+        public static string ReadText(string ledgerPath)
+        {
+            string? text = Program?.Invoke(ledgerPath);
+            if (text != null) return text;
+            using var stream = new FileStream(ledgerPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+    }
+
     /// <summary>
     /// Decoupled portfolio read and steering mutation boundary. Backed by files and existing CLI
     /// scripts today (<see cref="FilePortfolioDataService"/>); swappable for the CANONR-0926 daemon later.

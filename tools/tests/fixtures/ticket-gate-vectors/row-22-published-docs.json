@@ -1,0 +1,84 @@
+{
+  "check": 22,
+  "name": "published documentation closed",
+  "vectors": [
+    {
+      "id": "pass-product-file-only",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0",
+          "- Changed src/a.kt"
+        ]
+      },
+      "files": {
+        "src/a.kt": [
+          "class A"
+        ],
+        "docs/help/a.md": [
+          "help"
+        ]
+      },
+      "profile": {
+        "publishedDocs": {
+          "paths": [
+            "docs/help/"
+          ]
+        }
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> Implemented: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-help-page-recorded",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0",
+          "- Changed docs/help/a.md"
+        ]
+      },
+      "files": {
+        "src/a.kt": [
+          "class A"
+        ],
+        "docs/help/a.md": [
+          "help"
+        ]
+      },
+      "profile": {
+        "publishedDocs": {
+          "paths": [
+            "docs/help/"
+          ]
+        }
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Implemented (check-published-docs.ps1):",
+          "FAIL VEC-0001",
+          "- published documentation is closed (no release preparation is open), but the ticket records: docs/help/a.md.",
+          "Write the facts into the '## Release note' section of the ticket instead; a ticket that is only documentation gets '**Stage:** release-prep-docs' (held until window-freeze) and is put back. Only the owner opens documentation for one ticket (release-prep.ps1 allow -Id <id> -Note '<owner words>').",
+          "",
+          "Cannot set 'VEC-0001' to 'Implemented': check-published-docs.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

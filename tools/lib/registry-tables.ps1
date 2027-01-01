@@ -63,9 +63,16 @@ function Read-SzaRegistryTables {
     }
 }
 
-<# RULES.md section 4: the header block in the domain README is the one writer of a contract's version and status.
-   One object per block that carries a well-formed id, in folder order and then in block order. A block inside a
-   long document beside the README is not read: it binds nothing. #>
+<# The owner of a contract as a name to compare: the `owner` key of a header block carries the repository path in
+   parentheses, the registry cell may leave it out, and `shared (..)` names the same owner as `shared`. #>
+function Get-SzaContractOwnerName {
+    param([string]$Owner)
+    ($Owner -replace '\s*\(.*$', '').Trim(' ', '`')
+}
+
+<# RULES.md section 4: the header block in the domain README is the one writer of a contract's version, status and
+   owner. One object per block that carries a well-formed id, in folder order and then in block order. A block inside
+   a long document beside the README is not read: it binds nothing. #>
 function Read-SzaContractBlocks {
     param([string]$CatalogRoot)
     $domainPaths = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoChildDirectories') {
@@ -95,7 +102,7 @@ function Read-SzaContractBlocks {
             }
             if ($kv['id'] -notmatch '^[A-Z][A-Z0-9-]*$') { continue }
             [pscustomobject]@{
-                id = $kv['id']; version = [string]$kv['version']; status = [string]$kv['status']
+                id = $kv['id']; version = [string]$kv['version']; status = [string]$kv['status']; owner = [string]$kv['owner']
                 consumers = [string]$kv['consumers']; domain = $domain.Name; title = $title
             }
         }

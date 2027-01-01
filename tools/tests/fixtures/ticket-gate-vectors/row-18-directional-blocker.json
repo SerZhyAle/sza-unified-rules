@@ -1,0 +1,66 @@
+{
+  "check": 18,
+  "name": "block note: directional blocker",
+  "vectors": [
+    {
+      "id": "pass-blocker-token",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "Blocker: VEC-0002",
+      "write": false,
+      "neighbours": [
+        {
+          "id": "VEC-0002",
+          "status": "In Progress"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockByOtherTask: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-prose-only",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "waits for the parser work of VEC-0002",
+      "write": false,
+      "neighbours": [
+        {
+          "id": "VEC-0002",
+          "status": "In Progress"
+        }
+      ],
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockByOtherTask (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockByOtherTask records no blocker in a directional channel.",
+          "",
+          "The note is present, but nothing in it or in the spec says WHICH ticket blocks this",
+          "one in a form the tooling can read. Three channels are accepted:",
+          "",
+          "  1. a local token, in the note (-StatusNote):         Blocker: Sxxxx",
+          "  2. a cross-repo token, in the note or the spec file: Blocker: <repoKey>:<id>",
+          "  3. a line in the spec file:                          **Depends on:** Sxxxx",
+          "",
+          "A local token written in the spec file is read only under a heading that begins '## 10.';",
+          "the canon ticket form ends at 3.3 and has no such section, so there use the note or channel 3.",
+          "Naming the ticket in prose is not enough. A 'related tickets' list records consumers,",
+          "successors and neighbours beside blockers, and of its lines that mention blocking most",
+          "DENY the dependency ('не блокирует', 'зависимость снята') - so a bare id there would",
+          "invert the arrow exactly where the author took care to say there is none (S1482).",
+          "",
+          "This is the same resolution preview.ps1 uses, so a transition that passes here cannot",
+          "be skipped as `blocker-unresolvable` afterwards.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockByOtherTask': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

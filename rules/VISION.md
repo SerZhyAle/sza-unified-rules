@@ -123,7 +123,8 @@ An alignment ticket answers this table, one row per finding, with evidence (`fil
 | EPUB to HTML | a book opened on the computer, read further on the phone; otherwise nothing |
 | Filler, IP Manager | probably nothing; perhaps free space elsewhere, a wake helper |
 | KnC, OneClickRunner | nothing: a game and a legacy launcher |
-| Android core, Windows suite | no story of their own: rules 1, 2, 4, 11 live in the shared code, once |
+| Android core | no story of its own: rules 1, 2, 4, 11 live in the shared code, once |
+| Windows suite | the whole picture for a Windows user: which programs go together on one computer, in what order and why (section 11) |
 | Hub site | the shared phrase and one way in to both portals |
 | Universal agent kit | the method only, without our products |
 
@@ -183,3 +184,23 @@ stores refuse but anyone may use is still P1, in the GitHub edition.
 
 The invariants hold at every level. A product answers this section when it makes a build above P1 or prepares a release; an
 alignment ticket of section 6 does not answer it.
+
+## 11. Programs together on one computer
+
+Owner, 2026-12-31, of the Windows suite: "все остальные будут ссылаться на него как на общее предложение, как на максимальное
+предложение", for "именно за счет взаимосвязи между проектами картина будет самая удобная и приятная для пользователя".
+
+This revises the line of section 8 that gave the Windows suite no story of its own. The programs are free, so the gain of the
+set is not a price: it is one download, one link for all devices, and programs that find each other. The stories are the group
+TOGETHER of [vision/scenarios.md](vision/scenarios.md).
+
+- **S1. Together by a reason.** A program is recommended with another only by a sentence saying what the person can do with
+  both and could not do with one.
+- **S2. Complete alone.** The set is a recommendation. Any program can be left out, and the rest keep all that is their own.
+- **S3. They find each other.** An installed partner shows up where it is useful, without setting up. A missing one is never a
+  grey button, a reminder or an advertisement; one quiet line at a fixed place may name it.
+- **S4. One place for the whole.** The set, its order and its reasons are kept in the Windows suite alone. Every other Windows
+  product points there with one line and does not repeat the list.
+- **S5. A new product comes with its place.** Before its first release it says what it adds to the set and what the set adds
+  to it. "Stands beside the set" is a full answer.
+- **S6. Told when tried.** The levels of section 4 hold for these links too: a page tells only links that were walked.

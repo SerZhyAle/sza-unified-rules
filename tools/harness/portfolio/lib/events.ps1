@@ -1182,14 +1182,18 @@ function Invoke-PqUsageFlush {
         return @{ ran = $false; ok = $false; reason = 'missing-tool' }
     }
     try {
-        $null = & $py $script --portfolio-root $Root --json *>$null
+        $said = @(& $py $script --portfolio-root $Root --json 2>&1)
         $code = $LASTEXITCODE
         if ($code -eq 0) {
             if (-not (Test-SzaFileDoPath -Path $reportsDir -PathType Container -DotNet)) { New-SzaFileDoDirectory -Path $reportsDir -Permanent }
             Set-SzaFileDoTextAtomic -Path $stampPath -Content $utcDay
             return @{ ran = $true; ok = $true; exitCode = 0; reason = 'flushed' }
         }
-        return @{ ran = $true; ok = $false; exitCode = $code; reason = "exit-$code" }
+        # Exit 3: another run holds the history lock and writes the same report, so nothing is wrong.
+        if ($code -eq 3) { return @{ ran = $false; ok = $true; exitCode = 3; reason = 'busy' } }
+        $last = [string]($said | Where-Object { $_ -is [Management.Automation.ErrorRecord] -and "$_".Trim() } | Select-Object -Last 1)
+        $detail = if ($last) { ": $($last.Trim())" } else { '' }
+        return @{ ran = $true; ok = $false; exitCode = $code; reason = "exit-$code$detail" }
     }
     catch {
         return @{ ran = $true; ok = $false; exitCode = -1; reason = $_.Exception.Message }

@@ -598,6 +598,7 @@ function Test-PqRegistry {
             if ($concProfiles.Count -ge 2) { Add-SzaFileDoTextCache -Path ([string[]]$concProfiles) }
         }
         $i = 0
+        $prefixes = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($r in @($Registry.repos)) {
             $w = "repos[$i]"
             $i++
@@ -614,6 +615,12 @@ function Test-PqRegistry {
             foreach ($n in @('hold', 'concurrent')) {
                 if ((Test-PqHasKey $r $n) -and $r.$n -isnot [bool]) { & $add 'RepoFieldType' "$where.$n" "$n must be a boolean" }
             }
+            # TASK-FLOW 0.104 section 79: the two keys of a ticket project of one row.
+            if (Test-PqHasKey $r 'prefix') {
+                if ($r.prefix -isnot [string] -or $r.prefix -cnotmatch '^[A-Z][A-Z0-9]{5}$') { & $add 'RepoFieldType' "$where.prefix" 'prefix must be six characters A-Z, 0-9, a letter first' }
+                elseif (-not $prefixes.Add($r.prefix)) { & $add 'RepoPrefixDuplicate' "$where.prefix" "prefix '$($r.prefix)' is used twice" }
+            }
+            if ((Test-PqHasKey $r 'scheme') -and ($r.scheme -isnot [string] -or $r.scheme -cnotmatch '^[a-z][a-z0-9-]*$')) { & $add 'RepoFieldType' "$where.scheme" 'scheme must be a scheme id' }
             if ((Test-PqHasKey $r 'rank') -and -not (Test-PqIntValue $r.rank)) { & $add 'RepoFieldType' "$where.rank" 'rank must be an integer' }
             if ((Test-PqHasKey $r 'permissionMode') -and ($r.permissionMode -isnot [string] -or $r.permissionMode -cnotin $script:PqPermissionModes)) {
                 & $add 'PermissionModeInvalid' "$where.permissionMode" "permissionMode '$($r.permissionMode)' is not one of $($script:PqPermissionModes -join ' ')"

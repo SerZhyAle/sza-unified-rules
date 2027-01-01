@@ -247,9 +247,12 @@ For anything a user sees or touches, drive it on real hardware or an emulator, n
   behaviour check, a UI Automation walk, help, guide or store capture, a display-scaling check, a look at a layout
   while building it - runs in the stage machine's console session through the harness's `devices/windows-stage.ps1`
   ([windows-stage skill](../skills/windows-stage/SKILL.md)). The build stays on the development PC and is pushed;
-  unit tests and offscreen rendering, which show no window, stay there too. **GUI `--selftest` runs and ad-hoc
+  unit tests and rendering that creates no window stay there too. **A window placed off the screen edge, minimised or
+  not activated is still a window** (owner, 2026-12-31, after a help generator took the focus while the owner worked): a
+  generator or test that calls `Show()` runs on the stage, whatever its header or a project rule says about "off screen",
+  and a project rule that sends it to the owner's PC is wrong and is corrected. **GUI `--selftest` runs and ad-hoc
   WPF/WinForms test harnesses (`PresentationFramework`, `PresentationCore`, `System.Windows.Forms`, `SelfTest*`)
-  run on the stage pool (`STAGING`/`STAGING2`) via `devices/windows-stage.ps1` unless mechanically proven headless**
+  run on the stage pool (`HW11`, `STAGING`, `STAGING2`) via `devices/windows-stage.ps1` unless mechanically proven headless**
   (no window creation or `Show`/`ShowDialog`/`Activate`/`Application.Run` path): neither `-WindowStyle Hidden` nor
   source comments claiming "shows no window" are proof. **I/O and performance measurements run on
   the real host (this development machine) only, never on the stage VM** (owner, 2026-12-19): the stage is for testing

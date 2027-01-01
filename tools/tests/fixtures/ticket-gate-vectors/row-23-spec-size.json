@@ -1,0 +1,68 @@
+{
+  "check": 23,
+  "name": "spec size",
+  "vectors": [
+    {
+      "id": "pass-large-with-evidence-link",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "padBytes": 41000,
+        "spec": [
+          "Evidence: [evidence log](VEC-0001_vector/evidence/log.md)",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0",
+          ""
+        ]
+      },
+      "files": {
+        "PLAN/VEC-0001_vector/evidence/log.md": [
+          "log"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> Implemented: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-large-without-link",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "padBytes": 41000,
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0",
+          ""
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Implemented (check-spec-size.ps1):",
+          "FAIL VEC-0001",
+          "- PLAN/VEC-0001_vector.md: 41143 bytes, above the limit of 40960, and no evidence link.",
+          "",
+          "A spec stays a short working document (TASK-FLOW 0.53). To pass:",
+          "  1. move logs, per-pass records and earlier audit blocks into VEC-0001_vector/evidence/log.md, beside the spec;",
+          "  2. add this line to the spec:",
+          "     Evidence: [evidence log](VEC-0001_vector/evidence/log.md)",
+          "The link is relative, names an existing file, and holds no '..'. Keep what the next pass needs in the spec.",
+          "",
+          "Cannot set 'VEC-0001' to 'Implemented': check-spec-size.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

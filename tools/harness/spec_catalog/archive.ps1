@@ -58,6 +58,18 @@ param(
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
+# CANONR-1566: while the write mode of this project is `program`, the resident ticket program archives (this same
+# script, in its warm process). A change it does not cover, no answer or any error: the code below runs as before.
+$programAnswer = $null
+try {
+    . (Join-Path $PSScriptRoot '..\lib\ticket-write-client.ps1')
+    $programAnswer = Get-SzaProgramScript -Harness (Split-Path -Parent $PSScriptRoot) -Name 'archive' -Bound $PSBoundParameters
+} catch { $programAnswer = $null }
+if ($null -ne $programAnswer) {
+    Write-SzaProgramAnswer $programAnswer
+    exit ([int]$programAnswer.exit)
+}
+
 # Under _lib.ps1's $ErrorActionPreference = 'Stop', Write-Error/throw raise
 # terminating errors that abort the script before reaching `exit 1`. The trap
 # below converts any such terminating error into a proper exit-1 contract,

@@ -1,0 +1,51 @@
+{
+  "check": 4,
+  "name": "title form",
+  "vectors": [
+    {
+      "id": "pass-eighty-characters",
+      "from": "Draft",
+      "to": "Draft",
+      "write": false,
+      "arguments": {
+        "title": "A title of exactly eighty characters, which is the longest a title may be, ok ok"
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> Draft: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-eighty-one-characters",
+      "from": "Draft",
+      "to": "Draft",
+      "write": false,
+      "arguments": {
+        "title": "A title of exactly eighty-one characters, which is one more than a title may be.."
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Invalid -Title - 81 characters, 80 at most."
+        ]
+      }
+    },
+    {
+      "id": "refuse-line-break",
+      "from": "Draft",
+      "to": "Draft",
+      "write": false,
+      "arguments": {
+        "title": "two\nlines"
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Invalid -Title - it is one line, with no tab or other control character."
+        ]
+      }
+    }
+  ]
+}

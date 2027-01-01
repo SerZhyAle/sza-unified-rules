@@ -1,0 +1,66 @@
+{
+  "check": 28,
+  "name": "evidence durable",
+  "vectors": [
+    {
+      "id": "pass-cites-own-folder",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0",
+          "- actual output in PLAN/VEC-0001_vector/attachments/a.log"
+        ]
+      },
+      "files": {
+        "PLAN/VEC-0001_vector/attachments/a.log": [
+          "PASS"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> Implemented: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-cites-missing-scratch",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0",
+          "- actual output in temp/VEC-0001/missing.log"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Implemented (check-evidence-durable.ps1):",
+          "FAIL VEC-0001",
+          "- PLAN/VEC-0001_vector.md:9: - actual output in temp/VEC-0001/missing.log",
+          "",
+          "Spec 'VEC-0001' cites evidence in temp/, which is disposable.",
+          "A closed spec must keep its audit trail verifiable. For each line above:",
+          "  1. move the artifact into PLAN/VEC-0001_<slug>/ and cite it there (max 64 KB per file), or",
+          "  2. reduce it to the verdict-bearing extract and move that, or",
+          "  3. replace it with a reproducing command plus its expected result.",
+          "A mention that carries no verdict (draft script, .bak, context illustration)",
+          "can simply be dropped from the closed spec.",
+          "",
+          "Cannot set 'VEC-0001' to 'Implemented': check-evidence-durable.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

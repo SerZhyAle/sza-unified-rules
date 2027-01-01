@@ -5,7 +5,9 @@
       1. -Json: state, lag and counts, including a legacy exclusive entry in a shared log.
       2. -EmitSpec: `behind (breaking)` in the owed table; the unread row is listed and has no section of its own.
       3. -FailOnLag: exit 0 when the only lagging row is unread, exit 1 when a row is behind.
-    Touches a throwaway catalog under the system temp folder only; the real catalog is never read. Four child
+      4. -Product with a key that the portfolio registry does not list: exactly the rows of that key, and a line that
+         says so; no text match.
+    Touches a throwaway catalog under the system temp folder only; the real catalog is never read. Five child
     processes. Takes -KeepScratch to leave the folder for inspection.
     #>
 [CmdletBinding()]
@@ -49,6 +51,8 @@ try {
         '| `FIXB` | lag major | C | - | 1.4 | 2026-10-01 |'
         '| `FIXC` | lag unlogged | C | - | 0.1 | 2026-10-01 |'
         '| `FIXD` | lag exclusive | C | - | 0.3 | 2026-10-01 |'
+        '| `FIXC` | new-key (tool) | P | 0.2 | - | 2026-10-01 |'
+        '| `FIXC` | the new-key site | C | - | 0.2 | 2026-10-01 |'
     ) | Set-Content (Join-Path $catalog '_meta/REGISTRY.md')
     @(
         '| Date | Version | Kind | What changed |'
@@ -89,6 +93,14 @@ try {
         Assert-That (-not $r.output.Contains('to 0.4  (lag unread)')) 'the unread row got a section of its own'
         Assert-That ($r.output.Contains('to 0.4  (lag additive)')) 'the additive row lost its section'
         Assert-That ($r.output.Contains('to 0.4  (lag exclusive)') -and $r.output.Contains('`FIXD` only. Extra optional field.')) 'the exclusive entry was lost from its own contract'
+    }
+    Test-Case 'an unregistered key selects its own rows' {
+        New-Item -ItemType Directory -Force -Path (Join-Path $catalog '_portfolio') | Out-Null
+        '{"repos":[{"key":"known"}]}' | Set-Content (Join-Path $catalog '_portfolio/repos.json')
+        $r = Invoke-Lag @('-PortfolioRoot', (Join-Path $catalog '_portfolio'), '-Product', 'new-key', '-EmitSpec')
+        Assert-That ($r.code -eq 0) "exit $($r.code): $($r.output)"
+        Assert-That ($r.output.Contains("'new-key' is not registered in the portfolio registry")) 'the spec does not say the key is unregistered'
+        Assert-That ($r.output.Contains('new-key (tool)') -and -not $r.output.Contains('the new-key site')) "wrong rows: $($r.output)"
     }
     Test-Case 'FailOnLag: unread alone exits 0, behind exits 1' {
         Assert-That ((Invoke-Lag @('-Product', 'lag unread', '-FailOnLag')).code -eq 0) 'an unread row failed -FailOnLag'

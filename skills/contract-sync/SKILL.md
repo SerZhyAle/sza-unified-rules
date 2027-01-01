@@ -91,7 +91,7 @@ evidence is - a ticket, an audit, a progress record of this repository, which is
 
 **Edit this product's rows only.** Another product's row, and another product's contract, are amended by
 written proposal, never by edit. Every contract is sealed (since 2026-10-07), drafts included: only its owner
-edits it, so a draft this product merely consumes is not this product's to supplement. A row you cannot verify honestly stays `pending` with a note naming what
+edits it. The owner itself changes by a canon ticket (`_meta\RULES.md` section 16). A row you cannot verify honestly stays `pending` with a note naming what
 is missing - that is a correct answer, and the registry is designed to carry it.
 
 **The registry is a hand-edited file with many writers and no lock.** Copy it to `temp/` before the first

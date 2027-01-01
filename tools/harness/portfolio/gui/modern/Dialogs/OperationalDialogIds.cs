@@ -20,6 +20,7 @@ namespace PQShell.Modern.Dialogs
         public const string OpenProblems = "pqshell-dialog-report-problems";
         public const string DryRunPreview = "pqshell-dialog-report-dryrun";
         public const string About = "pqshell-dialog-about";
+        public const string SessionLaunch = "pqshell-dialog-session-launch";
 
         public const string HelpLimits = "dialog.provider-limits";
         public const string HelpProviders = "dialog.providers";
@@ -31,7 +32,9 @@ namespace PQShell.Modern.Dialogs
         public const string HelpOpenProblems = "dialog.report-problems";
         public const string HelpDryRunPreview = "dialog.report-dryrun";
         public const string HelpAbout = "dialog.about";
+        public const string HelpSessionLaunch = "dialog.session-launch";
 
+        /// <summary>Windows that open on their own. The session launch window always belongs to a ticket or a project and is not listed.</summary>
         public static IReadOnlyList<OperationalDialogDescriptor> CreateAllDescriptors()
         {
             return new[]

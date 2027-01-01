@@ -1,0 +1,58 @@
+{
+  "check": 14,
+  "name": "block note: questions recorded",
+  "vectors": [
+    {
+      "id": "pass-question-in-open-block",
+      "from": "Draft",
+      "to": "BlockQuestions",
+      "note": "Q: Which name?",
+      "write": false,
+      "ticket": {
+        "spec": [
+          "### Questions (v1, 2026-01-02)",
+          "- Q: Which name?"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockQuestions: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-malformed-question-line",
+      "from": "Draft",
+      "to": "BlockQuestions",
+      "note": "Q: Which name?",
+      "write": false,
+      "ticket": {
+        "spec": [
+          "### Questions (v1, 2026-01-02)",
+          "1. Q: Which name?"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockQuestions (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockQuestions: the open '### Questions (v1, 2026-01-02)' block does not match the note.",
+          "",
+          "Malformed question line(s) in the block (must start with '- Q: '):",
+          "  1. Q: Which name?",
+          "",
+          "Missing verbatim note question(s) in the block. Add each as its own line with nothing after it:",
+          "  - Q: Which name?",
+          "",
+          "The status writer matches each note 'Q:' character for character against '- Q: <question>' lines",
+          "in a stamped v1 block. Numbering (e.g. '1. Q:') or trailing remarks in brackets break the restore.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockQuestions': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

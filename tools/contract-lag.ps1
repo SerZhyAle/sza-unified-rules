@@ -18,8 +18,10 @@ or `Reads` for a pure consumer - against the contract's current version (the hea
   unparsed   the cell is not one version; the owning project normalizes it (REGISTRY section 2)
 
 With -Product <key> -EmitSpec the program writes the synchronization spec for the repository whose Product cells
-start with that key (REGISTRY section 2). A value that no row carries as its key is matched by text against the
-rows that carry no key yet, as before, and the output says so. Per contract, the spec lists
+start with that key (REGISTRY section 2). A key that is not in the portfolio registry yet - a project that already
+owns or adopts a contract (RULES.md section 16) - selects the rows whose Product cell is that key, and the output says
+so. Any other value that no row carries as its key is matched by text against the rows that carry no key yet, as
+before, and the output says so. Per contract, the spec lists
 the document-log entries between the product's version and the current one,
 each with its kind and what it obliges, and the definition of done. The spec is handed to that product's own
 session; this program never edits a registry row or another repository.
@@ -174,7 +176,11 @@ try {
     if ($Product) {
         $carried = @($result | ForEach-Object key | Where-Object { $_ } | Sort-Object -Unique)
         $byKey = @($result | Where-Object { $_.key -and $_.key -ceq $Product })
+        $byCell = @(if ($knownKeys.Count -gt 0 -and $Product -cmatch '^[a-z][a-z0-9-]*$') {
+            $result | Where-Object { -not $_.key -and $_.product -cmatch "^$Product(?:\s+\(.*\))?$" }
+        })
         if ($byKey.Count -gt 0) { $result = $byKey; $matchedBy = 'key' }
+        elseif ($byCell.Count -gt 0) { $result = $byCell; $matchedBy = 'unregistered' }
         else {
             # Not a key any row carries: the text match this program always had, over the rows that carry no key
             # yet, so a caller that still passes a product's name gets the rows it always got.
@@ -188,6 +194,9 @@ try {
         }
     }
     $textNote = ($matchedBy -eq 'text' -and $knownKeys.Count -gt 0)
+    $unregisteredNote = if ($matchedBy -eq 'unregistered') {
+        "'$Product' is not registered in the portfolio registry; its rows were read by their Product cell."
+    }
 
     # ------------------------------------------------------------------ the spec
 
@@ -293,6 +302,7 @@ try {
         $null = $sb.AppendLine("Generated $today by tools/contract-lag.ps1 from the registry and the contracts' document logs.")
         $null = $sb.AppendLine('For the project session that owns the product: it files this as its own ticket, edits its own registry')
         $null = $sb.AppendLine('rows and its own code, and nobody does either on its behalf. Surfaces covered: ' + ($names -join '; ') + '.')
+        if ($unregisteredNote) { $null = $sb.AppendLine().AppendLine($unregisteredNote) }
         if ($textNote) {
             $null = $sb.AppendLine()
             $null = $sb.AppendLine("Selected by text: '$Product' is not a repository key that any row carries, so a row of this product")
@@ -465,6 +475,7 @@ try {
         if ($lag.Count -gt 0) {
             $lag | Format-Table product, contract, state, lag, synced, current, verified -AutoSize | Out-String -Width 220
         }
+        if ($unregisteredNote) { $unregisteredNote; '' }
         if ($textNote) { "matched by text: '$Product' is not a repository key that any row carries (REGISTRY section 2)"; '' }
         $unkeyed = @($result | Where-Object { -not $_.key })
         if ($knownKeys.Count -gt 0 -and $unkeyed.Count -gt 0) {

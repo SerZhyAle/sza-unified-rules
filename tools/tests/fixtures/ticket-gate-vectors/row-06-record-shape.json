@@ -1,0 +1,51 @@
+{
+  "check": 6,
+  "name": "record shape",
+  "vectors": [
+    {
+      "id": "pass-whole-record",
+      "from": "Draft",
+      "to": null,
+      "write": true,
+      "arguments": {
+        "priority": 60
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "VEC-0001 Draft -> Draft"
+        ]
+      }
+    },
+    {
+      "id": "refuse-file-outside-pattern",
+      "from": "Draft",
+      "to": null,
+      "write": true,
+      "arguments": {
+        "file": "notes/VEC-0001_vector.md"
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Invalid file path 'notes/VEC-0001_vector.md' - must match ^PLAN/(?:DONE/)?VEC-\\d{4}_[a-z0-9-]+\\.md$ (no '_spec_' segment)."
+        ]
+      }
+    },
+    {
+      "id": "refuse-quote-in-name",
+      "from": "Draft",
+      "to": null,
+      "write": true,
+      "arguments": {
+        "name": "a \"quoted\" name"
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Invalid name 'a \"quoted\" name' for VEC-0001 - a name must not contain a quote, a backslash or a control character (a mis-bound argument fragment is the usual source)."
+        ]
+      }
+    }
+  ]
+}

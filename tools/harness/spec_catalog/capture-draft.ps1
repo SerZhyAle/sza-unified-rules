@@ -144,6 +144,21 @@ if ($Help) {
     exit $LASTEXITCODE
 }
 
+# CANONR-1547: while the write mode of this project is `program`, the resident ticket program makes the ticket or the
+# batch (this same script, in its warm process). No answer or any error: the code below runs as before. A preview
+# (-WhatIf) stays here.
+$programAnswer = $null
+if (-not $WhatIfPreference) {
+    try {
+        . (Join-Path $PSScriptRoot '..\lib\ticket-write-client.ps1')
+        $programAnswer = Get-SzaProgramNew -Harness (Split-Path -Parent $PSScriptRoot) -Action capture -Bound $PSBoundParameters
+    } catch { $programAnswer = $null }
+}
+if ($null -ne $programAnswer) {
+    Write-SzaProgramAnswer $programAnswer
+    exit ([int]$programAnswer.exit)
+}
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\lib\function-check.ps1')
@@ -256,6 +271,7 @@ if ($isBatch) {
 
     $root = Get-SzaProjectRoot
     $env:SZA_PROJECT_ROOT = $root
+    if (-not $WhatIfPreference) { . (Join-Path $PSScriptRoot '_row-project.ps1'); Initialize-SzaRowTicketFiles }
     $templatePath = Join-Path (Get-SzaPath 'specsDir') 'TICKET_TEMPLATE.md'
     if (-not (Test-SzaFileDoPath -Path $templatePath -PathType Leaf)) {
         $fallback = Join-Path $Script:SzaHarnessRoot 'scaffold/templates/ticket-template.md'
@@ -417,6 +433,7 @@ if (-not $Name) { $Name = $Slug }
 
 $root = Get-SzaProjectRoot
 $env:SZA_PROJECT_ROOT = $root                                # the children resolve the same root
+if (-not $WhatIfPreference) { . (Join-Path $PSScriptRoot '_row-project.ps1'); Initialize-SzaRowTicketFiles }
 # The project's own form wins; a profiled project with no form is captured from the canon's (S0098), the same
 # fallback the plain-capture path takes. The scaffold skill never runs here - its file is read and nothing is
 # created in the project besides the ticket, so gaining an own form stays init-task-flow's call.
@@ -487,7 +504,7 @@ $savedThrottleGuard = $env:SZA_ROBOT_THROTTLE_GUARD
 $env:SZA_ROBOT_THROTTLE_GUARD = '1'
 try {
     # insert.ps1 loads the whole catalog library but keeps the profile this script has read (CANONR-1207).
-    $out = & { Set-StrictMode -Off; $SzaSpecCatalogReuse = New-SzaReuseToken; $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot 'insert.ps1') @insertHash 2>&1 }
+    $out = & { Set-StrictMode -Off; $SzaNewTicketHere = $true; $SzaSpecCatalogReuse = New-SzaReuseToken; $global:LASTEXITCODE = 0; & (Join-Path $PSScriptRoot 'insert.ps1') @insertHash 2>&1 }
 } finally {
     if ($null -eq $savedThrottleGuard) { Remove-Item Env:SZA_ROBOT_THROTTLE_GUARD -ErrorAction SilentlyContinue -WhatIf:$false }
     else { $env:SZA_ROBOT_THROTTLE_GUARD = $savedThrottleGuard }

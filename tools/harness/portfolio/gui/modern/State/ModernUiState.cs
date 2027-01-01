@@ -65,6 +65,16 @@ namespace PQShell.Modern.State
         public string PlatformFilter { get; set; } = ModernUiStateStore.InboxQuizPlatformAll;
     }
 
+    /// <summary>Desktop notification switches. Immutable, because the feeds read it from their own threads.</summary>
+    public sealed record NotificationPreferencesRecord
+    {
+        public bool Enabled { get; init; } = true;
+        public bool MuteNonCritical { get; init; }
+        public bool QuietHoursEnabled { get; init; }
+        public int QuietStartHour { get; init; } = ModernUiStateStore.DefaultQuietStartHour;
+        public int QuietEndHour { get; init; } = ModernUiStateStore.DefaultQuietEndHour;
+    }
+
     public sealed class ModernUiStateData
     {
         public int SchemaVersion { get; set; } = 1;
@@ -114,6 +124,8 @@ namespace PQShell.Modern.State
         public bool SeededFromLegacy { get; set; }
         public WorkbenchPreferencesRecord Workbench { get; set; } = new WorkbenchPreferencesRecord();
         public InboxQuizPreferencesRecord InboxQuiz { get; set; } = new InboxQuizPreferencesRecord();
+        /// <summary>Null only in a file older than the setting; loading fills it from the classic panel.</summary>
+        public NotificationPreferencesRecord? Notifications { get; set; }
         public Dictionary<string, PlacementRecord> Placements { get; set; } = new Dictionary<string, PlacementRecord>(StringComparer.Ordinal);
         public Dictionary<string, NavStateRecord> NavStates { get; set; } = new Dictionary<string, NavStateRecord>(StringComparer.Ordinal);
         public Dictionary<string, ListStateRecord> ListStates { get; set; } = new Dictionary<string, ListStateRecord>(StringComparer.Ordinal);
@@ -210,6 +222,9 @@ namespace PQShell.Modern.State
         public const string TelemetryCompareModel = "model";
         public const string TelemetryCompareComplexity = "complexity";
         public const string TelemetryCompareRepo = "repo";
+
+        public const int DefaultQuietStartHour = 22;
+        public const int DefaultQuietEndHour = 8;
 
         public const string InboxQuizSortImpact = "Impact";
         public const string InboxQuizSortOldest = "Oldest";
@@ -670,6 +685,18 @@ namespace PQShell.Modern.State
             return iq;
         }
 
+        public static int NormalizeHour(int hour) => ((hour % 24) + 24) % 24;
+
+        public static NotificationPreferencesRecord NormalizeNotifications(NotificationPreferencesRecord? rec)
+        {
+            NotificationPreferencesRecord value = rec ?? new NotificationPreferencesRecord();
+            return value with
+            {
+                QuietStartHour = NormalizeHour(value.QuietStartHour),
+                QuietEndHour = NormalizeHour(value.QuietEndHour)
+            };
+        }
+
         public static int NormalizeWorkbenchTimelineWidth(int value)
         {
             if (value <= 0)
@@ -811,6 +838,7 @@ namespace PQShell.Modern.State
             state.FlowBoardProjectFilter = NormalizeFlowBoardProjectFilter(state.FlowBoardProjectFilter);
             state.Workbench = NormalizeWorkbench(state.Workbench);
             state.InboxQuiz = NormalizeInboxQuiz(state.InboxQuiz);
+            state.Notifications = NormalizeNotifications(state.Notifications);
             state.Placements ??= new Dictionary<string, PlacementRecord>(StringComparer.Ordinal);
             if (state.Placements.TryGetValue(ExternalControlPlacementKey, out PlacementRecord? extBounds))
             {
@@ -840,6 +868,10 @@ namespace PQShell.Modern.State
                     ModernUiStateData? parsed = JsonSerializer.Deserialize<ModernUiStateData>(json, SerializerOptions);
                     if (parsed != null)
                     {
+                        if (parsed.Notifications == null)
+                        {
+                            SeedNotifications(parsed, rootOverride);
+                        }
                         return Normalize(parsed);
                     }
                 }
@@ -878,6 +910,51 @@ namespace PQShell.Modern.State
 
             string json = JsonSerializer.Serialize(normalized, SerializerOptions);
             AtomicFile.WriteAllBytes(modernPath, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(json));
+        }
+
+        // The file is older than the notification settings: take the classic panel's once and keep them here.
+        private static void SeedNotifications(ModernUiStateData target, string? rootOverride)
+        {
+            string legacyPath = GetLegacyStatePath(rootOverride);
+            if (!File.Exists(legacyPath))
+            {
+                return;
+            }
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(ReadSharedText(legacyPath));
+                target.Notifications = ReadLegacyNotifications(doc.RootElement);
+                Save(target, rootOverride);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+            {
+                // The next start reads the classic file again.
+            }
+        }
+
+        private static NotificationPreferencesRecord ReadLegacyNotifications(JsonElement root)
+        {
+            var defaults = new NotificationPreferencesRecord();
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return defaults;
+            }
+            return new NotificationPreferencesRecord
+            {
+                Enabled = ReadBool(root, "NotificationsEnabled", defaults.Enabled),
+                MuteNonCritical = ReadBool(root, "MuteNonCritical", defaults.MuteNonCritical),
+                QuietHoursEnabled = ReadBool(root, "QuietHoursEnabled", defaults.QuietHoursEnabled),
+                QuietStartHour = TryReadInt(root, "QuietStartHour", out int start) ? start : defaults.QuietStartHour,
+                QuietEndHour = TryReadInt(root, "QuietEndHour", out int end) ? end : defaults.QuietEndHour
+            };
+        }
+
+        private static bool ReadBool(JsonElement obj, string propertyName, bool fallback)
+        {
+            return obj.TryGetProperty(propertyName, out JsonElement el)
+                && (el.ValueKind == JsonValueKind.True || el.ValueKind == JsonValueKind.False)
+                    ? el.GetBoolean()
+                    : fallback;
         }
 
         private static void TrySeedFromLegacy(string legacyPath, ModernUiStateData target)
@@ -939,6 +1016,7 @@ namespace PQShell.Modern.State
                     };
                 }
 
+                target.Notifications = ReadLegacyNotifications(root);
                 target.SeededFromLegacy = true;
             }
             catch

@@ -28,32 +28,8 @@ pins it by itself), a priority number, `pin`/`первым` (put any other ticke
 
 ## Step 0 - Resolve the plugin root
 
-```powershell
-$sza = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else {
-    $cfg = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
-    $rec = "$cfg/plugins/installed_plugins.json"
-    $cands = @()
-    if (Test-Path -LiteralPath $rec) {
-        $c = ((Get-Content -LiteralPath $rec -Raw | ConvertFrom-Json).plugins.'sza@sza-unified-rules' |
-            Sort-Object lastUpdated -Descending | Select-Object -First 1).installPath
-        if ($c -and (Test-Path -LiteralPath $c)) { $cands += $c }
-    }
-    $agy = Join-Path $HOME '.gemini/config/plugins/sza'
-    if (Test-Path -LiteralPath $agy) {
-        $t = (Get-Item -LiteralPath (Join-Path $agy 'tools') -ErrorAction SilentlyContinue).Target | Select-Object -First 1
-        $a = if ($t) { Split-Path -Parent $t } else { $agy }
-        if (Test-Path -LiteralPath $a) { $cands += $a }
-    }
-    $cands | Sort-Object {
-        $v = Join-Path $_ 'CANON_VERSION'
-        if (Test-Path -LiteralPath $v) { try { [version]((Get-Content -LiteralPath $v -Raw).Trim()) } catch { [version]'0.0.0.0' } } else { [version]'0.0.0.0' }
-    } -Descending | Select-Object -First 1
-}
-"$sza"
-```
-
-`CLAUDE_PLUGIN_ROOT` is not exported into a tool shell. **Print the resolved path and paste it literally** into the
-command in Step 3. The script is `<root>/tools/harness/portfolio/spec-draft.ps1`.
+The same resolution as [spec-all](../spec-all/SKILL.md) Step 0. **Print the resolved path and paste it literally** into
+the command in Step 3. The script is `<root>/tools/harness/portfolio/spec-draft.ps1`.
 
 ## Step 1 - Decide four things, and say them in one line
 
@@ -72,6 +48,8 @@ command in Step 3. The script is `<root>/tools/harness/portfolio/spec-draft.ps1`
    grade. A capture never researches to find the grade.
 4. **Dedup.** When the text carries an error class, an exception or a distinctive symptom, pass it as
    `-DedupQuery "<that>"`. Several distinct problems in one message -> one capture each.
+   To look for an existing ticket first, ask the [ticket program](../spec-to-audit/SKILL.md#ticket-questions)
+   (`pqtickets search <words>`) instead of reading ledgers or ticket files.
 
 **Release-prep switch.** A task whose subject is a full run (interface matrix, scenario walk or campaign, load
 or soak run, inventing scenarios) or only documentation and pictures, in a product with releases, is filed with

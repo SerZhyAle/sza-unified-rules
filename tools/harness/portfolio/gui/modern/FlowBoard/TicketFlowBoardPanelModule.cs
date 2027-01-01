@@ -460,10 +460,19 @@ namespace PQShell.Modern.FlowBoard
             {
                 _refreshTimer.Start();
             }
+            // The timer covers runs and workers; a ticket change told by the program refreshes at once.
+            PQShell.Modern.Data.TicketLedgerSource.Changed -= OnLedgerChanged;
+            PQShell.Modern.Data.TicketLedgerSource.Changed += OnLedgerChanged;
+        }
+
+        private void OnLedgerChanged()
+        {
+            _refreshTimer?.Dispatcher.BeginInvoke(new Action(() => OnRefreshTimerTick(this, EventArgs.Empty)));
         }
 
         private void StopRefreshTimer()
         {
+            PQShell.Modern.Data.TicketLedgerSource.Changed -= OnLedgerChanged;
             if (_refreshTimer == null)
             {
                 return;

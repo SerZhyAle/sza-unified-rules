@@ -1,0 +1,86 @@
+{
+  "check": 30,
+  "name": "capability reminder (advisory)",
+  "vectors": [
+    {
+      "id": "pass-reminder-printed",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## 8. User impact",
+          "",
+          "The list now shows a new column with the size of each item.",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "watch": [
+        "docs/ALL_FEATURES.jsonl"
+      ],
+      "files": {
+        "docs/ALL_FEATURES.jsonl": [
+          "{\"spec\":\"VEC-0002\"}"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "",
+          "  reminder: VEC-0001 declares user-visible impact in section 8 and has no ALL_FEATURES record.",
+          "  If something user-facing shipped, record it - close-and-log.ps1 -FuncOp ADD|CHANGE|FIX",
+          "  -FuncDesc .. -FeatArea .. -FeatName .. -FeatFlavors .., or pwsh -NoProfile -File <harness>\\all_features\\add.ps1.",
+          "  Nothing shipped? Then section 8 is stale - say so there. This never blocks the close (S1665).",
+          "",
+          "CHECK PASS VEC-0001 In Progress -> Implemented: no gate refuses; nothing was written."
+        ],
+        "files": {
+          "docs/ALL_FEATURES.jsonl": [
+            "{\"spec\":\"VEC-0002\"}"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pass-recorded-no-reminder",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## 8. User impact",
+          "",
+          "The list now shows a new column with the size of each item.",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "watch": [
+        "docs/ALL_FEATURES.jsonl"
+      ],
+      "files": {
+        "docs/ALL_FEATURES.jsonl": [
+          "{\"spec\":\"VEC-0001\"}"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> Implemented: no gate refuses; nothing was written."
+        ],
+        "files": {
+          "docs/ALL_FEATURES.jsonl": [
+            "{\"spec\":\"VEC-0001\"}"
+          ]
+        }
+      }
+    }
+  ]
+}

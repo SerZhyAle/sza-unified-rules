@@ -8,11 +8,13 @@ Checks:
   CTR-META    the governance pages exist under _meta/
   CTR-BLOCK   every domain folder has a README.md with at least one well-formed `contract` header block
   CTR-KEY     every block carries every required key, with a valid value
-  CTR-REG     every block id has a registry row, with the same version and status
+  CTR-REG     every block id has a registry row, with the same version, status and owner
   CTR-FOLDER  every registry row points at a folder that exists
   CTR-LINK    relative markdown links inside the catalog resolve
   CTR-PATH    no Windows path inside markdown link parentheses (the backslashes vanish silently)
   CTR-PROP    every PROPOSAL-*.md carries the status line of RULES.md section 7; the open ones are listed
+  CTR-SCHEME  every <domain>/scheme/ folder passes the static check of its flow schemes and registries
+              (lib/flow-scheme.ps1): format known, every name a rule uses exists, patterns compile
   CTR-STALE   how many adoption rows are still unverified (informational)
   CTR-LAG     how many adoption rows are behind their contract, from tools/contract-lag.ps1 (informational)
   CTR-NOTE    how many adoption rows carry a Notes cell above the size the registry states (informational)
@@ -27,9 +29,10 @@ Usage:
   pwsh -File tools/check-contracts.ps1 -Json | ConvertFrom-Json
   pwsh -File tools/check-contracts.ps1 -Render
 
--Render writes instead of checking: the version and the status of every README header block go into REGISTRY.md
-section 1 (two cells per row, in place, never a lower version) and the root README table gets the Id cell of each
-row and one new row per domain that has none. Exit 0, or 1 when a row was refused. Copy REGISTRY.md aside first.
+-Render writes instead of checking: the version, the status and the owner of every README header block go into
+REGISTRY.md section 1 (three cells per row, in place, never a lower version; the owner without its path) and the
+root README table gets the Id cell of each row and one new row per domain that has none. Exit 0, or 1 when a row
+was refused. Copy REGISTRY.md aside first.
 #>
 [CmdletBinding()]
 param(
@@ -121,8 +124,8 @@ try {
 
     # ------------------------------------------------------------------ -Render
 
-    # The header block in a domain README is the one writer of a contract's version and status (RULES.md
-    # section 4). -Render copies both into REGISTRY.md section 1 and keeps the root README table complete,
+    # The header block in a domain README is the one writer of a contract's version, status and owner (RULES.md
+    # sections 4 and 16). -Render copies them into REGISTRY.md section 1 and keeps the root README table complete,
     # then exits without running the checks. The registry is patched cell by cell: no line is added, removed
     # or reordered, a version is never lowered, and a row whose id has no README block is left alone.
     if ($Render) {
@@ -150,6 +153,7 @@ try {
                     $col[$n] = [array]::IndexOf($names, $n)
                     if ($col[$n] -lt 0) { throw "registry: missing '$n' column at line $($i + 1)" }
                 }
+                $col['Owner'] = [array]::IndexOf($names, 'Owner')   # optional: -1 leaves the owner alone
                 continue
             }
             if (-not $col -or $names[$col.Id] -notmatch '^[A-Z][A-Z0-9-]*$') { continue }
@@ -171,6 +175,10 @@ try {
             }
             if ($old -ne $b.version) { $raw[$col.Version] = " $($b.version) "; $regChanged++ }
             if ($raw[$col.Status].Trim() -ne $b.status) { $raw[$col.Status] = " $($b.status) "; $regChanged++ }
+            $ownerName = Get-SzaContractOwnerName $b.owner
+            if ($col.Owner -ge 0 -and $ownerName -and (Get-SzaContractOwnerName $raw[$col.Owner]) -cne $ownerName) {
+                $raw[$col.Owner] = " $ownerName "; $regChanged++
+            }
             $regLines[$i] = $raw -join '|'
         }
         if ($regChanged -gt 0) { Write-ContractText $regFile ($regLines -join "`n") }
@@ -246,6 +254,7 @@ try {
                     if ($cells['Folder'] -match '\[`([^`]+)`\]') { $folder = $Matches[1].Trim('/') }
                     $registry[$id] = [pscustomobject]@{
                         version = $cells['Version']; status = $cells['Status']; folder = $folder; line = $row.line
+                        owner = Get-SzaContractOwnerName $cells['Owner']
                     }
                 }
                 '^Adoption' {
@@ -364,6 +373,11 @@ try {
                     Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
                         -Message "status $($kv['status']) here, $($row.status) in the registry - the block is the writer: run check-contracts.ps1 -Render, or correct the block if the registry is right"
                 }
+                # A registry without an Owner column has nothing to compare.
+                if ($kv['owner'] -and $row.owner -and $row.owner -cne (Get-SzaContractOwnerName $kv['owner'])) {
+                    Add-Finding -Id 'CTR-REG' -Severity 'error' -Path "$domainName/README.md" -Line $lineNo `
+                        -Message "owner $(Get-SzaContractOwnerName $kv['owner']) here, $($row.owner) in the registry - the block is the writer: run check-contracts.ps1 -Render; an owner changes only by a transfer (RULES.md section 16)"
+                }
             }
         }
     }
@@ -475,6 +489,19 @@ try {
     }
     if ($openProposals.Count -gt 0) {
         Add-Finding -Id 'CTR-PROP' -Severity 'warn' -Path '_meta/RULES.md' -Message ("$($openProposals.Count) open proposal(s) await a decision: " + ($openProposals -join ', '))
+    }
+
+    # ------------------------------------------------------------------ CTR-SCHEME
+
+    $schemeDirs = @(foreach ($domain in $domains) { Join-Path $domain 'scheme' })
+    $schemeExists = @(Test-SzaFileDoPaths -Path $schemeDirs)
+    for ($si = 0; $si -lt $schemeDirs.Count; $si++) {
+        if (-not $schemeExists[$si]) { continue }
+        . (Join-Path $PSScriptRoot 'lib/flow-scheme.ps1')
+        $schemeRel = Get-RelativePath $schemeDirs[$si]
+        foreach ($f in @(Test-SzaFlowScheme -SchemeDir $schemeDirs[$si])) {
+            Add-Finding -Id 'CTR-SCHEME' -Severity 'error' -Path "$schemeRel/$($f.file)" -Message $f.message
+        }
     }
 
     # ------------------------------------------------------------------ CTR-SIZE

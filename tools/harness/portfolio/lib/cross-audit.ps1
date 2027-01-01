@@ -546,7 +546,7 @@ function Select-PqCrossAuditAgent {
             continue
         }
         # Candidate is structurally eligible; check temporary availability.
-        if (@($Skip) -ccontains $name) {
+        if (@($Skip) -ccontains $name -or (Test-PqOwnerWindow $name)) {
             $fallbacks.Add(@{ from = $name; why = 'stopped' })
             $hasTempUnavailable = $true
             continue
@@ -634,7 +634,7 @@ function Select-PqCrossAuditAgent {
                 if (-not $prompt.ok) {
                     $fallbacks.Add(@{ from = $ImplementerAgent; why = $prompt.why })
                 }
-                elseif (@($Skip) -ccontains $ImplementerAgent) {
+                elseif (@($Skip) -ccontains $ImplementerAgent -or (Test-PqOwnerWindow $ImplementerAgent)) {
                     $fallbacks.Add(@{ from = $ImplementerAgent; why = 'stopped' })
                     $hasTempUnavailable = $true
                 }

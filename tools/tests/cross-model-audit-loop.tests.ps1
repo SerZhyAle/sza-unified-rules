@@ -45,6 +45,7 @@ if (-not (Get-Command Get-PqCrossAuditSummary -ErrorAction Ignore)) { throw 'loo
 . (Join-Path $pqLib 'inbox-spool.ps1')
 . (Join-Path $pqLib 'inbox-drain.ps1')
 . (Join-Path $pqLib 'releases.ps1')
+. (Join-Path $pqLib 'status-cache.ps1')
 . (Join-Path $pqLib 'console.ps1')
 
 $utf8 = [Text.UTF8Encoding]::new($false)

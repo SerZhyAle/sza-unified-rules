@@ -614,13 +614,23 @@ if (-not $claude -and -not $script:SessionHostConfig.Enabled) {
 $preflight = (Get-SzaHarnessScript 'spec_catalog/spec-next-preflight.ps1')
 $select = (Get-SzaHarnessScript 'spec_catalog/select.ps1')
 # CANONR-0674: the runner's own status looks are marked in the command timings log.
+# CANONR-1525: the ticket program answers with the same row and no process starts; select.ps1 when it cannot say.
 function Invoke-RunnerStatusLook([string] $Id) {
+    $row = if ($ticketProject) { Get-SzaTicketRow -Project $ticketProject -Id $Id } else { $null }
+    if ($row) { return $row }
     $saved = $env:SZA_CMD_TIMING_ORIGIN
     $env:SZA_CMD_TIMING_ORIGIN = 'runner'
     try { & pwsh -NoProfile -File $select -Id $Id -Format json 2>$null | Out-String }
     finally { $env:SZA_CMD_TIMING_ORIGIN = $saved }
 }
 $update = (Get-SzaHarnessScript 'spec_catalog/update.ps1')
+# CANONR-1539: the watch of a pass learns of a change from the resident program; without it, the status looks above.
+$ticketEngine = (Get-SzaHarnessScript 'lib/ticket-engine.ps1')
+$ticketProject = ''
+if ([IO.File]::Exists($ticketEngine)) {
+    . $ticketEngine
+    $ticketProject = Get-SzaTicketProjectKey $RepoRoot
+}
 $skipCache = (Get-SzaHarnessScript 'spec_catalog/skip-cache.ps1')
 $leaseScript = (Get-SzaHarnessScript 'locks/ticket-lease.ps1')
 $requiredScripts = @($preflight, $select, $update)
@@ -975,6 +985,19 @@ function Get-TicketStatus {
     }
 }
 
+# The two looks of a pass watch (CANONR-1539): no process while the program answers, the present ones otherwise.
+function Get-WatchedTicketStatus([string] $Id) {
+    $look = if ($ticketProject) { Get-SzaTicketLook -Project $ticketProject -Id $Id } else { $null }
+    if ($look) { return $look.status }
+    return Get-TicketStatus -Id $Id
+}
+
+function Get-WatchedStepMarkCount([string] $Id) {
+    $look = if ($ticketProject) { Get-SzaTicketLook -Project $ticketProject -Id $Id } else { $null }
+    if ($look) { return $look.steps }
+    return Get-TicketStepMarkCount -Id $Id
+}
+
 function Get-NextQueuedTicket {
     param(
         [string[]] $Exclude,
@@ -1302,9 +1325,11 @@ function Get-TicketStepMarkCount {
         yet" is a child that may still earn an extension.
 
         Both plan layouts count (TASK-FLOW 0.71 section 47 item E): the tactical folder's
-        PHASE_*__*.md files, or the compact strategic spec file itself when there is no folder.
-        The tick shape is spec_catalog/plan-tick.ps1's own - one writer, one reader, so a change to
-        the marker cannot silently stop being observed here.
+        PHASE_*__*.md files and the strategic spec file itself. The spec is read beside the folder,
+        because a compact ticket may have a folder that holds only attachments or evidence.
+        The two tick shapes are spec_catalog/plan-tick.ps1's own (the Status line of a phase step, the
+        `- [x] **Step N` bullet of a compact plan) - one writer, one reader, so a change to the marker
+        cannot silently stop being observed here.
     #>
     param([string] $Id)
     try {
@@ -1316,17 +1341,14 @@ function Get-TicketStepMarkCount {
         if (Test-SzaFileDoPath -Path $folder -PathType Container) {
             $surfaces = @(Get-SzaFileDoChildFiles -Path $folder -Filter '*.md' |
                 ForEach-Object { $_.FullName })
-        } elseif (Test-SzaFileDoPath -Path $specFile -PathType Leaf) {
-            # Compact layout: the steps live inline in the strategic spec file itself.
-            $surfaces = @($specFile)
-        } else {
-            return $null
         }
+        if (Test-SzaFileDoPath -Path $specFile -PathType Leaf) { $surfaces += $specFile }
+        if ($surfaces.Count -eq 0) { return $null }
         $done = 0
         foreach ($surface in $surfaces) {
             try {
                 foreach ($line in @(Get-SzaFileDoTextLines -Path $surface)) {
-                    if ($line -match '^\*\*Status:\*\*\s*`\[x\]`') { $done++ }
+                    if ($line -match '^\*\*Status:\*\*\s*`\[x\]`|^\s*-\s*\[x\]\s*\*{0,2}Step\s+\d') { $done++ }
                 }
             } catch { }
         }
@@ -2455,8 +2477,8 @@ while ($true) {
                     -LeaseDir (Get-LeaseStoreDir) `
                     -HaltMarkerPath $haltMarkerFile `
                     -SecretValues $passEnvBundle.SecretValues `
-                    -GetTicketStatusCallback { param($tid) Get-TicketStatus -Id $tid } `
-                    -GetStepMarkCountCallback { param($tid) Get-TicketStepMarkCount -Id $tid } `
+                    -GetTicketStatusCallback { param($tid) Get-WatchedTicketStatus -Id $tid } `
+                    -GetStepMarkCountCallback { param($tid) Get-WatchedStepMarkCount -Id $tid } `
                     -UpdateLeaseHeartbeatCallback { param($tid, $ls, $ld, $res) Update-PassLeaseHeartbeat -Id $tid -LeaseScript $ls -LeaseDir $ld -Reservation $res } `
                     -OnLogPathChanged {
                         param($newLogPath)
@@ -2812,8 +2834,9 @@ while ($true) {
             # it did before this.
             $deadline = $started.AddMinutes($TimeoutMinutes)
             $transcriptCapDeadline = $started.AddMinutes($MaxTimeoutMinutes)
-            $stepMarks = Get-TicketStepMarkCount -Id $id
+            $stepMarks = Get-WatchedStepMarkCount -Id $id
             $stepMarksAtStart = $stepMarks
+            $watchSince = $null
             $extensions = 0
             $timedOut = $false
             $childTranscriptPath = $null
@@ -2935,11 +2958,15 @@ while ($true) {
                     # A limit that stands still while the run is alive must not turn the last slice into a busy loop.
                     $sliceMs = [Math]::Max($sliceMs, [Math]::Min($pollIntervalMs, 15000))
                 }
-                if ($proc.WaitForExit($sliceMs)) { break }
+                # The wait ends at the slice, the child's exit or a move of the ticket; a $null look was slept as before.
+                $look = $null
+                if ($ticketProject) { $look = Wait-SzaTicketPass -Project $ticketProject -Id $id -Process $proc -SliceMs ([int]$sliceMs) -Since ([ref]$watchSince) }
+                else { $null = $proc.WaitForExit($sliceMs) }
+                if ($proc.HasExited) { break }
 
                 # S0031: When the ticket has left statusBefore for a Block*, Implemented or Verified status
                 # and StatusGraceMinutes have passed, stop the process tree and record the pass as ok.
-                $currentStatus = Get-TicketStatus -Id $id
+                $currentStatus = if ($look) { $look.status } else { Get-TicketStatus -Id $id }
                 if ($currentStatus -and $currentStatus -ne $statusBefore) {
                     $isTerminalOrBlocked = ($currentStatus -like 'Block*') -or ($currentStatus -eq 'Implemented') -or ($currentStatus -eq 'Verified')
                     if ($isTerminalOrBlocked) {
@@ -3007,7 +3034,7 @@ while ($true) {
                 }
 
                 if ($null -ne $stepMarks) {
-                    $now = Get-TicketStepMarkCount -Id $id
+                    $now = if ($look) { $look.steps } else { Get-TicketStepMarkCount -Id $id }
                     if ($null -ne $now -and $now -gt $stepMarks) {
                         $stepMarks = $now
                         $deadline = (Get-Date).AddMinutes($TimeoutMinutes)

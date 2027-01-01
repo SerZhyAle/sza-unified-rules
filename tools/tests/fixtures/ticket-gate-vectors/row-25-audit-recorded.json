@@ -1,0 +1,98 @@
+{
+  "check": 25,
+  "name": "audit recorded",
+  "vectors": [
+    {
+      "id": "pass-verified-with-executed-check",
+      "from": "Implemented",
+      "to": "Verified",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Implemented -> Verified: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-verified-with-open-release",
+      "from": "Implemented",
+      "to": "Verified",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0",
+          "- RELEASE: full build"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Verified (check-audit-recorded.ps1):",
+          "FAIL VEC-0001",
+          "- PLAN/VEC-0001_vector.md: open RELEASE items: 1.",
+          "",
+          "Verified says a check ran and none is left to run (TASK-FLOW 0.48 / 0.72).",
+          "Set the ticket to Implemented and report it as 'Implemented (unrun checks: 1)'.",
+          "Verified is entered after the audit block records each executed check on its own line,",
+          "for example:  - `<command>` - exit 0",
+          "and its Counts line reads RELEASE 0. Never write a line for a command that did not run.",
+          "",
+          "Cannot set 'VEC-0001' to 'Verified': check-audit-recorded.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    },
+    {
+      "id": "refuse-no-audit-block",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Notes",
+          "",
+          "done"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Implemented (check-audit-recorded.ps1):",
+          "FAIL VEC-0001",
+          "- PLAN/VEC-0001_vector.md: carries no '## Last Audit' block.",
+          "",
+          "A ticket is handed on with a verdict, and the verdict lives only in that block.",
+          "Verified says the audit passed; BlockNeedUserTest says the work is ready for the",
+          "owner to observe. Both claim the result covers the task, and neither can be read",
+          "back without the block.",
+          "Do one of:",
+          "  1. closing the ticket - run the audit that produces it:  /spec-check VEC-0001",
+          "  2. parking it for a device test - re-read the task from disk and write the block",
+          "     yourself, mode pre-handoff: coverage per goal, every unobserved criterion as",
+          "     an unticked '- [ ]' line. Do NOT run /spec-check for this: it would flip the",
+          "     ticket out of BlockNeedUserTest and delete the probes the device test needs.",
+          "  3. if the re-read shows the work does not cover the task, that is Partial or",
+          "     Broken with the gap written into the spec - not a handover.",
+          "Implemented, BlockNeedUserTest, and Verified all require a qualifying '## Last Audit' block (TASK-FLOW 0.72).",
+          "",
+          "",
+          "Cannot set 'VEC-0001' to 'Implemented': check-audit-recorded.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

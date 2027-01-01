@@ -1,0 +1,46 @@
+{
+  "check": 10,
+  "name": "approval never returns to Draft",
+  "vectors": [
+    {
+      "id": "pass-approved-moves-on",
+      "from": "BlockQuestions",
+      "to": "Tactical",
+      "write": false,
+      "ticket": {
+        "statusNote": "APPROVE: build the report",
+        "spec": [
+          "### 3.3 Owner inputs (Approval gate)",
+          "",
+          "- **APPROVE:** build the report - approved 2026-01-02"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 BlockQuestions -> Tactical: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-back-to-draft",
+      "from": "BlockQuestions",
+      "to": "Draft",
+      "write": false,
+      "ticket": {
+        "statusNote": "APPROVE: build the report",
+        "spec": [
+          "### 3.3 Owner inputs (Approval gate)",
+          "",
+          "- **APPROVE:** build the report - approved 2026-01-02"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Cannot move 'VEC-0001' from BlockQuestions (APPROVE:) to Draft. Approved specifications promote to Approved; requested changes are edited inline while staying in BlockQuestions, and rejected specifications move to Archived with a valid archive reason."
+        ]
+      }
+    }
+  ]
+}

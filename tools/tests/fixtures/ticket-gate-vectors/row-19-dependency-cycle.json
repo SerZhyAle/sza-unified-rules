@@ -1,0 +1,57 @@
+{
+  "check": 19,
+  "name": "block note: no dependency cycle",
+  "vectors": [
+    {
+      "id": "pass-chain",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "Blocker: VEC-0002",
+      "write": false,
+      "neighbours": [
+        {
+          "id": "VEC-0002",
+          "status": "BlockByOtherTask",
+          "statusNote": "Blocker: VEC-0003"
+        },
+        {
+          "id": "VEC-0003",
+          "status": "In Progress"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockByOtherTask: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-cycle",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "Blocker: VEC-0002",
+      "write": false,
+      "neighbours": [
+        {
+          "id": "VEC-0002",
+          "status": "BlockByOtherTask",
+          "statusNote": "Blocker: VEC-0001"
+        }
+      ],
+      "expect": {
+        "exit": 1,
+        "text": [
+          "block-links: CYCLE VEC-0001 -> VEC-0002 -> VEC-0001",
+          "",
+          "Status gate blocked VEC-0001 -> BlockByOtherTask (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockByOtherTask would close a dependency cycle (path above).",
+          "A named blocker already waits on this ticket. Remove that Blocker: token from the note or the spec.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockByOtherTask': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

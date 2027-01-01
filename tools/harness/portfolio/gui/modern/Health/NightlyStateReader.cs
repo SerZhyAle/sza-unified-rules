@@ -258,8 +258,7 @@ namespace PQShell.Modern.Health
                     return false;
                 }
 
-                using var stream = File.Open(ledger, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
+                using var reader = new StringReader(PQShell.Modern.Data.TicketLedgerSource.ReadText(ledger));
                 while (reader.ReadLine() is string line)
                 {
                     if (!line.Contains(ticket, StringComparison.Ordinal))

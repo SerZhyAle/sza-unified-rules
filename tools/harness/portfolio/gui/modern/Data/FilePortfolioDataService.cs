@@ -429,13 +429,13 @@ namespace PQShell.Modern.Data
             {
                 try
                 {
-                    foreach (string line in ReadSharedText(catalogPath).Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                    foreach (string line in TicketLedgerSource.ReadText(catalogPath).Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
                     {
                         using JsonDocument doc = JsonDocument.Parse(line);
                         JsonElement el = doc.RootElement;
                         if (string.Equals(GetString(el, "id"), id, StringComparison.OrdinalIgnoreCase))
                         {
-                            string specRel = GetString(el, "specFile");
+                            string specRel = GetString(el, "file");
                             if (!string.IsNullOrWhiteSpace(specRel))
                             {
                                 string full = Path.IsPathFullyQualified(specRel)

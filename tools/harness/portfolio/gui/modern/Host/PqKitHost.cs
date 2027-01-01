@@ -306,6 +306,22 @@ namespace PQShell.Modern.Host
             TerminalSettingsChanged?.Invoke(this, EventArgs.Empty);
         }
 
+        public NotificationPreferencesRecord Notifications => ModernUiStateStore.NormalizeNotifications(_state.Notifications);
+
+        public void SetNotifications(NotificationPreferencesRecord value, bool persist = true)
+        {
+            NotificationPreferencesRecord normalized = ModernUiStateStore.NormalizeNotifications(value);
+            if (normalized == _state.Notifications)
+            {
+                return;
+            }
+            _state.Notifications = normalized;
+            if (persist)
+            {
+                ModernUiStateStore.Save(_state, _rootOverride);
+            }
+        }
+
         public void SetVoiceHotkeyEnabled(bool enabled, bool persist = true)
         {
             if (_state.VoiceHotkeyEnabled == enabled)

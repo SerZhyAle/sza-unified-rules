@@ -1,8 +1,9 @@
 #requires -Version 7.0
 <# check-contracts.ps1 -Render and the block-first version map of contract-lag.ps1, on a throwaway catalog.
-   Cases: contract-lag reads the block before the registry row; render raises a version and a status in place;
-   render adds the missing root row and keeps the hand row; a second render changes nothing; render never lowers
-   a version. Touches temp/contract-render/<guid> only, removed at the end unless -KeepScratch.
+   Cases: contract-lag reads the block before the registry row; render raises a version and a status and writes a new
+   owner in place, and leaves an owner cell that differs only by its path; render adds the missing root row and keeps
+   the hand row; a second render changes nothing; render never lowers a version; the check names an owner that differs
+   between the block and the registry. Touches temp/contract-render/<guid> only, removed at the end unless -KeepScratch.
    Codes: 0 pass, 1 fail, 2 could not run. #>
 [CmdletBinding()]
 param([string]$SourceRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent), [switch]$KeepScratch)
@@ -21,8 +22,8 @@ function Invoke-Child([string]$Path, [string[]]$Arguments) {
 function Set-Text([string]$Path, [string[]]$Lines) {
     [System.IO.File]::WriteAllText($Path, (($Lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 }
-function New-Block([string]$Id, [string]$Version, [string]$Status, [string]$Consumers) {
-    @('```contract', "id: $Id", "version: $Version", "status: $Status", 'owner: fixture', 'since: 2026-11-18',
+function New-Block([string]$Id, [string]$Version, [string]$Status, [string]$Consumers, [string]$Owner = 'fixture (P:\path)') {
+    @('```contract', "id: $Id", "version: $Version", "status: $Status", "owner: $Owner", 'since: 2026-11-18',
       'wire: none', "consumers: $Consumers", 'artifacts: none', '```')
 }
 function New-Catalog([string]$Root, [string]$RegistryAlpha) {
@@ -33,7 +34,7 @@ function New-Catalog([string]$Root, [string]$RegistryAlpha) {
         Set-Text (Join-Path $Root "_meta/$name") @('Fixture')
     }
     Set-Text (Join-Path $Root 'alpha/README.md') (@('# Alpha - what alpha decides', '') +
-        (New-Block 'ALPHA' '1.2' 'active' 'prod-a') + @('', 'LEGACY is the long document beside this page.'))
+        (New-Block 'ALPHA' '1.2' 'active' 'prod-a' 'new-owner (P:\new)') + @('', 'LEGACY is the long document beside this page.'))
     Set-Text (Join-Path $Root 'beta/README.md') (@('# Beta thing - what beta decides', '') + (New-Block 'BETA' '0.3' 'draft' 'prod-b'))
     Set-Text (Join-Path $Root 'README.md') @('# Fixture', '', '## The catalog', '',
         '| Function | Folder | Id | What it decides | Who is bound |', '| --- | --- | --- | --- | --- |',
@@ -69,12 +70,12 @@ try {
 
     $first = Invoke-Child $gate @('-CatalogRoot', $cat, '-Render')
     $after = [System.IO.File]::ReadAllText($reg) -split "`n"
-    Test-Case 'render raises a version and a status in place' {
-        Assert-That ($first.code -eq 0 -and $first.output -match 'section 1 - 2 cell\(s\) rewritten, 0 row\(s\) refused') $first.output
+    Test-Case 'render raises a version and a status and writes a new owner in place' {
+        Assert-That ($first.code -eq 0 -and $first.output -match 'section 1 - 3 cell\(s\) rewritten, 0 row\(s\) refused') $first.output
         Assert-That ($after.Count -eq $before.Count) "line count $($before.Count) -> $($after.Count)"
         $moved = @(0..($before.Count - 1) | Where-Object { $before[$_] -cne $after[$_] })
         Assert-That ($moved.Count -eq 1) "lines changed: $($moved -join ', ')"
-        Assert-That ($after[$moved[0]] -ceq '| `ALPHA` | [`alpha/`](../alpha/README.md) | 1.2 | active | 1.1 was the first cell |') $after[$moved[0]]
+        Assert-That ($after[$moved[0]] -ceq '| `ALPHA` | [`alpha/`](../alpha/README.md) | 1.2 | active | new-owner |') $after[$moved[0]]
     }
     Test-Case 'render adds the missing root row and keeps the hand row' {
         $root = [System.IO.File]::ReadAllText($rootFile) -split "`n"
@@ -96,6 +97,14 @@ try {
         $r = Invoke-Child $gate @('-CatalogRoot', $low, '-Render')
         Assert-That ($r.code -eq 1 -and $r.output -match 'refused ALPHA: the registry says 1\.3') $r.output
         Assert-That ($h -eq (Get-FileHash $regLow).Hash) 'the registry was rewritten'
+    }
+    Test-Case 'the check names an owner that differs from the block' {
+        $clean = (Invoke-Child $gate @('-CatalogRoot', $cat)).output
+        Assert-That (-not $clean.Contains('owner ')) "a rendered registry still has an owner finding: $clean"
+        $text = [System.IO.File]::ReadAllText($reg)
+        [System.IO.File]::WriteAllText($reg, $text.Replace('| active | new-owner |', '| active | old-owner |'))
+        $r = Invoke-Child $gate @('-CatalogRoot', $cat)
+        Assert-That ($r.code -eq 1 -and $r.output.Contains('owner new-owner here, old-owner in the registry')) $r.output
     }
 
     $verdict = if ($failed) { 'FAIL' } else { 'PASS' }

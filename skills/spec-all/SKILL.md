@@ -128,7 +128,7 @@ pwsh -NoProfile -WorkingDirectory "<project root>" -File "<root>/tools/harness/s
 ```
 
 One block comes back - `status`, `file`, the tactical phase files, whether a `## Last Audit` exists, `lease`,
-`drift` - read it once.
+`drift` - read it once. Questions about other tickets go to the [ticket program](../spec-to-audit/SKILL.md#ticket-questions).
 
 | Exit | Meaning | Do |
 | --- | --- | --- |

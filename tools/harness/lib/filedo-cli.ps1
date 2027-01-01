@@ -37,7 +37,7 @@ function Use-SzaFileDoM {
     }
     $loaded = $cache[$ck]
     foreach ($n in $loaded.Keys) {
-        Set-Item -LiteralPath "Function:\script:$n" -Value $loaded[$n]
+        Set-Item -LiteralPath "Function:\script:$n" -Value $loaded[$n] -WhatIf:$false
     }
     return $loaded[$Target]
 }
@@ -60,6 +60,12 @@ function Test-SzaFileDoMcpReady {
     if ($null -eq $cli) { return $false }
     $cmp = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     $eOff = ($env:FILEDO_CLI_ENGINE_SERVE -and $env:FILEDO_CLI_ENGINE_SERVE.Trim() -iin $off)
+    $retryAt = $sv.GetValue('global:SzaFileDoResidentRetryAt')
+    if ($null -ne $retryAt -and [DateTime]::UtcNow -ge $retryAt) {
+        $global:SzaFileDoResidentRetryAt = $null
+        $global:SzaFileDoEngineBrokenExe = ''
+        $global:SzaFileDoMcpBrokenExe = ''
+    }
     $eb = [string]$sv.GetValue('global:SzaFileDoEngineBrokenExe')
     $hasEng = (-not $eOff) -and $cli.Ops.Contains('engine serve') -and (-not $eb -or -not [string]::Equals($eb, $cli.Exe, $cmp))
     $mb = [string]$sv.GetValue('global:SzaFileDoMcpBrokenExe')
@@ -81,6 +87,8 @@ function ConvertTo-SzaFileDoJsonString {
     param([AllowNull()][string]$Value)
     if ($null -eq $Value) { return '""' }
     if ($Value -notmatch '[\x00-\x1F"\\]') { return '"' + $Value + '"' }
+    # The character loop below takes hundreds of milliseconds on a whole ledger; Windows PowerShell has no serializer.
+    if ($Value.Length -gt 4096 -and $PSVersionTable.PSVersion.Major -ge 7) { return [System.Text.Json.JsonSerializer]::Serialize($Value, [string]) }
     $sb = [Text.StringBuilder]::new($Value.Length + 2)
     [void]$sb.Append('"')
     for ($i = 0; $i -lt $Value.Length; $i++) {
@@ -148,6 +156,7 @@ function Reset-SzaFileDoCliCache {
     $global:SzaFileDoSingleReadCount = 0
     $global:SzaFileDoEngineBrokenExe = ''
     $global:SzaFileDoMcpBrokenExe = ''
+    $global:SzaFileDoResidentRetryAt = $null
     if ($null -ne $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')) {
         Close-SzaFileDoMcpClient
     }
@@ -330,6 +339,29 @@ function Get-SzaFileDoLastLine([string]$Text) {
     }
     return $null
 }
+function Get-SzaFileDoFullPath([string]$Path) {
+    return [IO.Path]::GetFullPath([IO.Path]::Combine($PWD.ProviderPath, $Path))
+}
+# CANONR-1564: a one-shot write or rename costs a process start (20-25 ms) and a status change makes about ten of them.
+# The warm process of pqtickets sends them to the resident `filedo engine serve` instead. $false = not done here.
+function Invoke-SzaFileDoWarmCall {
+    # CANONR-1569: an empty element is the content of an empty file, such as an archive ledger with no row left.
+    param([Parameter(Mandatory)][string]$Step, [Parameter(Mandatory)][AllowEmptyString()][string[]]$Arguments)
+    try {
+        if ($null -eq $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoMcpClient')) {
+            # A warm process repays the server start at once: no count of single calls before it.
+            $count = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoSingleReadCount')
+            $global:SzaFileDoSingleReadCount = [Math]::Max([int]$count, [int]$global:SzaFileDoMcpAfter)
+        }
+        $client = & (Use-SzaFileDoM 'mc' 'Get-SzaFileDoMcpClient') -NoCount
+        if ($null -eq $client -or [string]$client['Protocol'] -cne 'engine') { return $false }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $answer = & (Use-SzaFileDoM 'mc' 'Invoke-SzaFileDoEngineCall') -Client $client -Arguments $Arguments
+        if ($null -eq $answer -or [string]$answer.Parsed.status -cne 'done' -or [int]$answer.Parsed.exitCode -ne 0) { return $false }
+        Write-SzaFileDoStatRecord -Step $Step -Way filedo -Ms $watch.Elapsed.TotalMilliseconds -Operation $Arguments[0]
+        return $true
+    } catch { return $false }
+}
 function Get-SzaFileDoText {
 [CmdletBinding()]
     param(
@@ -368,6 +400,11 @@ function Set-SzaFileDoText {
         [switch]$TypedError
     )
     $prior = $null
+    if ($Replace -and -not $Bom -and -not $Append -and -not $PSBoundParameters.ContainsKey('Encoding') -and [AppDomain]::CurrentDomain.GetData('SzaTicketWarm')) {
+        # Only a replacing write is safe to repeat below when the answer of this call was lost.
+        $call = @('write-text', (Get-SzaFileDoFullPath $Path), '--text', $Content, '--replace')
+        if (Invoke-SzaFileDoWarmCall -Step 'write-text' -Arguments $call) { return }
+    }
     if (-not $Bom -and -not $PSBoundParameters.ContainsKey('Encoding') -and $null -ne ($cli = Resolve-SzaFileDoCli) -and
         $null -ne ($fast = Get-SzaFileDoFast)) {
         $prior = $fast::WriteText($cli, $PWD.ProviderPath, $Path, $Content, $Replace, $Append)
@@ -382,6 +419,17 @@ function Move-SzaFileDoReplace {
         [Parameter(Mandatory)][string]$Destination
     )
     $prior = $null
+    if ([AppDomain]::CurrentDomain.GetData('SzaTicketWarm')) {
+        $src = Get-SzaFileDoFullPath $Source
+        $dst = Get-SzaFileDoFullPath $Destination
+        # The conditions of the one-shot call: anything else is judged by the code below.
+        if ([IO.File]::Exists($src) -and -not [IO.Directory]::Exists($dst)) { # native-guard: hot-path check matching Fast.MoveReplace
+            $call = @('move', $src, $dst, '--replace', '--permanent', '--yes', '--no-undo')
+            if ((Invoke-SzaFileDoWarmCall -Step 'move-replace' -Arguments $call) -and -not [IO.File]::Exists($src)) { return } # native-guard: hot-path check
+            # A call whose answer was lost may have moved the file.
+            if (-not [IO.File]::Exists($src) -and [IO.File]::Exists($dst)) { return } # native-guard: hot-path check
+        }
+    }
     if ($null -ne ($cli = Resolve-SzaFileDoCli) -and $null -ne ($fast = Get-SzaFileDoFast)) {
         $prior = $fast::MoveReplace($cli, $PWD.ProviderPath, $Source, $Destination)
         if ($null -ne $prior -and $prior.Ok) { return }

@@ -19,6 +19,7 @@ count in passes, tokens and cost, and are left out of every success rate.
 Python 3.10+ stdlib only. Exit codes:
   0  report generated successfully
   2  invalid arguments or missing input file
+  3  another run holds the history lock (it writes the same report); nothing was changed
 """
 
 from __future__ import annotations
@@ -129,27 +130,84 @@ ROBOT_PROMPT_MARKERS = (
 )
 
 
+def _pid_alive(pid: int) -> bool:
+    """Whether a process with this id runs now; an id that cannot be checked counts as running."""
+    if pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+        return True
+    # os.kill(pid, 0) terminates the process on Windows, so ask the kernel.
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER: no such process
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _lock_text(lock_path: Path) -> str:
+    try:
+        return lock_path.read_text(encoding="ascii", errors="ignore").strip()
+    except OSError:
+        return ""
+
+
+def _lock_holder_alive(lock_path: Path) -> bool:
+    first = _lock_text(lock_path).split(" ", 1)[0]
+    return first.isdigit() and _pid_alive(int(first))
+
+
+def _lock_timeout_sec() -> float:
+    try:
+        return max(0.0, float(os.environ.get("SZA_PQ_CHARTS_LOCK_TIMEOUT", "15")))
+    except ValueError:
+        return 15.0
+
+
 @contextlib.contextmanager
 def history_lock(
-    history_path: Path, timeout_sec: float = 15.0, stale_sec: float = 120.0
+    history_path: Path, timeout_sec: float = 15.0, stale_sec: float = 120.0, max_hold_sec: float = 3600.0
 ) -> Iterator[None]:
-    """Cross-process exclusive lock guarding history read-merge-write cycles."""
+    """Cross-process exclusive lock guarding history read-merge-write cycles.
+
+    A lock older than stale_sec is taken over only when its process is gone: on a loaded computer a run
+    took over 7 minutes. Past max_hold_sec it is taken over anyway, because a process id gets reused.
+    """
     lock_path = history_path.with_name(history_path.name + ".lock")
     _fd_mkdir(history_path.parent)
     deadline = time.monotonic() + timeout_sec
     fd: int | None = None
+    own = ""
     while True:
         try:
             fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            payload = f"{os.getpid()} {time.time():.3f}\n".encode("ascii", errors="ignore")
-            os.write(fd, payload)
+            own = f"{os.getpid()} {time.time():.3f}"
+            os.write(fd, f"{own}\n".encode("ascii"))
             os.close(fd)
             fd = None
             break
         except FileExistsError:
             try:
                 age = time.time() - lock_path.stat().st_mtime
-                if age > stale_sec:
+                if age > max_hold_sec or (age > stale_sec and not _lock_holder_alive(lock_path)):
                     _fd_delete(lock_path)
                     continue
             except OSError:
@@ -165,10 +223,12 @@ def history_lock(
                 os.close(fd)
             except OSError:
                 pass
-        try:
-            _fd_delete(lock_path)
-        except OSError:
-            pass
+        # A lock that was taken over belongs to the other run now.
+        if _lock_text(lock_path) == own:
+            try:
+                _fd_delete(lock_path)
+            except OSError:
+                pass
 
 
 def resolve_claude_model(agent: str, model: str, um: str, day: str) -> str:
@@ -3495,7 +3555,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
-        with history_lock(history_path):
+        with history_lock(history_path, timeout_sec=_lock_timeout_sec()):
             records, saved_since, file_cache, tickets, ticket_file_cache = load_history(
                 history_path, rebuild=bool(args.rebuild)
             )
@@ -3585,7 +3645,7 @@ def main(argv: list[str] | None = None) -> int:
             atomic_write_text(out_path, html_text)
     except TimeoutError as exc:
         print(f"pq-usage-charts: {exc}", file=sys.stderr)
-        return 1
+        return 3
 
     days_list = payload["days"]
     tk_rows = ticket_block["rows"]

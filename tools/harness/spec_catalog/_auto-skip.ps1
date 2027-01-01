@@ -240,6 +240,12 @@ function Get-SpecAutoSkip {
         $autoSkip = 'owner-gate'
         $autoSkipReason = 'Spec explicitly forbids automatic handoff (§12 owner directive)'
     }
+    elseif ([string](Get-AutoSkipField $Record 'name') -like 'talk-*') {
+        # A talk record (tools/talk.ps1) is history, not work, whatever status a later move gave it. The rule reads the
+        # name, not the spec text: an owner-gate phrase in the file would make the release queue take it for a release line.
+        $autoSkip = 'owner-gate'
+        $autoSkipReason = 'Talk record (talk- name): history of a conversation, never a work item'
+    }
     elseif ($unverifiedBlockers.Count -gt 0) {
         # S1775: directed spec link is truth. A blocker that has not been released excludes the ticket from
         # automatic selection regardless of the DEPENDENT's lifecycle status; that status remains descriptive.

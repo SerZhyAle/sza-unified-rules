@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>PQShell.Tickets</RootNamespace>
+    <AssemblyName>pqtickets</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\..\..\..\CANON_VERSION').Trim())</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>PQShell</Product>
+    <Description>PQShell ticket store - headless reader of every project ledger</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="data\links.json" LogicalName="links.json" />
+    <EmbeddedResource Include="data\fields.json" LogicalName="fields.json" />
+  </ItemGroup>
+
+</Project>

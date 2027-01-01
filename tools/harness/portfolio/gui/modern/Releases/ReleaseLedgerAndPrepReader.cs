@@ -557,7 +557,7 @@ namespace PQShell.Modern.Releases
             var openBlockers = new List<ReleasePrepBlockerItem>();
             int releaseReadyCount = 0;
 
-            if (File.Exists(journalPath) && ReleaseCenterFileIo.TryReadAllTextShared(journalPath, out string journalRaw, out _))
+            if (File.Exists(journalPath) && TryReadLedger(journalPath, out string journalRaw))
             {
                 foreach (string line in journalRaw.TrimStart('\uFEFF').Split('\n'))
                 {
@@ -1933,6 +1933,20 @@ namespace PQShell.Modern.Releases
             }
         }
 
+        private static bool TryReadLedger(string journalPath, out string text)
+        {
+            try
+            {
+                text = PQShell.Modern.Data.TicketLedgerSource.ReadText(journalPath);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                text = string.Empty;
+                return false;
+            }
+        }
+
         private static void ComputeClosedSinceBuild(
             string[] builtAtTexts,
             string journalPath,
@@ -1948,7 +1962,7 @@ namespace PQShell.Modern.Releases
                 return;
             }
 
-            if (!ReleaseCenterFileIo.TryReadAllTextShared(journalPath, out string journalRaw, out _))
+            if (!TryReadLedger(journalPath, out string journalRaw))
             {
                 reason = "ticket ledger not read";
                 return;

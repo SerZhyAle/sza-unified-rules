@@ -10,7 +10,7 @@
       3. Live thread-affine mutex handoff: host thread holds lock -> watch-inbox -Once exits 3 -> release -> exits 0
       4. watch-inbox -Once -HostOwnedLock -RefreshProjects ingests a packet under host-held lock; rejects without -Once
       5. Pre-flight scan and usage-charts cadence parity (idle, fresh incomplete, expired incomplete, ready, retry backoff, processing, 10-min gate)
-      6. install-inbox-watcher.ps1 -DryRun modes (PQShell daemon default, -Standalone fallback, missing -PqShellExe exit 2)
+      6. install-inbox-watcher.ps1 -DryRun registers watch-inbox.ps1 only, also with a delivered PQShell.exe (CANONR-1556)
 
     Never touches the real inbox, registry, running processes, or scheduled tasks.
     Exit 0 when every case passes, 1 on any failure.
@@ -237,8 +237,6 @@ $mtxName = $env:TEST_MUTEX
 $watch = $env:TEST_WATCH
 $install = $env:TEST_INSTALL
 $spool = $env:TEST_SPOOL
-$fakeExe = $env:TEST_FAKE_EXE
-$missingExe = $env:TEST_MISSING_EXE
 $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
 function Invoke-InRunspace($Rs, [string]$Script, [hashtable]$NamedArgs) {
     $ps = [powershell]::Create()
@@ -299,9 +297,8 @@ try {
     $res.afterErr = $aft.err
 
     foreach ($spec in @(
-        @{ k = 'daemon'; args = @{ DryRun = $true; PqShellExe = $fakeExe; InboxRoot = $spool } },
-        @{ k = 'standalone'; args = @{ DryRun = $true; Standalone = $true; InboxRoot = $spool } },
-        @{ k = 'missing'; args = @{ DryRun = $true; PqShellExe = $missingExe } }
+        @{ k = 'default'; args = @{ DryRun = $true; InboxRoot = $spool } },
+        @{ k = 'standalone'; args = @{ DryRun = $true; Standalone = $true; InboxRoot = $spool } }
     )) {
         $ir = Invoke-InRunspace $rs $install $spec.args
         $res["$($spec.k)Code"] = $ir.code
@@ -322,8 +319,8 @@ Write-Output (ConvertTo-Json -InputObject $res -Compress)
         TEST_WATCH         = $watchScript
         TEST_INSTALL       = $installScript
         TEST_SPOOL         = $spoolRoot
-        TEST_FAKE_EXE      = $fakeExe
-        TEST_MISSING_EXE   = (Join-Path $scratch 'missing-PQShell.exe')
+        SZA_DELIVERY_ROOT  = $scratch
+        SZA_PQSHELL_EXE    = $fakeExe
     }
     Assert-That ($batchRes.code -eq 0) "Batched child exited $($batchRes.code): $($batchRes.err)`n$($batchRes.out)"
     $markerIdx = $batchRes.out.LastIndexOf('===BATCH_JSON===')
@@ -426,12 +423,13 @@ Write-Output (ConvertTo-Json -InputObject $res -Compress)
         Assert-That ([IO.File]::GetLastWriteTimeUtc($runs) -gt [IO.File]::GetLastWriteTimeUtc($report).AddSeconds(-30)) 'Newer runs.jsonl must trigger usage-charts flush'
     }
 
-    Run-Case '6. install-inbox-watcher.ps1 -DryRun modes (daemon, standalone, missing -PqShellExe)' {
-        Assert-That ([int]$b['daemonCode'] -eq 0 -and "$($b['daemonOut'])" -match '--daemon --stay-alive' -and "$($b['daemonOut'])" -match '--inbox-root' -and "$($b['daemonOut'])" -match 'drain-inbox\.ps1') `
-            "Daemon DryRun unexpected output (exit $($b['daemonCode'])): $($b['daemonOut'])"
-        Assert-That ([int]$b['standaloneCode'] -eq 0 -and "$($b['standaloneOut'])" -match 'watch-inbox\.ps1' -and "$($b['standaloneOut'])" -match 'drain-inbox\.ps1') `
-            "Standalone DryRun unexpected output (exit $($b['standaloneCode'])): $($b['standaloneOut'])"
-        Assert-That ([int]$b['missingCode'] -eq 2) "Missing explicit -PqShellExe must exit 2, got $($b['missingCode'])"
+    Run-Case '6. install-inbox-watcher.ps1 -DryRun registers watch-inbox.ps1 only' {
+        foreach ($k in 'default', 'standalone') {
+            $text = "$($b["${k}Out"])"
+            Assert-That ([int]$b["${k}Code"] -eq 0 -and $text -match 'watch-inbox\.ps1' -and $text -match '-InboxRoot' -and $text -match 'drain-inbox\.ps1') `
+                "$k DryRun unexpected output (exit $($b["${k}Code"])): $text $($b["${k}Err"])"
+            Assert-That ($text -notmatch 'PQShell\.exe|--daemon') "$k DryRun must not start the classic panel although PQShell.exe is delivered: $text"
+        }
     }
 }
 finally {

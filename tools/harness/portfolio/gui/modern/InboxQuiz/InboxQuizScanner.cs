@@ -820,9 +820,7 @@ namespace PQShell.Modern.InboxQuiz
             try
             {
                 if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return string.Empty;
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-                return sr.ReadToEnd();
+                return PQShell.Modern.Data.TicketLedgerSource.ReadText(path);
             }
             catch { return string.Empty; }
         }

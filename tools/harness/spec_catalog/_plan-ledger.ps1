@@ -656,13 +656,23 @@ function Update-ReleasePlan {
 }
 
 function Complete-ReleasePlan {
-    # The writes that follow the journal write.
-    param([Parameter(Mandatory)] $Plan, [AllowEmptyCollection()][object[]] $Records = @())
+    # The writes that follow the journal write. -Lines is what that write put down: a second write for the reopened
+    # rows then formats those rows alone (CANONR-1545: formatting a long ledger is the largest part of a status write).
+    param([Parameter(Mandatory)] $Plan, [AllowEmptyCollection()][object[]] $Records = @(), [string[]] $Lines = @())
     Write-ReleaseFile -Path $script:ReleaseQueuePath -Lines $Plan.Queue -Records $Records
     $left = @($Records | Where-Object { $Plan.Reopened -contains [string]$_.id -and (Test-HasPackage $_) })
     if ($left.Count -gt 0) {
         foreach ($r in $left) { Remove-PackageFields -Record $r }
-        Write-JsonlFile -Path (Get-CatalogPath) -Lines @(Format-CatalogLines -Records $Records)
+        if ($Lines.Count -eq $Records.Count) {
+            # Format-CatalogLines writes one line per record in this order.
+            $sorted = @($Records | Sort-Object -Property id)
+            foreach ($r in $left) {
+                $at = [array]::IndexOf($sorted, $r)
+                $Lines[$at] = @(Format-CatalogLines -Records @($r))[0]
+            }
+        }
+        else { $Lines = @(Format-CatalogLines -Records $Records) }
+        Write-JsonlFile -Path (Get-CatalogPath) -Lines $Lines
     }
     if ($null -ne $Plan.Import) {
         if ($Plan.Import.ArchiveChanged) { Write-ArchiveCatalog -Records $Plan.Archived }

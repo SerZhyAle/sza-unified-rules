@@ -82,6 +82,12 @@ function Write-JsonlFile {
 # the catalog - that is what the AbandonedMutexException branch is for.
 
 function Test-SzaWriteAsync {
+    # CANONR-1547: in the warm process of pqtickets the mode is asked without `-Sync:<value>`, so a new ticket there only
+    # asks for the portfolio projection. The lazy stub of Get-SzaSyncMode passes on $args, which turns a false switch
+    # into a set one; a plain run keeps that present answer (the write mode `files` changes nothing).
+    if (-not $script:SzaWriteSync -and [AppDomain]::CurrentDomain.GetData('SzaTicketWarm')) {
+        return ((Get-SzaSyncMode) -ceq 'async')
+    }
     return ((Get-SzaSyncMode -Sync:([bool]$script:SzaWriteSync)) -ceq 'async')
 }
 
@@ -234,7 +240,7 @@ function Write-Catalog {
         if ($null -ne $plan -and -not $deferLocal) {
             try {
                 $planWatch.Restart()
-                Complete-ReleasePlan -Plan $plan -Records $Records
+                Complete-ReleasePlan -Plan $plan -Records $Records -Lines $lines
                 Add-SzaPhaseSince 'plan' $planWatch
                 $localDone = $true
             } catch {
@@ -2586,13 +2592,24 @@ function Assert-ClosingGates {
             -not [bool](Get-SzaProfileValue 'probes.removeOnExit')) {
             try { Invoke-SpecCheckers -Id $Id -NewStatus $NewStatus -Checkers @('check-probe-absent.ps1') } catch { $failed += $_.Exception.Message }
         }
+        try { Invoke-SzaSchemeChecks -Id $Id -OldStatus $OldStatus -NewStatus $NewStatus } catch { $failed += $_.Exception.Message }
         if ($failed.Count -gt 0) { throw ($failed -join [Environment]::NewLine) }
         return
     }
     Assert-TransitionChecks @checksArgs
+    Invoke-SzaSchemeChecks -Id $Id -OldStatus $OldStatus -NewStatus $NewStatus
     if (-not $ProbesCleared -and -not $DeferProbeExit) {
         Invoke-ProbeExitStep -Id $Id -OldStatus $OldStatus -NewStatus $NewStatus
     }
+}
+
+function Invoke-SzaSchemeChecks {
+    # CANONR-1577 - the check scripts the active scheme asks for on this move beyond the ones this file chooses. The
+    # ticket program names them in SZA_SCHEME_CHECKS; without the program the variable is absent.
+    param([Parameter(Mandatory)][string] $Id, [string] $OldStatus, [Parameter(Mandatory)][string] $NewStatus)
+    if (-not $env:SZA_SCHEME_CHECKS -or $OldStatus -eq $NewStatus) { return }
+    $checkers = @($env:SZA_SCHEME_CHECKS -split ';' | Where-Object { $_ -match '^check-[a-z-]+\.ps1$' })
+    if ($checkers.Count) { Invoke-SpecCheckers -Id $Id -NewStatus $NewStatus -Checkers $checkers }
 }
 
 function Invoke-ProbeExitStep {

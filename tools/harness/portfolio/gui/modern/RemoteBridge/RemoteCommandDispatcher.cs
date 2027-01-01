@@ -2415,7 +2415,7 @@ namespace PQShell.Modern.RemoteBridge
             {
                 try
                 {
-                    string catText = RemoteFileIo.ReadAllTextShared(catalogPath);
+                    string catText = TicketLedgerSource.ReadText(catalogPath);
                     foreach (string rawLine in catText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
                     {
                         string line = rawLine.Trim();

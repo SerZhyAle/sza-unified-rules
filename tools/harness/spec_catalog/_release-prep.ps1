@@ -338,6 +338,10 @@ function Remove-AfterReleaseHeaders {
         $parent = [IO.Directory]::GetParent($SpecsDir)
         $ProjectRoot = if ($null -ne $parent) { $parent.FullName } else { $SpecsDir }
     }
+    # CANONR-1568: the resident ticket program removes them when the project's write mode is `program`.
+    . (Join-Path $PSScriptRoot '..\lib\ticket-header-line.ps1')
+    $asked = Invoke-SzaProgramHeaderLine -Root $ProjectRoot -Change @{ Kind = 'AfterRelease'; SpecsDir = [IO.Path]::GetFullPath($SpecsDir); ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot) }
+    if ($null -ne $asked) { return $asked.lines }
     $targets = [Collections.Generic.List[string]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $journalPath = Join-Path $SpecsDir 'spec-catalog.jsonl'

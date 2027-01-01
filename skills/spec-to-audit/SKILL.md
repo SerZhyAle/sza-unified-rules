@@ -26,6 +26,10 @@ Discovery order (fail-soft):
 
 Load the known-broken list before running anything so you never chase or "fix" a deliberate diagnostic red. **Hard rule:** never invent an undiscovered command - drop one evidence rung and say so.
 
+## Ticket questions
+
+Search, dependency chain and "what now" are asked of the ticket program, not read from ledgers and ticket files: `pqtickets search <words>`, `chain <key>:<id>`, `now <key>:<id>` (one record: `get`). Status and capture commands are unchanged; the program answers them itself. No program or no answer: the same commands and files as before.
+
 ---
 
 ## Stage 0 - Triage: pick the rung

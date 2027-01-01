@@ -1,0 +1,106 @@
+{
+  "check": 16,
+  "name": "block note: external is not an owner action",
+  "vectors": [
+    {
+      "id": "pass-external-review-with-follow-up",
+      "from": "Draft",
+      "to": "BlockExternal",
+      "note": "Store review of the package; after approval press Publish",
+      "write": false,
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockExternal: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-literal-token",
+      "from": "Draft",
+      "to": "BlockExternal",
+      "note": "DO: press Proceed in the console",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockExternal (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockExternal waits on an owner action (literal DO:/Q: token), not an external party.",
+          "",
+          "BlockExternal is strictly for external parties outside the portfolio (store review,",
+          "upstream maintainer, third-party vendor). Owner console clicks, sign-ins, and attended",
+          "sessions never enter the owner inbox when parked in BlockExternal (CANONR-0430):",
+          "",
+          "  DO: press Proceed in the console",
+          "",
+          "Park this in BlockQuestions with a literal 'DO:' token (and '- **DO:**' in section 3.3),",
+          "or use BlockNeedUserTest for a post-implementation device/UI verification:",
+          "",
+          "  update.ps1 -Id VEC-0001 -Status BlockQuestions -StatusNote 'DO: <owner action>'",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockExternal': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    },
+    {
+      "id": "refuse-owner-action",
+      "from": "Draft",
+      "to": "BlockExternal",
+      "note": "Owner needs to sign in to Partner Center",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockExternal (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockExternal waits on an owner action (owner action), not an external party.",
+          "",
+          "BlockExternal is strictly for external parties outside the portfolio (store review,",
+          "upstream maintainer, third-party vendor). Owner console clicks, sign-ins, and attended",
+          "sessions never enter the owner inbox when parked in BlockExternal (CANONR-0430):",
+          "",
+          "  Owner needs to sign in to Partner Center",
+          "",
+          "Park this in BlockQuestions with a literal 'DO:' token (and '- **DO:**' in section 3.3),",
+          "or use BlockNeedUserTest for a post-implementation device/UI verification:",
+          "",
+          "  update.ps1 -Id VEC-0001 -Status BlockQuestions -StatusNote 'DO: <owner action>'",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockExternal': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    },
+    {
+      "id": "refuse-attended-session",
+      "from": "Draft",
+      "to": "BlockExternal",
+      "note": "Needs an attended session in a signed-in browser",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockExternal (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockExternal waits on an owner action (owner sign-in / attended session), not an external party.",
+          "",
+          "BlockExternal is strictly for external parties outside the portfolio (store review,",
+          "upstream maintainer, third-party vendor). Owner console clicks, sign-ins, and attended",
+          "sessions never enter the owner inbox when parked in BlockExternal (CANONR-0430):",
+          "",
+          "  Needs an attended session in a signed-in browser",
+          "",
+          "Park this in BlockQuestions with a literal 'DO:' token (and '- **DO:**' in section 3.3),",
+          "or use BlockNeedUserTest for a post-implementation device/UI verification:",
+          "",
+          "  update.ps1 -Id VEC-0001 -Status BlockQuestions -StatusNote 'DO: <owner action>'",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockExternal': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

@@ -162,8 +162,8 @@ The rules that decide most outcomes:
 **Prepare and publish are separate steps.** The shared write path
 ([Store-Submission.ps1](../../tools/Store-Submission.ps1)) prepares an uncommitted draft in the Store and prints
 its identity and console address; that draft is not a dry run. *Publish* (`-Commit`) commits the submission to
-certification and requires the owner's typed `<StoreId> <PackageVersion>` confirmation (or a recorded
-`WINDOWS-STORE` 0.7 pre-authorization via `-PreAuthorized -PreAuthorizationRef`, never in an unattended pass).
+certification and requires the owner's typed `<StoreId> <PackageVersion>`, at the console or in this chat
+(`-SessionConfirmation`), or a recorded 0.7 pre-authorization (`-PreAuthorized`); never unattended.
 A console-created submission is handled only in Partner Center. Conformance rung 6 of `WINDOWS-STORE` 0.4/0.7
 stays `UNVERIFIED` until the first real draft goes through. Before the tag, when configured, run the read-only
 preflight ([Store-Preflight.ps1](../../tools/Store-Preflight.ps1)): it refuses with the product and the reason

@@ -15,26 +15,21 @@ function Get-BlockExternalOwnerAction {
     param([AllowNull()][AllowEmptyString()][string]$Note = '')
     if ([string]::IsNullOrWhiteSpace($Note)) { return $null }
 
-    if ($Note -cmatch '(?<![A-Za-z])(?:DO:\s*\S|Q:\s*[^?]*\?)') {
+    # The wording is data: block-note-patterns.json.
+    $words = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'block-note-patterns.json')) | ConvertFrom-Json).externalOwnerAction
+
+    if ($Note -cmatch $words.literalToken) {
         return [pscustomobject]@{ matched = $true; signal = 'literal DO:/Q: token' }
     }
 
-    $activeNote = $Note -replace '(?is)(?:^|[.;:\s])(?:after\s+(?:approval|merge|review|publication|it\s+is\s+sent)|once\s+approved|clears\s+when|unblocks?\s+(?:on|when)|resumes?\s+(?:on|when))\b.*$', ''
+    $activeNote = $Note -replace $words.trailingFollowUp, ''
     if ([string]::IsNullOrWhiteSpace($activeNote)) { return $null }
 
-    if (
-        ($activeNote -match '(?i)\b(?:the\s+)?(?:owner|user)\s+(?:must|needs?\s+to|has\s+to|to)\s+(?:click|press|sign\s*-?\s*in|log\s*-?\s*in|authenticate|register|open|confirm|approve|allow|grant|export|close|run|start|connect|pair|create|enable|verify|submit|arrange)\b') -or
-        ($activeNote -match '(?i)\bowner\s+(?:clicks?|presses?|signs?\s*-?\s*in|logs?\s*-?\s*in|console\s+click|sign-?in|login|walk\b|go\s+(?:for|to)\b|action\b|attended\s+(?:session|sitting))\b') -or
-        ($activeNote -match '(?i)\b(?:awaiting|waiting\s+(?:for|on))\s+(?:the\s+)?owner(?:' + "'" + 's)?\s+(?:click|sign-?in|login|console|approval|go\b|decision|action|confirm|session|walk|consent|2fa|password|registration)\b')
-    ) {
+    if (@($words.ownerAction | Where-Object { $activeNote -match $_ }).Count -gt 0) {
         return [pscustomobject]@{ matched = $true; signal = 'owner action' }
     }
 
-    if (
-        ($activeNote -match '(?i)\b(?:attended\s+(?:agent\s+)?(?:session|sitting)|signed-?in\s+(?:chrome|browser|session|avd|emulator))\b') -or
-        ($activeNote -match '(?i)\b(?:sign\s*-?\s*in|log\s*-?\s*in)\s+(?:to|in|on|the|your)\s+(?:google|microsoft|samsung|meta|play\s+console|partner\s+center|edge|chrome|apple|store|console|account|test\s+google)\b') -or
-        ($activeNote -match '(?i)\b(?:owner(?:' + "'" + 's)?|manual)\s+(?:console\s+)?(?:click|sign-?in|login|2fa|two-?factor|registration)\b')
-    ) {
+    if (@($words.ownerSession | Where-Object { $activeNote -match $_ }).Count -gt 0) {
         return [pscustomobject]@{ matched = $true; signal = 'owner sign-in / attended session' }
     }
 

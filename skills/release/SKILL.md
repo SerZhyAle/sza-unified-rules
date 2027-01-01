@@ -451,13 +451,14 @@ Release's asset URL and SHA256:
    one scripted commit right after the publish, verified against the published `.sha256`.
 3. **Microsoft Store** - build the unsigned MSIX with the real Partner Center identity, then run
    [Store-Submission.ps1](../../tools/Store-Submission.ps1) when the machine channel is configured (or follow the
-   manual Partner Center upload and listing flow). By default `Store-Submission.ps1` uploads the package and
+   manual Partner Center upload and listing flow). By default the script uploads the package and
    listing texts into an uncommitted draft and prints the draft identity and console address; committing to
-   certification happens only behind `-Commit` and the owner's typed `<StoreId> <PackageVersion>` confirmation
-   (or a recorded `WINDOWS-STORE` 0.7 pre-authorization via `-PreAuthorized -PreAuthorizationRef`, never in a robot pass).
+   certification needs `-Commit` and the owner's typed `<StoreId> <PackageVersion>`, at the console or
+   in this chat (`-SessionConfirmation`), or a recorded `WINDOWS-STORE` 0.7 pre-authorization (`-PreAuthorized`),
+   never in a robot pass ([forms](../store-publish/references/store-machine-channel.md)).
    When the channel is unavailable (exit 2), print that the Store step is manual and continue without failing the
    release or stopping other channels. The rule 26 JSONL evidence (`-EvidencePath`) and `-Json` result omit
-   account identifiers, credentials, and upload addresses; conformance rung 6 stays `UNVERIFIED` until the first real draft.
+   account identifiers, credentials, and upload addresses.
 4. **Any extra channel**: VS Code Marketplace (own semver clock, only if the subtree changed), Chrome/Edge
    (independent reviews), Play tracks, sideload, VR. For Play, follow the
    [API release procedure](../store-publish/references/google-play.md#7-publishing-a-release-through-the-api).

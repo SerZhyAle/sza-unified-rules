@@ -218,6 +218,13 @@ owner these rules describe), LOCALIZATION (EN/RU/UK READMEs + site, already core
 (Pages from root - the Overlay A default), SUPPORT_AND_FEEDBACK (`AppFileLogger` current.log intake -
 standard).
 
+## Vision scenarios
+
+Answered by fms-lite:FMSWIN-1610 on 2027-01-01. FMS Windows is the place where the files live and the only program that carries the
+exchange server. It has no list of functions, so the code and `docs/cli-commands*.json` are the proof.
+
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-01.
+
 ## Process facts (current)
 - **Release package plan (`RELEASE_AND_DISTRIBUTION` §8): in use**, as a Git-ignored working artifact. The
   ticket ledger `docs/specifications/spec-catalog.jsonl` (`FMSWIN-####`) is written through the harness; its

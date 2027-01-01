@@ -54,7 +54,7 @@ namespace PQShell.Modern.Ui
         private readonly ITicketVoiceNoteProvider _ticketVoiceNoteProvider;
         private readonly IModernRemarksVoiceService _remarksVoiceService;
         private readonly bool _ownsRemarksVoiceService;
-        private readonly ISelectiveSessionLauncher _selectiveSessionLauncher;
+        private readonly TicketSessionLauncher _selectiveSessionLauncher;
         private readonly RemoteBridgeRuntime _remoteBridge;
         private readonly ExternalControlWindow _externalControlWindow;
         private readonly SessionSkillRemoteHookAdapter? _sessionSkillHooks;
@@ -137,6 +137,8 @@ namespace PQShell.Modern.Ui
             _selectiveSessionLauncher = CreateSelectiveSessionLauncher();
             Registry.TicketWorkbenchModule?.SetSessionLauncher(_selectiveSessionLauncher);
             Registry.DependencyGraphModule?.SetSessionLauncher(_selectiveSessionLauncher);
+            (Registry.Find(PqSurfaceIds.ProjectWorkspace) as ProjectsPanelModule)?.SetSessionLauncher(_selectiveSessionLauncher);
+            Registry.DashboardModule?.Projects.SetSessionLauncher(_selectiveSessionLauncher);
             if (Registry.TicketFlowBoardModule != null)
             {
                 Registry.TicketFlowBoardModule.SetSessionLauncher(_selectiveSessionLauncher);
@@ -406,50 +408,24 @@ namespace PQShell.Modern.Ui
                 e.Snapshot?.ExitCode);
         }
 
-        private ISelectiveSessionLauncher CreateSelectiveSessionLauncher()
+        private TicketSessionLauncher CreateSelectiveSessionLauncher()
         {
-            return new SelectiveSessionLauncher(
-                deckRoute: req =>
+            TerminalDeckModule? deck = Registry.TerminalDeckModule;
+            return new TicketSessionLauncher(new TicketSessionLauncherHost
+            {
+                DataService = DataService,
+                PqScriptPath = (DataService as FilePortfolioDataService)?.PqScriptPath ?? string.Empty,
+                ResolveRepoRoot = ResolveRepoRootForKey,
+                DeckSessions = deck?.SessionManager,
+                StartInDeck = deck == null ? null : startReq => LaunchDeckSession(startReq).Session,
+                ShowDeckTab = sessionId =>
                 {
-                    if (Registry.TerminalDeckModule == null)
-                    {
-                        return null;
-                    }
-                    try
-                    {
-                        string workDir = !string.IsNullOrWhiteSpace(req.WorkingDirectory)
-                            ? req.WorkingDirectory
-                            : (ResolveRepoRootForKey(req.RepoKey) ?? DataService.PortfolioRoot);
-                        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                        {
-                            ["SZA_TICKET_TARGET"] = req.Target,
-                            ["SZA_TICKET_SPEC"] = req.SpecPath
-                        };
-                        var startReq = new TerminalSessionStartRequest
-                        {
-                            ProjectKey = string.IsNullOrWhiteSpace(req.RepoKey) ? "portfolio" : req.RepoKey.Trim(),
-                            SessionType = TerminalSessionType.Agent,
-                            Title = "Session - " + req.Target,
-                            WorkingDirectory = workDir,
-                            Command = "pwsh -NoLogo -NoProfile -NoExit -Command \"Write-Host ('Selective session for ' + $env:SZA_TICKET_TARGET) -ForegroundColor Cyan\"",
-                            EnvironmentVariables = env
-                        };
-                        TerminalSession session = LaunchDeckSession(startReq).Session;
-                        Registry.TerminalDeckModule.DeckController.ActivateTab(session.SessionId);
-                        NavigateToModule(PqSurfaceIds.TerminalDeck);
-                        return new SelectiveSessionLaunchResult
-                        {
-                            Launched = true,
-                            Message = $"Opened selective session for {req.Target} in Session Deck."
-                        };
-                    }
-                    catch (Exception ex)
-                    {
-                        _coordinator.Console.Append($"Session Deck selective launch failed: {ex.Message}", CommandLogTone.Warning);
-                        return null;
-                    }
+                    deck?.DeckController.ActivateTab(sessionId);
+                    NavigateToModule(PqSurfaceIds.TerminalDeck);
                 },
-                external: Registry.TerminalDeckModule?.Runtime.ExternalLauncher);
+                External = deck?.Runtime.ExternalLauncher ?? new ExternalTerminalLauncher(),
+                ReportWarning = message => _coordinator.Console.Append(message, CommandLogTone.Warning)
+            });
         }
 
         private InboxQuizHooks BuildInboxQuizHooks()
@@ -711,7 +687,9 @@ namespace PQShell.Modern.Ui
                     string workDir = !string.IsNullOrWhiteSpace(request.RepoPath)
                         ? request.RepoPath
                         : (ResolveRepoRootForKey(request.ProjectKey) ?? DataService.PortfolioRoot);
-                    SelectiveSessionLaunchResult launched = await _selectiveSessionLauncher.LaunchAsync(
+                    // Reached only without a Session Deck. A version is not a ticket, so the ticket dialog is not for it.
+                    var releaseTerminal = new SelectiveSessionLauncher();
+                    SelectiveSessionLaunchResult launched = await releaseTerminal.LaunchAsync(
                         new SelectiveSessionRequest
                         {
                             RepoKey = request.ProjectKey,
@@ -1425,6 +1403,9 @@ namespace PQShell.Modern.Ui
 
         public int CachedAliveWorkerCount => _cachedWorkers.Count(w => w.Alive);
 
+        /// <summary>Each successful reading of the portfolio status, the ones behind a hidden window included.</summary>
+        public event EventHandler<PortfolioSnapshot>? StatusSnapshotRead;
+
         /// <summary>Bring the open main window back from the tray or the taskbar.</summary>
         public void ShowMainWindow()
         {
@@ -1732,6 +1713,7 @@ namespace PQShell.Modern.Ui
                 _cachedStopState = snapshot.StopState;
                 _cachedProvidersSegment = ProvidersController.FormatStatusSummary(snapshot.Providers, DateTimeOffset.UtcNow);
                 _remoteBridge.PublishPortfolioSnapshot(snapshot);
+                StatusSnapshotRead?.Invoke(this, snapshot);
                 try
                 {
                     _ = Registry.LabManagerModule?.Coordinator.RefreshIfChanged();
@@ -2347,6 +2329,7 @@ namespace PQShell.Modern.Ui
             }
             StopRemoteBridgeSync();
             _externalControlWindow.Dispose();
+            _selectiveSessionLauncher.Dispose();
             if (_subscribedDeckRuntime != null)
             {
                 _subscribedDeckRuntime.HostLaunchFallback -= OnTerminalHostLaunchFallback;

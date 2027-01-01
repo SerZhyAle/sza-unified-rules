@@ -519,6 +519,40 @@ function Find-SzaMarkerUpward {
     return $null
 }
 
+function Get-SzaRegistryRow {
+    <#
+    .SYNOPSIS
+        TASK-FLOW 0.104 section 79: the portfolio registry record that carries a `prefix` and whose `path` is -Path
+        (with -Ancestor: -Path or a folder above it, the nearest first). $null when there is none or the registry
+        cannot be read. Asked only for a folder without a profile.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [switch]$Ancestor)
+    $portfolio = $env:SZA_PORTFOLIO_ROOT
+    if ([string]::IsNullOrWhiteSpace($portfolio)) { $portfolio = [IO.Path]::Combine([Environment]::GetFolderPath('UserProfile'), '.sza', 'portfolio') }
+    $file = [IO.Path]::Combine($portfolio, 'repos.json')
+    if (-not [IO.File]::Exists($file)) { return $null }
+    try {
+        $text = [IO.File]::ReadAllText($file)
+        # Most registries have no such record: those are not parsed at all.
+        if ($text -notmatch '"prefix"\s*:') { return $null }
+        $repos = @(($text | ConvertFrom-Json -AsHashtable)['repos'])
+    } catch { return $null }
+    $want = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    $best = $null
+    $bestLength = -1
+    foreach ($r in $repos) {
+        if ($r -isnot [System.Collections.IDictionary]) { continue }
+        if ([string]$r['prefix'] -cnotmatch '^[A-Z][A-Z0-9]{5}$' -or [string]::IsNullOrWhiteSpace([string]$r['path'])) { continue }
+        $root = ([string]$r['path']).Replace('/', [IO.Path]::DirectorySeparatorChar).TrimEnd('\', '/')
+        $inside = $want -ieq $root -or ($Ancestor -and $want.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))
+        if ($inside -and $root.Length -gt $bestLength) {
+            $best = [pscustomobject]@{ key = [string]$r['key']; path = $root; prefix = [string]$r['prefix'] }
+            $bestLength = $root.Length
+        }
+    }
+    return $best
+}
+
 function Get-SzaProjectRoot {
     <#
     .SYNOPSIS
@@ -535,6 +569,11 @@ function Get-SzaProjectRoot {
     }
     $cwd = $ExecutionContext.SessionState.Path.CurrentLocation.Path
     $found = Find-SzaMarkerUpward -Start $cwd -Marker $Script:SzaProfileFileName
+    # Before the harness folder's own profile: a project of one registry row has no marker of its own.
+    if (-not $found) {
+        $row = Get-SzaRegistryRow -Path $cwd -Ancestor
+        if ($row) { $found = $row.path }
+    }
     if (-not $found) { $found = Find-SzaMarkerUpward -Start $Script:SzaHarnessRoot -Marker $Script:SzaProfileFileName }
     if (-not $found) { $found = Find-SzaMarkerUpward -Start $cwd -Marker '.git' }
     if (-not $found) {
@@ -697,6 +736,11 @@ function Get-SzaProfile {
                 }
             }
         }
+    }
+    # TASK-FLOW 0.104 section 79: without a profile the registry row gives the id grammar.
+    if (-not $profExists) {
+        $row = Get-SzaRegistryRow -Path $root
+        if ($row) { $json = [pscustomobject]@{ grammar = [pscustomobject]@{ ticketIdPattern = '^' + $row.prefix + '-\d{4}$' } } }
     }
     $pathsNode = Merge-SzaProfileNode -Default $Script:SzaProfileDefaults['paths'] -Override ([pscustomobject]@{ changelog = $changelog })
     $grammarNode = $Script:SzaProfileDefaults['grammar']
@@ -1021,6 +1065,16 @@ function Show-SzaHelp {
     param([Parameter(Mandatory)][string]$Path)
     . (Join-Path $PSScriptRoot '_help.ps1')
     Show-SzaHelp -Path $Path
+}
+
+# CANONR-1574: the refusal of a -Status word the profile vocabulary does not hold, or $null for a known word. The
+# text is the one the former ValidateSet attribute printed (ticket gate vector row 1).
+function Get-SzaStatusRefusal {
+    param([AllowEmptyString()][string]$Status)
+    $words = @(Get-SzaProfileValue 'grammar.statusVocabulary')
+    if ($words -contains $Status) { return $null }
+    return ("Cannot validate argument on parameter 'Status'. The argument `"$Status`" does not belong to the set `"$($words -join ',')`" " +
+        'specified by the ValidateSet attribute. Supply an argument that is in the set and then try the command again.')
 }
 
 function Test-SzaStatusName {

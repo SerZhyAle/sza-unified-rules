@@ -124,8 +124,8 @@ not a reason; neither is a deadline. Until a change is accepted, the settled tex
 another product's contract, another product's row - the amendment is written as a **proposal**: a dated
 `PROPOSAL-<date>-<topic>.md` beside the contract in its domain folder, stating the finding, the evidence and
 the change it asks for. The owner accepts it by folding it into the contract as a dated amendment, or
-rejects it in writing, and the proposal stays as the record either way. A proposal is how the obligation
-above is met without one product rewriting another's decision.
+rejects it in writing, and the proposal stays as the record either way. The owner of a contract changes only by
+a transfer, which the canon session carries out (`_meta/RULES.md` section 16).
 
 **Every contract is sealed (since 2026-10-07).** The rule above holds for drafts too: there is no longer an
 allowance for a product to supplement a contract it does not own. Only the owner supplements, spells out the

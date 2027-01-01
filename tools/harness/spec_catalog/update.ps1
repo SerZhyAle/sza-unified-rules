@@ -20,11 +20,7 @@ param(
     # Not [Parameter(Mandatory)]: a mandatory parameter makes the host prompt before the
     # body runs, so -Help could never print. Absence is reported explicitly below instead.
     [string] $Id,
-    [ValidateSet('Draft','Approved','Tactical','In Progress',
-        'Implemented','Verified','Partial','Broken',
-        'BlockByOtherTask','BlockNeedUserTest','BlockQuestions','BlockExternal',
-        'Archived')]
-    [string] $Status,
+    [string] $Status,              # a word of the profile's grammar.statusVocabulary
     [string] $Name,
     [string] $File,
     [int]    $Tier = -1,
@@ -42,6 +38,11 @@ param(
 
 . (Join-Path $PSScriptRoot '..\_profile.ps1')
 
+if ($PSBoundParameters.ContainsKey('Status')) {
+    $refusal = Get-SzaStatusRefusal $Status
+    if ($refusal) { Write-Error $refusal -ErrorAction Continue; exit 1 }
+}
+
 if ($Help) {
     Show-SzaHelp $PSCommandPath
     exit 0
@@ -49,6 +50,18 @@ if ($Help) {
 if (-not $Id) {
     Write-Error 'update.ps1 requires -Id <Sxxxx>. Run with -Help for the parameter list.' -ErrorAction Continue
     exit 1
+}
+
+# CANONR-1544: while the write mode of this project is `program`, the resident ticket program makes the change (this
+# same script, in its warm process). A change it does not cover, no answer or any error: the code below runs as before.
+$programAnswer = $null
+try {
+    . (Join-Path $PSScriptRoot '..\lib\ticket-write-client.ps1')
+    $programAnswer = Get-SzaProgramUpdate -Harness (Split-Path -Parent $PSScriptRoot) -Bound $PSBoundParameters
+} catch { $programAnswer = $null }
+if ($null -ne $programAnswer) {
+    Write-SzaProgramAnswer $programAnswer
+    exit ([int]$programAnswer.exit)
 }
 
 # Convert terminating errors (Write-Error, throw, provider errors) into
@@ -349,7 +362,9 @@ if ($PSBoundParameters.ContainsKey('Status') -or $noteExplicit) {
     }
 }
 
-if ($script:ProjectionPending -and (Test-SzaWriteAsync) -and $env:SZA_BLOCK_LINKS -ne '0' -and $PSBoundParameters.ContainsKey('Status')) {
+# CANONR-1546: the warm process of pqtickets does not spool block links; the hook below runs them at once.
+if ($script:ProjectionPending -and (Test-SzaWriteAsync) -and $env:SZA_BLOCK_LINKS -ne '0' -and $PSBoundParameters.ContainsKey('Status') -and
+    -not [AppDomain]::CurrentDomain.GetData('SzaTicketWarm')) {
     if (-not (Test-SzaFunction Get-SzaPendingBlockLinks)) { . (Join-Path $PSScriptRoot '_block-links-hook.ps1') }
     $script:PendingDeferredBlockLinks = @(Get-SzaPendingBlockLinks -Id $Id -OldStatus $oldStatus -NewStatus $updated.status -NoteChanged:$noteExplicit -FileRef ([string]$updated.file) -SpecText $syncedSpecText)
 }

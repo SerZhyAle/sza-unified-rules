@@ -19,6 +19,18 @@ if (-not $Id) {
     exit 1
 }
 
+# CANONR-1567: while the write mode of this project is `program`, the resident ticket program deletes the ticket (this
+# same script, in its warm process). A change it does not cover, no answer or any error: the code below runs as before.
+$programAnswer = $null
+try {
+    . (Join-Path $PSScriptRoot '..\lib\ticket-write-client.ps1')
+    $programAnswer = Get-SzaProgramScript -Harness (Split-Path -Parent $PSScriptRoot) -Name 'delete' -Bound $PSBoundParameters
+} catch { $programAnswer = $null }
+if ($null -ne $programAnswer) {
+    Write-SzaProgramAnswer $programAnswer
+    exit ([int]$programAnswer.exit)
+}
+
 # Convert terminating errors (Write-Error, throw, provider errors) into
 # the documented `exit 1` so callers can rely on $LASTEXITCODE.
 trap {

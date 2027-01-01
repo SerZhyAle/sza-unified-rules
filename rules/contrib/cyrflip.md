@@ -196,29 +196,10 @@ SITE_CONFIGURATION (Pages from `site/` via `.github/workflows/pages.yml`, no CNA
 
 ## Vision scenarios
 
-Answered by cyrflip:CYRFLP-0712 on 2026-12-31 from code, screen texts and inventories; nothing was walked. CyrFlip is a full
-member of the circle of linked devices and opens no files. Its part is what a person has just copied, captured, written down or
-set up at the computer.
+Answered by cyrflip:CYRFLP-0712 on 2026-12-31. CyrFlip is a full member of the circle of linked devices and opens no files. Its part is
+what a person has just copied, captured, written down or set up at the computer.
 
-- **REC-3** Level: `listed`. Proof: `docs/cli-commands.json`: `clipboard send`, `clipboard get`, and the same two actions on keys
-  the person assigns; the phone's side is fms-a: `network-cloud.clipboard-on-the-exchange-server`
-- **REC-4** Level: `listed`, by hand only. Proof: the shot goes to the clipboard and the clipboard goes to the phone, one value at a
-  time. Missing for the word "already": CyrFlip does not send a finished shot by itself; the receiving side exists (fms-a:
-  `network-cloud.exchange-file-inbox-receiver`). cyrflip:CYRFLP-0714
-- **CMD-1, CMD-4, CMD-5, CMD-6, CMD-7** Level: `listed`. Proof: CyrFlip sends these commands and carries them out on its own
-  computer (`docs/cli-commands.json`: the `device` commands). The question before sleep does not yet say whether the computer can
-  be woken: canon:CANONR-1530
-- **I wrote a note at the computer; in the shop it is on my phone, and what I add there is on the computer when I am back.** Devices:
-  computer, phone. Level: `listed`. Proof: Quick notes with sync turned on by the person (`src/CyrFlip/ExchangeNotesSync.cs`); fms-a:
-  `programs-tools.notes-exchange-sync`. Not checked: a note changed on both sides while one of them was off
-- **I sit down at my second computer and it already works the way I am used to: the same keys, layouts and colours.** Devices: two
-  computers. Level: `listed`. Proof: the standard settings on the exchange server, saved on one computer and read on the other by a
-  button (`src/CyrFlip/CyrFlipContext.SettingsStandard.cs`). Weak place: unlike the clipboard and the notes, the server's owner can
-  read these settings; the sealed form of `DEVICE-EXCHANGE` 1.28 is not used yet
-- **I select a foreign text on the light laptop and read it in my language; the strong home computer translated it, and nothing went
-  to a stranger's service.** Devices: laptop, home computer. Level: `gap`. Proof: the translator accepts a model on another
-  computer when its address is typed in (`TranslateEndpoint` in the settings). Missing: a linked computer is not offered by its
-  name, and nothing carries the text to it away from home. No ticket: a wish for a consolidation round to judge
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-01.
 
 ## Open questions for the owner (project-specific, not folded into core)
 None - all four earlier questions are closed in the live tree (tag-format gate wired in `release.ps1`/`release.yml`,

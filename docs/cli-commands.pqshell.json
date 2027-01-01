@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "product": "PQShell",
-  "exe": "PQShell.exe",
+  "exe": "PQShellModern.exe",
   "cliVersion": "1.0",
   "commands": [
     {

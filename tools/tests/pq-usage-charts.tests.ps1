@@ -339,6 +339,20 @@ con.commit(); con.close()
         $meta = & python $pyScript --portfolio-root $root12 --json | ConvertFrom-Json
         Assert-That ($LASTEXITCODE -eq 0 -and $meta.totalPasses -eq 1) "expected stale lock reclaimed and 1 pass written"
         Assert-That (-not [IO.File]::Exists($lockFile)) 'lock file must be deleted after completion'
+
+        # An old lock of a running process is not stale: exit 3, the lock stays, and the flush calls it busy.
+        $held = "$PID 0"
+        [IO.File]::WriteAllText($lockFile, $held, $utf8)
+        [IO.File]::SetLastWriteTime($lockFile, (Get-Date).AddMinutes(-10))
+        $env:SZA_PQ_CHARTS_LOCK_TIMEOUT = '0'
+        try {
+            $null = & python $pyScript --portfolio-root $root12 --json 2>$null
+            Assert-That ($LASTEXITCODE -eq 3) "expected exit 3 on a held lock, got $LASTEXITCODE"
+            $busy = Invoke-PqUsageFlush -Root $root12
+            Assert-That ($busy.ok -and -not $busy.ran -and $busy.reason -ceq 'busy') "expected busy, got $($busy.reason)"
+            Assert-That ([IO.File]::ReadAllText($lockFile) -ceq $held) 'the lock of a running process must stay'
+        }
+        finally { Remove-Item Env:SZA_PQ_CHARTS_LOCK_TIMEOUT -ErrorAction SilentlyContinue }
     }
 
     Run-Case '13. Invoke-PqUsageFlush runs once per UTC day with -OncePerUtcDay' {

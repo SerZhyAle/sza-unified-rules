@@ -1,0 +1,21 @@
+{
+  "format": "sza-link-registry", "schemaVersion": 1, "version": "1.0",
+  "note": "One record per relation, read from both ends (out / in). patterns: capture group 1 holds the ids. reverse: the line stands in the ticket at the other end.",
+  "links": [
+    { "id": "blocked-by",   "out": "is blocked by", "in": "blocks", "holds": true, "acyclic": true, "attrs": ["was", "since", "released", "waitUntil"],
+      "patterns": ["(?:^|[ ;,.*-])(?:Blocker|\u0411\u043b\u043e\u043a\u0435\u0440):(?:\\*\\*)?[ \\t]*([^;\\n]*)"] },
+    { "id": "blocked-by-back", "stores": "blocked-by", "reverse": true, "patterns": ["^[ \\t]*- Blocks:[ \\t]*(.*)$"] },
+    { "id": "depends-on",   "out": "depends on", "in": "is needed by", "holds": true, "patterns": ["^[ \\t]*(?:- )?(?:\\*\\*)?Depends on:(?:\\*\\*)?[ \\t]*(.*)$"] },
+    { "id": "part-of",      "out": "is part of", "in": "has part", "patterns": ["^[ \\t]*(?:- )?(?:\\*\\*)?Parent(?: ticket)?:(?:\\*\\*)?[ \\t]*(.*)$"] },
+    { "id": "split-of",     "out": "was split from", "in": "was split into", "from": "ledger origin + kind split" },
+    { "id": "spawned-from", "out": "was found while working on", "in": "led to", "from": "ledger origin", "patterns": ["^[ \\t]*(?:- )?Origin:[ \\t]*(.*)$"] },
+    { "id": "related",      "out": "relates to", "in": "relates to", "patterns": ["^[ \\t]*(?:- )?(?:\\*\\*)?Related(?: tickets)?:(?:\\*\\*)?[ \\t]*(.*)$"] },
+    { "id": "carried-by",   "out": "hands a question to", "in": "carries a question of", "patterns": ["(?:Carrier|\u041d\u043e\u0441\u0438\u0442\u0435\u043b\u044c):(?:\\*\\*)?[ \\t]*(.*)$"] },
+    { "id": "supersedes",   "out": "supersedes", "in": "is superseded by", "patterns": ["^[ \\t]*(?:- )?(?:\\*\\*)?Supersedes[^:\\n]{0,12}:(?:\\*\\*)?[ \\t]*(.*)$"] },
+    { "id": "duplicate-of", "out": "duplicates", "in": "is duplicated by", "from": "archive reason" },
+    { "id": "done-in",      "out": "was done in", "in": "also did", "from": "archive reason" },
+    { "id": "tracks",       "out": "tracks", "in": "is tracked by", "from": "rows of a Campaign checklist table" },
+    { "id": "sibling",      "out": "is a leg beside", "in": "is a leg beside", "from": "campaign: same slug, same day, several projects" },
+    { "id": "mentions",     "out": "mentions", "in": "is mentioned by", "weak": true, "from": "any other id in the text" }
+  ]
+}

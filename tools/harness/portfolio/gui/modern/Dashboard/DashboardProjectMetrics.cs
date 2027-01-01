@@ -127,7 +127,7 @@ namespace PQShell.Modern.Dashboard
                     return (T)hit.Value;
                 }
 
-                T value = parse(ReadSharedText(path));
+                T value = parse(TicketLedgerSource.ReadText(path));
                 ParsedFileCount++;
                 if (value != null)
                 {
@@ -229,13 +229,6 @@ namespace PQShell.Modern.Dashboard
                 return string.IsNullOrWhiteSpace(text) ? fallback : text;
             }
             return fallback;
-        }
-
-        private static string ReadSharedText(string path)
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            return reader.ReadToEnd();
         }
     }
 }

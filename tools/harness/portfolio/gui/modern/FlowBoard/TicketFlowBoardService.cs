@@ -1055,6 +1055,7 @@ namespace PQShell.Modern.FlowBoard
             Dictionary<string, CatalogTicketRecord> catalogByKey,
             Dictionary<string, Dictionary<string, string>> aliasToCanonicalByRepo)
         {
+            // ReadSharedTextOrEmpty reads through TicketLedgerSource.
             string text = TicketFlowTimestampResolver.ReadSharedTextOrEmpty(catalogPath);
             if (string.IsNullOrEmpty(text))
             {

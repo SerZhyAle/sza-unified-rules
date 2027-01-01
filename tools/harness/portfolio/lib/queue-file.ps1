@@ -775,11 +775,28 @@ function Get-PqProfileDefaults {
 
 function Get-PqDefaultReleaseQueue { return [string](Get-PqProfileDefaults).paths['releaseQueue'] }
 
-# A repository's .sza-profile.json, parsed, or $null when it has none or it cannot be read.
+# A repository's .sza-profile.json, parsed, or $null when it has none or it cannot be read. TASK-FLOW 0.104 section 79:
+# a repository without one whose registry record carries a `prefix` answers with that id grammar and the default paths.
 function Read-PqRepoProfile([string]$RepoPath) {
     $file = Join-Path $RepoPath '.sza-profile.json'
-    if (-not [IO.File]::Exists($file)) { return $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    if (-not [IO.File]::Exists($file)) { return (Get-PqRowProfile $RepoPath) } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
     try { return (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $file) -DateKind String) } catch { return $null }
+}
+
+function Get-PqRowProfile([string]$RepoPath) {
+    $registry = Get-PqPath -Kind registry
+    if (-not [IO.File]::Exists($registry)) { return $null } # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+    try {
+        $text = [IO.File]::ReadAllText($registry) # native-guard: loop, poll, lock or per-repo path, the wrapper costs about 21 ms a call
+        if ($text -notmatch '"prefix"\s*:') { return $null }
+        $want = $RepoPath.Replace('/', '\').TrimEnd('\')
+        foreach ($r in @((ConvertFrom-Json -InputObject $text -AsHashtable)['repos'])) {
+            if ([string]$r['prefix'] -cmatch '^[A-Z][A-Z0-9]{5}$' -and ([string]$r['path']).Replace('/', '\').TrimEnd('\') -ieq $want) {
+                return [pscustomobject]@{ grammar = [pscustomobject]@{ ticketIdPattern = '^' + $r['prefix'] + '-\d{4}$' } }
+            }
+        }
+    } catch { return $null }
+    return $null
 }
 
 # One profile key with the harness default behind it ('paths', 'journal'), the way the harness itself reads it.

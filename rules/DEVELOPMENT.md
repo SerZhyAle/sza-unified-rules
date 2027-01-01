@@ -111,6 +111,9 @@ compile-only -> targeted tests -> minified release variant -> device) lives in
   under `### 3.3 Owner inputs (Approval gate)` of the spec file), and set
   `BlockByOtherTask`. `BlockExternal` is reserved for parties outside the portfolio (vendors, upstream
   maintainers, store reviews, hardware shipment).
+- **Ask the ticket program, do not read the ledgers.** Where `pqtickets` is installed, search, dependency chain
+  and "what now" come from `search`, `chain` and `now`; status and capture commands stay as they are. No
+  answer: ledgers and ticket files as before.
 - **A session never frees a waiting ticket by hand.** The status tools write the back-links into the blocker's
   spec and return a waiting ticket to work when its blockers are released (`TASK-FLOW` rule 69); a session
   neither edits a `Blocks:` line nor moves the waiting ticket itself. When a dependency ends for a reason no

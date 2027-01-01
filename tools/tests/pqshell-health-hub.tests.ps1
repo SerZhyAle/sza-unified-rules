@@ -109,7 +109,8 @@ try {
     $compileDir = Join-Path $scratch 'cs'
     $null = [IO.Directory]::CreateDirectory($compileDir)
     $stagedSources = [Collections.Generic.List[string]]::new()
-    foreach ($sp in (@($portfolioModelsPath, $checkoutPath, $richSurfacePath) + $sources)) {
+    $dataServicePath = Join-Path $root 'tools\harness\portfolio\gui\modern\Data\IPortfolioDataService.cs'
+    foreach ($sp in (@($portfolioModelsPath, $checkoutPath, $dataServicePath, $richSurfacePath) + $sources)) {
         $dest = Join-Path $compileDir ([IO.Path]::GetFileName($sp))
         Write-Utf8 $dest ("#define PQSHELL_HEALTH_CORE_ONLY`n#nullable enable`n" + [IO.File]::ReadAllText($sp))
         $stagedSources.Add($dest)

@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Compile-only check of both PQShell apps (CANONR-1177, commands.compileCheck of this repository).
+    Compile-only check of the PQShell apps (CANONR-1177, commands.compileCheck of this repository).
 .DESCRIPTION
     Calls Roslyn (csc.dll / vbc.dll of the installed SDK) directly against the reference packs and the
     packages already on disk. No restore, no network, nothing written into bin/ or obj/; all output goes
@@ -11,7 +11,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'modern', 'legacy')][string]$App = 'all',
+    [ValidateSet('all', 'modern', 'legacy', 'tickets')][string]$App = 'all',
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
@@ -56,12 +56,16 @@ function Get-InputStamp([string[]]$Files, [string]$Text) {
 function Invoke-AppCheck([string]$Name) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     if ($Name -eq 'modern') { $major = 10; $root = Join-Path $gui 'modern'; $proj = Join-Path $root 'PQShell.Modern.csproj'; $ext = '*.cs' }
+    elseif ($Name -eq 'tickets') { $major = 10; $root = Join-Path $gui 'tickets'; $proj = Join-Path $root 'PQShell.Tickets.csproj'; $ext = '*.cs' }
     else { $major = 8; $root = Join-Path $gui 'src'; $proj = Join-Path $root 'PQShell.vbproj'; $ext = '*.vb' }
     $projXml = [xml](Get-Content -LiteralPath $proj -Raw)
 
     # The desktop pack overrides a few assemblies of the base pack; keep the last copy of each name.
     $byName = [ordered]@{}
-    foreach ($pack in 'Microsoft.NETCore.App.Ref', 'Microsoft.WindowsDesktop.App.Ref') {
+    # The console app is built against the base pack only.
+    $packs = @('Microsoft.NETCore.App.Ref')
+    if ($Name -ne 'tickets') { $packs += 'Microsoft.WindowsDesktop.App.Ref' }
+    foreach ($pack in $packs) {
         foreach ($r in Get-ChildItem -LiteralPath (Get-RefDir $pack $major) -Filter *.dll) { $byName[$r.Name] = $r.FullName }
     }
     foreach ($p in $projXml.SelectNodes('//PackageReference')) {
@@ -87,10 +91,17 @@ function Invoke-AppCheck([string]$Name) {
     New-Item -ItemType Directory -Force $out | Out-Null
     try {
         $rsp = [System.Collections.Generic.List[string]]::new()
-        foreach ($a in '/nologo', '/noconfig', '/nostdlib+', '/target:winexe', "/out:`"$out/check.dll`"") { $rsp.Add($a) }
+        foreach ($a in '/nologo', '/noconfig', '/nostdlib+', $(if ($Name -eq 'tickets') { '/target:exe' } else { '/target:winexe' }), "/out:`"$out/check.dll`"") { $rsp.Add($a) }
         foreach ($r in $byName.Values) { $rsp.Add("/reference:`"$r`"") }
         if ($Name -eq 'modern') {
             $rsp.Add('/nullable:enable'); $rsp.Add('/langversion:latest'); $rsp.Add('/main:PQShell.Modern.Program')
+            $rsp.Add('/warnaserror+:CS0108,CS0162,CS0164,CS0168,CS0219,CS0414,CS0649,CS1998')
+            $rsp.Add('/nowarn:1701,1702')
+            $rsp.Add('/define:TRACE;RELEASE;NET;NET10_0;NET10_0_OR_GREATER;NETCOREAPP;WINDOWS')
+            $compiler = "$sdk/Roslyn/bincore/csc.dll"
+        }
+        elseif ($Name -eq 'tickets') {
+            $rsp.Add('/nullable:enable'); $rsp.Add('/langversion:latest')
             $rsp.Add('/warnaserror+:CS0108,CS0162,CS0164,CS0168,CS0219,CS0414,CS0649,CS1998')
             $rsp.Add('/nowarn:1701,1702')
             $rsp.Add('/define:TRACE;RELEASE;NET;NET10_0;NET10_0_OR_GREATER;NETCOREAPP;WINDOWS')
@@ -124,7 +135,7 @@ function Invoke-AppCheck([string]$Name) {
     }
 }
 
-$apps = if ($App -eq 'all') { 'modern', 'legacy' } else { $App }
+$apps = if ($App -eq 'all') { 'modern', 'legacy', 'tickets' } else { $App }
 $failed = 0
 foreach ($name in $apps) {
     if ((Invoke-AppCheck $name) -ne 0) { $failed = 1 }

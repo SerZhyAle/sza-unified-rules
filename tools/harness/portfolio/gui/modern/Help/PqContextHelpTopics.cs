@@ -33,6 +33,7 @@ namespace PQShell.Modern.Help
                 BuildProviders(),
                 BuildProviderRoutes(),
                 BuildNewSpec(),
+                BuildSessionLaunch(),
                 BuildRegister(),
                 BuildDoctor(),
                 BuildDailyReport(),
@@ -87,6 +88,7 @@ namespace PQShell.Modern.Help
                     "dialog.providers",
                     "dialog.provider-routes",
                     "dialog.new-spec",
+                    "dialog.session-launch",
                     "dialog.register",
                     "dialog.doctor",
                     "dialog.report-daily",
@@ -144,9 +146,10 @@ namespace PQShell.Modern.Help
                     new PqHelpElementEntry("status-cues", "Status indicators", "Non-color badges mark held and disabled projects.", "[HELD] marks a project paused by a hold marker; disabled projects stay visible for inspection without receiving new passes."),
                     new PqHelpElementEntry("hold-release", "Hold project / Release project", "Temporarily skips or re-enables dispatch for the selected repository.", "Releasing a project automatically refreshes queue holds and logs the action in the Command Log console."),
                     new PqHelpElementEntry("open-folder", "Open folder", "Opens the repository folder in Windows Explorer.", "Safe read-only action that lets you inspect files directly."),
+                    new PqHelpElementEntry("project-session", "New project session / Open Claude terminal here", "Starts an agent in the folder of the project, without a ticket.", "New project session asks which agent and what for. Open Claude terminal here starts Claude at once and names other work of the project in the Command Log. Robots take no new ticket there until the agent ends."),
                     new PqHelpElementEntry("stop-repo", "Stop repository", "Writes STOP-repo__<key> for one project only.", "Choose pass, drain, halt, or kill; higher-impact levels prompt for confirmation before acting.")
                 },
-                new[] { "module.inbox-quiz", "module.releases", "dialog.register", "dialog.new-spec" });
+                new[] { "module.inbox-quiz", "module.releases", "dialog.register", "dialog.new-spec", "dialog.session-launch" });
         }
 
         private static PqHelpTopic BuildTicketFlowBoard()
@@ -413,6 +416,7 @@ namespace PQShell.Modern.Help
                     new PqHelpElementEntry("theme-mode", "Theme", "Follow Windows, Light, or Dark palette.", "Changes apply immediately across the shell, panels, dialogs, and title bars. Saved in modern-ui-state.json."),
                     new PqHelpElementEntry("density-mode", "Layout density", "Compact (operator default) or Comfortable spacing.", "Compact fits maximum rows per screen; Comfortable increases padding and hit targets."),
                     new PqHelpElementEntry("auto-refresh", "Auto refresh", "Enables automatic refresh when portfolio files change.", "Turn off if you want updates only when pressing F5 or Refresh."),
+                    new PqHelpElementEntry("notifications", "Desktop notifications", "Windows notifications about a stalled worker, a provider limit, a red night run, a delivered build and a waiting session.", "Each event is reported once until it is over, also while the window is hidden in the tray. A click opens the matching page. Critical only keeps stalled workers and red night runs; quiet hours hold back everything. The command log names each notification and the switch that held it back."),
                     new PqHelpElementEntry("external-control", "External control", "Turn remote listening on or off and open the External control window.", "Ships strictly off by default. Turning the switch on opens External control at device pairing and permissions; turning it off stops the listener immediately and opens nothing."),
                     new PqHelpElementEntry("antivirus", "Windows antivirus", "Add PQShell's own program files to the Microsoft Defender exclusions, or remove them.", "Shows the exact files first, then Windows asks for administrator permission. Nothing is excluded until you ask. The same actions run from an administrator command line: antivirus status, antivirus add --yes, antivirus remove."),
                     new PqHelpElementEntry("host-status", "Host status", "Shows Sza.UiKit version, PerMonitorV2 DPI awareness, High Contrast state, and settings path.", "Read-only diagnostics; High Contrast follows Windows Accessibility automatically.")
@@ -536,6 +540,31 @@ namespace PQShell.Modern.Help
                     new PqHelpElementEntry("error-details", "Error Details", "Opens the full copyable capture error report when a command fails.", "Helpful when diagnosing long validation messages.")
                 },
                 new[] { "module.inbox-quiz", "module.project-workspace", "dialog.register" });
+        }
+
+        private static PqHelpTopic BuildSessionLaunch()
+        {
+            return new PqHelpTopic(
+                "dialog.session-launch",
+                "Start Session",
+                "Starts an agent of your choice on one ticket, or on a whole project when opened from a project row. The window shows the prompt the agent will get and checks for limits, leases and other work first; nothing starts before you press Start session.",
+                new[]
+                {
+                    "Choose the agent and a preset. Full ticket lifecycle fits most tickets.",
+                    "Add your own instructions if the preset does not say enough, and read the finished prompt below.",
+                    "Leave the robot hold on when the agent will change files in the project.",
+                    "Read the check. Red stops the start, yellow is a warning you can accept.",
+                    "Click Start session (or press Ctrl+Enter). The agent opens in a Session Deck tab."
+                },
+                new[]
+                {
+                    new PqHelpElementEntry("launch.preset", "Preset", "Decides what the agent is asked to do with the ticket.", "Custom presets saved by the classic panel appear in the same list. Save as preset keeps the agent, the text and your instructions for the next time."),
+                    new PqHelpElementEntry("launch.hold", "Hold robots on this project", "Robots finish the ticket they have and take no new one here until the session ends.", "The hold belongs to the agent's process. When the agent ends or crashes, the robots go on by themselves. The first state of the switch follows yieldToOwner in repos.json."),
+                    new PqHelpElementEntry("launch.instructions", "Your instructions", "Text added to the prompt of the preset.", "Password, token and API key options are refused, because other programs can read a command line. Long texts belong into the ticket."),
+                    new PqHelpElementEntry("launch.check", "Check before the start", "Looks at the agent program, provider limits, ticket leases, robots, open sessions and repository locks.", "A missing program or another session on the same ticket stops the start. Work on other tickets of the project only asks for Proceed in parallel. Switch moves to an agent that is free now."),
+                    new PqHelpElementEntry("launch.start", "Start session (Ctrl+Enter)", "Runs the check once more and starts the agent in the project folder.", "When the Session Deck cannot take the session, the same command opens in a terminal window.", shortcut: "Ctrl+Enter")
+                },
+                new[] { "module.terminal-deck", "module.ticket-workbench", "dialog.provider-limits" });
         }
 
         private static PqHelpTopic BuildRegister()

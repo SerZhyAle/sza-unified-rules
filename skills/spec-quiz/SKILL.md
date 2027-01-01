@@ -37,32 +37,8 @@ rest.
 
 ## Step 0 - Resolve the plugin root
 
-```powershell
-$sza = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else {
-    $cfg = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
-    $rec = "$cfg/plugins/installed_plugins.json"
-    $cands = @()
-    if (Test-Path -LiteralPath $rec) {
-        $c = ((Get-Content -LiteralPath $rec -Raw | ConvertFrom-Json).plugins.'sza@sza-unified-rules' |
-            Sort-Object lastUpdated -Descending | Select-Object -First 1).installPath
-        if ($c -and (Test-Path -LiteralPath $c)) { $cands += $c }
-    }
-    $agy = Join-Path $HOME '.gemini/config/plugins/sza'
-    if (Test-Path -LiteralPath $agy) {
-        $t = (Get-Item -LiteralPath (Join-Path $agy 'tools') -ErrorAction SilentlyContinue).Target | Select-Object -First 1
-        $a = if ($t) { Split-Path -Parent $t } else { $agy }
-        if (Test-Path -LiteralPath $a) { $cands += $a }
-    }
-    $cands | Sort-Object {
-        $v = Join-Path $_ 'CANON_VERSION'
-        if (Test-Path -LiteralPath $v) { try { [version]((Get-Content -LiteralPath $v -Raw).Trim()) } catch { [version]'0.0.0.0' } } else { [version]'0.0.0.0' }
-    } -Descending | Select-Object -First 1
-}
-"$sza"
-```
-
-`CLAUDE_PLUGIN_ROOT` is not exported into a tool shell. **Print the resolved path and paste it literally** into the
-commands below. The script is `<root>/tools/harness/portfolio/quiz-list.ps1`; it only reads.
+The same resolution as [spec-all](../spec-all/SKILL.md) Step 0. **Print the resolved path and paste it literally** into
+the commands below. The script is `<root>/tools/harness/portfolio/quiz-list.ps1`; it only reads.
 
 ## Step 1 - Find the tickets, from the ledgers
 
@@ -99,7 +75,8 @@ dispatcher's order, the panel's #), then priority; every other scope puts the cu
 
 There is no ticket cap: the sitting takes every listed ticket in the list's order, and an owner who stops early
 leaves the rest waiting, untouched (Quiz mode step 7). Tickets that name each other as prerequisites in their notes
-(`S0024` after `S0023`) go in that order.
+(`S0024` after `S0023`) go in that order; what blocks what comes from `pqtickets chain <key>:<id>`
+([ticket program](../spec-to-audit/SKILL.md#ticket-questions)), not from opening the other ticket files.
 
 **A shared decision or owner action is settled once.** Every `shared:` line is one item. Pending specification
 approvals (`APPROVE:`) are **never** merged across tickets or projects, even when titles or wordings match - present

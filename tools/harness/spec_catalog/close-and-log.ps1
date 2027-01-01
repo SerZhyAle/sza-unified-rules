@@ -55,11 +55,7 @@
 param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Run')][Parameter(ParameterSetName = 'Help')][string]$Id,
     [Parameter(Mandatory = $true, ParameterSetName = 'Run')][Parameter(ParameterSetName = 'Help')]
-    [ValidateSet('Draft', 'Approved', 'Tactical', 'In Progress',
-        'Implemented', 'Verified', 'Partial', 'Broken',
-        'BlockByOtherTask', 'BlockNeedUserTest', 'BlockQuestions', 'BlockExternal',
-        'Archived')]
-    [string]$Status,
+    [string]$Status,              # a word of the profile's grammar.statusVocabulary
     [string[]]$DevLogs = @(),
     [ValidateSet('ADD', 'CHANGE', 'DELETE', 'FIX', '')]
     [string]$FuncOp = '',
@@ -93,6 +89,10 @@ if ($Help) { . (Join-Path $PSScriptRoot '../_help.ps1'); Show-SzaHelp $PSCommand
 . (Join-Path $PSScriptRoot '..\lib\command-timing.ps1')
 
 $ErrorActionPreference = 'Stop'
+
+$refusal = Get-SzaStatusRefusal $Status
+if ($refusal) { Write-Error $refusal -ErrorAction Continue; exit 1 }
+
 $cmdTimer = Start-SzaCommandTiming -Command 'close-and-log'
 
 # ---------------------------------------------------------------------------

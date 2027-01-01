@@ -1,0 +1,44 @@
+{
+  "check": 7,
+  "name": "archive reason",
+  "vectors": [
+    {
+      "id": "pass-not-needed",
+      "from": "Draft",
+      "to": "Archived",
+      "note": "not needed: the owner dropped it",
+      "write": false,
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> Archived: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-no-reason",
+      "from": "Draft",
+      "to": "Archived",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Cannot archive 'VEC-0001': no reason given - pass one line: `duplicate of <id>`, `not needed: <why>` or `done in <id>` (a ticket the ledger records as shipped may also say `shipped in v<version> (release <N>)`)."
+        ]
+      }
+    },
+    {
+      "id": "refuse-free-prose",
+      "from": "Draft",
+      "to": "Archived",
+      "note": "old idea",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Cannot archive 'VEC-0001': 'old idea' is not an archive reason - use `duplicate of <id>`, `not needed: <why>` or `done in <id>` (a ticket the ledger records as shipped may also say `shipped in v<version> (release <N>)`)."
+        ]
+      }
+    }
+  ]
+}

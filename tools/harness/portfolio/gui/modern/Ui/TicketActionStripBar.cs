@@ -75,27 +75,20 @@ namespace PQShell.Modern.Ui
     }
 
     /// <summary>
-    /// Selective session launcher: tries the terminal deck route when the shell supplies one, otherwise pops an external
-    /// terminal open in the repository root with the ticket target in its environment.
+    /// Plain terminal in the repository root with the target in its environment. The shell starts ticket sessions
+    /// through <see cref="TicketSessionLauncher"/>; this one serves a module that runs without the shell.
     /// </summary>
     public sealed class SelectiveSessionLauncher : ISelectiveSessionLauncher
     {
-        private readonly Func<SelectiveSessionRequest, SelectiveSessionLaunchResult?>? _deckRoute;
         private readonly ExternalTerminalLauncher _external;
 
-        public SelectiveSessionLauncher(
-            Func<SelectiveSessionRequest, SelectiveSessionLaunchResult?>? deckRoute = null,
-            ExternalTerminalLauncher? external = null)
+        public SelectiveSessionLauncher(ExternalTerminalLauncher? external = null)
         {
-            _deckRoute = deckRoute;
             _external = external ?? new ExternalTerminalLauncher();
         }
 
         public Task<SelectiveSessionLaunchResult> LaunchAsync(SelectiveSessionRequest request, CancellationToken ct)
         {
-            SelectiveSessionLaunchResult? viaDeck = _deckRoute?.Invoke(request);
-            if (viaDeck != null && viaDeck.Launched) return Task.FromResult(viaDeck);
-
             ExternalTerminalLaunchResult res = _external.PopOut(new ExternalTerminalPopOutRequest
             {
                 WorkingDirectory = request.WorkingDirectory,

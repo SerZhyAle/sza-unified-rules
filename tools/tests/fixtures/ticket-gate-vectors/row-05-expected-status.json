@@ -1,0 +1,36 @@
+{
+  "check": 5,
+  "name": "expected status",
+  "vectors": [
+    {
+      "id": "pass-row-still-there",
+      "from": "Draft",
+      "to": "Tactical",
+      "write": false,
+      "arguments": {
+        "expectedStatus": "Draft"
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> Tactical: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-row-moved",
+      "from": "Partial",
+      "to": "Tactical",
+      "write": false,
+      "arguments": {
+        "expectedStatus": "Draft"
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Cannot update 'VEC-0001': expected status 'Draft', found 'Partial'."
+        ]
+      }
+    }
+  ]
+}

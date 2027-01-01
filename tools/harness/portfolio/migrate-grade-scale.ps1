@@ -47,6 +47,7 @@ $ErrorActionPreference = 'Stop'
 $lib = Join-Path $PSScriptRoot 'lib'
 foreach ($f in 'paths', 'registry', 'queue-file') { . (Join-Path $lib "$f.ps1") }
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1') }
+. (Join-Path $lib 'grade-digit.ps1')
 if (-not $RegistryPath) { $RegistryPath = Get-PqPath -Kind registry }
 
 $read = Read-PqRegistry -Path $RegistryPath
@@ -59,7 +60,6 @@ $document = $read.document
 
 # A project prefix may hold a digit (EPUB2H-0001); a template or a queue file has no number.
 $ticketName = '^[A-Za-z][A-Za-z0-9]*-?\d+(_|$)'
-$latin1 = [Text.Encoding]::Latin1
 $skipped = [Collections.Generic.List[string]]::new()
 
 function Get-OpenSpecFile([string]$RepoPath) {
@@ -78,25 +78,6 @@ function Get-OpenSpecFile([string]$RepoPath) {
     foreach ($files in $found) { foreach ($file in $files) { $file.FullName } }
 }
 
-# The byte offset and value of a one-digit grade in the first 40 lines, or $null. Latin-1 maps one byte to one
-# character, so an index in the decoded line is an offset in the file whatever the file's own encoding.
-function Find-OneDigitGrade([byte[]]$Bytes) {
-    $start = 0
-    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) { $start = 3 }
-    for ($line = 0; $line -lt 40 -and $start -lt $Bytes.Length; $line++) {
-        $end = [Array]::IndexOf($Bytes, [byte]10, $start)
-        if ($end -lt 0) { $end = $Bytes.Length }
-        $text = $latin1.GetString($Bytes, $start, $end - $start)
-        if ($text -cmatch '^\*\*Complexity:\*\*') {
-            $m = [regex]::Match($text, '^\*\*Complexity:\*\*[ \t]*(?<n>[0-9])(?=(?:[ \t]+pinned)?(?:[ \t]+-(?:[ \t].*)?)?[ \t]*\r?$)', 'IgnoreCase')
-            if (-not $m.Success) { return $null }
-            return @{ offset = $start + $m.Groups['n'].Index; digit = [int]$m.Groups['n'].Value }
-        }
-        $start = $end + 1
-    }
-    return $null
-}
-
 $fileCount = 0
 foreach ($repo in @(Get-PqValue $document 'repos' @())) {
     $key = [string](Get-PqValue $repo 'key' '')
@@ -105,20 +86,11 @@ foreach ($repo in @(Get-PqValue $document 'repos' @())) {
     foreach ($file in @(Get-OpenSpecFile $root)) {
         $relative = [IO.Path]::GetRelativePath($root, $file).Replace('\', '/')
         try {
-            $stamp = Get-SzaFileDoLastWriteTimeUtc $file
             $bytes = Read-SzaFileDoBytes -Path $file
             $hit = Find-OneDigitGrade $bytes
             if ($null -eq $hit) { continue }
             $grade = '{0:d2}' -f ($hit.digit * 10 + 5)
-            if (-not $WhatIf) {
-                $new = [byte[]]::new($bytes.Length + 1)
-                [Array]::Copy($bytes, 0, $new, 0, $hit.offset)
-                [Array]::Copy([Text.Encoding]::ASCII.GetBytes($grade), 0, $new, $hit.offset, 2)
-                [Array]::Copy($bytes, $hit.offset + 1, $new, $hit.offset + 2, $bytes.Length - $hit.offset - 1)
-                if ((Get-SzaFileDoLastWriteTimeUtc $file) -ne $stamp) { $skipped.Add("${key}: $relative changed while it was read"); continue }
-                Set-SzaFileDoBytes -Path $file -Bytes $new
-                Set-SzaFileDoFileTime -Path $file -LastWriteTimeUtc $stamp -Permanent -NoUndo
-            }
+            if (-not $WhatIf -and (Set-PqOneDigitGrade $file) -ceq 'moved') { $skipped.Add("${key}: $relative changed while it was read"); continue }
             Write-Output "${key}: $relative $($hit.digit) -> $grade"
             $fileCount++
         }

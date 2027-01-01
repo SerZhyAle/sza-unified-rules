@@ -53,6 +53,8 @@ project's needs-manual-test status".
 
 ## Dedup by symptom
 
+- **Ask the ticket store first** where it is installed: `pqtickets search <domain words> [--project <key>]` reads
+  bodies and attachments of every project and the archive in one call. No answer or no program: the rule below.
 - **An empty name search proves nothing.** Grep ticket bodies, not only names and titles; run several
   one-word searches; include the archive; search with the mechanism's domain nouns, not the words of the
   symptom report. A project's catalog search that matches name and title only cannot answer a dedup on its

@@ -661,7 +661,7 @@ namespace PQShell.Modern.Workbench
             canonicalTicketId = string.Empty;
             try
             {
-                string content = ReadSharedText(journalPath);
+                string content = PQShell.Modern.Data.TicketLedgerSource.ReadText(journalPath);
                 string[] lines = content.Split('\n');
                 for (int i = lines.Length - 1; i >= 0; i--)
                 {

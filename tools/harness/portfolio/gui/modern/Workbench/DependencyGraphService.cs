@@ -1316,8 +1316,7 @@ namespace PQShell.Modern.Workbench
             HashSet<string> pinnedKeys,
             List<DependencyGraphTicketInput> tickets)
         {
-            using var fs = new FileStream(ledgerPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            using var sr = new StringReader(TicketLedgerSource.ReadText(ledgerPath));
 
             string? rawLine;
             while ((rawLine = sr.ReadLine()) != null)

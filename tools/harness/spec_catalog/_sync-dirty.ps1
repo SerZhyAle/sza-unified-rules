@@ -802,8 +802,16 @@ function Start-SzaSyncFlusherIfNeeded {
     $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     $savedPortfolioRoot = [Environment]::GetEnvironmentVariable('SZA_PORTFOLIO_ROOT')
     $savedHarnessRoot = [Environment]::GetEnvironmentVariable('SZA_HARNESS_ROOT')
+    # CANONR-1545: the warm process of pqtickets sets two values for its own run. The flusher outlives the run and gets
+    # the caller's: its status writes ask the program as any caller's do, and no project root is pinned on it.
+    $savedInProgram = [Environment]::GetEnvironmentVariable('SZA_TICKET_IN_PROGRAM')
+    $savedProjectRoot = [Environment]::GetEnvironmentVariable('SZA_PROJECT_ROOT')
     $proc = $null
     try {
+        if ($savedInProgram -ceq '1') {
+            [Environment]::SetEnvironmentVariable('SZA_TICKET_IN_PROGRAM', $null)
+            [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', [AppDomain]::CurrentDomain.GetData('SzaTicketCallerRoot'))
+        }
         [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $pqRoot)
         [Environment]::SetEnvironmentVariable('SZA_HARNESS_ROOT', $hRoot)
         $proc = [Diagnostics.Process]::Start($psi)
@@ -814,6 +822,8 @@ function Start-SzaSyncFlusherIfNeeded {
     } finally {
         [Environment]::SetEnvironmentVariable('SZA_PORTFOLIO_ROOT', $savedPortfolioRoot)
         [Environment]::SetEnvironmentVariable('SZA_HARNESS_ROOT', $savedHarnessRoot)
+        [Environment]::SetEnvironmentVariable('SZA_TICKET_IN_PROGRAM', $savedInProgram)
+        [Environment]::SetEnvironmentVariable('SZA_PROJECT_ROOT', $savedProjectRoot)
         if ($null -ne $proc) { $proc.Dispose() }
     }
 }

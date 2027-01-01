@@ -1,0 +1,18 @@
+{
+  "profile": {
+    "schema": 1,
+    "paths": {
+      "specsDir": "PLAN",
+      "specArchiveDir": "PLAN/DONE",
+      "journal": "PLAN/spec-catalog.jsonl",
+      "journalArchive": "PLAN/spec-catalog-archive.jsonl"
+    },
+    "grammar": {
+      "ticketIdPattern": "^VEC-\\d{4}$",
+      "ticketIdDisplay": "VEC-XXXX",
+      "specFilePattern": "^PLAN/(?:DONE/)?VEC-\\d{4}_[a-z0-9-]+\\.md$"
+    },
+    "probes": { "enabled": false, "scanRoots": [], "sourceRoots": ["src"], "templateRegex": "^Timber\\.d\\(\\s*\"(?<ticket>VEC-\\d{4}):\\s*(?<message>(?:\\\\.|[^\"\\\\])*)\"" }
+  },
+  "ticket": { "id": "VEC-0001", "priority": 50, "created": "2026-01-01", "updated": "2026-01-01 10:00" }
+}

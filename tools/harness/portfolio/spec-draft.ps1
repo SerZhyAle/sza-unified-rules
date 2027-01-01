@@ -90,7 +90,8 @@
     The campaign form: comma-separated registered keys (no folders). The same slug and text are captured into each,
     in the order given; one `pq sync` follows the last capture; one `drafted` line is printed per ticket and the last
     line is `campaign <slug>: <n> drafted, <m> failed`. Exit 1 when a target was not filed. A campaign never pins
-    (-Pin is refused, a hotfix- slug is not pinned), lifts no hold and enables nothing.
+    (-Pin is refused, a hotfix- slug is not pinned), lifts no hold and enables nothing. The ticket program reads the
+    copies as one record with a part per project (`pqtickets chain <key>:<id>`).
 
 .PARAMETER AllEnabled
     The campaign form over every enabled project of the registry, in its order, except the keys in -Skip (comma-
@@ -747,10 +748,11 @@ if ($isBatch) {
         if ($pSum) { $payloadItem['approvalSummary'] = $pSum }
         $entryIdx = $groups[$rootKey].items.Count
         $groups[$rootKey].items.Add($payloadItem)
-        $orderedBatch.Add([pscustomobject]@{ groupKey = $rootKey; groupIdx = $entryIdx; slug = $pSlug; priority = $pPri })
+        $orderedBatch.Add([pscustomobject]@{ groupKey = $rootKey; groupIdx = $entryIdx; slug = $pSlug; priority = $pPri; complexity = $pCx })
     }
 
     if ($WhatIfPreference) {
+        foreach ($b in $orderedBatch) { Write-Host "spec-draft: -WhatIf - slug=$($b.slug) grade=$($b.complexity) priority=$($b.priority)" }
         Write-Host "spec-draft: -WhatIf - $($orderedBatch.Count) ticket(s) validated across $($groups.Count) project(s); nothing was created"
         Complete-DraftTiming 0
         exit 0
@@ -1086,6 +1088,12 @@ else {
             if ($markerExists[2 * $i] -or $markerExists[2 * $i + 1]) { $root = $ancestors[$i]; break }
         }
     }
+    if (-not $root) {
+        # TASK-FLOW 0.104 section 79: a project of one registry row has no marker file.
+        $here = (ConvertTo-PathKey (Get-Location).ProviderPath) + [IO.Path]::DirectorySeparatorChar
+        $row = @($repos | Where-Object { [string](Get-Prop $_ 'prefix' '') -and $here.StartsWith((ConvertTo-PathKey ([string]$_.path)) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) }) | Select-Object -First 1
+        if ($row) { $root = [string]$row.path }
+    }
     if (-not $root) { Stop-Draft 2 "no project here - no .sza-profile.json or .sza-canon.json at or above $((Get-Location).Path). Pass -Project <key|path> (registered: $keys)" }
 }
 $profileFile = Join-Path $root '.sza-profile.json'
@@ -1111,7 +1119,10 @@ if ($Attach) {
     try { $attachmentPaths = @(Resolve-DraftAttachments $Attach) }
     catch { Stop-Draft 2 $_.Exception.Message }
 }
-if (-not [IO.File]::Exists($profileFile)) { # native-guard: hot-path spec-draft profile check
+# TASK-FLOW 0.104 section 79: a registry record with a `prefix` and no profile is a ticket project of one row.
+$hasProfile = [IO.File]::Exists($profileFile) # native-guard: hot-path spec-draft profile check
+$rowPrefix = if ($hasProfile) { '' } else { [string](Get-Prop $rec 'prefix' '') }
+if (-not $hasProfile -and $rowPrefix -cnotmatch '^[A-Z][A-Z0-9]{5}$') {
     if ($null -eq (Get-Variable -Name PqRepoDefaults -Scope Script -ErrorAction Ignore)) { . (Join-Path $PSScriptRoot 'lib/ledger-watch.ps1') }
     # ---- 2b. no task flow at all: one plain ticket file, numbered the way the project already numbers ----
     # Refusing here sent the owner to a setup they had not asked for. The ticket is captured, but only as a file; no
@@ -1243,9 +1254,13 @@ if (-not [IO.File]::Exists($profileFile)) { # native-guard: hot-path spec-draft 
     Complete-DraftTiming 0
     exit 0
 }
-$profileRaw = Get-SzaFileDoText -Path $profileFile
-Set-SzaFileDoStoredText -Path $profileFile -Text $profileRaw -HasBom $false
-$profile = ConvertFrom-Json -InputObject $profileRaw -DateKind String
+if ($hasProfile) {
+    $profileRaw = Get-SzaFileDoText -Path $profileFile
+    Set-SzaFileDoStoredText -Path $profileFile -Text $profileRaw -HasBom $false
+    $profile = ConvertFrom-Json -InputObject $profileRaw -DateKind String
+} else {
+    $profile = [pscustomobject]@{ grammar = [pscustomobject]@{ ticketIdPattern = '^' + $rowPrefix + '-\d{4}$' } }
+}
 $tPathsObj = Get-Prop $profile 'paths'
 $journalRel = [string](Get-Prop $tPathsObj 'journal' '')
 $grammar = Get-Prop $profile 'grammar'
@@ -1270,7 +1285,8 @@ if (-not $journalRel -or -not $specTemplate) {
     if (-not $journalRel) { $journalRel = $defs.journal }
     if (-not $specTemplate) { $specTemplate = $defs.specTemplate }
 }
-if (-not [IO.File]::Exists((Join-Path $root $journalRel))) { # native-guard: hot-path spec-draft journal check
+# A project of one row gets its ledger files with this first write.
+if ($hasProfile -and -not [IO.File]::Exists((Join-Path $root $journalRel))) { # native-guard: hot-path spec-draft journal check
     Stop-Draft 2 "$root has no ticket ledger at $journalRel - run the task-flow-init skill there first"
 }
 

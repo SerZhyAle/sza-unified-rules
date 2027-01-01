@@ -47,6 +47,7 @@ action when they ask for it.
 | what is the overall development environment status, what can I do from chat | `pq brief` (plus the dated own-programs adoption snapshot when present) |
 | what are the robots doing, is anything running | `pq status` (workers, stop files, pause, today's outcomes, the next ticket, dated own-programs adoption snapshot) |
 | what is the agent of that pass doing right now | `pq tail <key:id>` (Claude passes only; it follows until the pass ends - run it with a time limit or hand the command to the owner) |
+| where is a ticket, what does it wait for, what now | `pqtickets search <words>`, `chain <key>:<id>`, `now <key>:<id>` ([ticket program](../spec-to-audit/SKILL.md#ticket-questions)) |
 | why does the robot not take ticket X / why is a project idle | `pq dry-run` (the order and the rule behind each pick, what is skipped and why), then `pq trace <key:id>` (every event of that ticket), then the worker's own line: `occupied` (a session of the owner's is live there), `waits for the build resource`, `waits on <key:id>` (a blocker in another repository), a dropped ticket (it did not move; it returns when its status, `updated` or spec changes), `hold` in either file |
 | what did the robots do this week, what went wrong | `pq report -Days 7`, `pq problems` (open findings with the events behind them) |
 | did the last canon or plugin version make the robots better | `pq compare -By canon` (or `plugin`, `agent`, `model`) |
@@ -83,7 +84,7 @@ occupancy, the repository lock, the lease, resource tokens, a provider out of li
 not eligible or `Block*`, an unreleased cross-repo `Blocker:`). `-Repo` bypasses nothing: every hold stays. `pq release`
 stays the owner's call.
 
-The same two aims exist in `PQ Control Panel` from the build that follows this change (**Run now** beside Pin Top, **Start on this project** on a project row) and
+The same two aims exist in `PQ Control Panel` (on the Dashboard: **Run now** beside Pin Top, the project list under **Start..**) and
 in the one-ticket skills: `/spec-all <key>:<id>` and `/sa <key>:<id>` work one named ticket of any project from any folder,
 `/spec-all <key>` and `/spec-next <key>` take that project's next eligible ticket, then stop.
 

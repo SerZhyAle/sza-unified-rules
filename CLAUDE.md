@@ -32,7 +32,7 @@ pwsh -NoProfile -File tools/consolidate-close.ps1 -ManifestPath <json>  # close 
 python tools/docs/check-documents.py                      # both documentation corpora; writes nothing
 pwsh -NoProfile -File tools/harness/assert-portable.ps1   # no project value inside a shipped harness script
 pwsh -NoProfile -File tools/tests/<name>.tests.ps1        # one suite
-pwsh -NoProfile -File tools/pqshell-compile-check.ps1     # compile gate of both PQShell apps (commands.compileCheck)
+pwsh -NoProfile -File tools/pqshell-compile-check.ps1     # compile gate of the PQShell apps (commands.compileCheck)
 pwsh -NoProfile -File tools/tests/run-tier.ps1 -List      # every gate and suite: tier, seconds, date
 python tools/tests/documentation.tests.py                 # negative fixtures of check-documents
 pwsh -NoProfile -File hooks/tests/smoke-hooks.ps1         # hook verdicts - after a hook change

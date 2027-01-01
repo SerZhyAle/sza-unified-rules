@@ -24,6 +24,16 @@ The four overlay facts + editions, each with evidence:
 - **Public-vs-local boundary & release ledger.** Root agent rules (`CLAUDE.md`, `AGENTS.md`), `.claude/`, workflow stores (`PLAN/`, `PLAN/DONE/`, `temp/`), local store files (`publishing/store/`), and portfolio/harness glue (`.sza-canon.json`, `.sza-profile.json`, `dev/contracts/`, `dev/DOCUMENT_REGISTRY.jsonl`, `dev/releases/`, `r0..rw.ps1`, `scripts/harness.ps1`) stay local and gitignored (`REPO-LAYOUT` 0.13 rules 8-11, `RELEASE-LEDGER` 0.5). Automation scripts live under `scripts/`. Release ledger (`dev/releases/channels.json`) declares `app` across `github`, `winget`, `msstore`, and `installer`, hooked fail-soft via `scripts/Invoke-ReleaseLedgerBuild.ps1`. (evidence: `.gitignore`, `.sza-profile.json`, `dev/releases/channels.json`, `scripts/Invoke-ReleaseLedgerBuild.ps1`)
 - **Promotion campaign (`PROMOTION`).** Public product campaign tracked in `WINSUT-0046` (Phase A GitHub metadata applied and local site/identity prep complete; waiting on owner publish/console/demo actions, `WINSUT-0044` SourceForge sitting, `WINSUT-0047` winget PR `#499308`, and `hub` host-root `robots.txt` / card tickets). (evidence: `PLAN/WINSUT-0046_promote-sza-windows-suite.md`)
 
+## Vision scenarios
+
+Answered by win-suite:WINSUT-0269 on 2026-12-31, walked by win-suite:WINSUT-0275 the same day. The suite links no devices, opens no
+files and sends no command. Its part, by the owner's word of 2026-12-31, is the whole picture for a Windows user: which programs go
+together on one computer, in what order and why (VISION section 11). Not walked yet: a folder as a photo album (only one picture was
+opened), the wrong-layout rename (the dialog opened, nothing was renamed), phone sharing, the screen picture, the recording, the book
+among photos.
+
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-01.
+
 ## Channel-matrix rows (this project)
 
 Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen anchor | Verify live

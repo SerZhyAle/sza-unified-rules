@@ -1,0 +1,63 @@
+{
+  "check": 13,
+  "name": "block note: damaged-file DO",
+  "vectors": [
+    {
+      "id": "pass-file-still-damaged",
+      "from": "Draft",
+      "to": "BlockQuestions",
+      "note": "DO: restore the damaged file src/broken.json",
+      "write": false,
+      "git": true,
+      "files": {
+        "src/broken.json": [
+          "{ \"name\": "
+        ],
+        "src/whole.json": [
+          "{ \"name\": \"vector\" }"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "advice: VEC-0001 DO: names no reason only the owner can do it (own account, own switch, by ear, outdoors, money, one-way step). A build, a stage capture or a test-machine install is not a DO: - record it as RELEASE or Device check.",
+          "CHECK PASS VEC-0001 Draft -> BlockQuestions: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-file-already-whole",
+      "from": "Draft",
+      "to": "BlockQuestions",
+      "note": "DO: restore the damaged file src/whole.json",
+      "write": false,
+      "git": true,
+      "files": {
+        "src/broken.json": [
+          "{ \"name\": "
+        ],
+        "src/whole.json": [
+          "{ \"name\": \"vector\" }"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockQuestions (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockQuestions refused: the damaged-file DO: names files already whole on disk (clean-vs-head).",
+          "",
+          "No owner restore is waited on: clear the marked DO: instead of parking the ticket:",
+          "",
+          "  check-damaged-file-blocks.ps1 -Id VEC-0001",
+          "",
+          "When files really are damaged, back them up to temp/VEC-0001/ before restoring (DEVELOPMENT.md",
+          "section 3); on damage restore from your own copies, never BlockQuestions for recovery.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockQuestions': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

@@ -137,6 +137,60 @@ namespace PQShell.Modern.Ui
                 }
             };
 
+            var notificationsGroup = new SettingGroup("notifications", "Desktop notifications")
+            {
+                InitiallyOpen = true,
+                Collapsible = true,
+                Rows = new SettingBase[]
+                {
+                    new BoolSetting("notifications.enabled", "Show desktop notifications")
+                    {
+                        Description = "Report a stalled worker, a provider limit, a red night run, a delivered build and a waiting session, also while the window is hidden in the tray.",
+                        HelpAnchor = "notifications",
+                        Read = () => host.Notifications.Enabled,
+                        Write = value => host.SetNotifications(host.Notifications with { Enabled = value }),
+                        DefaultValue = () => true
+                    },
+                    new BoolSetting("notifications.mute-non-critical", "Critical only")
+                    {
+                        Description = "Show stalled workers and red night runs; keep the rest in the command log.",
+                        EnabledWhen = () => host.Notifications.Enabled,
+                        Read = () => host.Notifications.MuteNonCritical,
+                        Write = value => host.SetNotifications(host.Notifications with { MuteNonCritical = value }),
+                        DefaultValue = () => false
+                    },
+                    new BoolSetting("notifications.quiet-hours", "Quiet hours")
+                    {
+                        Description = "Show nothing between the two hours below, critical notifications included.",
+                        EnabledWhen = () => host.Notifications.Enabled,
+                        Read = () => host.Notifications.QuietHoursEnabled,
+                        Write = value => host.SetNotifications(host.Notifications with { QuietHoursEnabled = value }),
+                        DefaultValue = () => false
+                    },
+                    new NumberSetting("notifications.quiet-start", "Quiet hours start (hour)")
+                    {
+                        Minimum = 0,
+                        Maximum = 23,
+                        Increment = 1,
+                        EnabledWhen = () => host.Notifications.Enabled && host.Notifications.QuietHoursEnabled,
+                        Read = () => host.Notifications.QuietStartHour,
+                        Write = value => host.SetNotifications(host.Notifications with { QuietStartHour = value }),
+                        DefaultValue = () => ModernUiStateStore.DefaultQuietStartHour
+                    },
+                    new NumberSetting("notifications.quiet-end", "Quiet hours end (hour)")
+                    {
+                        Description = "An end before the start means the next morning.",
+                        Minimum = 0,
+                        Maximum = 23,
+                        Increment = 1,
+                        EnabledWhen = () => host.Notifications.Enabled && host.Notifications.QuietHoursEnabled,
+                        Read = () => host.Notifications.QuietEndHour,
+                        Write = value => host.SetNotifications(host.Notifications with { QuietEndHour = value }),
+                        DefaultValue = () => ModernUiStateStore.DefaultQuietEndHour
+                    }
+                }
+            };
+
             var externalControlGroup = new SettingGroup("external-control", "External control")
             {
                 InitiallyOpen = true,
@@ -351,7 +405,7 @@ namespace PQShell.Modern.Ui
                     host.ExternalControlChanged += handler;
                     return new SubscriptionHandle(() => host.ExternalControlChanged -= handler);
                 },
-                Groups = new[] { appearanceGroup, externalControlGroup, terminalGroup, voiceGroup, observatoryGroup, antivirusGroup, hostInfoGroup },
+                Groups = new[] { appearanceGroup, notificationsGroup, externalControlGroup, terminalGroup, voiceGroup, observatoryGroup, antivirusGroup, hostInfoGroup },
                 ShowRowCounts = true
             };
         }

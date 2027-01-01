@@ -1,0 +1,79 @@
+{
+  "check": 12,
+  "name": "block note: question token",
+  "vectors": [
+    {
+      "id": "pass-question",
+      "from": "Draft",
+      "to": "BlockQuestions",
+      "note": "Q: which of the two formats stays?",
+      "write": false,
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockQuestions: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "pass-owner-action",
+      "from": "Draft",
+      "to": "BlockQuestions",
+      "note": "DO: sign in to the store console",
+      "write": false,
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockQuestions: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-prose",
+      "from": "Draft",
+      "to": "BlockQuestions",
+      "note": "need to do: decide the format",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockQuestions (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockQuestions is not a question, pre-implementation DO: action, or APPROVE: proposal.",
+          "",
+          "BlockQuestions is the quiz queue: its note must carry a literal 'Q:' token whose text",
+          "ends in '?' (S0039), a pre-implementation owner action as a literal 'DO:' token (S0042),",
+          "or a proposed specification awaiting owner approval as a literal 'APPROVE:' token (CANONR-0426),",
+          "because the quiz that drains this status presents what the note records. This note states:",
+          "",
+          "  need to do: decide the format",
+          "",
+          "Where an impediment of that kind belongs instead:",
+          "",
+          "  - a pre-implementation owner action    -> BlockQuestions with 'DO: <action>' (and - **DO:** in 3.3)",
+          "  - a proposed spec awaiting approval    -> BlockQuestions with 'APPROVE: <summary>' (and - **APPROVE:** in 3.3)",
+          "  - post-implementation device test      -> BlockNeedUserTest, the list Sweep mode drains",
+          "  - a defect in a tool or a script       -> a Draft ticket against that tool",
+          "                                           (a canon tool gets its draft in the canon)",
+          "  - an idea deferred, not decided        -> its own Draft, parked",
+          "",
+          "Re-run with the question, DO: action, or APPROVE: token, or park where the impediment is drained:",
+          "",
+          "  update.ps1 -Id VEC-0001 -Status BlockQuestions -StatusNote 'Q: <the question this ticket waits on>?'",
+          "  update.ps1 -Id VEC-0001 -Status BlockQuestions -StatusNote 'DO: <pre-implementation owner action>'",
+          "  update.ps1 -Id VEC-0001 -Status BlockQuestions -StatusNote 'APPROVE: <proposed specification summary>'",
+          "",
+          "A question with a clearly optimal researched, reversible option was not for the owner:",
+          "take it silently and record it under '### Assumed (unattended, <date>)' in the ticket,",
+          "with the alternative and 'owner may overrule' (S0039). Never emit filler alternatives",
+          "or park routine engineering choices (minSdk, variant shape, defaults, existing config)",
+          "in BlockQuestions. Reserve Q: for one-way/outward steps, unapproved contract changes,",
+          "product scope, money, secrets/owner-only facts, or genuine trade-offs with no dominant option.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockQuestions': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

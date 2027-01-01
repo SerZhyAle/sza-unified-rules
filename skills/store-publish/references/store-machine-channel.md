@@ -74,15 +74,25 @@ pwsh -NoProfile -File "<root>/tools/Store-Submission.ps1" `
 - **Listing inputs:** pass `-ListingJson` or `-ListingDir` (`@@Field` decks, `-Fields`, `-ReplaceExisting`
   required to overwrite non-empty standing copy per rule 12), or `-ListingPath none` for package-only updates.
   `-ListingPath csv-import` is refused (`mixed-edit`, rules 23(f) and 24).
+- **Listing languages:** a source language goes to the Store column with the same key; the built-in map (`pt` ->
+  `pt-br`, `en` -> `en-us`, `zh` -> `zh-hans`) is used only when the Store has no such column. An entry of an explicit
+  `-LocaleMap` is tried first. The languages are compared with the live listing before the upload, so a missing
+  language or two sources for one column refuse with nothing uploaded and no draft left.
 - **Resuming a channel-created draft:** pass `-ResumeChannelDraft` (with `-EvidencePath` or
   `-ChannelSubmissionIds`) to update or commit an existing `PendingCommit` draft created by this channel without
   running `msstore publish` over it. Never modify a console-created submission through the machine path; the owner
   handles or clears it in Partner Center.
 - **Publish (`-Commit`):** commits the prepared draft to certification (`msstore submission publish`, optional
-  `-Poll` and status check). Without `-PreAuthorized`, requires the owner's exact typed confirmation
-  `<StoreId> <PackageVersion>` on interactive stdin. With `-PreAuthorized -PreAuthorizationRef <ref>`, uses a
-  recorded `WINDOWS-STORE` 0.7 owner pre-authorization inside an owner-requested release. Unattended robot passes
-  (`SZA_TICKET_SOURCE=robot`) are always refused `-Commit`.
+  `-Poll` and status check). It needs one owner act inside an owner-requested release, and the evidence names which:
+  - **console** (`ownerConfirmation: console`): the owner types `<StoreId> <PackageVersion>` at the prompt;
+  - **session** (`ownerConfirmation: session`): the owner typed exactly those words in this attended chat. Ask, wait
+    for the answer, and pass it on unchanged with `-SessionConfirmation '<StoreId> <PackageVersion>'
+    -SessionConfirmationRef '<ticket, session, date>'`. Never compose it yourself from a "yes" or a general go. It
+    covers this one version;
+  - **standing** (`preAuthorized: true`): `-PreAuthorized -PreAuthorizationRef <ref>` names a recorded
+    `WINDOWS-STORE` 0.7 owner decision for the product. Never use it for a one-release answer.
+
+  Unattended robot passes (`SZA_TICKET_SOURCE=robot`) are always refused `-Commit`.
 - **Exit codes:** `0` draft prepared (or committed); `1` refused or `*Failed` status (never retried automatically,
   rule 26); `2` channel unavailable (CLI missing/unconfigured, token refused, or expired `-CredentialExpiry`) - print
   one manual-path line and continue the release without failing. Conformance rung 6 stays `UNVERIFIED` until the
@@ -94,6 +104,7 @@ Both [Store-Preflight.ps1](../../../tools/Store-Preflight.ps1) and
 [Store-Submission.ps1](../../../tools/Store-Submission.ps1) support `-Json` for a sanitized single-line result
 omitting account identifiers, credentials, and upload URLs. For every write run, pass `-EvidencePath <file.jsonl>`
 to append one rule-26 JSON line per run (`time`, `storeId`, `packageVersion`, `submissionId`, `mode`, `listingPath`,
-`statusValues`, optional sanitized `statusDetails`, `refusal`, `preAuthorized`/`preAuthorizationRef`). Account
+`statusValues`, optional sanitized `statusDetails`, `refusal`, `ownerConfirmation`/`ownerConfirmationRef` or
+`preAuthorized`/`preAuthorizationRef`). Account
 identifiers (`sellerId`, `tenantId`, `clientId`), credentials, and SAS upload addresses are never recorded;
 rotation of an exposed or expired credential is recorded by date only.

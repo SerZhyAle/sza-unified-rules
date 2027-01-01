@@ -4,7 +4,8 @@
     Closing gate of published documentation outside release preparation (TASK-FLOW 0.82 section 57 item E, CANONR-0716).
 .DESCRIPTION
     Refuses a ticket whose recorded files include a published documentation path while documentation is closed.
-    A repository whose profile names no publishedDocs is never refused.
+    A repository whose profile names no publishedDocs is never refused, nor is a ticket whose published files were all
+    written during the release preparation that a published release closed (section 81).
     Exit codes: 0 pass; 1 refused; 2 the ticket or its spec file cannot be read.
 #>
 [CmdletBinding()]
@@ -37,6 +38,9 @@ if ($useCtx -and $chkCtx.ContainsKey('ChangedFiles')) {
 }
 $hits = @($changed.files | Where-Object { Test-PublishedDocPath $_ })
 if (-not $hits.Count) { Write-Output "PASS $Id (no published documentation among the recorded files)"; exit 0 }
+if (Test-PublishedDocsWrittenInReleaseWindow -RelativePaths $hits -Root (Get-SzaProjectRoot)) {
+    Write-Output "PASS $Id (published documentation written during the release preparation that the publish closed)"; exit 0
+}
 Write-Output "FAIL $Id"
 Write-Output "- published documentation is closed ($($opening.why)), but the ticket records: $(($hits | Select-Object -First 5) -join ', ')."
 Write-Output (Get-PublishedDocsAdvice)

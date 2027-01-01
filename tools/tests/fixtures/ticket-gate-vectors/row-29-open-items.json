@@ -1,0 +1,79 @@
+{
+  "check": 29,
+  "name": "open items carried",
+  "vectors": [
+    {
+      "id": "pass-open-item-with-carrier",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Open Questions",
+          "",
+          "- Which name to use?",
+          "  Status: Open",
+          "  Carrier: VEC-0002",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> Implemented: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-open-item-without-carrier",
+      "from": "In Progress",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Open Questions",
+          "",
+          "- Which name to use?",
+          "  Status: Open",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Implemented (check-open-items-carried.ps1):",
+          "FAIL VEC-0001",
+          "- PLAN/VEC-0001_vector.md:9: Status: Open",
+          "    item: - Which name to use?",
+          "",
+          "Spec 'VEC-0001' closes while section 6 still carries an open question nobody owns.",
+          "A closed ticket leaves the release queue, so the question becomes invisible.",
+          "For each item above pick one:",
+          "  1. answer it - set the status line to 'Resolved' and write the answer into the item, or",
+          "  2. hand it to a ticket - append the literal token to the item:",
+          "         - **Носитель:** Carrier: Sxxxx",
+          "     Reuse an open ticket that already covers it, or create one:",
+          "         /spec-draft <the question, verbatim>",
+          "     Dedup first: pwsh -NoProfile -File <harness>\\spec_catalog\\search.ps1 -Query '<keyword>'",
+          "",
+          "Why this gate exists (S1607): measured 2026-08-13, 134 of 1506 closed specs",
+          "carried 372 such items - 8.9% of closures, each one a question that left the",
+          "queue with its ticket. The token is read literally for the reason Blocker: Sxxxx",
+          "is (S1482): the prose around an item names neighbours as often as owners, so a",
+          "bare id cannot say which way the arrow points.",
+          "",
+          "Cannot set 'VEC-0001' to 'Implemented': check-open-items-carried.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

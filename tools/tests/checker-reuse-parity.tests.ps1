@@ -293,6 +293,9 @@ Second copy.
         @{ name = 'check-external-blocks would-move text';  script = 'check-external-blocks.ps1';       args = @{ Id = 'S0011' };                                            switches = @('DryRun');                expectCode = 0 }
         @{ name = 'check-external-blocks bad-combo';        script = 'check-external-blocks.ps1';       args = @{ Id = 'S0010' };                                            switches = @('AllRepos');              expectCode = 2 }
 
+        @{ name = 'check-damaged-file-blocks accept';       script = 'check-damaged-file-blocks.ps1';   args = @{ Id = 'S0006' };                                            switches = @('NoCompile');            expectCode = 0 }
+        @{ name = 'check-damaged-file-blocks refuse';       script = 'check-damaged-file-blocks.ps1';   args = @{ Id = 'S9999' };                                            switches = @('NoCompile');            expectCode = 2 }
+
         @{ name = 'check-headings-unique accept';           script = 'check-headings-unique.ps1';       args = @{ Id = 'S0006' };                                            switches = @();                        expectCode = 0 }
         @{ name = 'check-headings-unique refuse';           script = 'check-headings-unique.ps1';       args = @{ Id = 'S0025' };                                            switches = @();                        expectCode = 1 }
 

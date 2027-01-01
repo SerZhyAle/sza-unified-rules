@@ -251,6 +251,24 @@ function ownProgramsGuardOff() {
 // Same trigger strings as the guard-host-gui pre-filter in hooks.json.
 const hostGuiPattern = /selftest|--self-test|PresentationFramework|PresentationCore|System\.Windows\.Forms|ShowDialog|Application\]::Run|MessageBox\]::Show|temp[\\/].*\.ps1|shutdown|(?:restart|stop)-computer|SetSuspendState|nircmd|\bpower\s|\bdevice\s|media_session|media\s+volume|keyevent|volume_music|volume_ring|volume_alarm|-avd|emulator\.exe|emulator\s+@|emulators\s|emulator\s+start|qemu-system/i;
 
+// Same words as prefilter-host-gui.sh: a script the command names, or a library beside it, could show a window.
+// The guard judges; this only decides whether it is started.
+const windowWords = /CopyFromScreen|PrintWindow|SendInput|SetCursorPos|mouse_event|keybd_event|SetForegroundWindow|gdigrab|SendKeys|PresentationFramework|System\.Windows\.Forms|UiForm/i;
+
+function namesWindowScript(cmd, cwd) {
+  const read = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+  const base = cwd ? String(cwd) : process.cwd();
+  for (const [name] of cmd.matchAll(/[^\s"',;()]+\.ps1/gi)) {
+    const file = path.resolve(base, name);
+    const text = read(file);
+    if (windowWords.test(text)) return true;
+    for (const lib of text.matchAll(/^\s*\.\s.*?([\w./\\-]+\.ps1)/gm)) {
+      if (windowWords.test(read(path.join(path.dirname(file), lib[1])))) return true;
+    }
+  }
+  return false;
+}
+
 const AGENT_MSG_FILENAME_RX = /^\d{8}T\d{9}Z_(stop|pause|attention|info)_(agent|project|ticket)_([A-Za-z0-9\-]+)_([A-Za-z0-9\-]+)\.json$/;
 
 function normalizeAgentKey(val) {
@@ -554,12 +572,12 @@ function runGuardChain(entries, defaultInput) {
   allowPreTool();
 }
 
-function collectCommandGuards(args) {
+function collectCommandGuards(args, cwd) {
   const cmd = args.CommandLine ? String(args.CommandLine) : '';
   const scripts = [];
   if (args.IsDaemon === true) scripts.push('guard-fire-and-forget.ps1');
   if (!ownProgramsGuardOff() && mayBeGuarded(cmd)) scripts.push('nudge-own-programs.ps1');
-  if (hostGuiPattern.test(cmd)) scripts.push('guard-host-gui.ps1');
+  if (hostGuiPattern.test(cmd) || /UiForm/i.test(cmd) || namesWindowScript(cmd, cwd)) scripts.push('guard-host-gui.ps1');
   return scripts;
 }
 
@@ -680,7 +698,7 @@ if (mode === 'pretool') {
 
   if (name === 'run_command') {
     const cmdInput = !payload.cwd && args.Cwd ? JSON.stringify({ ...payload, cwd: args.Cwd }) : raw;
-    for (const s of collectCommandGuards(args)) {
+    for (const s of collectCommandGuards(args, payload.cwd || args.Cwd)) {
       chain.push({ script: s, input: cmdInput });
     }
   } else if (name === 'edit_file' || name === 'write_file') {

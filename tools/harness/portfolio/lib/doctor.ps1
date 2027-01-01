@@ -507,6 +507,9 @@ function Invoke-PqDoctor {
     # CANONR-1214: warn when an installed PQShell panel executable is older than its checkout source.
     if (-not (Test-SzaFunction Get-PqDeliveryRoot)) { . (Join-Path $PSScriptRoot 'delivery.ps1') }
     & $emit (Format-PqShellFreshnessLine -HarnessRoot $ownHarness -DeliveryRoot (Get-PqDeliveryRoot))
+    # CANONR-1537: an installed ticket store that does not answer, or whose last comparison found differences.
+    . (Join-Path $PSScriptRoot '..\..\lib\ticket-engine.ps1')
+    foreach ($line in Get-PqDoctorTicketEngineLines -DeliveryRoot (Get-PqDeliveryRoot)) { & $emit $line }
     # Computed once: the canon digest of the tree this harness ships in, and the trust map (S0044).
     $canonInfo = Get-PqCanonDigestInfo ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..')))
     $trust = Read-PqClaudeTrust $env:SZA_CLAUDE_CONFIG

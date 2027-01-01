@@ -1,0 +1,55 @@
+{
+  "check": 15,
+  "name": "block note: device check",
+  "vectors": [
+    {
+      "id": "pass-device-check-recorded",
+      "from": "In Progress",
+      "to": "BlockNeedUserTest",
+      "note": "open the list on the device",
+      "write": false,
+      "ticket": {
+        "spec": [
+          "**Device check:** open the list and see the new row",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 In Progress -> BlockNeedUserTest: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-no-device-check",
+      "from": "In Progress",
+      "to": "BlockNeedUserTest",
+      "note": "open the list on the device",
+      "write": false,
+      "ticket": {
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockNeedUserTest (check-block-note.ps1):",
+          "FAIL VEC-0001 -> BlockNeedUserTest",
+          "- PLAN/VEC-0001_vector.md needs a non-empty '**Device check:**' line.",
+          "Name the step the owner must perform on a device or in the UI and why no project command covers it.",
+          "For a project command deferred to release, use Implemented and record '**Release gate:** <suite or command>' in the spec.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockNeedUserTest': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

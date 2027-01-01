@@ -1,0 +1,57 @@
+{
+  "check": 31,
+  "name": "owner inputs",
+  "vectors": [
+    {
+      "id": "pass-inputs-filled",
+      "from": "Draft",
+      "to": "Approved",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "### Owner inputs (Approval gate)",
+          "",
+          "- **Related tickets:** none"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> Approved: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-placeholder",
+      "from": "Draft",
+      "to": "Approved",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "spec": [
+          "### Owner inputs (Approval gate)",
+          "",
+          "- **Related tickets:** [ids]"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Owner-Inputs gate blocked promotion of VEC-0001 -> Approved:",
+          "FAIL VEC-0001",
+          "- Field 'Related tickets' still carries placeholder: [ids]",
+          "",
+          "Spec 'VEC-0001' cannot transition Draft -> Approved until:",
+          "  1. every bullet present in Owner inputs carries a concrete value, and",
+          "  2. 'Related tickets' is present (use 'none' if no dependencies).",
+          "The gate validates only what /spec emitted into Owner inputs - it does not",
+          "require fields irrelevant to the spec's detected scope.",
+          "",
+          "Cannot promote 'VEC-0001' to Approved: the Owner inputs section is incomplete. Fill every bullet present in it with a concrete value (placeholders in square brackets are rejected), ensure 'Related tickets' is present, then re-run update.ps1."
+        ]
+      }
+    }
+  ]
+}

@@ -1113,7 +1113,7 @@ namespace PQShell.Modern.RemoteBridge
             string journalPath = Path.Combine(repoPath, specsDir, "spec-catalog.jsonl");
             if (File.Exists(journalPath))
             {
-                string raw = RemoteFileIo.ReadAllTextShared(journalPath);
+                string raw = TicketLedgerSource.ReadText(journalPath);
                 foreach (string line in raw.Split('\n'))
                 {
                     string trim = line.Trim();
@@ -1215,7 +1215,7 @@ namespace PQShell.Modern.RemoteBridge
 
             try
             {
-                string raw = RemoteFileIo.ReadAllTextShared(journalPath);
+                string raw = TicketLedgerSource.ReadText(journalPath);
                 foreach (string line in raw.Split('\n'))
                 {
                     string trim = line.Trim();

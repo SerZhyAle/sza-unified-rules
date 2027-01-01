@@ -13,11 +13,7 @@
 [CmdletBinding()]
 param(
     [string] $Id,
-    [ValidateSet('Draft','Approved','Tactical','In Progress',
-        'Implemented','Verified','Partial','Broken',
-        'BlockByOtherTask','BlockNeedUserTest','BlockQuestions','BlockExternal',
-        'Archived')]
-    [string] $Status,
+    [string] $Status,             # a word of the profile's grammar.statusVocabulary
     [Alias('Name','Text','Search')]
     [string] $Query,
     [int]    $MinPriority = -1,
@@ -32,6 +28,11 @@ param(
 if ($Help) {
     Show-SzaHelp $PSCommandPath
     exit $LASTEXITCODE
+}
+
+if ($PSBoundParameters.ContainsKey('Status')) {
+    $refusal = Get-SzaStatusRefusal $Status
+    if ($refusal) { Write-Error $refusal -ErrorAction Continue; exit 1 }
 }
 
 . (Join-Path $PSScriptRoot '_lib.ps1')

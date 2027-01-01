@@ -1,0 +1,63 @@
+{
+  "check": 26,
+  "name": "plan contract",
+  "vectors": [
+    {
+      "id": "pass-graded-with-plan",
+      "from": "Draft",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "complexity": 50,
+        "spec": [
+          "## Plan",
+          "",
+          "1. change the file",
+          "",
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> Implemented: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-graded-without-plan",
+      "from": "Draft",
+      "to": "Implemented",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "complexity": 50,
+        "spec": [
+          "## Last Audit",
+          "",
+          "- `pwsh -NoProfile -File check.ps1` - exit 0"
+        ]
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> Implemented (check-plan-contract.ps1):",
+          "FAIL VEC-0001",
+          "- PLAN/VEC-0001_vector.md: complexity grade 50 (>= 40) cannot transition directly via Draft -> Implemented without a recorded plan or file-level verification contract (TASK-FLOW 0.72 section 48 item C).",
+          "",
+          "To satisfy this gate, do one of:",
+          "  1. record a tactical plan folder beside the spec containing a non-empty PHASE_*.md or INDEX.md;",
+          "  2. add a non-empty plan or verification section outside '## Last Audit' (heading matching Phase <N>, Plan, Tactical Plan, Implementation Plan, Files Touched, or Verification Contract), or explicit '**Status:** `[x]`'/'`[ ]`'/'`[~]`', '**Files touched:**', '**Domains:**', or '**Check:**' lines;",
+          "  3. advance the ticket through Approved -> Tactical -> In Progress (or set an accurate **Complexity:** grade below 40 if genuinely light).",
+          "",
+          "",
+          "Cannot set 'VEC-0001' to 'Implemented': check-plan-contract.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

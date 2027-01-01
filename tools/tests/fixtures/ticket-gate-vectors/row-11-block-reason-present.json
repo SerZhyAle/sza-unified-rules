@@ -1,0 +1,78 @@
+{
+  "check": 11,
+  "name": "block note: reason present",
+  "vectors": [
+    {
+      "id": "pass-with-reason",
+      "from": "Draft",
+      "to": "BlockExternal",
+      "note": "store review of the package",
+      "write": false,
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 Draft -> BlockExternal: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-no-note",
+      "from": "Draft",
+      "to": "BlockExternal",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockExternal (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockExternal carries no reason.",
+          "",
+          "A Block* status parks a ticket, and the note is the only record of what it is",
+          "waiting for. Re-run the transition with the reason:",
+          "",
+          "  update.ps1 -Id VEC-0001 -Status BlockExternal -StatusNote '<what blocks it, and what resolves it>'",
+          "",
+          "Describe the blocker and what would clear it - not merely that one exists.",
+          "",
+          "Why this is refused rather than reported later (S2581): without the note the ticket",
+          "is skipped by the picker as `blocker-unresolvable`, which means \"fix the spec\", not",
+          "\"wait\". Measured 2026-09-05, S1126 sat unselectable that way for two weeks and the",
+          "diagnosis reached nobody, because it is printed where only the picker looks.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockExternal': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    },
+    {
+      "id": "refuse-blank-note",
+      "from": "Draft",
+      "to": "BlockByOtherTask",
+      "note": "   ",
+      "write": false,
+      "expect": {
+        "exit": 1,
+        "text": [
+          "",
+          "Status gate blocked VEC-0001 -> BlockByOtherTask (check-block-note.ps1):",
+          "",
+          "VEC-0001 -> BlockByOtherTask carries no reason.",
+          "",
+          "A Block* status parks a ticket, and the note is the only record of what it is",
+          "waiting for. Re-run the transition with the reason:",
+          "",
+          "  update.ps1 -Id VEC-0001 -Status BlockByOtherTask -StatusNote '<what blocks it, and what resolves it>'",
+          "",
+          "Describe the blocker and what would clear it - not merely that one exists.",
+          "",
+          "Why this is refused rather than reported later (S2581): without the note the ticket",
+          "is skipped by the picker as `blocker-unresolvable`, which means \"fix the spec\", not",
+          "\"wait\". Measured 2026-09-05, S1126 sat unselectable that way for two weeks and the",
+          "diagnosis reached nobody, because it is printed where only the picker looks.",
+          "",
+          "Cannot set 'VEC-0001' to 'BlockByOtherTask': check-block-note.ps1 reported exit 1. Fix what it names, then re-run."
+        ]
+      }
+    }
+  ]
+}

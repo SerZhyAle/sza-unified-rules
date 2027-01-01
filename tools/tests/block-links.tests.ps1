@@ -19,6 +19,8 @@
          honors Implemented opt-in, and a later blocker move clears the park status and releases the dependent.
       8. A blocker that releases nothing reads none of its 50 waiting tickets and answers in under 5 seconds.
       9. A releasing move frees every waiting ticket of another repository in one pass, each to its own `was`.
+     10. A blocker whose spec file is missing gets no back-link, the other blocker gets its line, and -Link exits 0
+         (a failure would keep the whole dirty marker and repeat every operation at each flush).
 
     Spawns about ten pwsh processes.
     -KeepScratch leaves the repositories for inspection.
@@ -201,6 +203,20 @@ $l = "**Depends on:**`n`n- S0291 one`n- S0292 two`n`n**Blocks:** S0240`n"
         Assert-That ((Get-Status $repoB 'S0002') -ceq 'Draft' -and (Get-Status $repoB 'S0003') -ceq 'Tactical') $r.output
         $spec = [IO.File]::ReadAllText((Get-ChildItem -LiteralPath $repoA -Recurse -Filter 'S0001_t.md' | Select-Object -First 1).FullName)
         Assert-That (([regex]::Matches($spec, '\| released: ')).Count -eq 2) $spec
+    }
+
+    Run-Case 'a blocker whose spec file is missing gets no back-link and the link still exits 0' {
+        $root = Join-Path $scratch 'missing-file'
+        New-Repo $root @(@{ id = 'S0001'; status = 'Draft' }, @{ id = 'S0002'; status = 'Draft' }, @{ id = 'S0003'; status = 'Draft' })
+        Remove-Item -LiteralPath (Join-Path $root 'PLAN\S0001_t.md') -Force
+        $env:SZA_BLOCK_LINKS = '0'
+        try { $r = Invoke-In $root $update @('-Id', 'S0002', '-Status', 'BlockByOtherTask', '-StatusNote', 'Blocker: S0001 Blocker: S0003') }
+        finally { $env:SZA_BLOCK_LINKS = $null }
+        Assert-That ($r.code -eq 0) "update exited $($r.code): $($r.output)"
+        $r = Invoke-In $root $links @('-Link', '-Id', 'S0002', '-Was', 'Draft')
+        Assert-That ($r.code -eq 0) "link exited $($r.code): $($r.output)"
+        Assert-That ($r.output -match 'S0002 -> S0001: no back-link \(its spec file is missing') $r.output
+        Assert-That ((Get-Spec $root 'S0003') -match '(?m)^- Blocks: S0002 \| was: Draft \| since: [\d-]+\r?$') "the present blocker got no line: $($r.output)"
     }
 }
 finally {

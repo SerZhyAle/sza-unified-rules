@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `ABOUT-PAGE` |
-| Version | 1.1, active |
+| Version | 1.2, active |
 | Home | the shared contracts catalog, domain `about-page/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **consumer**: PQ Control Panel (`PQShell.exe`, `PQShellModern.exe`) and the `pq` command line. The owner is `shared` |
 
@@ -16,6 +16,7 @@
 - Rule 6 binds `pq`: `pq -Help` (and a bare `pq`) prints the version and, in its description, the line
   `Author: Serhii Zhyhunenko - https://sza.od.ua`. `pq` has no `version` verb.
 - Rule 7 does not apply: none of the programs has a watch app or a watch face.
+- Rule 8 does not apply: it names the Windows products of the portfolio, and neither panel nor `pq` is among them.
 
 ## What this repo must do to stay conformant
 

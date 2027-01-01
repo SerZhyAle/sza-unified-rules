@@ -31,6 +31,12 @@ namespace PQShell.Modern.Terminal
         public bool KeepOpenAfterCommand { get; set; } = true;
         public IReadOnlyDictionary<string, string>? EnvironmentVariables { get; set; }
 
+        /// <summary>
+        /// Opens a console window instead of a Windows Terminal tab. Only then is the returned process the session
+        /// itself: <c>wt.exe</c> hands the tab over and ends at once.
+        /// </summary>
+        public bool OwnWindow { get; set; }
+
         public static ExternalTerminalPopOutRequest FromSession(TerminalSession session)
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
@@ -381,7 +387,7 @@ namespace PQShell.Modern.Terminal
             if (request == null) throw new ArgumentNullException(nameof(request));
 
             // A worker gets its own console window, not a tab: the owner watches and closes them one by one.
-            bool ownWindow = request.SessionType == TerminalSessionType.Worker;
+            bool ownWindow = request.OwnWindow || request.SessionType == TerminalSessionType.Worker;
             ExternalTerminalLaunchSpec? wtSpec = BuildLaunchSpec(request, preferWindowsTerminal: !ownWindow);
             if (wtSpec == null)
             {

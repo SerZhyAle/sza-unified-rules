@@ -141,6 +141,21 @@ try {
     Assert 'release-prep-docs offered in window-freeze' ($null -eq (Test-SpecStageHold -Stage 'release-prep-docs' -State $stFreeze -TicketId 'S0002'))
     $null = Close-ReleasePrepState -SpecsDir $specs -ProjectRoot $scratch
 
+    # CANONR-1578: the publish closes the preparation before the release ticket closes.
+    Write-Utf8 (Join-Path $scratch 'site/index.html') 'before'
+    $null = Open-ReleasePrepState -SpecsDir $specs -Phase 'gate'
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $scratch 'site/index.html'), [datetime]::UtcNow)
+    $null = Close-ReleasePrepState -SpecsDir $specs -ClosedBy 'release' -ProjectRoot $scratch
+    Assert 'edit inside the window closes after the release' ((Get-Gate 'S0004') -eq 0)
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $scratch 'site/index.html'), [datetime]::UtcNow.AddMinutes(5))
+    Assert 'edit after the release is refused' ((Get-Gate 'S0004') -eq 1)
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $scratch 'site/index.html'), [datetime]::UtcNow.AddDays(-1))
+    Assert 'edit before the preparation is refused' ((Get-Gate 'S0004') -eq 1)
+    $null = Open-ReleasePrepState -SpecsDir $specs -Phase 'gate'
+    [IO.File]::SetLastWriteTimeUtc((Join-Path $scratch 'site/index.html'), [datetime]::UtcNow)
+    $null = Close-ReleasePrepState -SpecsDir $specs -ProjectRoot $scratch
+    Assert 'a lifted preparation keeps the refusal' ((Get-Gate 'S0004') -eq 1)
+
     # CANONR-0898: split children of a docsAllowed ticket do not inherit the allowance; unheld ones are named.
     $kids = @(
         [pscustomobject]@{ id = 'S0002'; origin = 'S0001'; kind = 'split'; file = 'PLAN/S0002_case.md' }

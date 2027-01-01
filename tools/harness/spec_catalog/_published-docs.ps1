@@ -50,6 +50,26 @@ function Get-PublishedDocsOpening {
     return [pscustomobject]@{ open = $false; why = $why }
 }
 
+function Test-PublishedDocsWrittenInReleaseWindow {
+    # TASK-FLOW 0.106 section 81: the publish closes the preparation before the release ticket can close. True when a
+    # published release closed it and every file exists and was last written between its opening and closing.
+    param([AllowEmptyCollection()][string[]] $RelativePaths, [Parameter(Mandatory)][string] $Root)
+    $state = Read-ReleasePrepState -SpecsDir (Get-SzaPath 'specsDir')
+    if ($state.open -or $state.closedBy -cne 'release' -or -not $state.openedAt -or -not $state.closedAt) { return $false }
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $utc = [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal'
+    $from = [datetime]::MinValue
+    $to = [datetime]::MinValue
+    if (-not [datetime]::TryParse($state.openedAt, $culture, $utc, [ref]$from)) { return $false }
+    if (-not [datetime]::TryParse($state.closedAt, $culture, $utc, [ref]$to)) { return $false }
+    foreach ($path in @($RelativePaths)) {
+        $file = [IO.FileInfo]::new([IO.Path]::Combine($Root, $path)) # native-guard: write time read, once per published file
+        # Both stamps are whole seconds, so each bound gets one second of slack.
+        if (-not $file.Exists -or $file.LastWriteTimeUtc -lt $from.AddSeconds(-1) -or $file.LastWriteTimeUtc -gt $to.AddSeconds(1)) { return $false }
+    }
+    return (@($RelativePaths).Count -gt 0)
+}
+
 function Get-PublishedDocsAdvice {
     return "Write the facts into the '## Release note' section of the ticket instead; a ticket that is only documentation gets '**Stage:** release-prep-docs' (held until window-freeze) and is put back. Only the owner opens documentation for one ticket (release-prep.ps1 allow -Id <id> -Note '<owner words>')."
 }

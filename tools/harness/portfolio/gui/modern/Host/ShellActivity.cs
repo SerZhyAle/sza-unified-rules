@@ -2,6 +2,7 @@
 using System;
 using System.Windows;
 using System.Windows.Threading;
+using PQShell.Modern.Notifications;
 
 namespace PQShell.Modern.Host
 {
@@ -17,8 +18,11 @@ namespace PQShell.Modern.Host
 
         public static bool OnScreen => _onScreen;
 
-        /// <summary>True while a paired phone is served, the one reader that needs data with no window.</summary>
+        /// <summary>True while a paired phone is served: it needs data with no window.</summary>
         public static Func<bool> RemoteReader { get; set; } = () => false;
+
+        /// <summary>True while desktop notifications are on: they report most of all with no window.</summary>
+        public static Func<bool> AlertReader { get; set; } = () => false;
 
         /// <summary>A gate for one background feed, see <see cref="FeedDue"/>.</summary>
         public static Func<bool> Feed(TimeSpan hiddenEvery)
@@ -50,15 +54,16 @@ namespace PQShell.Modern.Host
         }
 
         /// <summary>
-        /// For a background feed: every tick while on screen; with no window nothing at all, unless a phone reads it,
-        /// and then once per <paramref name="hiddenEvery"/>.
+        /// For a background feed: every tick while on screen; with no window once per <paramref name="hiddenEvery"/>
+        /// for a phone, slower for notifications alone, and nothing at all without either.
         /// </summary>
         public static bool FeedDue(ref long lastTick, TimeSpan hiddenEvery)
         {
             if (_onScreen) return true;
-            if (!RemoteReader()) return false;
+            TimeSpan? pace = PanelNotificationService.HiddenFeedPace(RemoteReader(), AlertReader(), hiddenEvery);
+            if (pace == null) return false;
             long now = Environment.TickCount64;
-            if (now - lastTick < (long)hiddenEvery.TotalMilliseconds) return false;
+            if (now - lastTick < (long)pace.Value.TotalMilliseconds) return false;
             lastTick = now;
             return true;
         }

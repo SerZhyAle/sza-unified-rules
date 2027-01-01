@@ -22,6 +22,11 @@
          `# owner-word: ..` (CANONR-1491); `--get`, `--stream 3 --set 0`, `--adj lower`, `keyevent 25`,
          `settings get`, `settings put system volume_music* 0`, `dumpsys`, mentions, and here-strings pass.
 
+      8. Refuses any script that shows a window, captures the screen or injects input - a project's checked-in one,
+         behind long-run.ps1, or through a dot-sourced library - and a test run that selects window tests; a script
+         path that is only an argument, a headless build script, a stage or remote call, a script that delegates to
+         the stage, and `# owner-word: ..` pass. The bash pre-filter gives the same verdicts.
+
     Exit codes: 0 all passed; 1 assertion failed.
 #>
 [CmdletBinding()]
@@ -72,6 +77,7 @@ function Agy-Payload([string]$Command, [string]$Cwd = '') {
 
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('guard-host-gui-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $tempDir = Join-Path $scratch 'temp\FILEDO-0776'
+$project = ''
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
 $saved = @{}
@@ -416,10 +422,87 @@ try {
             Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' expected exit 0, got $($r.code): $($r.err)"
         }
     }
+
+    # A project with its own window scripts, not under a folder named temp (owner order 2026-12-31).
+    $project = Join-Path $repo ('dist\guard-host-gui-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $null = New-Item -ItemType Directory -Path (Join-Path $project 'scripts\help\lib') -Force
+    $files = @{
+        'scripts/help/Generate-Help.ps1' = "Add-Type -AssemblyName System.Windows.Forms`n`$a = [Reflection.Assembly]::LoadFrom(`$dll)`n"
+        'scripts/Capture-Shots.ps1'      = "`$g.CopyFromScreen(0, 0, 0, 0, `$size)`n"
+        'scripts/help/Walk.ps1'          = ". (Join-Path `$PSScriptRoot 'lib\Input.ps1')`nInvoke-Walk`n"
+        'scripts/help/lib/Input.ps1'     = "function Invoke-Walk { [Native]::SetCursorPos(1, 2) }`n"
+        'scripts/Test-Forms.ps1'         = "dotnet test --filter 'Kind=UiForm'`n"
+        'scripts/Delegate.ps1'           = "# CopyFromScreen runs there`n& `$canon/windows-stage.ps1 run -Command 'x'`n[W]::SetCursorPos(1, 1)`n"
+        'scripts/make-card.ps1'          = "Add-Type -AssemblyName PresentationFramework`n`$b = [Windows.Media.Imaging.RenderTargetBitmap]::new(1, 1)`n"
+        'scripts/Build.ps1'              = "# never calls CopyFromScreen or ShowDialog`ndotnet build`n"
+    }
+    foreach ($name in $files.Keys) { [IO.File]::WriteAllText((Join-Path $project $name), $files[$name]) }
+    $projectSlash = $project -replace '\\', '/'
+
+    $refusedRuns = @(
+        'pwsh -NoProfile -File scripts/help/Generate-Help.ps1',
+        'pwsh -NoProfile -File "$env:SZA_HARNESS_ROOT/batch/long-run.ps1" -Name genhelp -TimeoutMinutes 120 -- pwsh -NoProfile -File scripts/help/Generate-Help.ps1; "exit=$LASTEXITCODE"',
+        '& .\scripts\Capture-Shots.ps1 -Locale en',
+        "pwsh -NoProfile -File `"$projectSlash/scripts/Capture-Shots.ps1`"",
+        'pwsh -NoProfile -Command "& ./scripts/Capture-Shots.ps1"',
+        'filedo run --json -- pwsh -NoProfile -File scripts/Capture-Shots.ps1',
+        'cd scripts; pwsh -NoProfile -File Capture-Shots.ps1',
+        'pwsh -NoProfile -File scripts/help/Walk.ps1',
+        'pwsh -NoProfile -File scripts/Test-Forms.ps1',
+        'dotnet test tests/Ui.csproj --filter "Kind=UiForm"'
+    )
+    $allowedRuns = @(
+        'pwsh -NoProfile -File scripts/Build.ps1',
+        'pwsh -NoProfile -File scripts/make-card.ps1',
+        'pwsh -NoProfile -File scripts/Delegate.ps1',
+        'pwsh -NoProfile -File scripts/Build.ps1 -Files scripts/Capture-Shots.ps1',
+        'pwsh -NoProfile -File tools/harness/devices/windows-stage.ps1 run -Base . -Push scripts -Command "& .\scripts\Capture-Shots.ps1" -Pull out',
+        'pwsh -NoProfile -File tools/harness/devices/windows-host.ps1 run -Name W25 -Command "pwsh -File scripts/Capture-Shots.ps1"',
+        'git diff -- scripts/Capture-Shots.ps1',
+        'dotnet test tests/Ui.csproj --filter "Kind!=UiForm"',
+        'pwsh -NoProfile -File scripts/Capture-Shots.ps1 # owner-word: take the pictures here'
+    )
+
+    Run-Case '15 any window script is refused on the host' {
+        foreach ($cmd in $refusedRuns) {
+            $r = Invoke-Guard (Bash-Payload $cmd $project)
+            Assert-That ($r.code -eq 2) "'$cmd' expected exit 2, got $($r.code)"
+            Assert-That ($r.err.Contains('windows-stage.ps1 run') -and $r.err.Contains('owner-word')) "'$cmd' stderr: $($r.err)"
+        }
+    }
+
+    Run-Case '16 headless scripts, stage and remote calls, mentions and the owner word pass' {
+        foreach ($cmd in $allowedRuns) {
+            $r = Invoke-Guard (Bash-Payload $cmd $project)
+            Assert-That ($r.code -eq 0 -and -not $r.err) "'$cmd' expected exit 0, got $($r.code): $($r.err)"
+        }
+    }
+
+    Run-Case '17 the bash pre-filter starts the guard for every refused call and for no plain script' {
+        $bash = @("$env:ProgramFiles\Git\bin\bash.exe", "$env:ProgramFiles\Git\usr\bin\bash.exe" | Where-Object { [IO.File]::Exists($_) })[0]
+        Assert-That ([bool]$bash) 'Git Bash not found'
+        # The pre-filter with the guard replaced by a marker, so the case costs no PowerShell start.
+        $shim = Join-Path $project 'prefilter.sh'
+        $body = [IO.File]::ReadAllText((Join-Path $repo 'hooks\prefilter-host-gui.sh'))
+        $stubbed = [regex]::Replace($body, '(?m)^judge\(\).*$', 'judge() { echo STARTED; exit 0; }')
+        Assert-That ($stubbed -ne $body) 'judge() not found in prefilter-host-gui.sh'
+        [IO.File]::WriteAllText($shim, $stubbed)
+        foreach ($cmd in $refusedRuns) {
+            $out = (Bash-Payload $cmd $project) | & $bash $shim
+            Assert-That ("$out" -eq 'STARTED') "'$cmd' did not reach the guard: $out"
+        }
+        foreach ($cmd in @('pwsh -NoProfile -File scripts/missing.ps1', 'pwsh -NoProfile -File "$env:X/none.ps1" -- git status')) {
+            $out = (Bash-Payload $cmd $project) | & $bash $shim
+            Assert-That (-not $out) "'$cmd' started the guard: $out"
+        }
+    }
 }
 finally {
     foreach ($name in @($saved.Keys)) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
-    if (-not $KeepScratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
+    if (-not $KeepScratch) {
+        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+        if ($project) { Remove-Item -LiteralPath $project -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 Write-Host ("guard-host-gui tests: {0} run, {1} passed, {2} failed" -f $run, $passed, $failed)

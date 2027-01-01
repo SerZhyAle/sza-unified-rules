@@ -1,0 +1,44 @@
+{
+  "check": 9,
+  "name": "open owner items",
+  "vectors": [
+    {
+      "id": "pass-question-answered",
+      "from": "BlockQuestions",
+      "to": "In Progress",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "statusNote": "Q: Which name?",
+        "spec": [
+          "### Questions (v1, 2026-01-02) - answered 2026-01-02",
+          "- Q: Which name?"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "text": [
+          "CHECK PASS VEC-0001 BlockQuestions -> In Progress: no gate refuses; nothing was written."
+        ]
+      }
+    },
+    {
+      "id": "refuse-question-open",
+      "from": "BlockQuestions",
+      "to": "In Progress",
+      "note": null,
+      "write": false,
+      "ticket": {
+        "statusNote": "Q: Which name?"
+      },
+      "expect": {
+        "exit": 1,
+        "text": [
+          "Cannot move 'VEC-0001' from BlockQuestions to In Progress. Open owner items:",
+          "- Q: Which name?",
+          "To clear each open Q:, put it verbatim as its own '- Q: <question>' line (with nothing after it, no numbering or trailing remarks) inside a current '### Questions (v1, <yyyy-MM-dd>) - answered <yyyy-MM-dd>' block."
+        ]
+      }
+    }
+  ]
+}

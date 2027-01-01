@@ -9,10 +9,54 @@
 # work: on entry into BlockByOtherTask, or on a status move of a ticket whose spec carries an open `- Blocks:` line.
 # SZA_BLOCK_LINKS=0 switches the call off.
 # CANONR-1192: in async mode the same operations go into the dirty spool for the flusher instead of running here.
+# CANONR-1546: the warm process of pqtickets runs them at once and without a new process, so a waiting ticket is free
+# within a second; an operation that fails there goes into the spool in async mode.
 # The dependency-cycle refusal (block-links.ps1 -Entry) is not part of this hook and stays synchronous.
 
 if (-not (Test-Path -LiteralPath 'Function:\Set-SzaFileDoFileTime')) {
     . (Join-Path $PSScriptRoot '..\lib\filedo-cli.ps1')
+}
+
+function Test-SzaTicketWarm { return [bool][AppDomain]::CurrentDomain.GetData('SzaTicketWarm') }
+
+# A harness script run in the warm process with the timer, caches and variables a process of its own would have. Its
+# printed lines come out as text and $LASTEXITCODE is its exit code.
+function Invoke-SzaWarmScript {
+    param([Parameter(Mandatory)][string] $Script, [hashtable] $Parameters = @{})
+    $domain = [AppDomain]::CurrentDomain
+    $depth = $domain.GetData('SzaCommandTimingDepth')
+    $timer = $domain.GetData('SzaCommandTimer')
+    $variables = [Environment]::GetEnvironmentVariables()
+    $forget = {
+        Clear-SzaJsonlCache
+        $texts = $ExecutionContext.SessionState.PSVariable.GetValue('global:SzaFileDoTextStore')
+        if ($null -ne $texts) { $texts.Map.Clear() }
+    }
+    & $forget
+    try {
+        $domain.SetData('SzaCommandTimingDepth', 0)
+        $domain.SetData('SzaCommandTimer', $null)
+        $global:LASTEXITCODE = 0
+        & $Script @Parameters *>&1 | ForEach-Object { [string]$_ }
+    }
+    finally {
+        # A refusal leaves update.ps1 past Exit-CatalogLock; a process of its own would release the lock by ending.
+        if ($global:LASTEXITCODE -ne 0) {
+            $mutex = [Threading.Mutex]::new($false, (Get-CatalogMutexName))
+            try { while ($true) { $mutex.ReleaseMutex() } }
+            catch { }
+            finally { $mutex.Dispose() }
+        }
+        $domain.SetData('SzaCommandTimingDepth', $depth)
+        $domain.SetData('SzaCommandTimer', $timer)
+        foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+            if (-not $variables.Contains($name)) { [Environment]::SetEnvironmentVariable($name, $null) }
+        }
+        foreach ($name in @($variables.Keys)) {
+            if (-not $name.StartsWith('=')) { [Environment]::SetEnvironmentVariable($name, [string]$variables[$name]) }
+        }
+        & $forget
+    }
 }
 
 function Get-SzaPendingBlockLinks {
@@ -72,6 +116,8 @@ function Invoke-BlockLinksHook {
     $hookWatch = [Diagnostics.Stopwatch]::StartNew()
     # -Sync must reach the children too, or an inherited SZA_SYNC_MODE=async defers their writes.
     $savedMode = $env:SZA_SYNC_MODE
+    $warm = Test-SzaTicketWarm
+    $retry = @()
     try {
         $handledVar = Get-Variable -Name DeferredBlockLinksHandled -Scope Script -ErrorAction Ignore
         if ($null -ne $handledVar -and [bool]$handledVar.Value) {
@@ -81,7 +127,8 @@ function Invoke-BlockLinksHook {
         $pending = @(Get-SzaPendingBlockLinks -Id $Id -OldStatus $OldStatus -NewStatus $NewStatus -NoteChanged:$NoteChanged -FileRef $FileRef -SpecText $SpecText)
         if ($pending.Count -eq 0) { return }
         if (Test-SzaWriteAsync) {
-            if (Add-SzaDeferredWork -BlockLinks $pending) { return }
+            if ($warm) { $retry = $pending }
+            elseif (Add-SzaDeferredWork -BlockLinks $pending) { return }
         } else {
             $env:SZA_SYNC_MODE = 'sync'
         }
@@ -89,20 +136,32 @@ function Invoke-BlockLinksHook {
         if (-not [IO.File]::Exists($tool)) { return } # native-guard: own harness sibling script check
         $exe = [Environment]::ProcessPath
         if (-not $exe) { $exe = 'pwsh' }
+        $failed = @()
         foreach ($link in $pending) {
+            $call = @{ Id = $Id }
             if ($link.op -ceq 'link') {
-                $argv = @('-NoProfile', '-File', $tool, '-Link', '-Id', $Id)
-                if ($OldStatus -and $OldStatus -notlike 'Block*' -and $OldStatus -cne 'Archived') { $argv += @('-Was', $OldStatus) }
-                & $exe @argv | ForEach-Object { Write-Host $_ }
+                $call.Link = $true
+                if ($OldStatus -and $OldStatus -notlike 'Block*' -and $OldStatus -cne 'Archived') { $call.Was = $OldStatus }
             } elseif ($link.op -ceq 'release') {
-                & $exe -NoProfile -File $tool -Release -Id $Id | ForEach-Object { Write-Host $_ }
+                $call.Release = $true
+            } else { continue }
+            if ($warm) {
+                Invoke-SzaWarmScript -Script $tool -Parameters $call | ForEach-Object { Write-Host $_ }
+                if ($LASTEXITCODE -ne 0) { $failed += $link }
+                continue
             }
+            $argv = @('-NoProfile', '-File', $tool, "-$(if ($call.ContainsKey('Link')) { 'Link' } else { 'Release' })", '-Id', $Id)
+            if ($call.ContainsKey('Was')) { $argv += @('-Was', $call['Was']) }
+            & $exe @argv | ForEach-Object { Write-Host $_ }
         }
+        $retry = @($retry | Where-Object { $failed -contains $_ })
     }
     catch {
         Write-Host ("block-links: skipped after {0}: {1}" -f $Id, $_.Exception.Message) -ForegroundColor Yellow
     }
     finally {
+        # Only an async run of the warm process fills this: what it could not do is left to the flusher.
+        if ($retry.Count -gt 0) { try { $null = Add-SzaDeferredWork -BlockLinks $retry } catch { } }
         $env:SZA_SYNC_MODE = $savedMode
         Add-SzaPhaseSince 'blockLinks' $hookWatch
     }
