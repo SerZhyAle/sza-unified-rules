@@ -8,6 +8,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PQShell.Modern.Data;
 using PQShell.Modern.Engine;
@@ -24,6 +25,7 @@ namespace PQShell.Modern.FlowBoard
         private const string DefaultJournalPath = "PLAN/spec-catalog.jsonl";
         private const string DefaultJournalArchivePath = "PLAN/spec-catalog-archive.jsonl";
         private const string DefaultQueueRunsDir = "temp/spec-queue";
+        private const string DefaultLeasesDir = "temp/SPEC-TICKET.LEASES";
         private const int DefaultIdleThreshold = 2;
         private const double IdleLiftGraceSeconds = 60.0;
 
@@ -79,18 +81,31 @@ namespace PQShell.Modern.FlowBoard
             @"^(?:\*\*Status:\*\*|\*\*Status note:\*\*|\*\*Updated:\*\*|Updated:|\*\*Complexity:\*\*|<!--\s*BlockQuestions entered:.*-->$|[ \t]*-\s+Blocks:\s)",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+        public static Func<string, JsonObject?>? DefaultProjectNextProvider { get; set; }
+
+        private static readonly Regex IsoDateRegex = new Regex(
+            @"\b(?<date>\d{4}-\d{2}-\d{2})\b",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex NotBeforeLineRegex = new Regex(
+            @"^(?:\*\*)?Not before:(?:\*\*)?[ \t]*(?<date>\d{4}-\d{2}-\d{2})\b",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
         private readonly Func<DateTimeOffset> _clockUtc;
         private readonly Func<int, string, bool> _processAliveChecker;
         private readonly int _quietThresholdMinutes;
+        private readonly Func<string, JsonObject?>? _projectNextProvider;
 
         public TicketFlowBoardService(
             Func<DateTimeOffset>? clockUtc = null,
             Func<int, string, bool>? processAliveChecker = null,
-            int quietThresholdMinutes = 3)
+            int quietThresholdMinutes = 3,
+            Func<string, JsonObject?>? projectNextProvider = null)
         {
             _clockUtc = clockUtc ?? (() => DateTimeOffset.UtcNow);
             _processAliveChecker = processAliveChecker ?? IsStateOwnerAlive;
             _quietThresholdMinutes = Math.Max(1, quietThresholdMinutes);
+            _projectNextProvider = projectNextProvider;
         }
 
         public TicketFlowBoardSnapshot LoadBoard(string portfolioRoot, TicketFlowFilterOptions? filter = null)
@@ -402,6 +417,9 @@ namespace PQShell.Modern.FlowBoard
                 }
             }
 
+            Dictionary<string, PickerProjectVerdict> pickerByRepo = ReadPickerVerdicts(availableRepos);
+            ApplyRunHoldStates(allItems, repoByKey, stopState, pickerByRepo, _quietThresholdMinutes, nowUtc);
+
             allItems.Sort(CompareFlowItems);
 
             var baseSnapshot = new TicketFlowBoardSnapshot
@@ -647,6 +665,435 @@ namespace PQShell.Modern.FlowBoard
                 IsIdleStalled = isIdleStalled,
                 IsQuarantined = isQuarantined
             };
+        }
+
+        private sealed class PickerSkipEntry
+        {
+            public string Reason { get; init; } = string.Empty;
+            public string Detail { get; init; } = string.Empty;
+        }
+
+        private sealed class PickerLeaseEntry
+        {
+            public string SessionId { get; init; } = string.Empty;
+            public string Host { get; init; } = string.Empty;
+            public string Reason { get; init; } = string.Empty;
+            public double? LastSeenMinutes { get; init; }
+        }
+
+        private sealed class PickerProjectVerdict
+        {
+            public Dictionary<string, PickerSkipEntry> AutoSkipped { get; } = new Dictionary<string, PickerSkipEntry>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, PickerLeaseEntry> Leased { get; } = new Dictionary<string, PickerLeaseEntry>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private Dictionary<string, PickerProjectVerdict> ReadPickerVerdicts(IEnumerable<string> repoKeys)
+        {
+            var result = new Dictionary<string, PickerProjectVerdict>(StringComparer.OrdinalIgnoreCase);
+            Func<string, JsonObject?>? provider = _projectNextProvider ?? DefaultProjectNextProvider;
+            if (provider == null)
+            {
+                return result;
+            }
+
+            foreach (string repoKey in repoKeys)
+            {
+                if (string.IsNullOrWhiteSpace(repoKey) || result.ContainsKey(repoKey))
+                {
+                    continue;
+                }
+                try
+                {
+                    JsonObject? payload = provider(repoKey);
+                    if (payload == null)
+                    {
+                        continue;
+                    }
+                    if (payload["supported"] is JsonValue sv && sv.TryGetValue<bool>(out bool supported) && !supported)
+                    {
+                        continue;
+                    }
+                    result[repoKey] = ParsePickerVerdict(payload);
+                }
+                catch
+                {
+                    // Fail-soft: fall back to local hold/stop/overlay state when pqtickets is unavailable.
+                }
+            }
+            return result;
+        }
+
+        private static PickerProjectVerdict ParsePickerVerdict(JsonObject payload)
+        {
+            var verdict = new PickerProjectVerdict();
+            if (payload["auto_skipped"] is JsonArray skipped)
+            {
+                foreach (JsonNode? node in skipped)
+                {
+                    if (node is not JsonObject obj) continue;
+                    string id = (obj["id"]?.ToString() ?? string.Empty).Trim();
+                    if (id.Length == 0) continue;
+                    verdict.AutoSkipped[id] = new PickerSkipEntry
+                    {
+                        Reason = (obj["reason"]?.ToString() ?? string.Empty).Trim(),
+                        Detail = (obj["detail"]?.ToString() ?? string.Empty).Trim()
+                    };
+                }
+            }
+            if (payload["leased_ids"] is JsonArray leased)
+            {
+                foreach (JsonNode? node in leased)
+                {
+                    if (node is not JsonObject obj) continue;
+                    string id = (obj["id"]?.ToString() ?? string.Empty).Trim();
+                    if (id.Length == 0) continue;
+                    double? lastSeen = null;
+                    if (obj["last_seen_minutes"] is JsonValue lv)
+                    {
+                        if (lv.TryGetValue<double>(out double d)) lastSeen = d;
+                        else if (lv.TryGetValue<int>(out int i)) lastSeen = i;
+                    }
+                    verdict.Leased[id] = new PickerLeaseEntry
+                    {
+                        SessionId = (obj["sessionId"]?.ToString() ?? string.Empty).Trim(),
+                        Host = (obj["host"]?.ToString() ?? string.Empty).Trim(),
+                        Reason = (obj["reason"]?.ToString() ?? string.Empty).Trim(),
+                        LastSeenMinutes = lastSeen
+                    };
+                }
+            }
+            return verdict;
+        }
+
+        private static void ApplyRunHoldStates(
+            List<TicketFlowItem> items,
+            Dictionary<string, RawRepoRecord> repoByKey,
+            PortfolioStopState stopState,
+            Dictionary<string, PickerProjectVerdict> pickerByRepo,
+            int quietThresholdMinutes,
+            DateTimeOffset nowUtc)
+        {
+            var fallbackLeasesByRepo = new Dictionary<string, Dictionary<string, PickerLeaseEntry>>(StringComparer.OrdinalIgnoreCase);
+            string todayIso = nowUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            foreach (TicketFlowItem item in items)
+            {
+                if (item.IsRobotActive || TicketFlowStageMapper.IsArchivedStatus(item.RawStatus))
+                {
+                    continue;
+                }
+
+                if (stopState.GlobalStopPresent)
+                {
+                    item.RunHoldKind = TicketFlowRunHoldKind.StopFile;
+                    item.RunHoldReason = string.IsNullOrWhiteSpace(stopState.GlobalStopLevel)
+                        ? "Stopped by portfolio STOP file"
+                        : $"Stopped by portfolio STOP file ({stopState.GlobalStopLevel})";
+                    continue;
+                }
+
+                if (repoByKey.TryGetValue(item.RepoKey, out RawRepoRecord? repo)
+                    && !string.IsNullOrWhiteSpace(repo.Path)
+                    && File.Exists(Path.Combine(repo.Path, "STOP")))
+                {
+                    item.RunHoldKind = TicketFlowRunHoldKind.StopFile;
+                    item.RunHoldReason = $"Stopped by repository STOP file ({item.RepoKey})";
+                    continue;
+                }
+
+                if (item.RepoHeld)
+                {
+                    item.RunHoldKind = TicketFlowRunHoldKind.ProjectHold;
+                    item.RunHoldReason = $"Project '{item.RepoKey}' is held";
+                    continue;
+                }
+
+                if (item.TicketHeld)
+                {
+                    item.RunHoldKind = TicketFlowRunHoldKind.TicketHold;
+                    item.RunHoldReason = "Ticket is held in the portfolio queue";
+                    continue;
+                }
+
+                if (pickerByRepo.TryGetValue(item.RepoKey, out PickerProjectVerdict? verdict))
+                {
+                    if (verdict.Leased.TryGetValue(item.TicketId, out PickerLeaseEntry? lease))
+                    {
+                        string holder = !string.IsNullOrWhiteSpace(lease.SessionId)
+                            ? lease.SessionId
+                            : (!string.IsNullOrWhiteSpace(lease.Host) ? lease.Host : "another session");
+                        bool isSilent = lease.LastSeenMinutes.HasValue && lease.LastSeenMinutes.Value >= Math.Max(15, quietThresholdMinutes * 5);
+                        item.RunHoldKind = TicketFlowRunHoldKind.LiveLease;
+                        item.RunHoldLeaseHolder = holder;
+                        item.RunHoldLeaseLastSeenMinutes = lease.LastSeenMinutes;
+                        item.RunHoldLeaseIsSilent = isSilent;
+                        item.RunHoldReason = FormatLeaseHoldReason(holder, lease.LastSeenMinutes);
+                        continue;
+                    }
+
+                    if (verdict.AutoSkipped.TryGetValue(item.TicketId, out PickerSkipEntry? skip))
+                    {
+                        ApplyPickerSkipHold(item, skip.Reason, skip.Detail);
+                        continue;
+                    }
+                }
+
+                // Fail-soft fallback when pqtickets is unavailable, in files mode, or declined (e.g. stale lease > 45 min).
+                if (!pickerByRepo.ContainsKey(item.RepoKey) && repoByKey.TryGetValue(item.RepoKey, out RawRepoRecord? fallbackRepo))
+                {
+                    if (!fallbackLeasesByRepo.TryGetValue(item.RepoKey, out Dictionary<string, PickerLeaseEntry>? repoLeases))
+                    {
+                        repoLeases = ReadFallbackLeases(fallbackRepo, nowUtc);
+                        fallbackLeasesByRepo[item.RepoKey] = repoLeases;
+                    }
+                    if (repoLeases.TryGetValue(item.TicketId, out PickerLeaseEntry? fbLease))
+                    {
+                        string holder = !string.IsNullOrWhiteSpace(fbLease.SessionId)
+                            ? fbLease.SessionId
+                            : (!string.IsNullOrWhiteSpace(fbLease.Host) ? fbLease.Host : "another session");
+                        bool isSilent = fbLease.LastSeenMinutes.HasValue && fbLease.LastSeenMinutes.Value >= Math.Max(15, quietThresholdMinutes * 5);
+                        item.RunHoldKind = TicketFlowRunHoldKind.LiveLease;
+                        item.RunHoldLeaseHolder = holder;
+                        item.RunHoldLeaseLastSeenMinutes = fbLease.LastSeenMinutes;
+                        item.RunHoldLeaseIsSilent = isSilent;
+                        item.RunHoldReason = FormatLeaseHoldReason(holder, fbLease.LastSeenMinutes);
+                        continue;
+                    }
+
+                    string? fallbackNotBefore = ReadFallbackFutureNotBefore(item.SpecPath, todayIso);
+                    if (!string.IsNullOrWhiteSpace(fallbackNotBefore))
+                    {
+                        ApplyPickerSkipHold(item, "not-before", "Not before " + fallbackNotBefore);
+                        continue;
+                    }
+                }
+
+                switch (item.OverlayState)
+                {
+                    case TicketFlowOverlayState.BlockByOtherTask:
+                        item.RunHoldKind = TicketFlowRunHoldKind.OpenBlockers;
+                        item.RunHoldReason = string.IsNullOrWhiteSpace(item.StatusNote)
+                            ? "Waits for open blockers"
+                            : $"Waits for blockers ({item.StatusNote.Trim()})";
+                        break;
+                    case TicketFlowOverlayState.BlockQuestions:
+                        item.RunHoldKind = TicketFlowRunHoldKind.PickerSkipped;
+                        item.RunHoldReason = "Waiting for owner answers (BlockQuestions)";
+                        break;
+                    case TicketFlowOverlayState.BlockExternal:
+                        item.RunHoldKind = TicketFlowRunHoldKind.PickerSkipped;
+                        item.RunHoldReason = "Blocked externally (BlockExternal)";
+                        break;
+                    case TicketFlowOverlayState.BlockNeedUserTest:
+                        item.RunHoldKind = TicketFlowRunHoldKind.PickerSkipped;
+                        item.RunHoldReason = "Waiting for manual user test (BlockNeedUserTest)";
+                        break;
+                }
+            }
+        }
+
+        private static string FormatLeaseHoldReason(string holder, double? lastSeenMinutes)
+        {
+            if (!lastSeenMinutes.HasValue)
+            {
+                return $"Leased by {holder}";
+            }
+            double mins = Math.Max(0.0, lastSeenMinutes.Value);
+            if (mins < 1.0)
+            {
+                return $"Leased by {holder}, last seen <1 min ago";
+            }
+            int rounded = (int)Math.Round(mins, MidpointRounding.AwayFromZero);
+            return string.Format(CultureInfo.InvariantCulture, "Leased by {0}, last seen {1} min ago", holder, rounded);
+        }
+
+        private static void ApplyPickerSkipHold(TicketFlowItem item, string reason, string detail)
+        {
+            string norm = (reason ?? string.Empty).Trim().ToLowerInvariant();
+            if (norm == "not-before")
+            {
+                Match m = IsoDateRegex.Match(detail ?? string.Empty);
+                string date = m.Success ? m.Groups["date"].Value : (detail ?? string.Empty).Trim();
+                item.RunHoldKind = TicketFlowRunHoldKind.NotBefore;
+                item.RunHoldNotBefore = date;
+                item.RunHoldReason = date.Length > 0
+                    ? $"Held until {date} (Not before)"
+                    : "Held (Not before)";
+                return;
+            }
+
+            if (norm == "blocker-not-verified" || norm == "blocker-cross-repo")
+            {
+                bool crossRepo = norm == "blocker-cross-repo";
+                var blockers = new List<string>();
+                foreach (Match bm in BlockerOneRegex.Matches(detail ?? string.Empty))
+                {
+                    string id = bm.Value.Trim();
+                    if (id.Length > 0 && !blockers.Contains(id, StringComparer.OrdinalIgnoreCase))
+                    {
+                        blockers.Add(id);
+                    }
+                }
+                item.RunHoldKind = TicketFlowRunHoldKind.OpenBlockers;
+                item.RunHoldOpenBlockers = blockers;
+                item.RunHoldOpenBlockerCount = blockers.Count;
+                string nounSingular = crossRepo ? "cross-repo blocker" : "blocker";
+                string nounPlural = crossRepo ? "cross-repo blockers" : "blockers";
+                if (blockers.Count == 1)
+                {
+                    item.RunHoldReason = $"Waits for 1 {nounSingular} ({blockers[0]})";
+                }
+                else if (blockers.Count > 1)
+                {
+                    item.RunHoldReason = string.Format(CultureInfo.InvariantCulture, "Waits for {0} {1}", blockers.Count, nounPlural);
+                }
+                else
+                {
+                    item.RunHoldReason = string.IsNullOrWhiteSpace(detail)
+                        ? (crossRepo ? "Waits for cross-repo blockers" : "Waits for open blockers")
+                        : $"Waits for {nounPlural} ({detail.Trim()})";
+                }
+                return;
+            }
+
+            if (norm == "blocker-unresolvable")
+            {
+                item.RunHoldKind = TicketFlowRunHoldKind.OpenBlockers;
+                item.RunHoldOpenBlockers = Array.Empty<string>();
+                item.RunHoldOpenBlockerCount = 0;
+                item.RunHoldReason = string.IsNullOrWhiteSpace(detail)
+                    ? "Blocker link is missing"
+                    : $"Blocker link is missing ({detail.Trim()})";
+                return;
+            }
+
+            item.RunHoldKind = TicketFlowRunHoldKind.PickerSkipped;
+            if (string.IsNullOrWhiteSpace(reason))
+            {
+                item.RunHoldReason = string.IsNullOrWhiteSpace(detail) ? "Held by picker" : detail.Trim();
+            }
+            else if (string.IsNullOrWhiteSpace(detail))
+            {
+                item.RunHoldReason = $"Held by picker ({reason})";
+            }
+            else
+            {
+                item.RunHoldReason = $"Held by picker ({reason}: {detail.Trim()})";
+            }
+        }
+
+        private static Dictionary<string, PickerLeaseEntry> ReadFallbackLeases(RawRepoRecord repo, DateTimeOffset nowUtc)
+        {
+            var result = new Dictionary<string, PickerLeaseEntry>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(repo.Path))
+            {
+                return result;
+            }
+            string leasesRel = string.IsNullOrWhiteSpace(repo.LeasesDir) ? DefaultLeasesDir : repo.LeasesDir;
+            string leasesDir = Path.IsPathFullyQualified(leasesRel)
+                ? leasesRel
+                : Path.Combine(repo.Path, leasesRel);
+            if (!Directory.Exists(leasesDir))
+            {
+                return result;
+            }
+
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(leasesDir, "*.json");
+            }
+            catch
+            {
+                return result;
+            }
+
+            foreach (string file in files)
+            {
+                string raw = TicketFlowTimestampResolver.ReadSharedTextOrEmpty(file);
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(raw);
+                    JsonElement root = doc.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+                    string id = GetString(root, "id");
+                    if (string.IsNullOrWhiteSpace(id))
+                    {
+                        id = Path.GetFileNameWithoutExtension(file);
+                    }
+                    if (string.IsNullOrWhiteSpace(id))
+                    {
+                        continue;
+                    }
+                    double? lastSeenMin = null;
+                    long lastMs = ReadUnixMs(root, "lastSeenAt");
+                    if (lastMs <= 0)
+                    {
+                        lastMs = ReadUnixMs(root, "claimedAt");
+                    }
+                    if (lastMs > 0)
+                    {
+                        DateTimeOffset seenUtc = DateTimeOffset.FromUnixTimeMilliseconds(lastMs);
+                        lastSeenMin = Math.Round(Math.Max(0.0, (nowUtc - seenUtc).TotalMinutes), 1);
+                    }
+                    result[id.Trim()] = new PickerLeaseEntry
+                    {
+                        SessionId = GetString(root, "sessionId"),
+                        Host = GetString(root, "host"),
+                        Reason = GetString(root, "reason"),
+                        LastSeenMinutes = lastSeenMin
+                    };
+                }
+                catch
+                {
+                    // Skip unreadable or half-written lease files.
+                }
+            }
+            return result;
+        }
+
+        private static long ReadUnixMs(JsonElement obj, string propertyName)
+        {
+            if (!obj.TryGetProperty(propertyName, out JsonElement el))
+            {
+                return 0;
+            }
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out long ms))
+            {
+                return ms;
+            }
+            if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
+            {
+                return parsed;
+            }
+            return 0;
+        }
+
+        private static string? ReadFallbackFutureNotBefore(string specPath, string todayIso)
+        {
+            if (string.IsNullOrWhiteSpace(specPath) || !File.Exists(specPath))
+            {
+                return null;
+            }
+            string raw = TicketFlowTimestampResolver.ReadSharedTextOrEmpty(specPath);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return null;
+            }
+            Match m = NotBeforeLineRegex.Match(raw);
+            if (!m.Success)
+            {
+                return null;
+            }
+            string date = m.Groups["date"].Value;
+            return string.CompareOrdinal(date, todayIso) > 0 ? date : null;
         }
 
         private static int CompareFlowItems(TicketFlowItem a, TicketFlowItem b)
@@ -1001,6 +1448,11 @@ namespace PQShell.Modern.FlowBoard
                     if (!string.IsNullOrWhiteSpace(runsDir))
                     {
                         repo.QueueRunsDir = runsDir;
+                    }
+                    string leasesDir = GetString(pathsEl, "leasesDir");
+                    if (!string.IsNullOrWhiteSpace(leasesDir))
+                    {
+                        repo.LeasesDir = leasesDir;
                     }
                 }
 
@@ -1860,6 +2312,7 @@ namespace PQShell.Modern.FlowBoard
             public string JournalPath { get; set; } = DefaultJournalPath;
             public string JournalArchivePath { get; set; } = DefaultJournalArchivePath;
             public string QueueRunsDir { get; set; } = DefaultQueueRunsDir;
+            public string LeasesDir { get; set; } = DefaultLeasesDir;
             public int IdleThreshold { get; set; } = DefaultIdleThreshold;
             public HashSet<string> IdleOutcomes { get; set; } = new HashSet<string>(DefaultIdleOutcomes, StringComparer.Ordinal);
         }

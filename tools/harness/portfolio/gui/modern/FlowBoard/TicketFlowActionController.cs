@@ -131,6 +131,11 @@ namespace PQShell.Modern.FlowBoard
         public string PinDisabledReason { get; init; } = string.Empty;
         public bool CanRunNow { get; init; }
         public string RunNowDisabledReason { get; init; } = string.Empty;
+        public TicketFlowRunHoldKind RunHoldKind { get; init; }
+        public string RunHoldReason { get; init; } = string.Empty;
+        public bool CanRunAnywayClearNotBefore { get; init; }
+        public bool CanReleaseStaleLease { get; init; }
+        public bool CanOpenBlockers { get; init; }
         public bool CanLaunchSelectiveSession { get; init; }
         public string LaunchSelectiveSessionDisabledReason { get; init; } = string.Empty;
         public bool CanStopRobot { get; init; }
@@ -207,7 +212,10 @@ namespace PQShell.Modern.FlowBoard
         private ITicketWorkbenchOpener? _workbenchOpener;
         private ISelectiveSessionLauncher? _sessionLauncher;
         private IWorkerObservatoryOpener? _observatoryOpener;
+        private Func<TicketFlowItem, bool>? _blockersOpener;
         private string _lastReorderNotice = string.Empty;
+        private string _lastRunRefusalBanner = string.Empty;
+        private TicketFlowItem? _lastRunRefusalItem;
 
         public TicketFlowActionController(
             IPortfolioDataService dataService,
@@ -215,7 +223,8 @@ namespace PQShell.Modern.FlowBoard
             DashboardSteeringState? steering = null,
             ITicketWorkbenchOpener? workbenchOpener = null,
             ISelectiveSessionLauncher? sessionLauncher = null,
-            IWorkerObservatoryOpener? observatoryOpener = null)
+            IWorkerObservatoryOpener? observatoryOpener = null,
+            Func<TicketFlowItem, bool>? blockersOpener = null)
         {
             _dataService = dataService ?? throw new ArgumentNullException(nameof(dataService));
             _console = console;
@@ -223,11 +232,20 @@ namespace PQShell.Modern.FlowBoard
             _workbenchOpener = workbenchOpener;
             _sessionLauncher = sessionLauncher;
             _observatoryOpener = observatoryOpener;
+            _blockersOpener = blockersOpener;
         }
 
         public event EventHandler? StateChanged;
 
         public string LastReorderNotice => _lastReorderNotice;
+        public string LastRunRefusalBanner => _lastRunRefusalBanner;
+        public TicketFlowItem? LastRunRefusalItem => _lastRunRefusalItem;
+
+        public void SetBlockersOpener(Func<TicketFlowItem, bool>? opener)
+        {
+            _blockersOpener = opener;
+            RaiseChanged();
+        }
 
         public void SetWorkbenchOpener(ITicketWorkbenchOpener? opener)
         {
@@ -255,6 +273,17 @@ namespace PQShell.Modern.FlowBoard
             }
             _lastReorderNotice = string.Empty;
             _steering?.DismissPinNotice();
+            RaiseChanged();
+        }
+
+        public void DismissRunRefusalBanner()
+        {
+            if (_lastRunRefusalBanner.Length == 0 && _lastRunRefusalItem == null)
+            {
+                return;
+            }
+            _lastRunRefusalBanner = string.Empty;
+            _lastRunRefusalItem = null;
             RaiseChanged();
         }
 
@@ -451,6 +480,11 @@ namespace PQShell.Modern.FlowBoard
                 PinDisabledReason = pinDisabled,
                 CanRunNow = runDisabled.Length == 0,
                 RunNowDisabledReason = runDisabled,
+                RunHoldKind = item.RunHoldKind,
+                RunHoldReason = item.RunHoldReason,
+                CanRunAnywayClearNotBefore = !archived && !item.IsRobotActive && item.RunHoldKind == TicketFlowRunHoldKind.NotBefore,
+                CanReleaseStaleLease = !archived && !item.IsRobotActive && item.RunHoldKind == TicketFlowRunHoldKind.LiveLease && item.RunHoldLeaseIsSilent,
+                CanOpenBlockers = item.RunHoldKind == TicketFlowRunHoldKind.OpenBlockers && (_blockersOpener != null || _workbenchOpener != null),
                 CanLaunchSelectiveSession = sessionDisabled.Length == 0,
                 LaunchSelectiveSessionDisabledReason = sessionDisabled,
                 CanStopRobot = canStop,
@@ -627,14 +661,29 @@ namespace PQShell.Modern.FlowBoard
                 _console?.Append(busy, CommandLogTone.Warning);
                 return TicketFlowActionResult.Fail(busy);
             }
+            if (item.HasRunHold)
+            {
+                string refused = $"Run now {item.Target}: refused - {item.RunHoldReason}";
+                _console?.Append(refused, CommandLogTone.Warning);
+                SetRunRefusalBanner(refused, item);
+                return TicketFlowActionResult.Fail(refused, exitCode: 3);
+            }
 
             string label = $"pq start -Ticket {item.Target}";
             _console?.Append($"Run now: '{label}'..", CommandLogTone.Command);
             PortfolioCliResult cli = await _dataService.RunTicketNowAsync(item.Target, ct).ConfigureAwait(false);
             if (cli.ExitCode == 3)
             {
-                string notRun = $"Run now {item.Target}: not run (exit 3) - {FilePortfolioDataService.StripAnsi(cli.Message)}";
+                string detail = FilePortfolioDataService.StripAnsi(cli.Message).Trim();
+                if (string.IsNullOrWhiteSpace(detail) && !string.IsNullOrWhiteSpace(cli.Output))
+                {
+                    detail = FilePortfolioDataService.StripAnsi(cli.Output).Trim();
+                }
+                string notRun = string.IsNullOrWhiteSpace(detail)
+                    ? $"Run now {item.Target}: not run (exit 3)."
+                    : $"Run now {item.Target}: not run (exit 3) - {detail}";
                 _console?.Append(notRun, CommandLogTone.Warning);
+                SetRunRefusalBanner(notRun, item);
                 return TicketFlowActionResult.Fail(notRun, cli.ExitCode, cli);
             }
 
@@ -644,10 +693,121 @@ namespace PQShell.Modern.FlowBoard
                 return TicketFlowActionResult.Fail(cli.Message, cli.ExitCode, cli);
             }
 
+            DismissRunRefusalBanner();
             return TicketFlowActionResult.Ok(
                 string.IsNullOrWhiteSpace(cli.Output) ? $"Started robot on {item.Target}." : FilePortfolioDataService.StripAnsi(cli.Output).Trim(),
                 refreshRecommended: true,
                 cliResult: cli);
+        }
+
+        public async Task<TicketFlowActionResult> RunAnywayClearNotBeforeAsync(TicketFlowItem item, CancellationToken ct = default)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.Target) || string.IsNullOrWhiteSpace(item.RepoKey) || string.IsNullOrWhiteSpace(item.TicketId))
+            {
+                return TicketFlowActionResult.Fail("A valid ticket item is required.");
+            }
+            if (TicketFlowStageMapper.IsArchivedStatus(item.RawStatus))
+            {
+                return TicketFlowActionResult.Fail("Archived tickets cannot be started.");
+            }
+            if (item.IsRobotActive)
+            {
+                string busy = FormatActiveRobotBusyReason(item);
+                _console?.Append(busy, CommandLogTone.Warning);
+                return TicketFlowActionResult.Fail(busy);
+            }
+            if (item.RunHoldKind != TicketFlowRunHoldKind.NotBefore)
+            {
+                return TicketFlowActionResult.Fail($"Run anyway (clear Not before) is only available for tickets held by a future Not before date.");
+            }
+
+            _console?.Append($"Clearing Not before on {item.Target}..", CommandLogTone.Command);
+            PortfolioCliResult clearCli = await _dataService.ClearTicketNotBeforeAsync(item.RepoKey, item.TicketId, ct).ConfigureAwait(false);
+            if (!clearCli.Success)
+            {
+                string err = string.IsNullOrWhiteSpace(clearCli.Message)
+                    ? $"Failed to clear Not before on {item.Target}."
+                    : clearCli.Message;
+                _console?.Append(err, CommandLogTone.Error);
+                SetRunRefusalBanner(err, item);
+                return TicketFlowActionResult.Fail(err, clearCli.ExitCode, clearCli);
+            }
+
+            string label = $"pq start -Ticket {item.Target}";
+            _console?.Append($"Run now: '{label}'..", CommandLogTone.Command);
+            PortfolioCliResult runCli = await _dataService.RunTicketNowAsync(item.Target, ct).ConfigureAwait(false);
+            if (runCli.ExitCode == 3)
+            {
+                string detail = FilePortfolioDataService.StripAnsi(runCli.Message).Trim();
+                if (string.IsNullOrWhiteSpace(detail) && !string.IsNullOrWhiteSpace(runCli.Output))
+                {
+                    detail = FilePortfolioDataService.StripAnsi(runCli.Output).Trim();
+                }
+                string notRun = string.IsNullOrWhiteSpace(detail)
+                    ? $"Run now {item.Target}: not run (exit 3)."
+                    : $"Run now {item.Target}: not run (exit 3) - {detail}";
+                _console?.Append(notRun, CommandLogTone.Warning);
+                SetRunRefusalBanner(notRun, item);
+                return TicketFlowActionResult.Fail(notRun, runCli.ExitCode, runCli);
+            }
+
+            _console?.AppendCliResult(label, runCli);
+            if (!runCli.Success)
+            {
+                return TicketFlowActionResult.Fail(runCli.Message, runCli.ExitCode, runCli);
+            }
+
+            DismissRunRefusalBanner();
+            return TicketFlowActionResult.Ok(
+                string.IsNullOrWhiteSpace(runCli.Output) ? $"Cleared Not before and started robot on {item.Target}." : FilePortfolioDataService.StripAnsi(runCli.Output).Trim(),
+                refreshRecommended: true,
+                cliResult: runCli);
+        }
+
+        public async Task<TicketFlowActionResult> ReleaseStaleLeaseAsync(TicketFlowItem item, CancellationToken ct = default)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.Target) || string.IsNullOrWhiteSpace(item.RepoKey) || string.IsNullOrWhiteSpace(item.TicketId))
+            {
+                return TicketFlowActionResult.Fail("A valid ticket item is required.");
+            }
+            if (item.RunHoldKind != TicketFlowRunHoldKind.LiveLease)
+            {
+                return TicketFlowActionResult.Fail($"Ticket {item.Target} is not held by a lease.");
+            }
+            if (!item.RunHoldLeaseIsSilent)
+            {
+                string refused = $"Refused to release lease on {item.Target}: holder is still active.";
+                _console?.Append(refused, CommandLogTone.Warning);
+                return TicketFlowActionResult.Fail(refused, exitCode: 3);
+            }
+
+            string label = $"ticket-lease -Verb Release -Id {item.TicketId}";
+            _console?.Append($"Releasing stale lease on {item.Target}..", CommandLogTone.Command);
+            PortfolioCliResult cli = await _dataService.ReleaseStaleLeaseAsync(item.RepoKey, item.TicketId, ct).ConfigureAwait(false);
+            _console?.AppendCliResult(label, cli);
+            if (!cli.Success)
+            {
+                return TicketFlowActionResult.Fail(cli.Message, cli.ExitCode, cli);
+            }
+
+            DismissRunRefusalBanner();
+            return TicketFlowActionResult.Ok(
+                string.IsNullOrWhiteSpace(cli.Output) ? $"Released stale lease on {item.Target}." : FilePortfolioDataService.StripAnsi(cli.Output).Trim(),
+                refreshRecommended: true,
+                cliResult: cli);
+        }
+
+        public bool OpenBlockers(TicketFlowItem? item)
+        {
+            if (item == null || item.RunHoldKind != TicketFlowRunHoldKind.OpenBlockers || string.IsNullOrWhiteSpace(item.TicketId))
+            {
+                return false;
+            }
+            if (_blockersOpener != null)
+            {
+                return _blockersOpener(item);
+            }
+            return OpenInWorkbench(item);
         }
 
         public async Task<TicketFlowActionResult> LaunchSelectiveSessionAsync(
@@ -951,6 +1111,13 @@ namespace PQShell.Modern.FlowBoard
         {
             _lastReorderNotice = notice;
             _steering?.SetPinNotice(notice);
+            RaiseChanged();
+        }
+
+        private void SetRunRefusalBanner(string message, TicketFlowItem? item = null)
+        {
+            _lastRunRefusalBanner = message ?? string.Empty;
+            _lastRunRefusalItem = item;
             RaiseChanged();
         }
 

@@ -38,6 +38,9 @@ namespace PQShell.Modern.FlowBoard
         public const string Cancel = "cancel";
         public const string OpenObservatory = "open-observatory";
         public const string StepperTimestamp = "stepper-timestamp";
+        public const string RunAnywayClearNotBefore = "run-anyway-clear-not-before";
+        public const string ReleaseStaleLease = "release-stale-lease";
+        public const string OpenBlockers = "open-blockers";
     }
 
     /// <summary>Pure-.NET metadata for one inline action button rendered on a ticket card.</summary>
@@ -181,6 +184,8 @@ namespace PQShell.Modern.FlowBoard
         public string RobotTooltip { get; init; } = string.Empty;
         public TicketFlowTone ChromeTone { get; init; } = TicketFlowThemeAdapter.ForCardChrome(false, null, TicketFlowOverlayState.None);
         public string MetaLine { get; init; } = string.Empty;
+        public TicketFlowRunHoldKind RunHoldKind { get; init; }
+        public string RunHoldReason { get; init; } = string.Empty;
         public TicketFlowItemActionState ActionState { get; init; } = new TicketFlowItemActionState();
         public IReadOnlyList<TicketFlowCardActionButtonModel> InlineActions { get; init; } = Array.Empty<TicketFlowCardActionButtonModel>();
         public string AccessibleName { get; init; } = string.Empty;
@@ -254,7 +259,12 @@ namespace PQShell.Modern.FlowBoard
                 CanCancel = !TicketFlowStageMapper.IsArchivedStatus(item.RawStatus),
                 CancelRequiresActiveRobotConfirmation = item.IsRobotActive,
                 CanOpenWorkbench = true,
-                CanOpenObservatory = item.IsRobotActive
+                CanOpenObservatory = item.IsRobotActive,
+                RunHoldKind = item.RunHoldKind,
+                RunHoldReason = item.RunHoldReason,
+                CanRunAnywayClearNotBefore = !TicketFlowStageMapper.IsArchivedStatus(item.RawStatus) && !item.IsRobotActive && item.RunHoldKind == TicketFlowRunHoldKind.NotBefore,
+                CanReleaseStaleLease = !TicketFlowStageMapper.IsArchivedStatus(item.RawStatus) && !item.IsRobotActive && item.RunHoldKind == TicketFlowRunHoldKind.LiveLease && item.RunHoldLeaseIsSilent,
+                CanOpenBlockers = item.RunHoldKind == TicketFlowRunHoldKind.OpenBlockers
             };
 
             TicketFlowStepperViewModel stepper = TicketFlowStepperViewModel.Build(item);
@@ -278,7 +288,12 @@ namespace PQShell.Modern.FlowBoard
                     stopPart);
             }
 
+            string runHoldReason = !string.IsNullOrWhiteSpace(st.RunHoldReason)
+                ? st.RunHoldReason.Trim()
+                : (item.RunHoldReason ?? string.Empty).Trim();
+
             var metaParts = new List<string>();
+            if (runHoldReason.Length > 0) metaParts.Add(runHoldReason);
             if (item.QueuePosition > 0) metaParts.Add("#" + item.QueuePosition.ToString(CultureInfo.InvariantCulture));
             if (item.IsPinned) metaParts.Add(TicketFlowThemeAdapter.BadgePin);
             if (item.IsRecentReady) metaParts.Add(TicketFlowThemeAdapter.BadgeReady24h);
@@ -343,7 +358,11 @@ namespace PQShell.Modern.FlowBoard
                         ActionId = TicketFlowCardActionIds.Run,
                         Label = "Run",
                         AccessibleName = "Start robot on " + item.Target,
-                        ToolTip = st.CanRunNow ? "Start a robot pass on this ticket now." : st.RunNowDisabledReason,
+                        ToolTip = !st.CanRunNow
+                            ? st.RunNowDisabledReason
+                            : (runHoldReason.Length > 0
+                                ? runHoldReason
+                                : "Start a robot pass on this ticket now."),
                         Enabled = st.CanRunNow,
                         IsPrimary = true,
                         GlyphId = TicketFlowThemeAdapter.GlyphPlay
@@ -383,6 +402,43 @@ namespace PQShell.Modern.FlowBoard
                 }
             };
 
+            if (st.CanRunAnywayClearNotBefore)
+            {
+                actions.Add(new TicketFlowCardActionButtonModel
+                {
+                    ActionId = TicketFlowCardActionIds.RunAnywayClearNotBefore,
+                    Label = "Run anyway (clear Not before)",
+                    AccessibleName = "Run anyway and clear Not before on " + item.Target,
+                    ToolTip = "Remove the Not before line from this ticket spec and start it now.",
+                    Enabled = true,
+                    GlyphId = TicketFlowThemeAdapter.GlyphPlay
+                });
+            }
+            if (st.CanReleaseStaleLease)
+            {
+                actions.Add(new TicketFlowCardActionButtonModel
+                {
+                    ActionId = TicketFlowCardActionIds.ReleaseStaleLease,
+                    Label = "Release stale lease",
+                    AccessibleName = "Release stale lease on " + item.Target,
+                    ToolTip = "Release the stale lease held by a silent session and refresh the board.",
+                    Enabled = true,
+                    GlyphId = TicketFlowThemeAdapter.GlyphRelease
+                });
+            }
+            if (st.CanOpenBlockers)
+            {
+                actions.Add(new TicketFlowCardActionButtonModel
+                {
+                    ActionId = TicketFlowCardActionIds.OpenBlockers,
+                    Label = "Open blockers",
+                    AccessibleName = "Open blockers for " + item.Target,
+                    ToolTip = "Open the blockers and dependency view for this ticket.",
+                    Enabled = true,
+                    GlyphId = TicketFlowThemeAdapter.GlyphOpen
+                });
+            }
+
             string accessibleName = string.Format(
                 CultureInfo.InvariantCulture,
                 "{0} {1}. {2}{3}",
@@ -410,6 +466,8 @@ namespace PQShell.Modern.FlowBoard
                 RobotTooltip = robotTooltip,
                 ChromeTone = chromeTone,
                 MetaLine = metaLine,
+                RunHoldKind = item.RunHoldKind,
+                RunHoldReason = runHoldReason,
                 ActionState = st,
                 InlineActions = actions,
                 AccessibleName = accessibleName

@@ -13,7 +13,7 @@
 #       @{ ok; payload; code; error; ms }: error PickerFailed (non-zero exit, nothing parseable; message holds the
 #       first 300 characters of stderr) or PickerTimeout (the child and its tree are killed). Never throws.
 #   Get-PqPickerHead -RepoPath [-Exclude] [-ForceId <id>] [-HarnessRoot] [-TimeoutSeconds] [-Cache <hashtable>]
-#       @{ ok; head; payload; why; error; ms }. Without -ForceId head is payload.selected. With it, head is that
+#       @{ ok; head; payload; why; detail; lease; error; ms }. Without -ForceId head is payload.selected. With it, head is that
 #       ticket when the picker would offer it once the ids ranked above it are excluded, else $null and why is
 #       leased, excluded, notRanked, malformed or the picker's auto-skip reason. From a complete-scan payload
 #       (scan_complete, Resolve-PqHeadFromPayload) a head that is not the picker's own selected ticket is its ranked
@@ -605,9 +605,54 @@ function Get-PqPayloadIds($Items) {
         })
 }
 
+function Get-PqPayloadProp($Object, [string]$Name, $Default = $null) {
+    if ($null -eq $Object) { return $Default }
+    if ($Object -is [Collections.IDictionary]) {
+        if ($Object.Contains($Name)) { return $Object[$Name] }
+        return $Default
+    }
+    $p = $Object.PSObject.Properties[$Name]
+    if ($null -eq $p -or $null -eq $p.Value) { return $Default }
+    return $p.Value
+}
+
+function Get-PqAutoSkipEntry($Payload, [string]$Id) {
+    foreach ($s in @(Get-PqPayloadList $Payload 'auto_skipped')) {
+        if ($null -eq $s) { continue }
+        if ([string](Get-PqPayloadProp $s 'id' '') -ceq $Id) {
+            $detail = [string](Get-PqPayloadProp $s 'detail' '')
+            return @{
+                reason = [string](Get-PqPayloadProp $s 'reason' '')
+                detail = $(if ($detail) { $detail } else { $null })
+            }
+        }
+    }
+    return $null
+}
+
 function Get-PqAutoSkipReason($Payload, [string]$Id) {
-    foreach ($s in @($Payload.auto_skipped)) {
-        if ($null -ne $s -and [string]$s.id -ceq $Id) { return [string]$s.reason }
+    $entry = Get-PqAutoSkipEntry $Payload $Id
+    if ($null -eq $entry) { return $null }
+    return $entry.reason
+}
+
+function Get-PqLeasedDetail($Payload, [string]$Id) {
+    foreach ($l in @(Get-PqPayloadList $Payload 'leased_ids')) {
+        if ($null -eq $l -or $l -is [string]) { continue }
+        if ([string](Get-PqPayloadProp $l 'id' '') -ceq $Id) {
+            $sessionId = [string](Get-PqPayloadProp $l 'sessionId' '')
+            $hostName = [string](Get-PqPayloadProp $l 'host' '')
+            $reason = [string](Get-PqPayloadProp $l 'reason' '')
+            $lastSeen = Get-PqPayloadProp $l 'last_seen_minutes' $null
+            if ($null -eq $lastSeen) { $lastSeen = Get-PqPayloadProp $l 'lastSeenMinutes' $null }
+            if (-not $sessionId -and -not $hostName -and -not $reason -and $null -eq $lastSeen) { return $null }
+            return @{
+                sessionId         = $sessionId
+                host              = $hostName
+                reason            = $reason
+                last_seen_minutes = $lastSeen
+            }
+        }
     }
     return $null
 }
@@ -625,6 +670,10 @@ function Test-PqAllowedSkipReason([string]$Reason, [bool]$AllowStageHeld, [bool]
 
 function Get-PqPayloadList($Payload, [string]$Name) {
     if ($null -eq $Payload) { return @() }
+    if ($Payload -is [Collections.IDictionary]) {
+        if (-not $Payload.Contains($Name) -or $null -eq $Payload[$Name]) { return @() }
+        return @($Payload[$Name])
+    }
     $p = $Payload.PSObject.Properties[$Name]
     if ($null -eq $p -or $null -eq $p.Value) { return @() }
     return @($p.Value)
@@ -672,18 +721,23 @@ function Resolve-PqHeadFromPayload {
 
     if ($ForceId) {
         if ($had.Contains($ForceId)) { return $null }
-        $answer = { param($head, $why) @{ ok = $true; head = $head; payload = $Payload; why = $why; error = $null; ms = 0 } }
+        $answer = { param($head, $why, $detail = $null, $lease = $null) @{ ok = $true; head = $head; payload = $Payload; why = $why; detail = $detail; lease = $lease; error = $null; ms = 0 } }
         if ($want.Contains($ForceId)) { return (& $answer $null 'excluded') }
         if ($selectedId -ceq $ForceId) { return (& $answer $selected $null) }
-        if (@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'leased_ids')) -ccontains $ForceId) { return (& $answer $null 'leased') }
+        if (@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'leased_ids')) -ccontains $ForceId) {
+            $lease = Get-PqLeasedDetail $Payload $ForceId
+            return (& $answer $null 'leased' $null $lease)
+        }
         $entry = $null
         foreach ($r in $ranked) { if ([string](Get-PqPayloadIds @($r)) -ceq $ForceId) { $entry = $r; break } }
         if ($null -eq $entry) {
             $why = if (@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'malformed')) -ccontains $ForceId) { 'malformed' } else { 'notRanked' }
             return (& $answer $null $why)
         }
-        $why = Get-PqAutoSkipReason $Payload $ForceId
-        if ($why -and -not (Test-PqAllowedSkipReason $why ([bool]$AllowStageHeld) ([bool]$AllowFinishingNewEpic))) { return (& $answer $null $why) }
+        $skip = Get-PqAutoSkipEntry $Payload $ForceId
+        if ($null -ne $skip -and $skip.reason -and -not (Test-PqAllowedSkipReason $skip.reason ([bool]$AllowStageHeld) ([bool]$AllowFinishingNewEpic))) {
+            return (& $answer $null $skip.reason $skip.detail $null)
+        }
         if (@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'malformed')) -ccontains $ForceId) { return (& $answer $null 'malformed') }
         if (@(Get-PqPayloadIds (Get-PqPayloadList $Payload 'claim_lost')) -ccontains $ForceId) { return (& $answer $null 'leased') }
         return (& $answer $entry $null)
@@ -709,7 +763,7 @@ function Resolve-PqHeadFromPayload {
         elseif ($live -eq $lostLeft -and ($leasedLeft + $lostLeft) -gt 0) { 'all-leased' }
         else { 'no-candidate' }
     }
-    return @{ ok = $true; head = $head; payload = $copy; why = $null; error = $null; ms = 0 }
+    return @{ ok = $true; head = $head; payload = $copy; why = $null; detail = $null; lease = $null; error = $null; ms = 0 }
 }
 
 function Get-PqPickerHead {
@@ -749,12 +803,24 @@ function Get-PqPickerHead {
     if ($ForceId -and $null -ne $Cache -and -not $Cache.ContainsKey($ck) -and $Cache.ContainsKey($anyKey)) {
         $known = $Cache[$anyKey].payload
         if ($null -ne $known) {
-            $kRanked = @(Get-PqPayloadIds $known.ranked)
+            $kRanked = @(Get-PqPayloadIds (Get-PqPayloadList $known 'ranked'))
             $kWhy = $null
-            if ((Get-PqPayloadIds $known.leased_ids) -ccontains $ForceId) { $kWhy = 'leased' }
-            elseif ($kRanked -cnotcontains $ForceId) { $kWhy = if ((Get-PqPayloadIds $known.malformed) -ccontains $ForceId) { 'malformed' } else { 'notRanked' } }
-            else { $kWhy = Get-PqAutoSkipReason $known $ForceId }
-            if ($kWhy -and -not (Test-PqAllowedSkipReason $kWhy ([bool]$AllowStageHeld) ([bool]$AllowFinishingNewEpic))) { return @{ ok = $true; head = $null; payload = $known; why = $kWhy; error = $null; ms = 0 } }
+            $kDetail = $null
+            $kLease = $null
+            if ((Get-PqPayloadIds (Get-PqPayloadList $known 'leased_ids')) -ccontains $ForceId) {
+                $kWhy = 'leased'
+                $kLease = Get-PqLeasedDetail $known $ForceId
+            }
+            elseif ($kRanked -cnotcontains $ForceId) {
+                $kWhy = if ((Get-PqPayloadIds (Get-PqPayloadList $known 'malformed')) -ccontains $ForceId) { 'malformed' } else { 'notRanked' }
+            }
+            else {
+                $kSkip = Get-PqAutoSkipEntry $known $ForceId
+                if ($null -ne $kSkip) { $kWhy = $kSkip.reason; $kDetail = $kSkip.detail }
+            }
+            if ($kWhy -and -not (Test-PqAllowedSkipReason $kWhy ([bool]$AllowStageHeld) ([bool]$AllowFinishingNewEpic))) {
+                return @{ ok = $true; head = $null; payload = $known; why = $kWhy; detail = $kDetail; lease = $kLease; error = $null; ms = 0 }
+            }
         }
     }
     if ($null -ne $Cache -and $Cache.ContainsKey($ck)) { $first = $Cache[$ck] }
@@ -768,27 +834,30 @@ function Get-PqPickerHead {
             }
         }
     }
-    if (-not $first.ok) { return @{ ok = $false; head = $null; payload = $null; why = 'pickerFailed'; error = $first.error; ms = $first.ms } }
+    if (-not $first.ok) { return @{ ok = $false; head = $null; payload = $null; why = 'pickerFailed'; detail = $null; lease = $null; error = $first.error; ms = $first.ms } }
     $payload = $first.payload
-    if (-not $ForceId) { return @{ ok = $true; head = $payload.selected; payload = $payload; why = $null; error = $null; ms = $first.ms } }
+    if (-not $ForceId) { return @{ ok = $true; head = $payload.selected; payload = $payload; why = $null; detail = $null; lease = $null; error = $null; ms = $first.ms } }
     $ms = $first.ms
     if ($null -ne $payload.selected -and [string]$payload.selected.id -ceq $ForceId) {
-        return @{ ok = $true; head = $payload.selected; payload = $payload; why = $null; error = $null; ms = $ms }
+        return @{ ok = $true; head = $payload.selected; payload = $payload; why = $null; detail = $null; lease = $null; error = $null; ms = $ms }
     }
-    if ((Get-PqPayloadIds $payload.leased_ids) -ccontains $ForceId) { return @{ ok = $true; head = $null; payload = $payload; why = 'leased'; error = $null; ms = $ms } }
-    if ((Get-PqPayloadIds $payload.excluded_ids) -ccontains $ForceId) { return @{ ok = $true; head = $null; payload = $payload; why = 'excluded'; error = $null; ms = $ms } }
-    $ranked = @(Get-PqPayloadIds $payload.ranked)
+    if ((Get-PqPayloadIds (Get-PqPayloadList $payload 'leased_ids')) -ccontains $ForceId) {
+        $lease = Get-PqLeasedDetail $payload $ForceId
+        return @{ ok = $true; head = $null; payload = $payload; why = 'leased'; detail = $null; lease = $lease; error = $null; ms = $ms }
+    }
+    if ((Get-PqPayloadIds (Get-PqPayloadList $payload 'excluded_ids')) -ccontains $ForceId) { return @{ ok = $true; head = $null; payload = $payload; why = 'excluded'; detail = $null; lease = $null; error = $null; ms = $ms } }
+    $ranked = @(Get-PqPayloadIds (Get-PqPayloadList $payload 'ranked'))
     $at = [array]::IndexOf([string[]]$ranked, $ForceId)
     if ($at -lt 0) {
-        $why = if ((Get-PqPayloadIds $payload.malformed) -ccontains $ForceId) { 'malformed' } else { 'notRanked' }
-        return @{ ok = $true; head = $null; payload = $payload; why = $why; error = $null; ms = $ms }
+        $why = if ((Get-PqPayloadIds (Get-PqPayloadList $payload 'malformed')) -ccontains $ForceId) { 'malformed' } else { 'notRanked' }
+        return @{ ok = $true; head = $null; payload = $payload; why = $why; detail = $null; lease = $null; error = $null; ms = $ms }
     }
-    $why = Get-PqAutoSkipReason $payload $ForceId
-    if ($why) {
-        if (Test-PqAllowedSkipReason $why ([bool]$AllowStageHeld) ([bool]$AllowFinishingNewEpic)) {
-            return @{ ok = $true; head = $payload.ranked[$at]; payload = $payload; why = $null; error = $null; ms = $ms }
+    $skip = Get-PqAutoSkipEntry $payload $ForceId
+    if ($null -ne $skip -and $skip.reason) {
+        if (Test-PqAllowedSkipReason $skip.reason ([bool]$AllowStageHeld) ([bool]$AllowFinishingNewEpic)) {
+            return @{ ok = $true; head = $payload.ranked[$at]; payload = $payload; why = $null; detail = $null; lease = $null; error = $null; ms = $ms }
         }
-        return @{ ok = $true; head = $null; payload = $payload; why = $why; error = $null; ms = $ms }
+        return @{ ok = $true; head = $null; payload = $payload; why = $skip.reason; detail = $skip.detail; lease = $null; error = $null; ms = $ms }
     }
     # A complete scan already holds this ticket's verdict: the second run below would only repeat it.
     $answer = Resolve-PqHeadFromPayload -Payload $payload -Exclude $Exclude -ForceId $ForceId -AllowStageHeld:$AllowStageHeld -AllowFinishingNewEpic:$AllowFinishingNewEpic
@@ -796,18 +865,20 @@ function Get-PqPickerHead {
     $above = if ($at -gt 0) { $ranked[0..($at - 1)] } else { @() }
     $second = Invoke-PqPicker -RepoPath $RepoPath -Exclude (@($Exclude) + @($above)) -HarnessRoot $HarnessRoot -TimeoutSeconds $TimeoutSeconds -RankProjection:$RankProjection
     $ms += $second.ms
-    if (-not $second.ok) { return @{ ok = $false; head = $null; payload = $payload; why = 'pickerFailed'; error = $second.error; ms = $ms } }
+    if (-not $second.ok) { return @{ ok = $false; head = $null; payload = $payload; why = 'pickerFailed'; detail = $null; lease = $null; error = $second.error; ms = $ms } }
     $p2 = $second.payload
     if ($null -ne $p2.selected -and [string]$p2.selected.id -ceq $ForceId) {
-        return @{ ok = $true; head = $p2.selected; payload = $payload; why = $null; error = $null; ms = $ms }
+        return @{ ok = $true; head = $p2.selected; payload = $payload; why = $null; detail = $null; lease = $null; error = $null; ms = $ms }
     }
-    $why = Get-PqAutoSkipReason $p2 $ForceId
-    if (-not $why) { $why = Get-PqAutoSkipReason $payload $ForceId }
+    $skip2 = Get-PqAutoSkipEntry $p2 $ForceId
+    if ($null -eq $skip2 -or -not $skip2.reason) { $skip2 = Get-PqAutoSkipEntry $payload $ForceId }
+    $why = if ($null -ne $skip2) { $skip2.reason } else { $null }
+    $detail = if ($null -ne $skip2) { $skip2.detail } else { $null }
     if (Test-PqAllowedSkipReason $why ([bool]$AllowStageHeld) ([bool]$AllowFinishingNewEpic)) {
-        return @{ ok = $true; head = $payload.ranked[$at]; payload = $payload; why = $null; error = $null; ms = $ms }
+        return @{ ok = $true; head = $payload.ranked[$at]; payload = $payload; why = $null; detail = $null; lease = $null; error = $null; ms = $ms }
     }
-    if (-not $why) { $why = if ((Get-PqPayloadIds $p2.malformed) -ccontains $ForceId) { 'malformed' } else { 'notOffered' } }
-    return @{ ok = $true; head = $null; payload = $payload; why = $why; error = $null; ms = $ms }
+    if (-not $why) { $why = if ((Get-PqPayloadIds (Get-PqPayloadList $p2 'malformed')) -ccontains $ForceId) { 'malformed' } else { 'notOffered' }; $detail = $null }
+    return @{ ok = $true; head = $null; payload = $payload; why = $why; detail = $detail; lease = $null; error = $null; ms = $ms }
 }
 
 # Every ticket of one repository's ledger, archive included: @{ id = status }, ids compared ordinally - read in process

@@ -5226,13 +5226,21 @@ function Start-PqLoop {
                             if ($logReset) { $heldUntil = [string](Get-PqValue $logReset 'until'); $resetSource = [string](Get-PqValue $logReset 'resetSource') }
                         }
                         # The hold with its events: agent.hold, and once per hold the start of its agent.fallback (TASK-FLOW 0.50).
+                        # CANONR-1598: a refused connection is a server that is not running, not a spent quota. The hold and the
+                        # fallback stay; the message says what happened, and the watcher of the local server is asked to start it.
+                        $limitKind = if ($agentName -cne 'claude') { Get-PqPassLimitKind -RepoPath $repoPath -TicketId $ticketId -Agent $agentName -Record $pick.record } else { '' }
                         $holdWrite = Set-PqAgentHoldFromPass -Log $log -Name $agentName -Pass $passId -Detector $detectorStatus -Until $heldUntil -ResetSource $resetSource -Record $pick.record `
-                            -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot
+                            -Run $runId -Repo $repoKey -Id $ticketId -Worker $slot -Reason $limitKind
                         $agentHeldNow = $true
                         $heldUntil = $holdWrite.until
                         $poll = [int](Get-PqValue $pick.record 'limitPollMinutes' 30)
                         $when = if ($heldUntil) { "until $(([DateTimeOffset]::Parse($heldUntil)).LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { "no reset time given, probed again in $poll min" }
-                        if ($compactConsole) { $footerNotes.Add("limit: $agentName held $when -> next provider") }
+                        if ($limitKind -ceq 'server-down') {
+                            $startNote = if ($agentName -ceq 'local') { Start-PqLocalServer } else { "the server of $agentName does not answer" }
+                            if ($compactConsole) { $footerNotes.Add("server down: $agentName held $when -> next provider; $startNote") }
+                            else { Write-Host "provider $agentName is not reachable (connection refused), not a spent usage limit - held $when; the ticket goes to the next provider of the order. $startNote" }
+                        }
+                        elseif ($compactConsole) { $footerNotes.Add("limit: $agentName held $when -> next provider") }
                         else { Write-Host "provider $agentName has spent its usage limit - held $when; the ticket goes to the next provider of the order" }
                     }
                     else {

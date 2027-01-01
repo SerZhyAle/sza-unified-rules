@@ -321,7 +321,7 @@ function Set-PqAgentHold {
         hold on disk names no time; without it the shipped default stands.
     #>
     param([Parameter(Mandatory)][string]$Name, [string]$Pass, [string]$Source = 'fastFailure', [string]$Detector = 'unproven', [string]$Until,
-        [string]$ResetSource = 'log', $Record = $null, [switch]$PassThru)
+        [string]$ResetSource = 'log', $Record = $null, [string]$Reason = '', [switch]$PassThru)
     # Resolved before the lock: the lock's body sees Invoke-PqStateLock's own $name, which shadows $Name.
     $file = Get-PqPath -Kind hold -Agent $Name
     $agentName = $Name
@@ -359,6 +359,8 @@ function Set-PqAgentHold {
             writtenAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
             pass = $Pass
         }
+        # CANONR-1598: why the provider is held when it is not a spent quota (`server-down`: its local server does not answer).
+        if ($Reason) { $obj.reason = $Reason }
         $tmp = "$file.$PID.tmp"
         Set-SzaFileDoText -Path $tmp -Content ($obj | ConvertTo-Json -Compress) -Replace
         Move-SzaFileDoReplace -Source $tmp -Destination $file
@@ -373,8 +375,8 @@ function Set-PqAgentHold {
 # answers. A worker or a run may be absent; a log that is absent writes no event.
 function Set-PqAgentHoldFromPass {
     param($Log, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Pass, [string]$Detector = 'unproven', [string]$Until,
-        [string]$ResetSource = 'guessed', $Record = $null, [string]$Run = '', [string]$Repo = '', [string]$Id = '', $Worker = $null)
-    $hold = Set-PqAgentHold -Name $Name -Pass $Pass -Source 'log' -Detector $Detector -Until $Until -ResetSource $ResetSource -Record $Record -PassThru
+        [string]$ResetSource = 'guessed', $Record = $null, [string]$Run = '', [string]$Repo = '', [string]$Id = '', $Worker = $null, [string]$Reason = '')
+    $hold = Set-PqAgentHold -Name $Name -Pass $Pass -Source 'log' -Detector $Detector -Until $Until -ResetSource $ResetSource -Record $Record -Reason $Reason -PassThru
     $null = Write-PqEvent -Log $Log -Ev 'agent.hold' -Run $Run -Repo $Repo -Id $Id -Pass $Pass -Worker $Worker -Agent $Name -D ([ordered]@{
         agent = $Name; until = $hold.until; source = 'log'; detector = $Detector; resetSource = $hold.resetSource
     })
@@ -412,6 +414,44 @@ function Remove-PqAgentHoldAfterPass {
     if ($Repo) { $end.repo = $Repo; $end.id = $Id }
     $null = Write-PqEvent -Log $Log -Ev 'agent.fallback' -Run $Run -Repo $Repo -Id $Id -Pass $Pass -Worker $Worker -Agent $Name -D $end
     return $true
+}
+
+# CANONR-1598: `server-down` when the pass that just matched the limit pattern ended on a refused connection - the provider's
+# local server is not running - and '' for a real spent limit. Read from the pass's own log tail and, when that log is not
+# kept, from the kind the runner wrote into its limit-hold file in the last five minutes.
+function Get-PqPassLimitKind {
+    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId, [Parameter(Mandatory)][string]$Agent, $Record)
+    try {
+        $paths = Get-PqRepoPaths -RepoPath $RepoPath
+        $file = Join-Path $paths.RunsDir "$TicketId.$Agent.log"
+        if (-not (Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet)) { $file = Join-Path $paths.RunsDir "$TicketId.log" }
+        if ((Test-SzaFileDoPath -Path $file -PathType Leaf -DotNet) -and (Test-LimitServerDownText (Get-LimitLogTail (Get-SzaFileDoText -Path $file)))) { return 'server-down' }
+        $hold = Join-Path $paths.RunsDir $(if ($Agent -ceq 'claude') { 'limit-hold.json' } else { "limit-hold.$Agent.json" })
+        if ((Test-SzaFileDoPath -Path $hold -PathType Leaf -DotNet) -and ([IO.File]::GetLastWriteTimeUtc($hold) -gt [DateTime]::UtcNow.AddMinutes(-5))) { # native-guard: one read after a pass
+            if ([string](Get-PqValue (ConvertFrom-Json -InputObject (Get-SzaFileDoText -Path $hold)) 'rateLimitType' '') -ceq 'server-down') { return 'server-down' }
+        }
+    }
+    catch { }
+    return ''
+}
+
+# Where the watcher of the `local` provider lives (it is the owner's own install, outside this repository), and what to run.
+function Get-PqLocalServerStarter {
+    return (Join-Path $HOME '.sza' 'local-llm' 'local-llm.ps1')
+}
+
+# CANONR-1598: the watcher is not started with Windows, so a restart leaves `local` dead at the head of the order. When a pass
+# ended on a refused connection, start it (`local-llm.ps1 start` is idempotent: "already running" when the watcher lives) and
+# answer the one line that says so. The watcher starts the server only while the committed memory is at or below its gate
+# (60 GB by default), so the server may still be waiting for memory; the hold keeps probing until it answers.
+function Start-PqLocalServer {
+    $starter = Get-PqLocalServerStarter
+    if (-not (Test-SzaFileDoPath -Path $starter -PathType Leaf -DotNet)) {
+        return "the local server does not answer and $starter is not installed - nothing to start it"
+    }
+    $out = ''
+    try { $out = ((& pwsh -NoProfile -File $starter start 2>&1) | Out-String).Trim() } catch { $out = "start failed: $($_.Exception.Message)" }
+    return "the local server does not answer - asked its watcher to start it ($out); the watcher starts the server only while the committed memory is 60 GB or less, so it may wait for memory. Start by hand: pwsh -NoProfile -File $starter start"
 }
 
 function Get-PqAgentSessionHostProfile($AgentRecord) {
@@ -1241,7 +1281,8 @@ function Get-PqNoAgentSummary {
     $parts = foreach ($fb in @($Pick.fallbacks)) {
         if ($fb.why -ceq 'limit') {
             $rel = Get-PqHoldRelease (Get-PqAgentHold $fb.from) $byName[[string]$fb.from]
-            if ($rel) { "$($fb.from): usage limit, back at $($rel.LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { "$($fb.from): usage limit" }
+            $what = if ((Get-PqValue (Get-PqAgentHold $fb.from) 'reason' '') -ceq 'server-down') { 'server does not answer' } else { 'usage limit' }
+            if ($rel) { "$($fb.from): $what, back at $($rel.LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { "$($fb.from): $what" }
         }
         elseif ($fb.why -ceq 'weeklyReserve') { Format-PqWeeklyReserveLine $fb }
         elseif ($fb.why -ceq 'claudeMode') { "$($fb.from): held, Claude CLI $(Get-PqValue $fb 'version' ''): $(Get-PqValue $fb 'detail' '')" }
@@ -2173,6 +2214,7 @@ function Get-PqProviderStatus {
                 held = [bool]$mHeld
                 holdUntil = $(if ($mHeld -and $mRel) { $mRel.ToString('o') } else { $null })
                 holdKind = $(if (-not $mHeld) { $null } elseif (Get-PqValue $mHold 'until') { 'resets' } else { 'probe' })
+                holdReason = $(if ($mHeld) { [string](Get-PqValue $mHold 'reason' '') } else { $null })
                 resetSource = $(if ($mHeld) { Get-PqHoldResetSource $mHold } else { $null })
                 holdWrittenAt = $(if ($mHeld) { [string](Get-PqValue $mHold 'writtenAt' '') } else { $null })
                 holdPass = $(if ($mHeld) { [string](Get-PqValue $mHold 'pass' '') } else { $null })
@@ -2216,6 +2258,7 @@ function Get-PqProviderStatus {
             held = [bool]$held
             holdUntil = $(if ($held -and $rel) { $rel.ToString('o') } else { $null })
             holdKind = $(if (-not $held) { $null } elseif (Get-PqValue $first.hold 'until') { 'resets' } else { 'probe' })
+            holdReason = $(if ($held) { [string](Get-PqValue $first.hold 'reason' '') } else { $null })
             reserve = $reserveRow
             modeHold = $modeHold
             pools = @($pools)

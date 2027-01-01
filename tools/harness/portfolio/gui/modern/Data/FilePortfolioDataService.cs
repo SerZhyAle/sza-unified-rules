@@ -404,6 +404,109 @@ namespace PQShell.Modern.Data
             return RunPqCommandAsync(new[] { "start", "-Ticket", clean }, ct);
         }
 
+        public Task<PortfolioCliResult> ClearTicketNotBeforeAsync(string repoKey, string ticketId, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(repoKey) || string.IsNullOrWhiteSpace(ticketId))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = "Repository key and ticket id are required."
+                });
+            }
+            string? specPath = FindTicketSpecPath(repoKey, ticketId);
+            if (string.IsNullOrWhiteSpace(specPath) || !File.Exists(specPath))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = $"Spec file for '{repoKey.Trim()}:{ticketId.Trim()}' was not found."
+                });
+            }
+            try
+            {
+                string raw = File.ReadAllText(specPath, Encoding.UTF8);
+                string eol = raw.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+                bool trailingNewline = raw.EndsWith("\n", StringComparison.Ordinal);
+                string[] lines = raw.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                if (trailingNewline && lines.Length > 0 && lines[lines.Length - 1].Length == 0)
+                {
+                    Array.Resize(ref lines, lines.Length - 1);
+                }
+                var kept = new List<string>(lines.Length);
+                int removed = 0;
+                var notBeforeRx = new Regex(@"^\s*(?:\*\*)?Not\s+before\s*:(?:\*\*)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                foreach (string line in lines)
+                {
+                    if (notBeforeRx.IsMatch(line))
+                    {
+                        removed++;
+                        continue;
+                    }
+                    kept.Add(line);
+                }
+                if (removed > 0)
+                {
+                    string updated = string.Join(eol, kept) + (trailingNewline ? eol : string.Empty);
+                    File.WriteAllText(specPath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                }
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 0,
+                    Output = removed > 0
+                        ? $"Cleared Not before from {repoKey.Trim()}:{ticketId.Trim()}."
+                        : $"No Not before line found in {repoKey.Trim()}:{ticketId.Trim()}."
+                });
+            }
+            catch (Exception ex)
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 1,
+                    ErrorOutput = ex.Message
+                });
+            }
+        }
+
+        public Task<PortfolioCliResult> ReleaseStaleLeaseAsync(string repoKey, string ticketId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(repoKey))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = "Repository key is required."
+                });
+            }
+            if (string.IsNullOrWhiteSpace(ticketId))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = "Ticket id is required."
+                });
+            }
+            ParsedRegistry registry = ReadRegistryInternal();
+            RawRepoEntry? repo = registry.Repos.FirstOrDefault(r => string.Equals(r.Key, repoKey.Trim(), StringComparison.Ordinal));
+            string? projectRoot = repo != null && !string.IsNullOrWhiteSpace(repo.Path) ? repo.Path : null;
+            if (!_hasCustomScriptRunner && string.IsNullOrWhiteSpace(projectRoot))
+            {
+                return Task.FromResult(new PortfolioCliResult
+                {
+                    ExitCode = 2,
+                    ErrorOutput = $"Repository '{repoKey.Trim()}' was not found in the portfolio registry or has no path."
+                });
+            }
+            var args = new List<string> { "-Verb", "Release", "-Id", ticketId.Trim() };
+            string leaseScript = ResolveTicketLeaseScriptPath();
+            if (_hasCustomScriptRunner)
+            {
+                return _scriptRunner(leaseScript, args, ct);
+            }
+            return RunScriptSilentInProjectAsync(leaseScript, projectRoot!, args, ct);
+        }
+
         public Task<PortfolioCliResult> SyncQueueAsync(CancellationToken ct = default)
         {
             return RunPqCommandAsync(new[] { "sync" }, ct);
@@ -1224,6 +1327,17 @@ namespace PQShell.Modern.Data
                 dir = FallbackPortfolioDir;
             }
             return Path.GetFullPath(Path.Combine(dir, "..", "spec_catalog", "update.ps1"));
+        }
+
+        private string ResolveTicketLeaseScriptPath()
+        {
+            string pqPath = ResolvePqScriptPath();
+            string? dir = Path.GetDirectoryName(pqPath);
+            if (string.IsNullOrEmpty(dir))
+            {
+                dir = FallbackPortfolioDir;
+            }
+            return Path.GetFullPath(Path.Combine(dir, "..", "locks", "ticket-lease.ps1"));
         }
 
         private string ResolvePwshExe()

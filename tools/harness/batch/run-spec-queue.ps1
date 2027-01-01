@@ -2147,8 +2147,8 @@ while ($true) {
         if ($ExitOnLimit) {
             # The dispatcher has another provider for this ticket; sleeping here would only keep it from them.
             $heldState = Get-LimitHoldState -Path $limitHoldPath
-            Write-Host ("run-spec-queue: the {0} usage limit is in force until {1} - nothing launched, ending the run (-ExitOnLimit)." -f `
-                    $(if ($heldState.RateLimitType) { $heldState.RateLimitType } else { 'usage' }), $heldState.Until.LocalDateTime.ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor Magenta
+            Write-Host ("run-spec-queue: the {0} is in force until {1} - nothing launched, ending the run (-ExitOnLimit)." -f `
+                    (Format-LimitKind $heldState.RateLimitType), $heldState.Until.LocalDateTime.ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor Magenta
             $endedOnLimit = $true
             break
         }
@@ -3613,8 +3613,14 @@ while ($true) {
         Write-Host ("  {0} handed back {1} times in this run - dropped for the rest of it." -f $id, $handoffCounts[$id]) -ForegroundColor DarkYellow
     } elseif ($outcome -eq 'limit-hit') {
         $until = if ($null -ne $limitHold.Until) { $limitHold.Until.LocalDateTime.ToString('yyyy-MM-dd HH:mm:ss') } else { 'unknown' }
-        Write-Host ("  {0} ended on the {1} usage limit (read from the {2}) - not counted against the ticket, and no child starts before {3}." -f `
-                $id, $limitSignal.RateLimitType, $limitSignal.Source, $until) -ForegroundColor Magenta
+        if ($limitSignal.RateLimitType -ceq 'server-down') {
+            # CANONR-1598: a refused connection is a provider whose server is not running, not a spent quota.
+            Write-Host ("  {0} ended because the provider's server does not answer (connection refused, read from the {1}) - not counted against the ticket, and no child starts before {2}. Start the server; the hold is probed again then." -f `
+                    $id, $limitSignal.Source, $until) -ForegroundColor Magenta
+        } else {
+            Write-Host ("  {0} ended on the {1} (read from the {2}) - not counted against the ticket, and no child starts before {3}." -f `
+                    $id, (Format-LimitKind $limitSignal.RateLimitType), $limitSignal.Source, $until) -ForegroundColor Magenta
+        }
     } elseif ($outcome -eq 'provider-error') {
         Write-Host ("  {0} ended on a provider outage ({1}) - not counted against the ticket." -f $id, $(if ($providerErrorSignal) { $providerErrorSignal.Error } else { 'transient API error' })) -ForegroundColor DarkYellow
     } elseif ($outcome -eq 'idle-stall') {

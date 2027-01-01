@@ -173,6 +173,8 @@ namespace PQShell.Modern.FlowBoard
         public IReadOnlyList<TicketFlowStageColumnModel> StageColumns => _stageColumns;
         public IReadOnlyList<string> AvailableRepos => _rawSnapshot.AvailableRepos;
         public string ReorderNoticeText => _actions.LastReorderNotice;
+        public string RunRefusalBannerText => _actions.LastRunRefusalBanner;
+        public TicketFlowItem? RunRefusalItem => _actions.LastRunRefusalItem;
         public TicketFlowEmptyStateModel EmptyState => _emptyState;
 
         public TicketFlowViewMode ViewMode => _preferences.ViewMode;
@@ -384,6 +386,12 @@ namespace PQShell.Modern.FlowBoard
             RaiseStateChanged();
         }
 
+        public void DismissRunRefusalBanner()
+        {
+            _actions.DismissRunRefusalBanner();
+            RaiseStateChanged();
+        }
+
         public TicketFlowCancelDialogController CreateCancelDialogController(TicketFlowItem item)
         {
             return new TicketFlowCancelDialogController(_actions, item);
@@ -427,6 +435,14 @@ namespace PQShell.Modern.FlowBoard
 
         public async Task<TicketFlowActionResult> RunNowAsync(TicketFlowItem item, CancellationToken ct = default)
             => HandleActionResult(await _actions.RunNowAsync(item, ct).ConfigureAwait(false));
+
+        public async Task<TicketFlowActionResult> RunAnywayClearNotBeforeAsync(TicketFlowItem item, CancellationToken ct = default)
+            => HandleActionResult(await _actions.RunAnywayClearNotBeforeAsync(item, ct).ConfigureAwait(false));
+
+        public async Task<TicketFlowActionResult> ReleaseStaleLeaseAsync(TicketFlowItem item, CancellationToken ct = default)
+            => HandleActionResult(await _actions.ReleaseStaleLeaseAsync(item, ct).ConfigureAwait(false));
+
+        public bool OpenBlockers(TicketFlowItem? item) => _actions.OpenBlockers(item);
 
         public async Task<TicketFlowActionResult> LaunchSelectiveSessionAsync(TicketFlowItem item, CancellationToken ct = default)
             => HandleActionResult(await _actions.LaunchSelectiveSessionAsync(item, ct: ct).ConfigureAwait(false));
@@ -782,6 +798,56 @@ namespace PQShell.Modern.FlowBoard
         }
     }
 
+    internal sealed class FlowRunRefusalBannerElement : FrameworkElement
+    {
+        private readonly PqKitHost _host;
+        private readonly RichSurfacePaletteResolver _resolver;
+        private readonly TicketFlowBoardViewController _controller;
+
+        public FlowRunRefusalBannerElement(
+            PqKitHost host,
+            RichSurfacePaletteResolver resolver,
+            TicketFlowBoardViewController controller)
+        {
+            _host = host;
+            _resolver = resolver;
+            _controller = controller;
+            ClipToBounds = true;
+            AutomationProperties.SetName(this, "Run refusal banner");
+            AutomationProperties.SetAutomationId(this, "pq.flow.run-refusal-banner");
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            if (string.IsNullOrWhiteSpace(_controller.RunRefusalBannerText)) return new Size(0, 0);
+            RichSurfaceMetricsSnapshot m = _resolver.BuildMetricsSnapshot();
+            double w = double.IsInfinity(availableSize.Width) ? 640.0 : availableSize.Width;
+            return new Size(w, Math.Max(28.0, m.SmallTextSize + 14.0));
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            string msg = _controller.RunRefusalBannerText;
+            if (string.IsNullOrWhiteSpace(msg) || ActualWidth <= 10 || ActualHeight <= 10) return;
+            RichSurfaceMetricsSnapshot m = _resolver.BuildMetricsSnapshot();
+            TicketFlowTone tone = TicketFlowThemeAdapter.ForReorderNotice();
+            Brush? fill = _resolver.ResolveBrush(this, tone.FillRole);
+            Brush? ink = _resolver.ResolveBrush(this, tone.InkRole);
+            Pen? border = _resolver.CreatePen(this, tone.BorderRole, Math.Max(1.0, m.BorderThickness));
+            dc.DrawRoundedRectangle(fill, border, new Rect(4, 2, Math.Max(10, ActualWidth - 8), Math.Max(10, ActualHeight - 4)), m.CornerRadius, m.CornerRadius);
+
+            double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var bold = new Typeface(new FontFamily(_host.FontFamilyName), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+            var ft = new FormattedText(tone.Compose(msg), _host.UiCulture, FlowDirection.LeftToRight, bold, Math.Max(9.5, m.SmallTextSize), ink, ppd)
+            {
+                MaxTextWidth = Math.Max(40.0, ActualWidth - 24.0),
+                MaxLineCount = 1,
+                Trimming = TextTrimming.CharacterEllipsis
+            };
+            dc.DrawText(ft, new Point(12.0, (ActualHeight - ft.Height) * 0.5));
+        }
+    }
+
     internal sealed class FlowBoardCanvasElement : FrameworkElement
     {
         private readonly PqKitHost _host;
@@ -1053,6 +1119,9 @@ namespace PQShell.Modern.FlowBoard
         private readonly KitCommandBar _topModeBar;
         private readonly KitBarSurface _noticeSurface;
         private readonly FlowReorderNoticeElement _noticeElement;
+        private readonly KitBarSurface _refusalSurface;
+        private readonly FlowRunRefusalBannerElement _refusalElement;
+        private readonly KitCommandBar _refusalCommandBar;
         private readonly KitCommandBar _filterCommands;
         private readonly KitChipStrip _stageChips;
         private readonly KitTextBox _searchBox;
@@ -1165,6 +1234,71 @@ namespace PQShell.Modern.FlowBoard
             };
             SetDock(_noticeSurface, Dock.Top);
             Children.Add(_noticeSurface);
+
+            // 2b. Non-blocking Run refusal banner (shown when Run pre-check or worker exit 3 refuses).
+            _refusalElement = new FlowRunRefusalBannerElement(_host, _resolver, _controller);
+            _refusalCommandBar = new KitCommandBar(
+                new[]
+                {
+                    new KitCommand("flow.refusal.clear-not-before", "Run anyway (clear Not before)", async _ =>
+                    {
+                        TicketFlowItem? refused = _controller.RunRefusalItem;
+                        if (refused != null) await _controller.RunAnywayClearNotBeforeAsync(refused).ConfigureAwait(true);
+                    })
+                    {
+                        Glyph = TicketFlowThemeAdapter.GlyphPlay,
+                        Place = CommandPlace.Bar,
+                        Visible = () => _controller.RunRefusalItem != null && _controller.Actions.GetItemActionState(_controller.RunRefusalItem).CanRunAnywayClearNotBefore,
+                        Description = "Remove the Not before line from this ticket spec and start it now."
+                    },
+                    new KitCommand("flow.refusal.release-stale-lease", "Release stale lease", async _ =>
+                    {
+                        TicketFlowItem? refused = _controller.RunRefusalItem;
+                        if (refused != null) await _controller.ReleaseStaleLeaseAsync(refused).ConfigureAwait(true);
+                    })
+                    {
+                        Glyph = TicketFlowThemeAdapter.GlyphRelease,
+                        Place = CommandPlace.Bar,
+                        Visible = () => _controller.RunRefusalItem != null && _controller.Actions.GetItemActionState(_controller.RunRefusalItem).CanReleaseStaleLease,
+                        Description = "Release the stale lease held by a silent session."
+                    },
+                    new KitCommand("flow.refusal.open-blockers", "Open blockers", _ =>
+                    {
+                        _controller.OpenBlockers(_controller.RunRefusalItem);
+                        return Task.CompletedTask;
+                    })
+                    {
+                        Glyph = TicketFlowThemeAdapter.GlyphOpen,
+                        Place = CommandPlace.Bar,
+                        Visible = () => _controller.RunRefusalItem != null && _controller.Actions.GetItemActionState(_controller.RunRefusalItem).CanOpenBlockers,
+                        Description = "Open the blockers and dependency view for this ticket."
+                    },
+                    new KitCommand("flow.refusal.dismiss", "Dismiss", _ =>
+                    {
+                        _controller.DismissRunRefusalBanner();
+                        return Task.CompletedTask;
+                    })
+                    {
+                        Glyph = TicketFlowThemeAdapter.GlyphClear,
+                        Place = CommandPlace.Bar,
+                        Description = "Dismiss run refusal banner."
+                    }
+                },
+                () => new CommandContext(Array.Empty<string>(), Array.Empty<object>(), null!));
+            AutomationProperties.SetName(_refusalCommandBar, "Dismiss run refusal banner");
+            AutomationProperties.SetAutomationId(_refusalCommandBar, "pq.flow.run-refusal-banner.dismiss");
+
+            var refusalDock = new DockPanel { LastChildFill = true };
+            SetDock(_refusalCommandBar, Dock.Right);
+            refusalDock.Children.Add(_refusalCommandBar);
+            refusalDock.Children.Add(_refusalElement);
+            _refusalSurface = new KitBarSurface(hairlineAtTop: false)
+            {
+                Child = refusalDock,
+                Visibility = Visibility.Collapsed
+            };
+            SetDock(_refusalSurface, Dock.Top);
+            Children.Add(_refusalSurface);
 
             // 3. Filter bar: Project selector, Robots active only, Show Ready (24h), Clear, Stage chips, Search box.
             _filterCommands = new KitCommandBar(BuildFilterCommands(), () => new CommandContext(Array.Empty<string>(), Array.Empty<object>(), null!))
@@ -1593,6 +1727,15 @@ namespace PQShell.Modern.FlowBoard
                 case TicketFlowCardActionIds.Cancel:
                     await OpenCancelDialogAsync(item).ConfigureAwait(true);
                     break;
+                case TicketFlowCardActionIds.RunAnywayClearNotBefore:
+                    _ = await _controller.RunAnywayClearNotBeforeAsync(item).ConfigureAwait(true);
+                    break;
+                case TicketFlowCardActionIds.ReleaseStaleLease:
+                    _ = await _controller.ReleaseStaleLeaseAsync(item).ConfigureAwait(true);
+                    break;
+                case TicketFlowCardActionIds.OpenBlockers:
+                    _ = _controller.OpenBlockers(item);
+                    break;
             }
         }
 
@@ -1625,7 +1768,12 @@ namespace PQShell.Modern.FlowBoard
             }
             else if (e.Key == Key.Escape)
             {
-                if (!string.IsNullOrWhiteSpace(_controller.ReorderNoticeText))
+                if (!string.IsNullOrWhiteSpace(_controller.RunRefusalBannerText))
+                {
+                    _controller.DismissRunRefusalBanner();
+                    e.Handled = true;
+                }
+                else if (!string.IsNullOrWhiteSpace(_controller.ReorderNoticeText))
                 {
                     _controller.DismissReorderNotice();
                     e.Handled = true;
@@ -1668,6 +1816,9 @@ namespace PQShell.Modern.FlowBoard
             _noticeSurface.Visibility = string.IsNullOrWhiteSpace(_controller.ReorderNoticeText)
                 ? Visibility.Collapsed
                 : Visibility.Visible;
+            _refusalSurface.Visibility = string.IsNullOrWhiteSpace(_controller.RunRefusalBannerText)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
 
             bool isEmpty = _controller.EmptyState.IsEmpty;
             _canvas.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
@@ -1681,6 +1832,9 @@ namespace PQShell.Modern.FlowBoard
             _summaryBar.InvalidateVisual();
             _noticeElement.InvalidateMeasure();
             _noticeElement.InvalidateVisual();
+            _refusalElement.InvalidateMeasure();
+            _refusalElement.InvalidateVisual();
+            _refusalCommandBar.Refresh();
             _topModeBar.Refresh();
             _filterCommands.Refresh();
             _stageChips.Refresh();

@@ -259,6 +259,24 @@ function Get-LimitRecordText {
     return (@($parts) -join "`n")
 }
 
+# CANONR-1598: a provider whose server is reachable over a local port (the `local` llama.cpp router) ends a pass with a
+# refused connection when that server is not running. The record's limit pattern matches it so the ticket moves on, but it
+# is no spent quota: the kind `server-down` lets every message say so. Plain text in, $true when it names a refused connection.
+function Test-LimitServerDownText {
+    param([string] $Text = '')
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    return [bool]($Text -match '(?i)connection[ ]refused|ECONNREFUSED|unable[ ]to[ ]connect')
+}
+
+# The words for a limit kind in a sentence that names what is in force: `usage limit` for the plain kind (the kind text
+# `usage` is not said twice), `<kind> usage limit` for a named one (`five_hour`), and the server outage in its own words.
+function Format-LimitKind {
+    param([string] $Type = '')
+    if ([string]::IsNullOrWhiteSpace($Type) -or $Type -ceq 'usage') { return 'usage limit' }
+    if ($Type -ceq 'server-down') { return 'server outage (the provider''s server does not answer)' }
+    return "$Type usage limit"
+}
+
 function Get-LimitSignal {
     <#
     .SYNOPSIS
@@ -322,7 +340,8 @@ function Get-LimitSignal {
             # The provider's own message: its text names the reset time, as a clock time in UTC or as a span.
             if ($null -eq $resetsAt) { $resetsAt = ConvertFrom-LimitAbsoluteText $patternText }
             if ($null -eq $resetsAt) { $resetsAt = ConvertFrom-LimitRetryText $patternText }
-            return [pscustomobject]@{ Source = 'transcript'; ResetsAt = $resetsAt; RateLimitType = 'usage'; Pattern = $Pattern }
+            $patternKind = if (Test-LimitServerDownText $patternText) { 'server-down' } else { 'usage' }
+            return [pscustomobject]@{ Source = 'transcript'; ResetsAt = $resetsAt; RateLimitType = $patternKind; Pattern = $Pattern }
         }
         return [pscustomobject]@{ Source = 'transcript'; ResetsAt = $resetsAt; RateLimitType = $type; Pattern = $null }
     }
@@ -336,7 +355,7 @@ function Get-LimitSignal {
         }
         elseif ($tail -match $Pattern) {
             $type = if ($Matches.Count -gt 1) { ([string]$Matches[1]).Trim() } else { '' }
-            if ([string]::IsNullOrWhiteSpace($type)) { $type = 'usage' }
+            if ([string]::IsNullOrWhiteSpace($type)) { $type = if (Test-LimitServerDownText $tail) { 'server-down' } else { 'usage' } }
             $logReset = ConvertFrom-LimitRetryText $tail
             if ($null -eq $logReset) { $logReset = ConvertFrom-LimitAbsoluteText $tail }
             return [pscustomobject]@{ Source = 'log'; ResetsAt = $logReset; RateLimitType = $type; Pattern = $Pattern }

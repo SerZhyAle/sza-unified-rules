@@ -84,6 +84,22 @@ namespace PQShell.Modern.Data
         Task<PortfolioCliResult> ArrangeQueueAsync(CancellationToken ct = default);
         Task<PortfolioCliResult> RankProjectsAsync(IReadOnlyList<string> orderedRepoKeys, CancellationToken ct = default);
         Task<PortfolioCliResult> RunTicketNowAsync(string target, CancellationToken ct = default);
+        Task<PortfolioCliResult> ClearTicketNotBeforeAsync(string repoKey, string ticketId, CancellationToken ct = default)
+        {
+            return Task.FromResult(new PortfolioCliResult
+            {
+                ExitCode = 2,
+                ErrorOutput = "ClearTicketNotBeforeAsync is not implemented by this data service."
+            });
+        }
+        Task<PortfolioCliResult> ReleaseStaleLeaseAsync(string repoKey, string ticketId, CancellationToken ct = default)
+        {
+            return Task.FromResult(new PortfolioCliResult
+            {
+                ExitCode = 2,
+                ErrorOutput = "ReleaseStaleLeaseAsync is not implemented by this data service."
+            });
+        }
         Task<PortfolioCliResult> SyncQueueAsync(CancellationToken ct = default);
         Task<PortfolioCliResult> DraftSpecAsync(DraftSpecRequest request, CancellationToken ct = default);
         Task<PortfolioCliResult> UpdateTicketStatusAsync(

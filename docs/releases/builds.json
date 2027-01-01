@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2027.101.3",
-      "builtAt": "2027-01-01T19:04:50+01:00",
-      "note": "CANONR-1593, CANONR-1594"
+      "version": "2027.102.1",
+      "builtAt": "2027-01-02T00:32:04+01:00",
+      "note": "CANONR-1594, CANONR-1595, CANONR-1596, CANONR-1597, CANONR-1598: Show Run refusal reasons in PQShell Ticket Flow"
     }
   ]
 }

@@ -766,7 +766,8 @@ function Invoke-PqAgents {
         if (-not $row.cliFound) { $state += $row.cliNote }
         if ($row.held) {
             $at = ([DateTimeOffset]::Parse([string]$row.holdUntil)).LocalDateTime.ToString('yyyy-MM-dd HH:mm')
-            $state += $(if ($row.holdKind -ceq 'resets') { "usage limit spent, back at $at" } else { "usage limit spent, probed again at $at" })
+            $state += $(if ($row.holdReason -ceq 'server-down') { "server does not answer (its watcher starts it at 60 GB commit or less: pwsh -NoProfile -File ~/.sza/local-llm/local-llm.ps1 start), probed again at $at" }
+                elseif ($row.holdKind -ceq 'resets') { "usage limit spent, back at $at" } else { "usage limit spent, probed again at $at" })
         }
         elseif ($row.modeHold) { $state += "held - $($row.modeHold)" }
         elseif ($null -ne $row.reserve -and $row.reserve.blocked) {

@@ -1070,6 +1070,218 @@ alpha:A-13 Draft
         if ($rxWrite.IsMatch($code)) { $purityViolations.Add("$($f.Name): file write reference") }
         if ($rxHouse.IsMatch($raw)) { $purityViolations.Add("$($f.Name): house-style (... or en/em-dash) violation") }
     }
+    # 30. CANONR-1596: Hold-reason formatting from pqtickets next, card/tooltip projection, Run pre-check & refusal banner
+    $holdRoot = Join-Path $tmp 'portfolio-hold-reasons'
+    $holdRepoDir = Join-Path $tmp 'repo-hold-a'
+    $null = New-Item -ItemType Directory -Force (Join-Path $holdRepoDir 'PLAN')
+    $null = New-Item -ItemType Directory -Force $holdRoot
+    $holdReposJson = @{
+        repos = @(
+            @{ key = 'alpha'; path = $holdRepoDir; journalPath = 'PLAN/spec-catalog.jsonl' }
+        )
+    } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText((Join-Path $holdRoot 'repos.json'), $holdReposJson)
+    $holdLedger = @(
+        '{"id":"A-1","status":"Draft","title":"Future ticket","priority":50,"created":"2027-01-01"}',
+        '{"id":"A-2","status":"In Progress","title":"Leased ticket","priority":50,"created":"2027-01-01"}',
+        '{"id":"A-3","status":"Draft","title":"Blocked ticket","priority":50,"created":"2027-01-01"}',
+        '{"id":"A-4","status":"BlockByOtherTask","statusNote":"B-9","title":"Fallback blocked","priority":50,"created":"2027-01-01"}'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $holdRepoDir 'PLAN/spec-catalog.jsonl'), $holdLedger + "`n")
+    $holdQueue = @(
+        '## Active',
+        'alpha:A-1',
+        'alpha:A-2',
+        'alpha:A-3',
+        'alpha:A-4'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $holdRoot 'PORTFOLIO_QUEUE.md'), $holdQueue + "`n")
+
+    $nextPayload = [System.Text.Json.Nodes.JsonNode]::Parse('{
+      "supported": true,
+      "auto_skipped": [
+        { "id": "A-1", "reason": "not-before", "detail": "Not before 2027-01-03" },
+        { "id": "A-3", "reason": "blocker-not-verified", "detail": "Depends on B-1, B-2, B-3" }
+      ],
+      "leased_ids": [
+        { "id": "A-2", "sessionId": "agent-42", "host": "pc", "reason": "run-spec-queue", "last_seen_minutes": 4.2 }
+      ]
+    }').AsObject()
+
+    $providerSb = { param($k) if ($k -eq 'alpha') { return ,$nextPayload } return $null }.GetNewClosure()
+    $provider = [Func[string, System.Text.Json.Nodes.JsonObject]]$providerSb
+    $holdSvc = [PQShell.Modern.FlowBoard.TicketFlowBoardService]::new([Func[DateTimeOffset]]{ [DateTimeOffset]::Parse('2027-01-01T12:00:00Z') }, [Func[int, string, bool]]{ param($p, $s) $false }, 3, $provider)
+    $holdSnap = $holdSvc.LoadBoard($holdRoot, $null)
+    $it1 = @($holdSnap.Items | Where-Object { $_.TicketId -eq 'A-1' })[0]
+    $it2 = @($holdSnap.Items | Where-Object { $_.TicketId -eq 'A-2' })[0]
+    $it3 = @($holdSnap.Items | Where-Object { $_.TicketId -eq 'A-3' })[0]
+    $it4 = @($holdSnap.Items | Where-Object { $_.TicketId -eq 'A-4' })[0]
+    $holdFmtOk = $null -ne $it1 -and $it1.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::NotBefore `
+        -and $it1.RunHoldReason -eq 'Held until 2027-01-03 (Not before)' `
+        -and $it1.RunHoldNotBefore -eq '2027-01-03' `
+        -and $null -ne $it2 -and $it2.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::LiveLease `
+        -and $it2.RunHoldReason -eq 'Leased by agent-42, last seen 4 min ago' `
+        -and $it2.RunHoldLeaseHolder -eq 'agent-42' `
+        -and $null -ne $it3 -and $it3.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::OpenBlockers `
+        -and $it3.RunHoldOpenBlockerCount -eq 3 `
+        -and $it3.RunHoldReason -eq 'Waits for 3 blockers' `
+        -and $null -ne $it4 -and $it4.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::OpenBlockers `
+        -and $it4.RunHoldReason -eq 'Waits for blockers (B-9)'
+    Assert-Case 'hold-reason-picker-next-and-fallback' $holdFmtOk "A1=$($it1.RunHoldReason) | A2=$($it2.RunHoldReason) | A3=$($it3.RunHoldReason) | A4=$($it4.RunHoldReason)"
+
+    # Card & Run tooltip projection
+    $holdFx = New-ActionFixture
+    $holdActions = $holdFx.Controller
+    $st1 = $holdActions.GetItemActionState($it1)
+    $card1 = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($it1, $st1, $false)
+    $runBtn1 = @($card1.InlineActions | Where-Object { $_.ActionId -eq 'run' })[0]
+    $cardHoldOk = $st1.RunHoldReason -eq 'Held until 2027-01-03 (Not before)' `
+        -and $card1.RunHoldReason -eq 'Held until 2027-01-03 (Not before)' `
+        -and $card1.MetaLine.Contains('Held until 2027-01-03 (Not before)') `
+        -and $null -ne $runBtn1 -and $runBtn1.ToolTip -eq 'Held until 2027-01-03 (Not before)'
+    Assert-Case 'hold-reason-card-and-run-tooltip' $cardHoldOk "meta=$($card1.MetaLine) | tip=$($runBtn1.ToolTip)"
+
+    # Run pre-check refuses without calling RunTicketNowAsync and populates refusal banner
+    $boardCtlHold = [PQShell.Modern.FlowBoard.TicketFlowBoardViewController]::new($holdActions)
+    $preRes = $boardCtlHold.RunNowAsync($it1).GetAwaiter().GetResult()
+    $preCheckOk = (-not $preRes.Success) -and $preRes.ExitCode -eq 3 `
+        -and $holdFx.Recorder.Calls.Count -eq 0 `
+        -and $preRes.Message.Contains('Held until 2027-01-03 (Not before)') `
+        -and $boardCtlHold.RunRefusalBannerText.Contains('Held until 2027-01-03 (Not before)')
+    $boardCtlHold.DismissRunRefusalBanner()
+    $preCheckOk = $preCheckOk -and ($boardCtlHold.RunRefusalBannerText -eq '')
+    Assert-Case 'hold-reason-run-precheck-and-banner' $preCheckOk "ok=$($preRes.Success) exit=$($preRes.ExitCode) calls=$($holdFx.Recorder.Calls.Count) msg=$($preRes.Message)"
+
+    # 31. CANONR-1597: Contextual hold actions (Run anyway clear Not before, silent-only Release stale lease, Open blockers)
+    $specA1Path = Join-Path $holdRepoDir 'PLAN/A-1_future.md'
+    [IO.File]::WriteAllText($specA1Path, "# A-1_future`n`n**Status:** Draft`n**Not before:** 2027-01-03`n`nBody.`n")
+    $holdLedgerWithSpec = @(
+        '{"id":"A-1","status":"Draft","title":"Future ticket","priority":50,"created":"2027-01-01","file":"PLAN/A-1_future.md"}',
+        '{"id":"A-2","status":"In Progress","title":"Leased ticket","priority":50,"created":"2027-01-01"}',
+        '{"id":"A-3","status":"Draft","title":"Blocked ticket","priority":50,"created":"2027-01-01"}'
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $holdRepoDir 'PLAN/spec-catalog.jsonl'), $holdLedgerWithSpec + "`n")
+    $holdCalls = [System.Collections.Generic.List[string]]::new()
+    $holdRunner = [Func[string, System.Collections.Generic.IReadOnlyList[string], System.Threading.CancellationToken, System.Threading.Tasks.Task[PQShell.Modern.Data.PortfolioCliResult]]]{
+        param($scriptPath, $argsList, $ct)
+        $holdCalls.Add(([IO.Path]::GetFileName($scriptPath) + ' ' + ($argsList -join ' ')))
+        return [System.Threading.Tasks.Task]::FromResult([PQShell.Modern.Data.PortfolioCliResult]@{ ExitCode = 0; Output = 'ok' })
+    }
+    $holdDataSvc = [PQShell.Modern.Data.FilePortfolioDataService]::new($holdRoot, $null, $null, $null, $holdRunner)
+    $openedBlockers = [System.Collections.Generic.List[string]]::new()
+    $blockersOpener = [Func[PQShell.Modern.FlowBoard.TicketFlowItem, bool]]{
+        param($item)
+        $openedBlockers.Add($item.Target)
+        return $true
+    }
+    $actHold = [PQShell.Modern.FlowBoard.TicketFlowActionController]::new($holdDataSvc, $null, $null, $null, $null, $null, $blockersOpener)
+
+    # 31a. Action gating & card inline buttons
+    $stNotBefore = $actHold.GetItemActionState($it1)
+    $cardNotBefore = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($it1, $stNotBefore, $false)
+    $hasClearBtn = @($cardNotBefore.InlineActions | Where-Object { $_.ActionId -eq 'run-anyway-clear-not-before' }).Count -eq 1
+
+    $it2.RunHoldLeaseIsSilent = $false
+    $stLiveLease = $actHold.GetItemActionState($it2)
+    $cardLiveLease = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($it2, $stLiveLease, $false)
+    $hasLiveReleaseBtn = @($cardLiveLease.InlineActions | Where-Object { $_.ActionId -eq 'release-stale-lease' }).Count -gt 0
+
+    $it2.RunHoldLeaseIsSilent = $true
+    $stSilentLease = $actHold.GetItemActionState($it2)
+    $cardSilentLease = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($it2, $stSilentLease, $false)
+    $hasSilentReleaseBtn = @($cardSilentLease.InlineActions | Where-Object { $_.ActionId -eq 'release-stale-lease' }).Count -eq 1
+
+    $stBlockers = $actHold.GetItemActionState($it3)
+    $cardBlockers = [PQShell.Modern.FlowBoard.TicketFlowCardViewModel]::Build($it3, $stBlockers, $false)
+    $hasBlockersBtn = @($cardBlockers.InlineActions | Where-Object { $_.ActionId -eq 'open-blockers' }).Count -eq 1
+
+    $gatingOk = $stNotBefore.CanRunAnywayClearNotBefore -and (-not $stNotBefore.CanReleaseStaleLease) -and (-not $stNotBefore.CanOpenBlockers) -and $hasClearBtn `
+        -and (-not $stLiveLease.CanReleaseStaleLease) -and (-not $hasLiveReleaseBtn) `
+        -and $stSilentLease.CanReleaseStaleLease -and $hasSilentReleaseBtn `
+        -and $stBlockers.CanOpenBlockers -and $hasBlockersBtn
+    Assert-Case 'hold-actions-gating-and-card-buttons' $gatingOk "nb=$($stNotBefore.CanRunAnywayClearNotBefore)/$hasClearBtn live=$($stLiveLease.CanReleaseStaleLease)/$hasLiveReleaseBtn silent=$($stSilentLease.CanReleaseStaleLease)/$hasSilentReleaseBtn blk=$($stBlockers.CanOpenBlockers)/$hasBlockersBtn"
+
+    # 31b. Run anyway (clear Not before) removes Not before line and calls RunTicketNowAsync
+    $clearRes = $actHold.RunAnywayClearNotBeforeAsync($it1).GetAwaiter().GetResult()
+    $specAfter = [IO.File]::ReadAllText($specA1Path)
+    $clearRunOk = $clearRes.Success -and $clearRes.RefreshRecommended `
+        -and (-not $specAfter.Contains('Not before:')) `
+        -and $specAfter.Contains('Body.') `
+        -and @($holdCalls | Where-Object { $_ -like 'pq.ps1 start -Ticket alpha:A-1' }).Count -eq 1
+    Assert-Case 'hold-action-clear-not-before-and-run' $clearRunOk "ok=$($clearRes.Success) calls=$($holdCalls -join '; ')"
+
+    # 31c. Release stale lease refuses when holder is active, succeeds when silent
+    $holdCalls.Clear()
+    $it2.RunHoldLeaseIsSilent = $false
+    $refusedLease = $actHold.ReleaseStaleLeaseAsync($it2).GetAwaiter().GetResult()
+    $liveGuardOk = (-not $refusedLease.Success) -and $refusedLease.ExitCode -eq 3 -and $holdCalls.Count -eq 0
+
+    $it2.RunHoldLeaseIsSilent = $true
+    $releasedLease = $actHold.ReleaseStaleLeaseAsync($it2).GetAwaiter().GetResult()
+    $silentReleaseOk = $releasedLease.Success -and $releasedLease.RefreshRecommended `
+        -and @($holdCalls | Where-Object { $_ -like 'ticket-lease.ps1 -Verb Release -Id A-2' }).Count -eq 1
+    Assert-Case 'hold-action-release-stale-lease-guard' ($liveGuardOk -and $silentReleaseOk) "liveGuard=$liveGuardOk silentOk=$silentReleaseOk calls=$($holdCalls -join '; ')"
+
+    # 31d. Open blockers routes through blockersOpener
+    $openedOk = $actHold.OpenBlockers($it3) -and $openedBlockers.Count -eq 1 -and $openedBlockers[0] -eq 'alpha:A-3' `
+        -and (-not $actHold.OpenBlockers($it1))
+    Assert-Case 'hold-action-open-blockers-routing' $openedOk "opened=$($openedBlockers -join ',')"
+
+    # 32. CANONR-1594 integration: cross-repo/unresolvable blockers, fail-soft stale lease/Not-before fallback, exit-3 worker refusal banner, and refusal command bar refresh
+    $nextExtraPayload = [System.Text.Json.Nodes.JsonNode]::Parse('{
+      "supported": true,
+      "auto_skipped": [
+        { "id": "A-1", "reason": "blocker-cross-repo", "detail": "Depends on cross-repo beta:B-7, gamma:G-2" },
+        { "id": "A-3", "reason": "blocker-unresolvable", "detail": "missing Blocker token" }
+      ],
+      "leased_ids": []
+    }').AsObject()
+    $extraProviderSb = { param($k) if ($k -eq 'alpha') { return ,$nextExtraPayload } return $null }.GetNewClosure()
+    $extraSvc = [PQShell.Modern.FlowBoard.TicketFlowBoardService]::new([Func[DateTimeOffset]]{ [DateTimeOffset]::Parse('2027-01-01T12:00:00Z') }, [Func[int, string, bool]]{ param($p, $s) $false }, 3, [Func[string, System.Text.Json.Nodes.JsonObject]]$extraProviderSb)
+    $extraSnap = $extraSvc.LoadBoard($holdRoot, $null)
+    $ex1 = @($extraSnap.Items | Where-Object { $_.TicketId -eq 'A-1' })[0]
+    $ex3 = @($extraSnap.Items | Where-Object { $_.TicketId -eq 'A-3' })[0]
+    $extraBlockersOk = $null -ne $ex1 -and $ex1.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::OpenBlockers `
+        -and $ex1.RunHoldReason -eq 'Waits for 2 cross-repo blockers' -and $ex1.RunHoldOpenBlockerCount -eq 2 `
+        -and $null -ne $ex3 -and $ex3.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::OpenBlockers `
+        -and $ex3.RunHoldReason -eq 'Blocker link is missing (missing Blocker token)'
+    Assert-Case 'hold-reason-cross-repo-and-unresolvable-blockers' $extraBlockersOk "A1=$($ex1.RunHoldReason) | A3=$($ex3.RunHoldReason)"
+
+    # Fail-soft fallback when pqtickets next returns null (e.g. files mode or stale >45m lease-doubt)
+    [IO.File]::WriteAllText($specA1Path, "# A-1_future`n`n**Status:** Draft`n**Not before:** 2027-01-05`n`nBody.`n")
+    $leasesDir = Join-Path $holdRepoDir 'temp/SPEC-TICKET.LEASES'
+    $null = New-Item -ItemType Directory -Force $leasesDir
+    $staleSeenMs = ([DateTimeOffset]::Parse('2027-01-01T11:00:00Z')).ToUnixTimeMilliseconds()
+    $staleLeaseJson = (@{ id = 'A-2'; sessionId = 'silent-agent'; host = 'pc'; lastSeenAt = $staleSeenMs } | ConvertTo-Json -Compress)
+    [IO.File]::WriteAllText((Join-Path $leasesDir 'A-2.json'), $staleLeaseJson)
+    $nullProvider = [Func[string, System.Text.Json.Nodes.JsonObject]]{ param($k) return $null }
+    $fbSvc = [PQShell.Modern.FlowBoard.TicketFlowBoardService]::new([Func[DateTimeOffset]]{ [DateTimeOffset]::Parse('2027-01-01T12:00:00Z') }, [Func[int, string, bool]]{ param($p, $s) $false }, 3, $nullProvider)
+    $fbSnap = $fbSvc.LoadBoard($holdRoot, $null)
+    $fb1 = @($fbSnap.Items | Where-Object { $_.TicketId -eq 'A-1' })[0]
+    $fb2 = @($fbSnap.Items | Where-Object { $_.TicketId -eq 'A-2' })[0]
+    $fbOk = $null -ne $fb1 -and $fb1.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::NotBefore `
+        -and $fb1.RunHoldReason -eq 'Held until 2027-01-05 (Not before)' `
+        -and $null -ne $fb2 -and $fb2.RunHoldKind -eq [PQShell.Modern.FlowBoard.TicketFlowRunHoldKind]::LiveLease `
+        -and $fb2.RunHoldLeaseIsSilent -and $fb2.RunHoldReason -eq 'Leased by silent-agent, last seen 60 min ago'
+    Assert-Case 'hold-reason-fallback-stale-lease-and-not-before' $fbOk "A1=$($fb1.RunHoldReason) | A2=$($fb2.RunHoldReason) silent=$($fb2.RunHoldLeaseIsSilent)"
+
+    # Worker exit-3 refusal on an unheld item surfaces in RunRefusalBannerText and refusal bar refreshes in SyncView
+    $exit3Runner = [Func[string, System.Collections.Generic.IReadOnlyList[string], System.Threading.CancellationToken, System.Threading.Tasks.Task[PQShell.Modern.Data.PortfolioCliResult]]]{
+        param($scriptPath, $argsList, $ct)
+        return [System.Threading.Tasks.Task]::FromResult([PQShell.Modern.Data.PortfolioCliResult]@{ ExitCode = 3; Output = 'pq: ticket alpha:A-9 not run - held until 2027-01-09 (Not before)' })
+    }
+    $exit3DataSvc = [PQShell.Modern.Data.FilePortfolioDataService]::new($holdRoot, $null, $null, $null, $exit3Runner)
+    $exit3Act = [PQShell.Modern.FlowBoard.TicketFlowActionController]::new($exit3DataSvc)
+    $exit3Board = [PQShell.Modern.FlowBoard.TicketFlowBoardViewController]::new($exit3Act)
+    $unheldItem = [PQShell.Modern.FlowBoard.TicketFlowItem]@{ RepoKey = 'alpha'; TicketId = 'A-9'; RawStatus = 'Draft' }
+    $exit3Res = $exit3Board.RunNowAsync($unheldItem).GetAwaiter().GetResult()
+    $viewSrc = [IO.File]::ReadAllText((Join-Path $flowSrc 'TicketFlowBoardView.cs'))
+    $exit3Ok = (-not $exit3Res.Success) -and $exit3Res.ExitCode -eq 3 `
+        -and $exit3Board.RunRefusalBannerText.Contains('held until 2027-01-09 (Not before)') `
+        -and $null -ne $exit3Board.RunRefusalItem -and $exit3Board.RunRefusalItem.Target -eq 'alpha:A-9' `
+        -and $viewSrc.Contains('_refusalCommandBar.Refresh()')
+    Assert-Case 'hold-reason-worker-exit3-banner-and-bar-refresh' $exit3Ok "exit=$($exit3Res.ExitCode) banner=$($exit3Board.RunRefusalBannerText)"
+
     Assert-Case 'flow-board-static-purity-guard' ($purityViolations.Count -eq 0) ($purityViolations -join '; ')
 }
 finally {

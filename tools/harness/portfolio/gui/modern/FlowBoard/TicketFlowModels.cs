@@ -36,6 +36,21 @@ namespace PQShell.Modern.FlowBoard
     }
 
     /// <summary>
+    /// Structured reason why the picker or portfolio currently holds a ticket from running.
+    /// </summary>
+    public enum TicketFlowRunHoldKind
+    {
+        None = 0,
+        NotBefore = 1,
+        LiveLease = 2,
+        OpenBlockers = 3,
+        TicketHold = 4,
+        ProjectHold = 5,
+        StopFile = 6,
+        PickerSkipped = 7
+    }
+
+    /// <summary>
     /// Source identifiers for stage-entry timestamp resolution precedence.
     /// </summary>
     public static class TicketFlowTimestampSources
@@ -113,6 +128,16 @@ namespace PQShell.Modern.FlowBoard
         public IReadOnlyList<string> FormerIds { get; set; } = Array.Empty<string>();
         public bool IsIdleStalled { get; set; }
         public bool IsQuarantined { get; set; }
+
+        public TicketFlowRunHoldKind RunHoldKind { get; set; }
+        public string RunHoldReason { get; set; } = string.Empty;
+        public string RunHoldNotBefore { get; set; } = string.Empty;
+        public string RunHoldLeaseHolder { get; set; } = string.Empty;
+        public double? RunHoldLeaseLastSeenMinutes { get; set; }
+        public bool RunHoldLeaseIsSilent { get; set; }
+        public int RunHoldOpenBlockerCount { get; set; }
+        public IReadOnlyList<string> RunHoldOpenBlockers { get; set; } = Array.Empty<string>();
+        public bool HasRunHold => RunHoldKind != TicketFlowRunHoldKind.None && !string.IsNullOrWhiteSpace(RunHoldReason);
     }
 
     /// <summary>

@@ -12,6 +12,8 @@ Cases:
   5. Set-PqAgentHoldFromPass and Remove-PqAgentHoldAfterPass: one agent.fallback when a hold starts and one when it ends
   6. Get-PqRankingFallbacks: a ranking records no pass-over for a limit, and the loop holds through the two functions
   7. Get-PqFindings: PQ-LIMIT01 flags a guessed hold longer than six hours only
+  8. CANONR-1598: a refused connection is the kind server-down (not a usage limit), the limit words say usage once, and
+     the hold carries the reason the dispatcher and `pq agents` show
 Touches: batch/_limit-hold.ps1 (with _limit-tail.ps1), Resolve-RunOutcome of batch/run-spec-queue.ps1 (read through the parser; the runner is not
 run), portfolio/lib/agents.ps1 and analysis.ps1, and a throwaway portfolio root under the system temp directory
 (SZA_PORTFOLIO_ROOT for the duration of the script), removed at the end. Writes nothing else. #>
@@ -263,6 +265,38 @@ try {
     Assert-Equal @(& $fids @(& $mk 'guessed' $null)).Count 0 'finding: a guessed hold without a time is not flagged'
     Assert-Equal @(& $fids @(& $mk 'guessed' 7) @{ 'PQ-LIMIT01' = 8 }).Count 0 'finding: a threshold of the registry raises the cap'
     Assert-Equal @(& $fids @(& $mk 'guessed' 3) @{ 'PQ-LIMIT01' = 2 }).Count 1 'finding: a threshold of the registry lowers the cap'
+
+    # -----------------------------------------------------------------------------------------
+    # Case 8: CANONR-1598 - a refused connection is a server outage, not a spent usage limit
+    # -----------------------------------------------------------------------------------------
+    $localPattern = '(?i)connection[ ]refused|ECONNREFUSED[)]|unable[ ]to[ ]connect'
+    $down = Get-LimitSignal -LogBody "work`nAPI Error: Unable to connect to API (ECONNREFUSED)`n" -ExitCode 1 -Pattern $localPattern
+    Assert-Equal "$($down.RateLimitType)/$($down.Source)" 'server-down/log' 'server down: a refused connection in the log is the kind server-down'
+    $spent = Get-LimitSignal -LogBody "work`nERROR: You've hit your usage limit.`n" -ExitCode 1 -Pattern '(?i)usage limit'
+    Assert-Equal $spent.RateLimitType 'usage' 'server down: a real usage limit keeps the kind usage'
+    Assert-Equal (Format-LimitKind 'usage') 'usage limit' 'words: the kind usage is not said twice'
+    Assert-Equal (Format-LimitKind '') 'usage limit' 'words: no kind reads as a usage limit'
+    Assert-Equal (Format-LimitKind 'five_hour') 'five_hour usage limit' 'words: a named kind stays before usage limit'
+    Assert-Equal ((Format-LimitKind 'server-down') -match 'does not answer') $true 'words: the server outage is said as an outage'
+    $runnerText = [IO.File]::ReadAllText((Join-Path $harness 'batch/run-spec-queue.ps1'))
+    Assert-Equal ($runnerText -match 'ended on the \{1\} usage limit') $false 'runner: the doubled usage word is gone from the limit-hit line'
+    Assert-Equal ($runnerText.Contains("-ceq 'server-down'")) $true 'runner: the limit-hit line tells a server outage apart'
+    # The pass log of the local provider decides the kind for the dispatcher; a real limit text does not.
+    [IO.File]::WriteAllText((Join-Path $runsDir 'T0005.local.log'), "work`nAPI Error: Unable to connect to API (ECONNREFUSED)`n", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $runsDir 'T0006.local.log'), "work`nERROR: You've hit your usage limit.`n", [Text.UTF8Encoding]::new($false))
+    $localRec = [ordered]@{ name = 'local'; limitDetector = [ordered]@{ pattern = $localPattern; status = 'unproven' } }
+    Assert-Equal (Get-PqPassLimitKind -RepoPath $fakeRepo -TicketId 'T0005' -Agent 'local' -Record $localRec) 'server-down' 'pass kind: a refused connection in the log is server-down'
+    Assert-Equal (Get-PqPassLimitKind -RepoPath $fakeRepo -TicketId 'T0006' -Agent 'local' -Record $localRec) '' 'pass kind: a usage limit in the log is not server-down'
+    # The hold carries the reason, and only when there is one.
+    $null = Remove-PqAgentHold 'local'
+    $null = Set-PqAgentHold -Name 'local' -Pass 'run1.30' -Source 'log' -Detector 'unproven' -ResetSource 'guessed' -Reason 'server-down'
+    Assert-Equal (Get-PqValue (Get-PqAgentHold 'local') 'reason' '') 'server-down' 'hold: a server outage hold carries its reason'
+    $null = Set-PqAgentHold -Name 'local' -Pass 'run1.31' -Source 'log' -Detector 'unproven' -ResetSource 'guessed'
+    Assert-Equal (Get-PqValue (Get-PqAgentHold 'local') 'reason' '') '' 'hold: a plain limit hold carries no reason'
+    $null = Remove-PqAgentHold 'local'
+    $loopText2 = [IO.File]::ReadAllText((Join-Path $pqLib 'loop.ps1'))
+    Assert-Equal ($loopText2.Contains('Start-PqLocalServer') -and $loopText2.Contains('-Reason $limitKind')) $true 'loop: a server outage asks the watcher to start the server and writes the reason'
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $harness 'portfolio/pq.ps1')).Contains('server does not answer')) $true 'pq agents: the hold line says the server does not answer'
 }
 catch {
     $script:failed++

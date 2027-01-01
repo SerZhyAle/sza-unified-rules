@@ -13,7 +13,7 @@
 #   ticket, whatever its rank; the queue file's rows are ignored and so are its hold lines for that repository (the whole-
 #   project hold row, and the hold row of that exact ticket) - the lines themselves stay in the file and keep holding every
 #   other ticket. Everything else still applies: the registry's enabled and hold flags, a stop, occupancy, the exclusion
-#   lists, and the picker's own gates. The result then also carries named = @{ repo; id; offered; why; heldBypassed }, and
+#   lists, and the picker's own gates. The result then also carries named = @{ repo; id; offered; why; detail; lease; heldBypassed }, and
 #   rank.result carries 'named' and 'heldBypassed'; without the parameter neither key exists.
 #   -OnlyRepo key (`pq start -Repo`): only that repository is ranked, in its own ticket order, every hold kept.
 #
@@ -166,6 +166,19 @@ function Get-PqNamedNotRunReason {
     if (@(Get-PqRankValue $Marks 'exclude' @()) -ccontains $tk) { return 'the ticket was excluded earlier in this run' }
     $n = Get-PqRankValue $Rank 'named'
     $why = [string](Get-PqRankValue $n 'why' '')
+    $detail = ([string](Get-PqRankValue $n 'detail' '')).Trim()
+    $lease = Get-PqRankValue $n 'lease' $null
+    $countItems = {
+        param([string]$Text)
+        if ([string]::IsNullOrWhiteSpace($Text)) { return 0 }
+        $c = 1; $depth = 0
+        foreach ($ch in $Text.ToCharArray()) {
+            if ($ch -eq '(') { $depth++ }
+            elseif ($ch -eq ')' -and $depth -gt 0) { $depth-- }
+            elseif ($ch -eq ',' -and $depth -eq 0) { $c++ }
+        }
+        return $c
+    }
     switch ($why) {
         'unknownRepo' { return 'no such project in the registry' }
         'disabled' { return 'the project is disabled in the registry (enabled is false)' }
@@ -175,7 +188,61 @@ function Get-PqNamedNotRunReason {
         'occupied' { return 'the project is occupied (another worker holds it, or a live owner session)' }
         'skipped' { return 'the project was skipped by the caller' }
         'excluded' { return 'the ticket is excluded in this run (dropped, stopped or waiting on a resource)' }
-        'leased' { return 'the ticket holds a live lease (another session or pass is working it)' }
+        'leased' {
+            if ($null -ne $lease) {
+                $sessionId = ([string](Get-PqRankValue $lease 'sessionId' '')).Trim()
+                $hostName = ([string](Get-PqRankValue $lease 'host' '')).Trim()
+                $leaseReason = ([string](Get-PqRankValue $lease 'reason' '')).Trim()
+                $rawSeen = Get-PqRankValue $lease 'last_seen_minutes' $null
+                if ($null -eq $rawSeen) { $rawSeen = Get-PqRankValue $lease 'lastSeenMinutes' $null }
+                $minsText = $null
+                if ($null -ne $rawSeen -and "$rawSeen" -ne '') {
+                    $parsedSeen = 0.0
+                    if ([double]::TryParse([string]$rawSeen, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedSeen)) {
+                        $rounded = [Math]::Max(0, [int][Math]::Round($parsedSeen, 0, [MidpointRounding]::AwayFromZero))
+                        $minsText = "last seen $rounded min ago"
+                    }
+                }
+                $holder = if ($sessionId -and $hostName) { "$sessionId on $hostName" }
+                elseif ($sessionId) { $sessionId }
+                elseif ($hostName) { $hostName }
+                elseif ($leaseReason) { $leaseReason }
+                else { '' }
+                if ($holder -and $minsText) { return "leased by $holder, $minsText" }
+                if ($holder) { return "leased by $holder, last seen unknown" }
+                if ($minsText) { return "leased by another session, $minsText" }
+            }
+            return 'the ticket holds a live lease (another session or pass is working it)'
+        }
+        'not-before' {
+            if ($detail -match '\b(\d{4}-\d{2}-\d{2})\b') { return "held until $($matches[1]) (Not before)" }
+            if ($detail) { return "held until $detail (Not before)" }
+            return 'the picker holds it (not-before)'
+        }
+        'blocker-not-verified' {
+            if ($detail -match '^(?i)Depends on\s+(.+)$') {
+                $rest = $matches[1].Trim()
+                $nBlockers = & $countItems $rest
+                $word = if ($nBlockers -eq 1) { 'blocker' } else { 'blockers' }
+                return "waits for $nBlockers $word`: $rest"
+            }
+            if ($detail) { return "waits for blockers: $detail" }
+            return 'the picker holds it (blocker-not-verified)'
+        }
+        'blocker-cross-repo' {
+            if ($detail -match '^(?i)Depends on cross-repo\s+(.+)$') {
+                $rest = $matches[1].Trim()
+                $nBlockers = & $countItems $rest
+                $word = if ($nBlockers -eq 1) { 'cross-repo blocker' } else { 'cross-repo blockers' }
+                return "waits for $nBlockers $word`: $rest"
+            }
+            if ($detail) { return "waits for cross-repo blockers: $detail" }
+            return 'the picker holds it (blocker-cross-repo)'
+        }
+        'blocker-unresolvable' {
+            if ($detail) { return "blocker link is missing: $detail" }
+            return 'the picker holds it (blocker-unresolvable)'
+        }
         'notRanked' { return 'the project offers no such ticket (absent, closed, or a status no robot works)' }
         'malformed' { return "the ticket's ledger row is malformed" }
         'notOffered' { return 'the picker does not offer the ticket now' }
@@ -282,6 +349,8 @@ function Get-PqRank {
     $heldBypassed = $false
     $namedOffered = $false
     $namedWhy = $null
+    $namedDetail = $null
+    $namedLease = $null
     $sw = [Diagnostics.Stopwatch]::StartNew()
     if (-not $Fill) { $Fill = [string](Get-PqRankValue $Registry 'fill' 'depth') }
     if ($Slots -lt 0) { $Slots = [int](Get-PqRankValue $Registry 'maxWorkers' 8) }
@@ -506,8 +575,13 @@ function Get-PqRank {
             }
             $allowPinFin = [bool](Get-PqRankValue $Entry 'pinned' $false)
             $r = & $ask $Entry.repo $extra $Entry.id $allowPinFin
-            if (-not $r.ok) { return @{ head = $null; why = 'pickerFailed' } }
-            return @{ head = $r.head; why = $(if ($null -eq $r.head) { [string]$r.why } else { $null }) }
+            if (-not $r.ok) { return @{ head = $null; why = 'pickerFailed'; detail = $null; lease = $null } }
+            return @{
+                head   = $r.head
+                why    = $(if ($null -eq $r.head) { [string]$r.why } else { $null })
+                detail = $(if ($null -eq $r.head) { Get-PqRankValue $r 'detail' $null } else { $null })
+                lease  = $(if ($null -eq $r.head) { Get-PqRankValue $r 'lease' $null } else { $null })
+            }
         }
         $r = & $ask $Entry.repo $extra $null
         if (-not $r.ok) { return @{ head = $null; why = 'pickerFailed' } }
@@ -640,7 +714,12 @@ function Get-PqRank {
         # A lift above may have filled the walk to -StopAfter: the entry's own next head then stays out, so the first n
         # candidates are still exactly n.
         if ($StopAfter -gt 0 -and $walkFound.n -ge $StopAfter) { continue }
-        if ($namedMode) { $namedOffered = ($null -ne $p.head); $namedWhy = if ($namedOffered) { $null } else { [string]$p.why } }
+        if ($namedMode) {
+            $namedOffered = ($null -ne $p.head)
+            $namedWhy = if ($namedOffered) { $null } else { [string]$p.why }
+            $namedDetail = if ($namedOffered) { $null } else { Get-PqRankValue $p 'detail' $null }
+            $namedLease = if ($namedOffered) { $null } else { Get-PqRankValue $p 'lease' $null }
+        }
         if ($null -eq $p.head) {
             if ($e.kind -eq 'ticket') { $walk.Add(@{ entry = $e; head = $null; why = "notOffered:$($p.why)"; id = $e.id }) }
             continue
@@ -844,7 +923,7 @@ function Get-PqRank {
         order = $(if ($listMode) { 'list' } else { 'rank' }); walk = $walkOut.ToArray()
     }
     if ($namedMode) {
-        $result.named = @{ repo = $namedRepo; id = $namedId; offered = $namedOffered; why = $namedWhy; heldBypassed = $heldBypassed }
+        $result.named = @{ repo = $namedRepo; id = $namedId; offered = $namedOffered; why = $namedWhy; detail = $namedDetail; lease = $namedLease; heldBypassed = $heldBypassed }
     }
     return $result
 }

@@ -34,6 +34,26 @@ namespace PQShell.Modern.Data
         {
             TicketLedgerSource.Program = ReadLedger;
             TicketLedgerSource.ProgramLine = StatusLine;
+            PQShell.Modern.FlowBoard.TicketFlowBoardService.DefaultProjectNextProvider = ReadProjectNext;
+        }
+
+        internal static JsonObject? ReadProjectNext(string projectKey)
+        {
+            try
+            {
+                if (Off || string.IsNullOrWhiteSpace(projectKey)) return null;
+                lock (Gate)
+                {
+                    JsonObject? data = Ask("next", new JsonObject { ["project"] = projectKey.Trim() });
+                    if (data == null || data["supported"]?.GetValue<bool>() != true) return null;
+                    return data;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
+                or ArgumentException or NotSupportedException or NullReferenceException or FormatException)
+            {
+                return null;
+            }
         }
 
         private static bool Off => Environment.GetEnvironmentVariable("SZA_TICKET_ENGINE") == "off";
