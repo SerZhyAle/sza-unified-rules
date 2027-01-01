@@ -47,6 +47,7 @@ internal sealed class Steps
     {
         try
         {
+            var looked = DateTime.UtcNow;
             var size = file.Length;
             var time = file.LastWriteTimeUtc.Ticks;
             if (_files.TryGetValue(file.FullName, out var known) && known.Size == size && known.Time == time) return known.Done;
@@ -58,7 +59,7 @@ internal sealed class Steps
                 while (reader.ReadLine() is { } line)
                     if (Tick.IsMatch(line)) done++;
             }
-            _files[file.FullName] = (size, time, done);
+            _files[file.FullName] = (size, Portfolio.Settled(time, looked) ? time : 0, done);
             return done;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }

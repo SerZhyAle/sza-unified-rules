@@ -39,7 +39,21 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
 
 Core docs verified with nothing to add: REPOSITORY_LAYOUT (root-served static site fits the layout model), RELEASE_AND_DISTRIBUTION / CHANNEL_MATRIX / WINDOWS_PACKAGING (no releases, no store, no installer - N/A for a site), TESTING_AND_QA (no build/test suite; the gate here is `Unified_Rules/tools/check-rules.ps1` for the canon, and visual review for the page), SECURITY_AND_PRIVACY (static site, no secrets, `.gitignore` drops `*.gsite`/`*.gdoc` Drive pointers and `.research/`), SUPPORT_AND_FEEDBACK / GITHUB_INTERACTION / AUTHOR / AI_USAGE (portfolio-wide, no hub delta).
 
+## Vision scenarios
+
+Answered by hub:HUBSIT-0137 on 2027-01-01. The hub links no device and opens no file of a person: it is the door a stranger
+comes through. Its part is the shared phrase, which programs see each other on which device, and one way in to both portals.
+None of the three is on the page yet; the work is described in `evidence/unfiled-findings.md` of hub:HUBSIT-0137, finding 2.
+
+- **A friend told me about these programs. I open one address on my phone and on my computer, and each shows me what to
+  install there so that they see each other.** Devices: phone, computer; then a watch, glasses, a Mac. Level: `gap`. Proof: hub:
+  the page puts the cards for Windows or for Android first on that device (`orderCatalogCards`, `scripts/hub/template.html`).
+  Missing: nothing says which programs see each other, and a Mac or an iPhone meets an Android app first.
+- **I ask the assistant on my phone how to watch a film from my home computer in my glasses, and it names the programs and
+  what goes on which device.** Devices: the phone that asks, glasses, home computer. Level: `gap`. Proof: hub: `llms.txt`,
+  written for assistants, is served at sza.od.ua and describes every program alone. Missing: one line on which of them belong
+  together. No assistant was asked.
+
 ## Open questions for the owner
 
-- **Canon co-hosting.** `Unified_Rules/` currently ships inside the hub repo, so it is published to Pages along with the site. The spread-back model treats the canon as read-only from *target* repos, but here it is not a separate repo. Keep it co-hosted, or split the canon into its own repo (e.g. `universal-agent-kit` neighbour) so the site deploy and the canon have independent clocks?
-- **`index.html` / `embed.html` duplication.** The two are byte-identical today (maintained in lockstep by hand). Should one be the canonical source and the other a generated copy (to remove the drift risk of editing one and forgetting the other), or is the duplication intentional (two stable entry-point URLs)?
+None.

@@ -2,7 +2,8 @@
 # Dot-sourced by spec_catalog/update.ps1, insert.ps1 and capture-draft.ps1.
 # Get-SzaProgramUpdate and Get-SzaProgramNew give the program's answer, or $null - and then the script runs its own code, as it always did:
 # the write mode of the project is `files` (nothing is asked), the program does not answer, the change is one it does
-# not cover, or anything at all fails on the way.
+# not cover, or anything at all fails on the way. One exception: a change the program took and never answered is
+# reported as such (exit 1) when a second run could not tell it from a failure.
 
 # SZA_TICKET_PROGRAM_TRACE names a file that gets one line per asked change: who made it. For the parity suites.
 function Add-SzaProgramTrace([string]$Text) {
@@ -30,6 +31,8 @@ function Get-SzaProgramRun {
     . (Join-Path $PSScriptRoot 'ticket-engine.ps1')
     $foreign = [bool]$Root
     if (-not $foreign) { $Root = Get-SzaProjectRoot }
+    # This process holds the catalog lock of that project (Enter-CatalogLock): the program would wait for it in vain.
+    if ([int][AppDomain]::CurrentDomain.GetData('SzaCatalogLock:' + [IO.Path]::GetFullPath($Root).TrimEnd('\', '/').ToLowerInvariant()) -gt 0) { return $null }
     $key = Get-SzaTicketProjectKey $Root
     if (-not $key -or $held -ccontains $key) { return $null }
     $own = ($modes | ConvertFrom-Json).projects.PSObject.Properties[$key]
@@ -49,7 +52,21 @@ function Get-SzaProgramRun {
     }
     $answer = Invoke-SzaTicketEngine -Action $Action -TimeoutMs 600000 -Arguments $request
     Close-SzaTicketEngine
-    if ($null -eq $answer) { Add-SzaProgramTrace 'fallback no-answer'; return $null }
+    if ($null -eq $answer) {
+        $what = (@($Change['WriterScript'], $Change['Id'], $Change['Name'], $Change['Slug']) | Where-Object { $_ }) -join ' '
+        Add-SzaTicketFallback "$Action ${key} ${what}: $($script:SzaTicketFault)"
+        # A plain status or field change may be made twice. A new ticket, a close, a tick or a guarded change may not: the
+        # second run would refuse what the first one did and call it a failure.
+        $again = $Change['BlockCheck'] -or ($Action -eq 'update' -and -not $Change['WriterScript'] -and -not $Change['ExpectedStatus'])
+        if ($script:SzaTicketTaken -and -not $again) {
+            Add-SzaProgramTrace 'lost answer'
+            $text = "The ticket program took this change ($Action $what) and its answer was lost: $($script:SzaTicketFault). " +
+                'The change may be made already. Look at the ledger first and ask again only when it is not there.'
+            return [pscustomobject]@{ supported = $true; exit = 1; output = @([pscustomobject]@{ s = 'error'; t = $text }) }
+        }
+        Add-SzaProgramTrace 'fallback no-answer'
+        return $null
+    }
     if (-not $answer.supported) { Add-SzaProgramTrace "fallback $($answer.reason)"; return $null }
     Add-SzaProgramTrace 'program'
     return $answer

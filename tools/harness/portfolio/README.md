@@ -1494,7 +1494,9 @@ rank, case by case.
 `pqtickets serve` (`gui/tickets/`) keeps every project's ledgers and tickets loaded and answers on a per-user named
 pipe: `help`, `info`, `get`, `rows`, `counts`, `wait`, `compare`, `stop`. `install-ticket-engine.ps1` registers its
 logon task on the delivered `pqtickets.exe`, beside `pq`'s other programs (`-Remove` takes it away); `lib/ticket-engine.ps1` is the PowerShell client, which returns `$null` when the
-program does not answer (`SZA_TICKET_ENGINE=off` turns it off). It writes only below `<portfolio root>/tickets/`;
+program does not answer (`SZA_TICKET_ENGINE=off` turns it off). `get`, `chain` and `now` take `<project>:<id>`, or the
+id alone when one project has that prefix. `<portfolio root>/tickets/extra.json` (optional, `key` and `path` per row)
+adds folders with tickets that the registry does not list; a folder the registry has keeps its registry key. It writes only below `<portfolio root>/tickets/`;
 `compare.jsonl` there holds one line per comparison, and `pq doctor` warns about an installed program that does not
 answer or a comparison with differences.
 
@@ -1580,6 +1582,11 @@ archive move, the move of the spec file and the block links are part of that run
 alternate catalog, or in sync mode with a portfolio projection is answered `supported: false`; then, and without any
 answer, the script runs as before. `SZA_TICKET_PROGRAM_TRACE` names a file that records which way each asked change
 went.
+
+An answer lost after the program took the change is different: it may be made already, so a change that must not be made
+twice (a new ticket, a close, a batch, a delete, an update with `-ExpectedStatus`) ends with exit 1 and "its answer was
+lost .. Look at the ledger first". Only a plain status update is run again by the script. A script that already holds the
+catalog lock of the project makes its change itself and does not ask, because the program would wait for that lock.
 
 In that process the block links are written and the waiting tickets released at once, in async mode too, and without a
 new process. A waiting ticket of another project whose write mode is `program` is freed in that project's warm process;

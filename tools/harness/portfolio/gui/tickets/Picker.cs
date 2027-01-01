@@ -44,10 +44,11 @@ internal sealed class FileCache<T> where T : class
         }
         var (size, time) = (file.Length, file.LastWriteTimeUtc.Ticks);
         if (_files.TryGetValue(file.FullName, out var hit) && hit.Size == size && hit.Time == time) return hit.Value;
+        var looked = DateTime.UtcNow;
         if (Portfolio.Read(file.FullName) is not { } data) return null;
         var value = read(Decode(data));
-        // A file still being written is read again at the next question.
-        if (data.Length == size) _files[file.FullName] = (size, time, value);
+        // A file still being written, or written a moment ago, is read again at the next question.
+        if (data.Length == size && Portfolio.Settled(time, looked)) _files[file.FullName] = (size, time, value);
         return value;
     }
 

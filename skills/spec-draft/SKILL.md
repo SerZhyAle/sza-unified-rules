@@ -58,7 +58,7 @@ a found defect are ordinary tasks.
 
 ## Step 2 - Write the owner's words to a file
 
-Use the Write tool, to a UTF-8 file **outside every repository** (the session scratchpad), named
+Use `write_text`, to a UTF-8 file **outside every repository** (the session scratchpad), named
 `draft-<slug>.txt`. The content is the owner's text and every excerpt they gave, verbatim. Do not pass the text as
 a command-line argument: quotes, newlines and encodings do not survive it.
 

@@ -77,8 +77,12 @@ try {
     Write-Text "$alpha/PLAN/ALPHAX-0001_first.md" "# first`n`n**Status:** Draft`n**Complexity:** 35 - small`n**Depends on:** ALPHAX-0002`n"
     Write-Text "$beta/work/spec-catalog.jsonl" "{`"id`":`"S0001`",`"name`":`"b`",`"status`":`"Draft`"}"
     $before = (Get-Tree $alpha) + (Get-Tree $beta)
+    # A folder the registry took in stays in extra.json under its old key: it is loaded once, under the registry key (CANONR-1525).
+    [void][IO.Directory]::CreateDirectory("$work/gamma")
+    Write-Text "$portfolio/tickets/extra.json" (ConvertTo-Json @(@{ key = 'x-alpha'; path = $alpha.ToUpperInvariant().Replace('\', '/') + '/' }, @{ key = 'x-gamma'; path = "$work/gamma" }))
 
     Invoke-Tickets load
+    Assert-That ($out -notmatch 'x-alpha' -and $out -match 'x-gamma: loaded, 0 rows') "a registered folder has one key: $out"
     Assert-That ($code -eq 0 -and $out -match 'alpha: loaded, 3 rows, 1 body lost' -and $out -match 'beta: loaded, 1 rows') "load: $out"
     Assert-That ($out -match 'unknown ledger fields kept \(1, reported once\): oddField') "unknown field reported: $out"
     Invoke-Tickets compare

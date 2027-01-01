@@ -31,7 +31,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|Bash|PowerShell",
+        "matcher": "Edit|Write|Bash|PowerShell|mcp__filedo__write_text|mcp__filedo__replace_text",
         "hooks": [
           {
             "type": "command",
@@ -42,7 +42,7 @@
         ]
       },
       {
-        "matcher": "Edit|Write",
+        "matcher": "Edit|Write|mcp__filedo__write_text|mcp__filedo__replace_text",
         "hooks": [
           {
             "type": "command",

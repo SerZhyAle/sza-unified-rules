@@ -64,10 +64,10 @@ Ordered by cost of violation. The pointer after each line is the doc that expand
   run on the owner's computer.
   ([TESTING_AND_QA](TESTING_AND_QA.md) §2)
 
-- **Own programs first (FileDO).** Prefer `filedo` MCP tools, then `filedo` CLI (`--json`), over native
-  Windows commands for files, disks and system facts; when a command is absent, refuses or is stopped, fall
-  back with a one-line reason. `Bash`, `Grep`, `Glob` are off on purpose: use `find_text`,
-  `read_text`, `list` with `compact`. Other steps: see `filedo commands --compact`. ([OWN_PROGRAMS_FIRST](OWN_PROGRAMS_FIRST.md) §2)
+- **Own programs first (FileDO).** Every function `filedo` has goes ahead of any other means - cmdlets, `Edit`,
+  `Write`, scripts - and inside a PowerShell line too: MCP tools first, then the CLI (`--json`). One that is absent,
+  refuses or is stopped: fall back with a one-line reason. `Bash`, `Grep`, `Glob` are off on purpose. All
+  commands: `filedo commands --compact`. ([OWN_PROGRAMS_FIRST](OWN_PROGRAMS_FIRST.md) §1)
 
 These sit here rather than in the list because they cost nothing irreversible - they cost every session a
 turn and the owner's attention, and a reference doc never reaches the session to stop it.

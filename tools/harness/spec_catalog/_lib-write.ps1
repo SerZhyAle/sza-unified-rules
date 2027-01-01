@@ -123,6 +123,13 @@ function Get-CatalogMutexName {
     return "Global\FMS-SpecCatalog-$hash"
 }
 
+# How many times this process holds the lock of this checkout. lib/ticket-write-client.ps1 reads it: a change made
+# under the lock stays in this process, because the program would wait for the lock its caller holds (CANONR-1525).
+function Add-CatalogLockHeld([int]$Change) {
+    $name = 'SzaCatalogLock:' + [IO.Path]::GetFullPath($script:RepoRoot).TrimEnd('\', '/').ToLowerInvariant()
+    [AppDomain]::CurrentDomain.SetData($name, [Math]::Max(0, [int][AppDomain]::CurrentDomain.GetData($name) + $Change))
+}
+
 function Enter-CatalogLock {
     <#
     .SYNOPSIS
@@ -148,6 +155,7 @@ function Enter-CatalogLock {
         throw "Catalog is locked by another process (waited ${TimeoutSeconds}s). Journal: $script:CatalogPath"
     }
     $script:CatalogMutex = $mutex
+    Add-CatalogLockHeld 1
     Add-SzaPhaseSince 'lockWait' $lockWatch
     Clear-SzaJsonlCache
 }
@@ -158,6 +166,7 @@ function Exit-CatalogLock {
     try { $script:CatalogMutex.ReleaseMutex() } catch { }
     $script:CatalogMutex.Dispose()
     $script:CatalogMutex = $null
+    Add-CatalogLockHeld -1
     # S0144: the projection a write asked for under the lock runs now that the lock is free. Its `pq sync` child may
     # start insert.ps1 or update.ps1 (TASK-FLOW rules 65 and 68), which take this mutex. Best effort, like the call
     # in Write-Catalog it replaces: the journal write has landed and the projection is rebuildable on demand.

@@ -10,7 +10,8 @@
       1. Both Claude (tool_input.file_path) and Antigravity (toolCall.args.Path) payload shapes:
          allow, deny, unmapped deny, unset variable, SZA_HOOKS_OFF=1, exempt paths (PLAN/, temp/,
          custom specsDir/specArchiveDir), shared-excluded path (refused without Code, allowed with Code),
-         outside-repo path (absolute and relative traversal), and malformed JSON.
+         outside-repo path (absolute and relative traversal), and malformed JSON; and FileDO write_text /
+         replace_text calls (path, writes[], paths[], wildcard, relative path, `host`, dry run).
       2. Refusal marker JSONL line ({ticket, at, path, domains, why, allowed}) in
          <tempDir>/<SZA_PASS_TICKET>/domain-drift.jsonl on exit 2, omitted when SZA_PASS_TICKET is unset,
          and non-blocking verdict when the marker path cannot be written.
@@ -212,6 +213,29 @@ try {
 
         $r = Invoke-Guard '{malformed json'
         Assert-Case "$lbl malformed JSON fails open" ($r.code -eq 0 -and -not $r.err) "exit $($r.code) err='$($r.err)'"
+    }
+
+    # FileDO write_text / replace_text: every target is judged, and any refused one refuses the call.
+    function FileDo-Payload([string]$Tool, [hashtable]$In) {
+        return (@{ tool_name = "mcp__filedo__$Tool"; tool_input = $In; cwd = $repo } | ConvertTo-Json -Compress -Depth 5)
+    }
+    [IO.File]::WriteAllText($pathB, 'x', [Text.UTF8Encoding]::new($false))
+    $pairs = @(@{ old = 'x'; new = 'y' })
+    foreach ($c in @(
+            @('write_text in-scope allowed', (FileDo-Payload 'write_text' @{ path = $pathA; text = 'x' }), 0),
+            @('write_text out-of-domain denied', (FileDo-Payload 'write_text' @{ path = $pathB; text = 'x' }), 2),
+            @('write_text relative denied', (FileDo-Payload 'write_text' @{ path = 'b/out.cs'; text = 'x' }), 2),
+            @('writes in-scope and exempt allowed', (FileDo-Payload 'write_text' @{ writes = @(@{ path = $pathA }, @{ path = $pathPlan }) }), 0),
+            @('writes with one outside denied', (FileDo-Payload 'write_text' @{ writes = @(@{ path = $pathA }, @{ path = $pathB }) }), 2),
+            @('replace_text in-scope allowed', (FileDo-Payload 'replace_text' @{ paths = @($pathA); pairs = $pairs }), 0),
+            @('replace_text with one outside denied', (FileDo-Payload 'replace_text' @{ paths = @($pathA, $pathB); pairs = $pairs }), 2),
+            @('replace_text wildcard denied', (FileDo-Payload 'replace_text' @{ paths = @('?/*.cs'); pairs = $pairs }), 2),
+            @('replace_text dry run allowed', (FileDo-Payload 'replace_text' @{ paths = @($pathB); pairs = $pairs; 'dry-run' = $true }), 0),
+            @('write_text on a host allowed', (FileDo-Payload 'write_text' @{ host = 'BOX1'; path = $pathB; text = 'x' }), 0),
+            @('replace_text on a host allowed', (FileDo-Payload 'replace_text' @{ host = 'BOX1'; paths = @($pathB); pairs = $pairs }), 0))) {
+        $r = Invoke-Guard $c[1]
+        $ok = if ($c[2] -eq 2) { $r.code -eq 2 -and $r.err -match 'b/out\.cs' } else { $r.code -eq 0 -and -not $r.err }
+        Assert-Case "FileDO $($c[0])" $ok "exit $($r.code) err='$($r.err)'"
     }
 
     # 2. Root discovery without SZA_PROJECT_ROOT.

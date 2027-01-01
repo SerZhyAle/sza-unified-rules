@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -44,6 +45,11 @@ internal static class Portfolio
         }
     }
 
+    /// <summary>Whether the size and time of a file tell every later write apart from the content read at `looked` or after.
+    /// The system clock moves in steps of up to 16 ms: a second write of the same size within one step changes neither, so
+    /// what was written a moment ago is compared by its content at the next look (CANONR-1525).</summary>
+    public static bool Settled(long time, DateTime looked) => looked.Ticks - time > 100 * TimeSpan.TicksPerMillisecond;
+
     public static List<Project> Projects()
     {
         var registry = Path.Combine(Root(), "repos.json");
@@ -56,16 +62,20 @@ internal static class Portfolio
             var path = Text(repo, "path");
             if (key != null && path != null) projects.Add(Describe(key, Path.GetFullPath(path), Text(repo, "prefix")));
         }
-        // Folders with tickets and no ledger, which the registry does not list: tickets/extra.json, optional.
+        // Folders with tickets and no ledger, which the registry does not list: tickets/extra.json, optional. A folder the
+        // registry took in later keeps its registry key only: two keys would make each of its tickets a part of itself.
         if (Read(Path.Combine(Root(), "tickets", "extra.json")) is { } extra)
         {
             using var more = Parse(extra);
             foreach (var repo in more.RootElement.EnumerateArray())
-                if (Text(repo, "key") is { } key && Text(repo, "path") is { } path && Directory.Exists(path))
+                if (Text(repo, "key") is { } key && Text(repo, "path") is { } path && Directory.Exists(path)
+                    && !projects.Any(p => string.Equals(Folder(p.Root), Folder(path), StringComparison.OrdinalIgnoreCase)))
                     projects.Add(Describe(key, Path.GetFullPath(path)));
         }
         return projects;
     }
+
+    private static string Folder(string path) => Path.GetFullPath(path).TrimEnd('\\', '/');
 
     // The same defaults the harness uses (HARNESS-PROFILE rule 15): the ledger files follow the specs folder.
     // TASK-FLOW 0.104 section 79: without a profile the prefix is the one of the registry record.

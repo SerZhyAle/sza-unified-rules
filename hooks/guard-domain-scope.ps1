@@ -1,5 +1,6 @@
 <#
-guard-domain-scope.ps1 - PreToolUse hook (Edit|Write; edit_file|write_file via agy-hook.cjs).
+guard-domain-scope.ps1 - PreToolUse hook (Edit|Write and FileDO write_text|replace_text; edit_file|write_file via
+agy-hook.cjs).
 
 Refuses edits outside the pass's declared code domains when SZA_PASS_ALLOWED_DOMAINS is non-empty
 (TASK-FLOW section 64 item E). Inert in ordinary sessions where the variable is unset or empty; the
@@ -43,60 +44,69 @@ try {
     $allowedDomains = @($rawAllowed -split '[,;\s]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($allowedDomains.Count -eq 0) { exit 0 }
 
-    $rawInput = [Console]::In.ReadToEnd()
+    . (Join-Path $PSScriptRoot 'lib/payload-targets.ps1')
+    $rawInput = Read-SzaHookPayload
     if ([string]::IsNullOrWhiteSpace($rawInput)) { exit 0 }
     $payload = $rawInput | ConvertFrom-Json -ErrorAction Stop
     if ($null -eq $payload) { exit 0 }
 
-    $path = ''
+    $baseDir = if ($null -ne $payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd }
+        elseif (-not [string]::IsNullOrWhiteSpace($env:SZA_PROJECT_ROOT)) { $env:SZA_PROJECT_ROOT }
+        elseif (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_PROJECT_DIR)) { $env:CLAUDE_PROJECT_DIR }
+        else { (Get-Location).Path }
+
+    $paths = @()
     if ($null -ne $payload.PSObject.Properties['toolCall'] -and $null -ne $payload.toolCall) {
         $toolName = if ($null -ne $payload.toolCall.PSObject.Properties['name']) { [string]$payload.toolCall.name } else { '' }
         if ($toolName -and $toolName -notin @('edit_file', 'write_file')) { exit 0 }
         $argsObj = if ($null -ne $payload.toolCall.PSObject.Properties['args']) { $payload.toolCall.args } else { $null }
-        if ($null -ne $argsObj -and $null -ne $argsObj.PSObject.Properties['Path']) { $path = [string]$argsObj.Path }
+        if ($null -ne $argsObj -and $null -ne $argsObj.PSObject.Properties['Path']) {
+            $path = [string]$argsObj.Path
+            if (-not [string]::IsNullOrWhiteSpace($path)) {
+                $paths = @($(if ([IO.Path]::IsPathRooted($path)) { $path } else { Join-Path $baseDir $path }))
+            }
+        }
     } elseif ($null -ne $payload.PSObject.Properties['tool_input'] -and $null -ne $payload.tool_input) {
         $toolName = if ($null -ne $payload.PSObject.Properties['tool_name']) { [string]$payload.tool_name } else { '' }
-        if ($toolName -and $toolName -notin @('Edit', 'Write')) { exit 0 }
-        if ($null -ne $payload.tool_input.PSObject.Properties['file_path']) { $path = [string]$payload.tool_input.file_path }
+        if ($toolName -and $toolName -notin (@('Edit', 'Write') + $SzaFileDoTextTools)) { exit 0 }
+        $paths = @(Get-SzaPayloadTargets -Tool $toolName -ToolInput $payload.tool_input -BaseDir $baseDir | ForEach-Object path)
     } else {
         exit 0
     }
-    if ([string]::IsNullOrWhiteSpace($path)) { exit 0 }
 
-    if (-not [IO.Path]::IsPathRooted($path)) {
-        $baseDir = if ($null -ne $payload.PSObject.Properties['cwd'] -and $payload.cwd) { [string]$payload.cwd }
-            elseif (-not [string]::IsNullOrWhiteSpace($env:SZA_PROJECT_ROOT)) { $env:SZA_PROJECT_ROOT }
-            elseif (-not [string]::IsNullOrWhiteSpace($env:CLAUDE_PROJECT_DIR)) { $env:CLAUDE_PROJECT_DIR }
-            else { (Get-Location).Path }
-        $path = Join-Path $baseDir $path
+    $repos = [ordered]@{}
+    foreach ($path in $paths) {
+        $root = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PROJECT_ROOT)) {
+            $env:SZA_PROJECT_ROOT
+        } else {
+            Find-ProfileRoot ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)))
+        }
+        if ($root) { $repos[$root] = @($repos[$root]) + $path }
     }
-
-    $root = if (-not [string]::IsNullOrWhiteSpace($env:SZA_PROJECT_ROOT)) {
-        $env:SZA_PROJECT_ROOT
-    } else {
-        Find-ProfileRoot ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)))
-    }
-    if (-not $root) { exit 0 }
+    if ($repos.Count -eq 0) { exit 0 }
 
     $prevWarning = $WarningPreference
     $prevRoot = $env:SZA_PROJECT_ROOT
-    $verdicts = @()
+    $verdict = $null
     try {
         $WarningPreference = 'SilentlyContinue'
-        $env:SZA_PROJECT_ROOT = $root
         $ticketDomains = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/harness/locks/ticket-domains.ps1'
         if (-not (Get-Command Get-SzaPathScopeVerdict -CommandType Function -ErrorAction SilentlyContinue)) {
             . $ticketDomains
         }
-        $verdicts = @(Get-SzaPathScopeVerdict -RepoPath $root -Path @($path) -AllowedDomains $allowedDomains)
+        foreach ($root in @($repos.Keys)) {
+            $env:SZA_PROJECT_ROOT = $root
+            $targets = @($repos[$root] | Where-Object { $_ })
+            $verdict = @(Get-SzaPathScopeVerdict -RepoPath $root -Path $targets -AllowedDomains $allowedDomains) |
+                Where-Object { -not $_.allowed } | Select-Object -First 1
+            if ($verdict) { break }
+        }
     } finally {
         $WarningPreference = $prevWarning
         if ($null -eq $prevRoot) { Remove-Item Env:SZA_PROJECT_ROOT -ErrorAction SilentlyContinue }
         else { $env:SZA_PROJECT_ROOT = $prevRoot }
     }
-    if ($verdicts.Count -eq 0) { exit 0 }
-    $verdict = $verdicts[0]
-    if ($verdict.allowed) { exit 0 }
+    if (-not $verdict) { exit 0 }
 
     $domainsText = (@($verdict.domains) -join ', ')
     $allowedText = ($allowedDomains -join ', ')

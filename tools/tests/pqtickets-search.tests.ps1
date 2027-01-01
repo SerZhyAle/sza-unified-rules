@@ -64,7 +64,9 @@ try {
     $env:SZA_PORTFOLIO_ROOT = $portfolio
     $alpha = Join-Path $work 'alpha'
     $beta = Join-Path $work 'beta'
-    Write-Text "$portfolio/repos.json" (@{ repos = @(@{ key = 'alpha'; path = $alpha }, @{ key = 'beta'; path = $beta }) } | ConvertTo-Json -Depth 4)
+    Write-Text "$portfolio/repos.json" (@{ repos = @(@{ key = 'alpha'; path = $alpha }, @{ key = 'beta'; path = $beta }, @{ key = 'gamma'; path = "$work/gamma"; prefix = 'GAMMAX' }) } | ConvertTo-Json -Depth 4)
+    Write-Text "$work/gamma/PLAN/spec-catalog.jsonl" '{"id":"GAMMAX-0001","name":"alone","status":"Draft","updated":"2026-12-02","file":"PLAN/GAMMAX-0001_alone.md"}'
+    Write-Text "$work/gamma/PLAN/GAMMAX-0001_alone.md" "# alone`n"
     # yo and ye, a Russian case form, a loop of blockers across projects.
     $yo = [char]0x451
     $queue = -join [char[]](0x43E, 0x447, 0x435, 0x440, 0x435, 0x434, 0x44C)
@@ -105,6 +107,9 @@ try {
     Assert-That ($now.status -eq 'BlockByOtherTask' -and $now.blockers[0] -eq 'beta:S0002 Draft' -and $now.openStepCount -eq 1 -and $now.openQuestions[0] -eq 'Q: which way?' -and $now.lastAudit -eq '26-12-30 Partial' -and $now.passes.Count -eq 1) "now: $($now | ConvertTo-Json -Compress)"
     Assert-That ([Text.Encoding]::UTF8.GetByteCount(($now | ConvertTo-Json -Compress)) -le 1536) 'now holds 1.5 KB'
     Assert-That ((Invoke-Ask get, alpha:S0003).status -eq 'Implemented') 'get'
+    Assert-That ((Invoke-Ask now, GAMMAX-0001).ticket -eq 'gamma:GAMMAX-0001') 'an id alone finds its project by its prefix'
+    $refused = & dotnet $script:dll now S0001 2>&1 | Out-String
+    Assert-That ($LASTEXITCODE -eq 1 -and $refused -match 'use <key>:<id>') "an id without a prefix says what is missing: $refused"
 
     $null = & dotnet $script:dll stop
     $null = & dotnet $script:dll load

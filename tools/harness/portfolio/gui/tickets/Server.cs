@@ -530,14 +530,19 @@ internal sealed class Server
 
     private static long? Number(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<long>(out var n) ? n : null;
 
-    private Project Find(string? key) =>
-        _projects.FirstOrDefault(p => p.Key == key) ?? throw new RequestError("bad-args", "no registered project " + key);
+    private Project Find(string? key) => _projects.FirstOrDefault(p => p.Key == key)
+        ?? throw new RequestError("bad-args", key == null ? "no project is named and the id does not tell it: use <key>:<id>" : "no registered project " + key);
 
-    private static (string? Project, string? Id) Name(JsonObject args)
+    /// <summary>An id without its project belongs to the project that has its prefix.</summary>
+    private (string? Project, string? Id) Name(JsonObject args)
     {
         var id = Text(args, "id");
         var colon = id?.IndexOf(':') ?? -1;
-        return colon > 0 ? (id![..colon], id[(colon + 1)..]) : (Text(args, "project"), id);
+        if (colon > 0) return (id![..colon], id[(colon + 1)..]);
+        var key = Text(args, "project");
+        var dash = id?.IndexOf('-') ?? -1;
+        if (key == null && dash > 0) key = _projects.FirstOrDefault(p => p.Prefix == id![..dash])?.Key;
+        return (key, id);
     }
 
     private static JsonNode Help() => new JsonObject
@@ -659,6 +664,7 @@ internal sealed class Server
             ?? throw new RequestError("bad-args", "ledger is active or archive");
         var path = project.Full(ledger.Relative);
         var cacheKey = project.Key + "|" + kind;
+        var looked = DateTime.UtcNow;
         var file = new FileInfo(path);
         var (size, time) = file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1L, 0L);
         lock (_rows)
@@ -681,7 +687,8 @@ internal sealed class Server
                 ["sha256"] = size < 0 ? null : Convert.ToHexString(SHA256.HashData(bytes)),
                 ["rows"] = list,
             };
-            lock (_rows) _rows[cacheKey] = (size, time, data);
+            if (size < 0 || Portfolio.Settled(time, looked))
+                lock (_rows) _rows[cacheKey] = (size, time, data);
             return data.DeepClone();
         }
     }

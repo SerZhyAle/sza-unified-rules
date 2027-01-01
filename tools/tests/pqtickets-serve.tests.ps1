@@ -156,7 +156,18 @@ try {
     $rows = Invoke-SzaTicketEngine -Action rows -Arguments @{ project = 'alpha' }
     Assert-That (($rows.rows -join "`n") -ceq "$third`n$approved" -and (Invoke-SzaTicketEngine -Action get -Arguments @{ id = 'alpha:S0007' }).id -eq 'S0001') "incremental load: $($rows.rows)"
 
-    # CANONR-1525: the runner's look right after a pass shows the write made a moment ago, whatever the watcher did.
+    # CANONR-1525: two writes of one size within one step of the system clock leave the same size and time.
+    $tick = [DateTime]::UtcNow.AddMilliseconds(300)
+    $seen = foreach ($word in 'In Progress', 'Implemented', 'In Progress') {
+        $written = $first.Replace('Draft', $word)
+        Write-Text $journal "$third`n$written`n"
+        [IO.File]::SetLastWriteTimeUtc($journal, $tick)
+        (Get-SzaTicketRow -Project alpha -Id S0001) -ceq $written
+        (Invoke-SzaTicketEngine -Action rows -Arguments @{ project = 'alpha' }).rows[1] -ceq $written
+    }
+    Assert-That (@($seen | Where-Object { -not $_ }).Count -eq 0) "a second write of the same size and time is seen: $($seen -join ', ')"
+
+    # The runner's look right after a pass shows the write made a moment ago, whatever the watcher did.
     $seen = foreach ($word in 'Tactical', 'In Progress', 'Implemented', 'Approved') {
         $written = $first.Replace('Draft', $word)
         Write-Text $journal "$third`n$written`n"

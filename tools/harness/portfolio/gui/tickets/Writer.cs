@@ -24,6 +24,8 @@ internal sealed class Writer
     // A request made from inside another change (a release in a second project) holds that project's queue. It waits
     // only this long for this one, so two such requests in opposite directions never wait for each other for good.
     private static readonly TimeSpan NestedLimit = TimeSpan.FromSeconds(3);
+    // With AnswerLimit less than the ten minutes a caller waits: no change is made for a caller that has gone.
+    private static readonly TimeSpan QueueLimit = TimeSpan.FromSeconds(50);
 
     private sealed class Lane
     {
@@ -61,8 +63,9 @@ internal sealed class Writer
         Lane lane;
         lock (_lanes)
             if (!_lanes.TryGetValue(project.Key, out lane!)) _lanes[project.Key] = lane = new Lane();
-        if (Text(env, "SZA_TICKET_IN_PROGRAM") != "1") await lane.Gate.WaitAsync().ConfigureAwait(false);
-        else if (!await lane.Gate.WaitAsync(NestedLimit).ConfigureAwait(false)) return Unsupported("busy");
+        if (!await lane.Gate.WaitAsync(Text(env, "SZA_TICKET_IN_PROGRAM") == "1" ? NestedLimit : QueueLimit).ConfigureAwait(false))
+            return Unsupported("busy");
+        var asked = false;
         try
         {
             // CANONR-1577: the move is judged by the active scheme before the writer runs.
@@ -102,6 +105,7 @@ internal sealed class Writer
                 var first = await CheckOnly().ConfigureAwait(false);
                 return Passed(first) ? Refused(judged.Deferred) : first;
             }
+            asked = true;
             var answer = await host.Ask(request).ConfigureAwait(false);
             if (judged.Checks.Count == 0 || Node.True(answer["supported"])) return answer;
             if (named)
@@ -115,7 +119,8 @@ internal sealed class Writer
         {
             lane.Host?.Kill();
             lane.Host = null;
-            throw new RequestError("host", e.Message);
+            // `host` tells the caller that the change may be made; before the warm process is asked nothing is.
+            throw new RequestError(asked ? "host" : "host-start", e.Message);
         }
         finally
         {

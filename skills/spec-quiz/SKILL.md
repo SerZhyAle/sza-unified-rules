@@ -173,7 +173,7 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
 - **After each round**, check the chosen options against the owner's standing rules (the project's `CLAUDE.md`
   "Owner decisions", the canon's hard invariants). Where one contradicts the choice, show the collision once with
   both outcomes and let the owner pick.
-- **Write back before any status move**, with plain `Edit` on the spec file, in English (it is an artifact): the
+- **Write back before any status move**, `replace_text` on the spec file, in English (it is an artifact): the
   filled owner input, the research item marked resolved, and one dated block
   ```markdown
   ### Quiz decisions (YYYY-MM-DD)

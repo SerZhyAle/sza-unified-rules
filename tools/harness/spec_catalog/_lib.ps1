@@ -102,7 +102,7 @@ function Import-SzaSpecCatalogPart {
     $szaPartNames = switch ($szaPartFile) {
         '_lib-write.ps1' {
             'Get-ReleaseChangedStamp ConvertTo-ReleaseChangedStamp Move-ReplaceFile Write-JsonlFile',
-            'Test-SzaWriteAsync Add-SzaDeferredWork Get-CatalogMutexName Enter-CatalogLock',
+            'Test-SzaWriteAsync Add-SzaDeferredWork Get-CatalogMutexName Add-CatalogLockHeld Enter-CatalogLock',
             'Exit-CatalogLock Invoke-CatalogTransaction Write-Catalog Get-ReleaseQueuePath',
             'Get-ReleaseQueueDuplicatesDropped Get-TicketBaseName Remove-ReleaseQueueLeaseMarker Get-ReleaseQueueIdleMap',
             'Get-ReleaseQueueLeaseMap Get-ReleaseSectionHeading Format-ReleaseQueueSection Format-ReleaseQueueLine',
@@ -187,6 +187,7 @@ function Write-JsonlFile { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-w
 function Test-SzaWriteAsync { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Test-SzaWriteAsync @szaArgs }
 function Add-SzaDeferredWork { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Add-SzaDeferredWork @szaArgs }
 function Get-CatalogMutexName { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Get-CatalogMutexName @szaArgs }
+function Add-CatalogLockHeld { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Add-CatalogLockHeld @szaArgs }
 function Enter-CatalogLock { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Enter-CatalogLock @szaArgs }
 function Exit-CatalogLock { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Exit-CatalogLock @szaArgs }
 function Invoke-CatalogTransaction { $szaArgs = $args; . Import-SzaSpecCatalogPart '_lib-write.ps1'; Invoke-CatalogTransaction @szaArgs }

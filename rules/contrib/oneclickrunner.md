@@ -6,14 +6,14 @@ DEVELOPMENT, TESTING_AND_QA, GITHUB_INTERACTION, REPOSITORY_LAYOUT, DOCUMENTATIO
 SITE_CONFIGURATION. Deduped against: contrib/filedo.md, contrib/streams_player.md.
 ---
 
-OneClickRunner is a WPF/.NET 8 (`net8.0-windows`) single-project launcher: it runs configured
+OneClickRunner is a WPF/.NET 10 (`net10.0-windows`) single-project launcher: it runs configured
 apps/scripts ("scenarios") from the taskbar **Jump List** and a **system-tray icon**. It uses Overlay A's
-**source shape and version shape** but is the portfolio's first **undistributed** desktop app - it ships
-through **no channel at all** (no GitHub Release, no winget, no MSIX/Store, no installer). Its only
-"release" is a local `Copy-Item` of a single-file exe to a hardcoded dir. Everything about the desktop
-source/version shape is CONFIRM against `FastMediaSorter_Lite` / `FileDO`; the one genuinely new thing is
-the **zero-distribution, zero-frozen-anchor** end of the Overlay A spectrum (a step below the portable-zip
-"no-installer variant" that `StreamsPlayer` anchors, which still ships a GitHub zip + winget).
+**source shape and version shape** and ships through **one channel, GitHub Release** (no winget, no
+MSIX/Store, no installer). Everything about the desktop source/version shape is CONFIRM against
+`FastMediaSorter_Lite` / `FileDO`; the one genuinely new thing is the **zero-frozen-anchor** end of the
+Overlay A spectrum (a step below the portable-zip "no-installer variant" that `StreamsPlayer` anchors, which
+ships a GitHub zip + winget). The product is **legacy** (owner, 2026-12-28): its functions belong in CyrFlip, it
+stays installable, and nothing elsewhere waits on it.
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
 > and append nothing under `history/` either: those files are frozen
@@ -23,23 +23,23 @@ the **zero-distribution, zero-frozen-anchor** end of the Overlay A spectrum (a s
 ## Overlay facts (verified against this repo)
 
 - **Source root & release-mechanics.** Single WPF project `OneClickRunner/` (**not** `src/`); solution
-  `OneClickRunner.sln` at root. **No `publishing/` and no per-channel folders** - there are no channels.
-  Release-mechanics = one root `build.ps1`: `dotnet publish -c Release -r win-x64 --self-contained false
+  `OneClickRunner.sln` at root. **No `publishing/` and no per-channel folders** - the one channel needs none.
+  The local deploy = one root `build.ps1`: `dotnet publish -c Release -r win-x64 --self-contained false
   -p:PublishSingleFile=true`, then `Copy-Item` the exe to a **hardcoded** `C:\GD\tc\SZA\_APP` (evidence:
   `build.ps1:1-3,10-14,37`; root `ls` shows `OneClickRunner/`, `OneClickRunner.sln`, `build.ps1`, no
   `publishing/`).
 - **Version shape (+ padding choice).** Zero-padded date tag **`YY.MMdd.HHmm`**, stamped at build from
   `DateTime.Now.ToString("yy.MMdd.HHmm")` in the csproj (`ProductVersion` -> `Version` /
-  `InformationalVersion`). No git tag, no channel remap (no channels to remap into). A valid Overlay A
+  `InformationalVersion`); `release.ps1` overrides it with the exact tag. No channel remap. A valid Overlay A
   padding form (evidence: `OneClickRunner/OneClickRunner.csproj` `ProductVersion` line).
 - **Channels + listing files.** **Exactly one channel: GitHub Release** (portable
-  `OneClickRunner-<version>-win-x64.zip` + `.sha256`, framework-dependent). No winget, no MSIX/Store, no
-  installer. Release-mechanics: `release.ps1` (the only tagger) publishes, zips, writes the sha256, tags
+  `OneClickRunner-<version>-win-x64.zip` + `.sha256`, self-contained; `-FrameworkDependent` is the switch).
+  No winget, no MSIX/Store, no installer. Release-mechanics: `release.ps1` (the only tagger) publishes, zips, writes the sha256, tags
   `v<version>`, pushes it, and runs `gh release create`; release notes come from the `## [<version>]`
   section of the root `CHANGELOG.md`. `LICENSE` (MIT) + `CHANGELOG.md` are at root. A GitHub Pages **site**
-  is served from `docs/` (hand-authored `index.html` + `guide.html` + `assets/` + mirrored `sza-kit.css` +
-  `.nojekyll`) at `serzhyale.github.io/OneClickRunner/` (evidence: `release.ps1`; `CHANGELOG.md`;
-  `LICENSE`; `git ls-files docs/`).
+  is served from `site/` (static pages + `assets/` + mirrored `sza-kit.css` + `.nojekyll`) at
+  `serzhyale.github.io/OneClickRunner/`; `docs/` holds the command list only (evidence: `release.ps1`;
+  `CHANGELOG.md`; `LICENSE`; `.github/workflows/pages.yml`).
 - **Frozen anchors.** **None - and none needed.** GitHub Release is a plain download with no
   update-correlation id; there is no winget `PackageIdentifier`, no Inno `AppId` / WiX `UpgradeCode`, no
   MSIX Identity to reserve. (The no-installer variant in the canon collapses the anchor set to
@@ -57,7 +57,7 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   `CHANGELOG.md` `## [<version>]` section | - (no anchor) | `gh release view v<version>`; zip + sha256
   present (evidence: `release.ps1`; `CHANGELOG.md`).
 - The local `build.ps1` `Copy-Item` to `C:\GD\tc\SZA\_APP` remains a developer-local **deploy**, not a
-  channel. The GitHub Pages **site** (`docs/`) distributes docs, not the binary (evidence: `build.ps1:37`).
+  channel. The GitHub Pages **site** (`site/`) distributes docs, not the binary (evidence: `build.ps1:37`).
 
 ## Deltas by document
 
@@ -79,9 +79,9 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
 ### AI_USAGE.md
 - CONFIRM (canon-preferred agent-rules shape): the single canonical rules file is **`CLAUDE.md`**, with
   `AGENTS.md` a thin delegator ("read `CLAUDE.md` in full") - exactly the doc's one-file model. The skills
-  live in **committed** `.claude/commands/*.md` + `.claude/agents/*.md` (team-shared through git), *unlike*
-  FileDO where `.claude/` is git-ignored. Local working-method docs are in `doc/` (`SPEC_LIFECYCLE`,
-  `CODE_QUALITY`, `VALIDATION`, `AGENT_MEMORY`, ..) (evidence: `AGENTS.md:3-8`; `git ls-files .claude/`).
+  live in `.claude/commands/*.md` + `.claude/agents/*.md`, git-ignored like `CLAUDE.md` and `PLAN/`. Local
+  working-method docs are in `dev/` (`SPEC_LIFECYCLE`, `CODE_QUALITY`, `VALIDATION`, `AGENT_MEMORY`, ..)
+  (evidence: `AGENTS.md:3-8`; `.gitignore`).
 - CONFIRM (spec tickets use a **T-catalog**): specs are `PLAN/T####_<slug>.md` (T0001..T0024) with an
   `INDEX.md`, status from the working tree not the filename - the same lifecycle as Overlay B's `Sxxxx`
   catalog but with a `T` prefix and living under `PLAN/` on a Windows-desktop project (evidence:
@@ -90,10 +90,9 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   their numbers kept, closed ones keep `T####`, and every old id stays in the ledger's `formerIds`.
 
 ### SITE_CONFIGURATION.md / DOCUMENTATION_CONCEPT.md
-- CONFIRM (`/docs` Pages source + mirrored SZA kit): the site is served from **`docs/`** with `.nojekyll`
-  for hand-authored static HTML, and the SZA web kit is **mirrored** to `docs/assets/sza-kit.css` - matches
-  the `/docs`-as-Pages-source rule already folded into the core by the FileDO reconcile (evidence:
-  `docs/.nojekyll`, `docs/assets/sza-kit.css`, `docs/index.html`).
+- CONFIRM (Pages from a workflow + mirrored SZA kit): `.github/workflows/pages.yml` publishes **`site/`** after it
+  has checked that the rendered release facts and the sitemap equal their sources; the SZA web kit is
+  **mirrored** to `site/assets/sza-kit.css` (evidence: `.github/workflows/pages.yml`, `.sza-canon.json`).
 
 ### AUTHOR.md
 - CORRECT (applied in-repo this session): `CLAUDE.md` said "**Chat in English**"; canon `AUTHOR.md`
@@ -101,16 +100,26 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
   repo to match the canon (evidence: `AUTHOR.md:33`; CLAUDE.md "Communication" line, now Russian).
 
 ## No delta
-DEVELOPMENT, TESTING_AND_QA, GITHUB_INTERACTION, RELEASE_AND_DISTRIBUTION, CHANNEL_MATRIX (no channels),
-SECURITY_AND_PRIVACY, LOCALIZATION (single-language app), SUPPORT_AND_FEEDBACK - verified, nothing to add
+DEVELOPMENT, TESTING_AND_QA, GITHUB_INTERACTION, RELEASE_AND_DISTRIBUTION, CHANNEL_MATRIX (one channel),
+SECURITY_AND_PRIVACY, LOCALIZATION (the 13 interface languages), SUPPORT_AND_FEEDBACK - verified, nothing to add
 beyond what the desktop reference repos already carry.
 
+## Vision scenarios
+
+Answered by oneclickrunner:ONECLK-0227 on 2027-01-01. OneClickRunner stays outside the circle: no account, no server, nothing that
+listens on the network, and no screen that names another device. It breaks no rule, and no story of the catalogue stops at it. Both
+entries below are carried on by CyrFlip, which has taken its functions over; nothing is to be built in OneClickRunner for them.
+
+- **From the phone I start on my computer a job that I once set up there for one click.** Devices: phone, computer. Level: `gap`.
+  Proof: the half at the computer exists, CyrFlip starts a saved scenario by its name (`scenario run`). Missing: that command works
+  on the same computer only, and `REMOTE-CONTROL` has no verb for a saved scenario, only `device exec` with a typed command. The
+  phone would send the name of an entry which the person made at the computer, and no command line. No ticket yet.
+- **My old launcher is no longer developed; I turn on Quick launch in CyrFlip, and everything I started with one click is there, in
+  the same order.** Devices: one computer. Level: `listed`. Proof: CyrFlip offers the copy when Quick launch is turned on for the
+  first time and leaves the originals alone (its README, `SCENARIO-FILE` rules 7 and 8). The offer was seen on a test computer
+  (cyrflip:CYRFLP-0303); what came after "Yes" is not recorded there.
+
 ## Open questions for the owner
-- **Distribution intent** -> **RESOLVED 2026-07-23:** stand up a **GitHub Release** channel. Done -
-  `release.ps1` added, first release cut (see follow-up). No frozen anchors needed (GitHub-Release-only).
-- **`LICENSE` + `CHANGELOG`** -> **RESOLVED 2026-07-23:** both added (MIT + house `[Unreleased]` flow).
 - **Hardcoded deploy path** `C:\GD\tc\SZA\_APP` in `build.ps1:3` - still open: parameterize (env var /
   `-Destination` arg) or leave as an owner-local constant. `build.ps1` is the local deploy (never tags);
   it is not the release path, so this is low urgency.
-- **Framework-dependent release** needs the .NET 8 Desktop Runtime on the target. Keep it (small zip), or
-  switch to self-contained for a zero-prereq download? `release.ps1 -SelfContained` already supports it.

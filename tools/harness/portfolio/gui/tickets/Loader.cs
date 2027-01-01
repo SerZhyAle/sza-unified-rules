@@ -48,7 +48,16 @@ internal sealed class Loader
 
     private static string Sha(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
 
-    private sealed record Stamp(long Size, long Time, string Sha);
+    private sealed record Stamp(long Size, long Time, string Sha)
+    {
+        /// <summary>A time that does not tell a later write apart is not kept: 0 equals no file's time.</summary>
+        public static Stamp Of(byte[]? data, (long Size, long Time) stat, DateTime looked) => Of(data == null ? null : Loader.Sha(data), stat, looked);
+
+        public static Stamp Of(string? sha, (long Size, long Time) stat, DateTime looked) =>
+            sha == null ? new Stamp(-1, 0, "") : new Stamp(stat.Size, Kept(stat.Time, looked), sha);
+
+        public static long Kept(long time, DateTime looked) => Portfolio.Settled(time, looked) ? time : 0;
+    }
 
     /// <summary>Size and time of many files, read folder by folder. A missing file is (-1, 0). The time is the later
     /// of the write and creation times: a file copied over another one can bring the old write time with it
@@ -70,6 +79,7 @@ internal sealed class Loader
     /// <summary>Size and time first, the hash when they differ.</summary>
     public bool IsUnchanged(Project project)
     {
+        var looked = DateTime.UtcNow;
         var known = _db.Rows("select path, flow from project where key=?", project.Key);
         // Another scheme or registry file means every ticket is read again.
         if (known.Count == 0 || (string)known[0][0]! != project.Root || (string)known[0][1]! != Flows.Of(project).Key) return false;
@@ -85,7 +95,7 @@ internal sealed class Loader
             if (size != old.Size || size < 0) return false;
             var data = Portfolio.Read(path);
             if (data == null || Sha(data) != old.Sha) return false;
-            _db.Rows("update stamp set mtime=? where project=? and path=?", time, project.Key, path);
+            _db.Rows("update stamp set mtime=? where project=? and path=?", Stamp.Kept(time, looked), project.Key, path);
         }
         return true;
     }
@@ -273,6 +283,7 @@ internal sealed class Loader
         }
 
         // Stamps are taken before the content is read, so a write in between shows at the next load.
+        var looked = DateTime.UtcNow;
         var ledgerStat = Stat(project.Ledgers.Select(l => project.Full(l.Relative)));
         var stamps = new Dictionary<string, Stamp>(StringComparer.OrdinalIgnoreCase);
         var sources = new List<(Ledger Ledger, LedgerText Text)>();
@@ -281,16 +292,14 @@ internal sealed class Loader
         {
             var path = project.Full(ledger.Relative);
             var data = Portfolio.Read(path);
-            var (size, time) = ledgerStat[path];
-            stamps[path] = data == null ? new Stamp(-1, 0, "") : new Stamp(size, time, Sha(data));
+            stamps[path] = Stamp.Of(data, ledgerStat[path], looked);
             var text = LedgerText.Split(data ?? Array.Empty<byte>());
             sources.Add((ledger, text));
             tickets.AddRange(text.Lines.Select((line, pos) => ParseRow(ledger.Kind, pos, line)));
         }
         var profile = project.Full(Project.ProfileName);
         var profileData = Portfolio.Read(profile);
-        var (profileSize, profileTime) = Stat(new[] { profile })[profile];
-        stamps[profile] = profileData == null ? new Stamp(-1, 0, "") : new Stamp(profileSize, profileTime, Sha(profileData));
+        stamps[profile] = Stamp.Of(profileData, Stat(new[] { profile })[profile], looked);
 
         var same = !force && _db.Rows("select 1 from project where key=? and path=? and flow=?", project.Key, project.Root, _flow.Key).Count > 0;
         var old = new Dictionary<string, Queue<(long Key, string? Name)>>(StringComparer.Ordinal);
@@ -325,10 +334,7 @@ internal sealed class Loader
         }
         Parallel.ForEach(fresh, t => ReadTicketFile(project, t));
         foreach (var t in fresh.Where(t => t.FilePath != null))
-        {
-            var (size, time) = fileStat[t.FilePath!];
-            stamps[t.FilePath!] = t.FileSha == null ? new Stamp(-1, 0, "") : new Stamp(size, time, t.FileSha);
-        }
+            stamps[t.FilePath!] = Stamp.Of(t.FileSha, fileStat[t.FilePath!], looked);
         // A rewritten ticket lost its own links with its record, whatever its name is.
         _allDue = !same;
         foreach (var name in fresh.Select(t => t.Core[1]?.ToString()).Concat(old.Values.SelectMany(q => q).Select(r => r.Name)))

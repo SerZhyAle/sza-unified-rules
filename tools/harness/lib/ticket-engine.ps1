@@ -13,8 +13,9 @@ $script:SzaTicketWay = ''
 $script:SzaTicketRetryAt = [datetime]::MinValue
 $script:SzaTicketRetrySeconds = 15
 $script:SzaTicketSeen = $null
-# Why the last call gave $null.
+# Why the last call gave $null, and whether the program may have carried the request out all the same.
 $script:SzaTicketFault = ''
+$script:SzaTicketTaken = $false
 
 function Get-SzaTicketPortfolioRoot {
     $root = $env:SZA_PORTFOLIO_ROOT
@@ -46,6 +47,7 @@ function Invoke-SzaTicketEngine {
         [switch]$TextDates
     )
     $script:SzaTicketFault = ''
+    $script:SzaTicketTaken = $false
     if ($env:SZA_TICKET_ENGINE -eq 'off') { return $null }
     # A wait answers when its own time ends, so the answer limit lies behind it.
     if ($Action -eq 'wait') {
@@ -66,6 +68,7 @@ function Invoke-SzaTicketEngine {
             $script:SzaTicketCall++
             $request = [ordered]@{ v = 1; id = $script:SzaTicketCall; action = $Action; args = $Arguments; caller = $Caller } | ConvertTo-Json -Compress -Depth 6
             $bytes = [Text.Encoding]::UTF8.GetBytes($request + "`n")
+            $script:SzaTicketTaken = $true
             $script:SzaTicketPipe.Write($bytes, 0, $bytes.Length)
             $read = $script:SzaTicketReader.ReadLineAsync()
             if (-not $read.Wait($TimeoutMs)) { Close-SzaTicketEngine; $script:SzaTicketFault = "no answer to $Action in time"; return $null }
@@ -77,6 +80,8 @@ function Invoke-SzaTicketEngine {
                 return $null
             }
             $answer = if ($TextDates) { $line | ConvertFrom-Json -DateKind String } else { $line | ConvertFrom-Json }
+            # `host`: the warm process was asked and did not answer. Every other error comes before the request is carried out.
+            $script:SzaTicketTaken = -not $answer.ok -and $answer.error.code -ceq 'host'
             if (-not $answer.ok) { $script:SzaTicketFault = "$Action refused: $($answer.error.code) $($answer.error.message)"; return $null }
             return $answer.data
         }

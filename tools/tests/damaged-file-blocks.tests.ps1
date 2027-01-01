@@ -9,7 +9,7 @@ $cli = Join-Path $catalog 'check-damaged-file-blocks.ps1'
 . (Join-Path $catalog '_damaged-file-blocks.ps1')
 $scratch = Join-Path $PSScriptRoot ("../../temp/CANONR-1402/" + [guid]::NewGuid().ToString('N'))
 $repo = Join-Path $scratch 'fixture'
-$vars = @('SZA_PROJECT_ROOT','SZA_PROFILE_PATH','SZA_PORTFOLIO_ROOT','SZA_DAMAGED_BLOCKS_STUB','FILEDO_CLI_DISABLE','SZA_SPEC_CATALOG_DIR','SZA_SKIP_RELEASE_QUEUE','SZA_PQ_NO_PROJECTION')
+$vars = @('SZA_PROJECT_ROOT','SZA_PROFILE_PATH','SZA_PORTFOLIO_ROOT','SZA_DAMAGED_BLOCKS_STUB','FILEDO_CLI_DISABLE','SZA_SPEC_CATALOG_DIR','SZA_SKIP_RELEASE_QUEUE','SZA_PQ_NO_PROJECTION','SZA_TICKET_PROGRAM_TRACE')
 $saved = @{}
 foreach ($key in $vars) { $saved[$key] = [Environment]::GetEnvironmentVariable($key) }
 
@@ -97,8 +97,17 @@ try {
     Assert-Case ($LASTEXITCODE -eq 0 -and $rows.Count -eq 3 -and $rows[0].repo -eq 'one' -and
         $rows[0].action -eq 'would-move' -and $rows[1].action -eq 'partial-cleared' -and $rows[2].action -eq 'partial-cleared' -and
         [IO.File]::ReadAllText($ledger) -ceq $snapshot -and [IO.File]::ReadAllText($first) -ceq $before) 'portfolio preview'
+    # CANONR-1525: in write mode `program` the change made under the catalog lock is not handed to the program.
+    $null = [IO.Directory]::CreateDirectory((Join-Path $scratch 'tickets'))
+    [IO.File]::WriteAllText((Join-Path $scratch 'tickets/mode.json'), '{"projects":{"one":{"pick":"files","write":"program"}}}')
+    $env:SZA_TICKET_PROGRAM_TRACE = Join-Path $scratch 'asked.txt'
     $out = & $cli -Json -NoCompile
     Assert-Case ($LASTEXITCODE -eq 0 -and ($out | ConvertFrom-Json)[0].action -eq 'moved') 'apply catalog changes'
+    Assert-Case (![IO.File]::Exists($env:SZA_TICKET_PROGRAM_TRACE)) 'no request while the lock is held'
+    $null = & (Join-Path $catalog 'update.ps1') -Id CASEAA-0003 -Priority 51 *>&1
+    Assert-Case ([IO.File]::ReadAllText($env:SZA_TICKET_PROGRAM_TRACE).Trim() -ceq 'fallback no-answer') 'the program is asked once the lock is free'
+    [IO.Directory]::Delete((Join-Path $scratch 'tickets'), $true)
+    $env:SZA_TICKET_PROGRAM_TRACE = $null
     $records = [IO.File]::ReadAllLines($ledger) | ConvertFrom-Json
     $full = [IO.File]::ReadAllText($first)
     $mixed = [IO.File]::ReadAllText((Join-Path $repo 'PLAN/CASEAA-0002_repair.md'))

@@ -92,6 +92,45 @@ function Test-Parity($State) {
     Test-Change 'projection' '-Id', 'S0004', '-Status', 'Partial' 'fallback projection' -Variables @{ SZA_PQ_NO_PROJECTION = '' ; SZA_PQ_IN_SYNC = '' ; SZA_SKIP_RELEASE_QUEUE = '' }
 }
 
+# CANONR-1525: a request that was taken and never answered. A stand-in on the program's pipe takes one request and
+# closes, or answers with an error. A change that cannot be told from a failure on a second run is reported, not repeated.
+function Test-LostAnswer($State) {
+    function Invoke-Lost([string]$Code, [string]$Script, [string[]]$Arguments) {
+        Copy-SzaParityTree $State.Template $State.Program
+        $trace = Join-Path $State.Work 'lost.txt'
+        [IO.File]::Delete($trace)
+        $pipe = [IO.Pipes.NamedPipeServerStream]::new((Get-SzaTicketPipeName), [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte,
+            ([IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]::CurrentUserOnly))
+        $job = Start-ThreadJob {
+            $pipe = $using:pipe
+            $pipe.WaitForConnection()
+            $null = [IO.StreamReader]::new($pipe).ReadLine()
+            if ($using:Code) {
+                $pipe.Write([Text.Encoding]::UTF8.GetBytes('{"v":1,"id":1,"ok":false,"error":{"code":"' + $using:Code + '","message":"stand-in"}}' + "`n"))
+                $pipe.WaitForPipeDrain()
+            }
+            $pipe.Dispose()
+        }
+        try { $run = Invoke-SzaParityRun $State $State.Program $Script $Arguments @{ SZA_TICKET_PROGRAM_TRACE = $trace } }
+        finally { $pipe.Dispose(); $null = $job | Wait-Job -Timeout 5 | Remove-Job -Force }
+        $rows = [IO.File]::ReadAllText("$($State.Program)/PLAN/spec-catalog.jsonl")
+        return @{ Code = $run.Code; Text = $run.Out + $run.Err; Rows = $rows; Way = [IO.File]::Exists($trace) ? [IO.File]::ReadAllText($trace).Trim() : '' }
+    }
+    $log = Join-Path $State.Portfolio 'tickets/fallback.jsonl'
+    [IO.File]::Delete($log)
+    foreach ($code in '', 'host') {
+        $r = Invoke-Lost $code 'spec_catalog/insert.ps1' @('-Name', 'made-once', '-Slug', 'made-once')
+        Assert-That ($r.Code -eq 1 -and $r.Way -ceq 'lost answer' -and $r.Text -match 'may be made already' -and $r.Rows -notmatch 'made-once') "a lost answer ('$code') to insert is reported: $($r.Code) '$($r.Way)' $($r.Text)"
+    }
+    $r = Invoke-Lost '' 'spec_catalog/update.ps1' @('-Id', 'S0004', '-Status', 'Partial', '-ExpectedStatus', 'In Progress')
+    Assert-That ($r.Code -eq 1 -and $r.Way -ceq 'lost answer') "a lost answer to a guarded change is reported: $($r.Code) '$($r.Way)'"
+    $r = Invoke-Lost '' 'spec_catalog/update.ps1' @('-Id', 'S0004', '-Status', 'Partial')
+    Assert-That ($r.Code -eq 0 -and $r.Way -ceq 'fallback no-answer' -and $r.Rows -match '"S0004"[^\n]*"Partial"') "a lost answer to a plain change is made here: $($r.Code) '$($r.Way)' $($r.Text)"
+    $r = Invoke-Lost 'host-start' 'spec_catalog/insert.ps1' @('-Name', 'made-here', '-Slug', 'made-here')
+    Assert-That ($r.Code -eq 0 -and $r.Way -ceq 'fallback no-answer' -and $r.Rows -match 'made-here') "a warm process that did not start leaves insert to the script: $($r.Code) '$($r.Way)' $($r.Text)"
+    Assert-That ([IO.File]::Exists($log) -and @([IO.File]::ReadAllLines($log)).Count -eq 5) 'every lost answer leaves one line in fallback.jsonl'
+}
+
 function Test-Fallbacks($State) {
     # The release plan, the archive and the projection request have their own cases in pqtickets-write-plan.tests.ps1,
     # the home move and the block links in pqtickets-write-links.tests.ps1.
@@ -104,6 +143,7 @@ function Test-Fallbacks($State) {
     Stop-SzaParityServer $State
     $r = Compare-SzaTicketWrite -State $State -Arguments '-Id', 'S0004', '-Status', 'Partial'
     Assert-That ($r.Way -ceq 'fallback no-answer' -and $r.Differences.Count -eq 0) "a stopped program falls back: '$($r.Way)'"
+    Test-LostAnswer $State
     $State.Server = Start-SzaParityServer $State
 }
 

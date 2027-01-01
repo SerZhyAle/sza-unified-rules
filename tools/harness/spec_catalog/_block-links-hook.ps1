@@ -45,7 +45,7 @@ function Invoke-SzaWarmScript {
             $mutex = [Threading.Mutex]::new($false, (Get-CatalogMutexName))
             try { while ($true) { $mutex.ReleaseMutex() } }
             catch { }
-            finally { $mutex.Dispose() }
+            finally { $mutex.Dispose(); Add-CatalogLockHeld -1000 }
         }
         $domain.SetData('SzaCommandTimingDepth', $depth)
         $domain.SetData('SzaCommandTimer', $timer)

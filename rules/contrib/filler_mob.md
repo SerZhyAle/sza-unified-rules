@@ -20,7 +20,7 @@ Public and released: Google Play (production), GitHub Releases, a SourceForge mi
 - **Channels + listing files.** Google Play (phone and watch in one listing), GitHub Releases (signed phone and watch APKs with `.sha256`) and SourceForge, the last two since the owner's reversal of 2026-11-22 (FILLER-0061). The stamp's `channels` lists `github` and `play` only. Listing sources `docs/play/PLAY_LISTING*.md` in thirteen languages (`tools/locale/locales.json`), `PLAY_DATA_SAFETY.md`, screenshots; icon and feature graphic are render targets of `tools/store/render-store-assets.ps1`.
 - **Frozen anchors.** Application id `com.sza.filler` for both apps; the debug variant adds `.debug`. Play App Signing with the product's own app signing key plus a separate upload key (the upload key also signs the GitHub APKs); both keys exist since 2026-11-17 under `P:\ANDROID\Filler_credentials`, outside the tree, and are registered for Android developer verification. License MIT. Store name "Filler: Fill Storage Space".
 - **Editions + parity mechanism.** None - single edition, `shapes: []`, `editions: []`, no flavor. Parity with FastMediaSorter's Filler is tracked by the committed port ledger `docs/port-ledger.jsonl` with a SHA-256 drift check (`tools/port-ledger`, `PORT-LEDGER` 0.1) and `docs/SPECIFICATION_SYNC_MODEL.md`.
-- **Permissions.** No `INTERNET`. The manifests declare foreground service (`dataSync`), notifications, wake lock, boot-completed and `ACCESS_NETWORK_STATE`; the stamp has `sensitiveAccess: false`.
+- **Permissions.** No `INTERNET`. The manifests declare foreground service (`dataSync`), notifications and wake lock, the phone also boot-completed; the `ACCESS_NETWORK_STATE` that WorkManager merges is removed. The stamp has `sensitiveAccess: false`.
 
 ## Channel-matrix rows (this project)
 
@@ -57,6 +57,21 @@ The generic rows of CHANNEL_MATRIX need no change.
 
 ### No delta
 INVARIANTS, NEW_PROJECT_CHECKLIST, DEVELOPMENT section 8, SECURITY_AND_PRIVACY.
+
+## Vision scenarios
+
+Answered by filler-mob:FILLER-0282 on 2027-01-01. Filler stays outside the circle: no link, no account, no network. Its part is the
+free space of the device it runs on, and it meets two devices of one person only as a phone and the watch on the wrist. Filling a
+linked device from afar belongs to FMS Android, which carries the same Filler.
+
+- **Before a trip I fill the free space of my phone and my watch, put the phone on the charger and am told when it is done.**
+  Devices: phone, watch. Level: `gap`. Proof: both apps fill with the screen dark and delete what they wrote (phone
+  `ManualFillService.kt`, watch `FillerRunService.kt`); the background fill of the phone was not tried on a device yet. Missing:
+  neither app says that a fill has ended, filler-mob:FILLER-0289.
+- **At night my old videos move from the phone to the computer at home, and the space they left is filled once and freed again.**
+  Devices: phone, home computer. Level: `listed`. Proof: fms-a: `file-operations.scheduled-operations-over-exchange-and-drive` and
+  `file-operations.scheduled-fill-free-space`, or Filler's own schedule for the second half. Weak place: the two start times do not
+  know of each other, so a long move can still be running when the fill begins.
 
 ## Open questions for the owner
 

@@ -79,7 +79,7 @@ function Clear-HeldCatalogLock {
     $mutex = [Threading.Mutex]::new($false, (Get-CatalogMutexName))
     try { while ($true) { $mutex.ReleaseMutex() } }
     catch { }
-    finally { $mutex.Dispose() }
+    finally { $mutex.Dispose(); Add-CatalogLockHeld -1000 }
 }
 
 function Invoke-Change($Request) {

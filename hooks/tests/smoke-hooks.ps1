@@ -94,6 +94,13 @@ function Invoke-Case {
     }
 }
 
+# A Russian console (866) decodes a UTF-8 payload wrongly; the guards must read a non-ASCII path or text all the same.
+function Invoke-In866([scriptblock]$Cases) {
+    $page = [Console]::InputEncoding
+    try { [Console]::InputEncoding = [Text.Encoding]::GetEncoding(866); . $Cases }
+    finally { [Console]::InputEncoding = $page }
+}
+
 function Bash-Payload([string]$command) {
     return (@{ tool_name = 'Bash'; tool_input = @{ command = $command } } | ConvertTo-Json -Compress)
 }
@@ -358,11 +365,38 @@ $docsRepo = Join-Path ([System.IO.Path]::GetTempPath()) ('sza-docs-' + [guid]::N
 try {
     Ensure-SmokeDir (Join-Path $docsRepo 'PLAN')
     Write-SmokeUtf8 (Join-Path $docsRepo '.sza-profile.json') '{"version":"1","projectName":"d","publishedDocs":{"paths":["site/"],"scripts":["tools/shot.ps1"]}}'
-    function Docs-Payload([string]$tool, [hashtable]$in) { @{ tool_name = $tool; tool_input = $in; cwd = $docsRepo } | ConvertTo-Json -Compress }
+    function Docs-Payload([string]$tool, [hashtable]$in) { @{ tool_name = $tool; tool_input = $in; cwd = $docsRepo } | ConvertTo-Json -Compress -Depth 5 }
     Invoke-Case 'published page edit - refused'    'guard-docs.ps1' (Docs-Payload 'Edit' @{ file_path = (Join-Path $docsRepo 'site/a.html') }) 2 -MustContain 'Release note'
     Invoke-Case 'source edit - allowed'            'guard-docs.ps1' (Docs-Payload 'Edit' @{ file_path = (Join-Path $docsRepo 'src/a.cs') }) 0 -MustBeSilent
     Invoke-Case 'picture script run - refused'     'guard-docs.ps1' (Docs-Payload 'PowerShell' @{ command = 'pwsh -File tools/shot.ps1' }) 2
     Invoke-Case 'reading a published page'         'guard-docs.ps1' (Docs-Payload 'Bash' @{ command = 'cat site/a.html' }) 0 -MustBeSilent
+
+    Ensure-SmokeDir (Join-Path $docsRepo 'site')
+    Write-SmokeUtf8 (Join-Path $docsRepo 'site/a.html') 'a'
+    $page = Join-Path $docsRepo 'site/a.html'
+    $code = Join-Path $docsRepo 'src/a.cs'
+    $wt = 'mcp__filedo__write_text'
+    $rt = 'mcp__filedo__replace_text'
+    $pairs = @(@{ old = 'a'; new = 'b' })
+    Invoke-Case 'write_text published - refused'        'guard-docs.ps1' (Docs-Payload $wt @{ path = $page; text = 'x' }) 2 -MustContain 'Release note'
+    Invoke-Case 'write_text relative - refused'         'guard-docs.ps1' (Docs-Payload $wt @{ path = 'site/b.html'; text = 'x' }) 2
+    Invoke-Case 'write_text source - allowed'           'guard-docs.ps1' (Docs-Payload $wt @{ path = $code; text = 'x' }) 0 -MustBeSilent
+    Invoke-Case 'write_text writes, one page - refused' 'guard-docs.ps1' (Docs-Payload $wt @{ writes = @(@{ path = $code; text = 'x' }, @{ path = $page; text = 'x' }) }) 2
+    Invoke-Case 'write_text writes, sources - allowed'  'guard-docs.ps1' (Docs-Payload $wt @{ writes = @(@{ path = $code; text = 'x' }) }) 0 -MustBeSilent
+    Invoke-Case 'write_text on a host - allowed'        'guard-docs.ps1' (Docs-Payload $wt @{ host = 'BOX1'; path = $page; text = 'x' }) 0 -MustBeSilent
+    Invoke-Case 'replace_text published - refused'      'guard-docs.ps1' (Docs-Payload $rt @{ paths = @($code, $page); pairs = $pairs }) 2 -MustContain 'Release note'
+    Invoke-Case 'replace_text wildcard - refused'       'guard-docs.ps1' (Docs-Payload $rt @{ paths = @('site/*.html'); pairs = $pairs }) 2
+    Invoke-Case 'replace_text source - allowed'         'guard-docs.ps1' (Docs-Payload $rt @{ paths = @($code); pairs = $pairs }) 0 -MustBeSilent
+    Invoke-Case 'replace_text dry run - allowed'        'guard-docs.ps1' (Docs-Payload $rt @{ paths = @($page); pairs = $pairs; 'dry-run' = $true }) 0 -MustBeSilent
+    Invoke-Case 'replace_text on a host - allowed'      'guard-docs.ps1' (Docs-Payload $rt @{ host = 'BOX1'; paths = @($page); pairs = $pairs }) 0 -MustBeSilent
+
+    $docsRu = Join-Path $docsRepo 'репо Ж'
+    Ensure-SmokeDir $docsRu
+    Write-SmokeUtf8 (Join-Path $docsRu '.sza-profile.json') '{"version":"1","projectName":"r","publishedDocs":{"paths":["guide/"]}}'
+    Invoke-In866 {
+        Invoke-Case '866: Edit in a Cyrillic folder - refused'       'guard-docs.ps1' (Docs-Payload 'Edit' @{ file_path = (Join-Path $docsRu 'guide/a.md') }) 2
+        Invoke-Case '866: write_text in a Cyrillic folder - refused' 'guard-docs.ps1' (Docs-Payload $wt @{ path = (Join-Path $docsRu 'guide/a.md'); text = 'x' }) 2
+    }
 }
 finally { Remove-SmokePath $docsRepo }
 
@@ -388,6 +422,30 @@ try {
     Invoke-Case 'domain-scope: Agy deny'              'guard-domain-scope.ps1' (Dom-AgyPayload 'edit_file' (Join-Path $domRepo 'b/x.cs')) 2 -MustContain 'REFUSED (sza domain scope)'
     Invoke-Case 'domain-scope: Claude exempt PLAN/'   'guard-domain-scope.ps1' (Dom-ClaudePayload 'Edit' (Join-Path $domRepo 'PLAN/t.md')) 0 -MustBeSilent
     Invoke-Case 'domain-scope: Agy exempt PLAN/'      'guard-domain-scope.ps1' (Dom-AgyPayload 'write_file' (Join-Path $domRepo 'PLAN/t.md')) 0 -MustBeSilent
+
+    function Dom-FileDoPayload([string]$tool, [hashtable]$in) { @{ tool_name = "mcp__filedo__$tool"; tool_input = $in; cwd = $domRepo } | ConvertTo-Json -Compress -Depth 5 }
+    $inA = Join-Path $domRepo 'a/x.cs'
+    $inB = Join-Path $domRepo 'b/x.cs'
+    Write-SmokeUtf8 $inB 'x'
+    $pairs = @(@{ old = 'x'; new = 'y' })
+    Invoke-Case 'domain-scope: write_text in-scope'        'guard-domain-scope.ps1' (Dom-FileDoPayload 'write_text' @{ path = $inA; text = 'x' }) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: write_text deny'            'guard-domain-scope.ps1' (Dom-FileDoPayload 'write_text' @{ path = 'b/x.cs'; text = 'x' }) 2 -MustContain 'REFUSED (sza domain scope)'
+    Invoke-Case 'domain-scope: writes in-scope'            'guard-domain-scope.ps1' (Dom-FileDoPayload 'write_text' @{ writes = @(@{ path = $inA; text = 'x' }) }) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: writes, one outside'        'guard-domain-scope.ps1' (Dom-FileDoPayload 'write_text' @{ writes = @(@{ path = $inA; text = 'x' }, @{ path = $inB; text = 'x' }) }) 2 -MustContain 'b/x.cs'
+    Invoke-Case 'domain-scope: replace_text in-scope'      'guard-domain-scope.ps1' (Dom-FileDoPayload 'replace_text' @{ paths = @($inA); pairs = $pairs }) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: replace_text deny'          'guard-domain-scope.ps1' (Dom-FileDoPayload 'replace_text' @{ paths = @($inA, $inB); pairs = $pairs }) 2 -MustContain 'b/x.cs'
+    Invoke-Case 'domain-scope: replace_text wildcard deny' 'guard-domain-scope.ps1' (Dom-FileDoPayload 'replace_text' @{ paths = @('?/x.cs'); pairs = $pairs }) 2 -MustContain 'b/x.cs'
+    Invoke-Case 'domain-scope: replace_text dry run'       'guard-domain-scope.ps1' (Dom-FileDoPayload 'replace_text' @{ paths = @($inB); pairs = $pairs; 'dry-run' = $true }) 0 -MustBeSilent
+    Invoke-Case 'domain-scope: FileDO on a host'           'guard-domain-scope.ps1' (Dom-FileDoPayload 'write_text' @{ host = 'BOX1'; path = $inB; text = 'x' }) 0 -MustBeSilent
+
+    $domRu = Join-Path $domRepo 'репо Ж'
+    Ensure-SmokeDir $domRu
+    Write-SmokeUtf8 (Join-Path $domRu '.sza-profile.json') (Read-SmokeUtf8 (Join-Path $domRepo '.sza-profile.json'))
+    $env:SZA_PROJECT_ROOT = $domRu
+    Invoke-In866 {
+        Invoke-Case '866: domain-scope, Cyrillic folder - refused' 'guard-domain-scope.ps1' (Dom-FileDoPayload 'write_text' @{ path = (Join-Path $domRu 'b/x.cs'); text = 'x' }) 2 -MustContain 'b/x.cs'
+        Invoke-Case '866: domain-scope, Cyrillic folder - allowed' 'guard-domain-scope.ps1' (Dom-FileDoPayload 'write_text' @{ path = (Join-Path $domRu 'a/x.cs'); text = 'x' }) 0 -MustBeSilent
+    }
 }
 finally {
     if ($null -eq $prevDomAllowed) { Remove-Item Env:SZA_PASS_ALLOWED_DOMAINS -ErrorAction SilentlyContinue } else { $env:SZA_PASS_ALLOWED_DOMAINS = $prevDomAllowed }
@@ -449,6 +507,52 @@ try {
 
     # Non-adopter (no .sza-canon.json) is untouched.
     Invoke-Case 'CLAUDE.md > 40k in non-adopter - silent' 'guard-rules-budget.ps1' (Write-Payload $strangerClaude $s41k) 0 -MustBeSilent
+
+    function FileDo-Payload([string]$tool, [hashtable]$in) { @{ tool_name = "mcp__filedo__$tool"; tool_input = $in; cwd = $budgetAdopter } | ConvertTo-Json -Compress -Depth 5 }
+    function Wt([hashtable]$in) { FileDo-Payload 'write_text' $in }
+    function Rt([string]$path, [string]$old, [string]$new, [hashtable]$more = @{}) {
+        FileDo-Payload 'replace_text' (@{ paths = @($path); pairs = @(@{ old = $old; new = $new; expect = 'all' }) } + $more)
+    }
+    $refused = 'REFUSED (sza rules budget)'
+    $b41k = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s41k))
+    Write-SmokeUtf8 $claudeMd ('x' * 1000)
+    Invoke-Case 'write_text > 40k - refused'          'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = $s41k; mode = 'replace' }) 2 -MustContain $refused
+    Invoke-Case 'write_text relative > 40k - refused' 'guard-rules-budget.ps1' (Wt @{ path = 'CLAUDE.md'; text = $s41k; mode = 'replace' }) 2
+    Invoke-Case 'write_text base64 > 40k - refused'   'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; base64 = $b41k; mode = 'replace' }) 2
+    Invoke-Case 'write_text <= 20k - silent'          'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = $s5k; mode = 'replace' }) 0 -MustBeSilent
+    Invoke-Case 'write_text > 20k - warns'            'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = $s25k; mode = 'replace' }) 0 -MustContain 'over the 20000 budget'
+    Invoke-Case 'write_text writes, one > 40k'        'guard-rules-budget.ps1' (Wt @{ writes = @(@{ path = $repoMem; text = 'x'; mode = 'replace' }, @{ path = $agentsMd; text = $s41k }) }) 2 -MustContain 'AGENTS.md'
+    Invoke-Case 'write_text writes, small - silent'   'guard-rules-budget.ps1' (Wt @{ writes = @(@{ path = $agentsMd; text = $s5k }) }) 0 -MustBeSilent
+    Invoke-Case 'write_text on a host - silent'       'guard-rules-budget.ps1' (Wt @{ host = 'BOX1'; path = $claudeMd; text = $s41k }) 0 -MustBeSilent
+    Invoke-Case 'write_text memory > 8k - warns'      'guard-rules-budget.ps1' (Wt @{ path = $claudeMem; text = $s9k }) 0 -MustContain 'sza memory budget'
+    Write-SmokeUtf8 $claudeMd ('x' * 39000)
+    Invoke-Case 'write_text append past 40k - refused' 'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = $s5k; mode = 'append' }) 2
+    Invoke-Case 'write_text append under 40k - warns'  'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = 'one line'; mode = 'append' }) 0 -MustContain 'over the 20000 budget'
+
+    Write-SmokeUtf8 $claudeMd (('TOK' * 100) + ('z' * 39600))
+    Invoke-Case 'replace_text pushing > 40k - refused' 'guard-rules-budget.ps1' (Rt $claudeMd 'TOK' 'LONGTOKEN') 2 -MustContain $refused
+    Invoke-Case 'replace_text regex > 40k - refused'   'guard-rules-budget.ps1' (Rt $claudeMd '(T)(OK)' '$1$2$2$2$2' @{ regex = $true }) 2
+    Invoke-Case 'replace_text wildcard - refused'      'guard-rules-budget.ps1' (Rt (Join-Path $budgetAdopter 'CLAUDE.m?') 'TOK' 'LONGTOKEN') 2
+    Invoke-Case 'replace_text shrink - allowed'        'guard-rules-budget.ps1' (Rt $claudeMd 'TOK' 'T') 0 -MustBeSilent
+    Invoke-Case 'replace_text dry run - silent'        'guard-rules-budget.ps1' (Rt $claudeMd 'TOK' 'LONGTOKEN' @{ 'dry-run' = $true }) 0 -MustBeSilent
+    Invoke-Case 'replace_text on a host - silent'      'guard-rules-budget.ps1' (Rt $claudeMd 'TOK' 'LONGTOKEN' @{ host = 'BOX1' }) 0 -MustBeSilent
+    # 39,998 characters in CRLF lines: the added line break is written as CRLF too.
+    Write-SmokeUtf8 $claudeMd (('a' + "`r`n") + ('z' * 39995))
+    Invoke-Case 'replace_text CRLF break > 40k - refused' 'guard-rules-budget.ps1' (Rt $claudeMd "a`n" "a`nb`n") 2 -MustContain '40001'
+
+    # line-endings changes the size on disk: crlf adds one character per line, auto follows the file.
+    $lines100 = "q`n" * 100
+    Invoke-Case 'write_text crlf > 40k - refused' 'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = ("q`n" * 15000); mode = 'replace'; 'line-endings' = 'crlf' }) 2 -MustContain '45000'
+    Write-SmokeUtf8 $claudeMd (('a' + "`r`n") + ('z' * 39777))
+    Invoke-Case 'write_text append, auto on CRLF - refused' 'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = $lines100; mode = 'append'; 'line-endings' = 'auto' }) 2 -MustContain '40080'
+    Write-SmokeUtf8 $claudeMd (('a' + "`n") + ('z' * 39778))
+    Invoke-Case 'write_text append, auto on LF - warns'     'guard-rules-budget.ps1' (Wt @{ path = $claudeMd; text = $lines100; mode = 'append'; 'line-endings' = 'auto' }) 0 -MustContain '39980'
+
+    Write-SmokeUtf8 $claudeMd ('Правило - раз.' + ('z' * 39000))
+    Invoke-In866 {
+        Invoke-Case '866: replace_text by a Cyrillic anchor > 40k - refused' 'guard-rules-budget.ps1' (Rt $claudeMd 'Правило - раз.' ('Правило - раз.' + ('я' * 5000))) 2 -MustContain '44014'
+        Invoke-Case '866: write_text, Cyrillic counted by character'         'guard-rules-budget.ps1' (Wt @{ path = $agentsMd; text = ('я' * 25000); mode = 'replace' }) 0 -MustContain '25000'
+    }
 
     # Memory indexes warn over 8,000 characters and never refuse; shrinking stays silent.
     Invoke-Case '.claude memory MEMORY.md > 8k - warns'   'guard-rules-budget.ps1' (Write-Payload $claudeMem $s9k) 0 -MustContain 'sza memory budget'

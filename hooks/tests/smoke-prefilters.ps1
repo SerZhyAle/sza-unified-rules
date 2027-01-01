@@ -170,15 +170,32 @@ try {
     $env:SZA_DOCS_PWSH = 'echo STARTED'
     $env:CLAUDE_PROJECT_DIR = $docsRepo
     $sh = (Join-Path $hooksDir 'prefilter-docs.sh').Replace('\', '/')
+    $docsOther = Join-Path $docsRepo 'other'
+    Ensure-PrefilterDir $docsOther
+    Write-PrefilterUtf8 (Join-Path $docsOther '.sza-profile.json') '{"publishedDocs":{"paths":["guide/"]}}'
+    $bigRows = @(1..4 | ForEach-Object { [ordered]@{ text = ('some "quoted" line' + "`n") * 4000; path = (Join-Path $docsRepo "src\f$_.txt") } })
     foreach ($c in @(
+            @('docs: write_text path', @{ path = (Join-Path $docsRepo 'site\a.html'); text = 'x' }, 'match'),
+            @('docs: write_text relative path', @{ path = 'site/a.html'; text = 'x' }, 'match'),
+            @('docs: write_text writes, second repository', @{ writes = @(@{ path = (Join-Path $docsRepo 'src\a.cs') }, @{ path = (Join-Path $docsOther 'guide\a.md') }) }, 'match'),
+            @('docs: replace_text paths, [ ] in a name', @{ paths = @((Join-Path $docsRepo 'src\[id]\a.cs'), (Join-Path $docsOther 'guide\a.md')); pairs = @() }, 'match'),
+            @('docs: write_text outside the paths', @{ path = (Join-Path $docsRepo 'src\a.cs'); text = 'x' }, 'nomatch'),
+            @('docs: replace_text outside the paths', @{ paths = @((Join-Path $docsRepo 'src\a.cs')); pairs = @() }, 'nomatch'),
             @('docs: edit of a listed path', @{ file_path = (Join-Path $docsRepo 'site\a.html') }, 'match'),
             @('docs: wildcard entry', @{ file_path = (Join-Path $docsRepo 'README.ru.md') }, 'match'),
             @('docs: listed script run', @{ command = 'pwsh -File tools\shot.ps1' }, 'match'),
             @('docs: edit outside the paths', @{ file_path = (Join-Path $docsRepo 'src\a.cs') }, 'nomatch'),
-            @('docs: ordinary command', @{ command = 'git status' }, 'nomatch'))) {
+            @('docs: ordinary command', @{ command = 'git status' }, 'nomatch'),
+            @('docs: replace_text wildcard for a folder', @{ paths = @((Join-Path $docsRepo 's*\a.html')); pairs = @() }, 'match'),
+            @('docs: relative path, cwd inside the folder', @{ path = 'a.html'; text = 'x' }, 'match', (Join-Path $docsRepo 'site')),
+            # Ordered: the long text stands before the path, and the last path is 300 KB away from the first.
+            @('docs: 300 KB, last row published', @{ writes = @($bigRows + [ordered]@{ text = 'x'; path = (Join-Path $docsRepo 'site\a.html') }) }, 'match'),
+            @('docs: 300 KB, nothing published', @{ writes = $bigRows }, 'nomatch'))) {
         $script:cases++
-        $out = (@{ tool_name = 'Edit'; tool_input = $c[1] } | ConvertTo-Json -Compress) | & $bash $sh 2>&1
-        $actual = if (($out -join ' ') -match 'STARTED') { 'match' } else { 'nomatch' }
+        $json = @{ tool_name = 'Edit'; cwd = $(if ($c.Count -gt 3) { $c[3] } else { $docsRepo }); tool_input = $c[1] } | ConvertTo-Json -Compress -Depth 5
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $out = $json | & $bash $sh 2>&1
+        $actual = if ($clock.Elapsed.TotalSeconds -gt 6) { 'slow' } elseif (($out -join ' ') -match 'STARTED') { 'match' } else { 'nomatch' }
         if ($actual -eq $c[2]) { Write-Host ("PASS  {0,-52} {1}" -f $c[0], $actual) }
         else { Write-Host ("FAIL  {0,-52} expected: {1} | actual: {2}" -f $c[0], $c[2], $actual); $script:failures++ }
     }
@@ -282,6 +299,14 @@ Assert-Case 'AGENTS.md write'                 $budgetPat (EditJson 'P:/repo/AGEN
 Assert-Case 'GEMINI.md write'                 $budgetPat (EditJson 'P:/repo/GEMINI.md') 'match'
 Assert-Case '.claude memory MEMORY.md write'  $budgetPat (EditJson 'C:/Users/me/.claude/projects/p/memory/MEMORY.md') 'match'
 Assert-Case 'repo memory/MEMORY.md write'     $budgetPat (EditJson 'P:/repo/memory/MEMORY.md') 'match'
+
+function FileDoJson([string]$tool, [hashtable]$in) {
+    return (@{ tool_name = "mcp__filedo__$tool"; tool_input = $in } | ConvertTo-Json -Compress -Depth 5)
+}
+Assert-Case 'write_text CLAUDE.md'            $budgetPat (FileDoJson 'write_text' @{ path = 'P:/repo/CLAUDE.md'; text = 'x' }) 'match'
+Assert-Case 'write_text writes AGENTS.md'     $budgetPat (FileDoJson 'write_text' @{ writes = @(@{ path = 'P:/repo/AGENTS.md'; text = 'x' }) }) 'match'
+Assert-Case 'replace_text GEMINI.md'          $budgetPat (FileDoJson 'replace_text' @{ paths = @('P:/repo/GEMINI.md') }) 'match'
+Assert-Case 'write_text source file'          $budgetPat (FileDoJson 'write_text' @{ path = 'P:/repo/src/app.cs'; text = 'x' }) 'nomatch'
 
 Write-Host '--- guard-rules-budget pre-filter (must SKIP: ordinary files) ---'
 Assert-Case 'README.md write'                 $budgetPat (EditJson 'P:/repo/README.md') 'nomatch'
@@ -576,9 +601,22 @@ Assert-Case 'plain adb dumpsys audio'         $guiPat (Json 'adb shell dumpsys a
 
 # ------------------------------------------------------- the domain-scope guard: env-var pre-filter
 
-$domGroup = @($registered.hooks.PreToolUse | Where-Object { $_.matcher -eq 'Edit|Write' })
+# The three write guards: Edit, Write and the two FileDO text calls reach them; no read does.
+foreach ($script in @('prefilter-docs.sh', 'guard-domain-scope.ps1', 'guard-rules-budget.ps1')) {
+    $matcher = [string](@($registered.hooks.PreToolUse | Where-Object { @($_.hooks.command) -like "*$script*" })[0].matcher)
+    foreach ($row in @(
+            @('Edit', $true), @('Write', $true), @('mcp__filedo__write_text', $true), @('mcp__filedo__replace_text', $true),
+            @('Read', $false), @('mcp__filedo__read_text', $false), @('mcp__filedo__find_text', $false))) {
+        $cases++
+        $label = "$script matcher $(if ($row[1]) { 'takes' } else { 'skips' }) $($row[0])"
+        if (($row[0] -cmatch "^(?:$matcher)`$") -eq $row[1]) { Write-Host "PASS  $label" }
+        else { $failures++; Write-Host "FAIL  $label ($matcher)" }
+    }
+}
+
+$domGroup = @($registered.hooks.PreToolUse | Where-Object { @($_.hooks.command) -like '*guard-domain-scope.ps1*' })
 $domCmd = @($domGroup | ForEach-Object { $_.hooks } | Where-Object { $_.command -like '*guard-domain-scope.ps1*' } | Select-Object -First 1 -ExpandProperty command)
-if (-not $domCmd) { Cannot-Verify 'no Edit|Write PreToolUse registration invokes guard-domain-scope.ps1' }
+if (-not $domCmd) { Cannot-Verify 'no PreToolUse registration invokes guard-domain-scope.ps1' }
 if ($domCmd -notmatch 'test\s+-n\s+"\$SZA_PASS_ALLOWED_DOMAINS"') {
     Cannot-Verify 'guard-domain-scope registration does not pre-filter on test -n "$SZA_PASS_ALLOWED_DOMAINS"'
 }

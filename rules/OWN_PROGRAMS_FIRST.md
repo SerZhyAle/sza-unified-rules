@@ -6,10 +6,14 @@ A step they cannot do is done natively at once, and the shortcoming becomes a ti
 
 ## 1. Order of choice
 
-1. **Owner's program first.** Prefer the installed release CLI of the owner's product over system commands,
-   window automation or one-off scripts. Never run an in-development build for routine work in other projects.
+1. **Owner's program first, for every function it has** (owner order 2027-01-01). A step the installed release can do
+   is done by it, ahead of system commands, cmdlets, .NET calls, the agent's own built-in tools, window automation and
+   one-off scripts. It holds inside a PowerShell command and a throwaway script too: PowerShell starts a program or a
+   script and does what FileDO has no function for. Waiting (`wait`, no `Start-Sleep` loop), reading a log, searching,
+   testing a path, listing and reading JSON (`data`) are FileDO calls beside it. Never run an in-development build for
+   routine work in other projects.
    - **FileDO** for files, disks, archives, backups, disk index, history, system/administrator facts, and the power
-     state of a computer (shut down, restart, sleep, hibernate, screen off, wake; §8 recipe 3).
+     state of a computer (§8 recipe 3).
    - **CyrFlip** for the screen, windows and pictures (pictures and video of them, reading and pressing controls,
      typing, picture work), keyboard layout and text conversion, and the Windows settings it has verbs for: volume,
      brightness, temporary desktop look, keep-awake, screen lock. A setting it has no verb for (registry, services,
@@ -22,27 +26,23 @@ A step they cannot do is done natively at once, and the shortcoming becomes a ti
      picture file); windows, controls and pixels are CyrFlip's. Input and screenshots for a check run on the stage
      machine ([TESTING_AND_QA.md](TESTING_AND_QA.md)), and the owner's PC is never locked, restarted or shut down
      without their word.
-2. **Fallback with one-line reason.** When the program has no matching command, refuses, or is not running,
-   finish the step with the usual tool and state which of those three applied in one line. Nothing is blocked and
-   nothing waits for a fix.
+2. **Fallback with one-line reason.** Look first: the MCP functions of the session, `help` of `more`, `file_tools`,
+   `os_query` and the other action functions, then `filedo commands --compact` once (every command of the installed
+   build with its options). When the program has no matching command, refuses, or is not running, finish the step with
+   the usual tool and state which of those three applied in one line. Nothing waits for a fix.
 3. **Owner switches stay off.** Never enable a permission, grant or command switch (`setup allow-commands`,
    remote-control grants) on the owner's behalf.
-4. **Deliberate script migration and native fallbacks.** Existing build, release and test scripts are not rewritten
-   silently outside scope; deliberate migration of checked-in scripts happens under tracked migration tickets
-   while preserving bootstrap scripts (such as building `filedo` before a binary exists) and clean native
-   fallbacks when `filedo.exe` is absent (for example on CI runners) or lacks the requested operation.
-5. **Speed is not a condition; only equality is.** Owner order 2026-12-23: adoption does not wait for a speed gain.
-   A slower FileDO answer stays on FileDO and gets a `filedo` ticket with command, timings, and output (§4).
-   Only a wrong or materially different answer keeps the native tool (§3); the older "a slower step goes back" wording of `CANONR-0738` is withdrawn.
+4. **Checked-in scripts move by ticket.** Existing build, release and test scripts are not rewritten outside scope; a
+   migration ticket does it and keeps bootstrap scripts (building `filedo` before a binary exists) and native fallbacks
+   where `filedo.exe` is absent (CI runners) or lacks the operation.
+5. **Speed is not a condition; only equality is.** A slower FileDO answer stays on FileDO and gets a `filedo` ticket
+   with command, timings, and output (§4). Only a wrong or materially different answer keeps the native tool (§3).
 
 ## 2. Quick command table
 
-Short enough to read at session start. Grows as approved wishes ship.
-
 Every FileDO operation accepts `--json` for one machine-readable answer line (verdict, exit code, reason, numbers;
-never prompts). This table holds the everyday steps, not all of them: before a native command or a script for a step
-that is not here, run `filedo commands --compact` once - every command of the installed build with its options, one line
-each - then `filedo <command> --help`. MCP also has `checksum`, `file_info`, `replace_text`, `copy_batch`, `move_batch` (many
+never prompts). This table holds the everyday steps, not all of them: for any other
+look as §1 item 2 says, then `filedo <command> --help`. MCP also has `checksum`, `file_info`, `replace_text`, `copy_batch`, `move_batch` (many
 pairs, exact paths) and `background_run` (reads a call made with `background: true`). Traps: never run bare `filedo` (opens the FileDO window); a bare one-letter path is a drive for `list`,
 `sizes`, `hash`, `text-info` and `wait` (`a` -> `A:\`), but a folder for `copy` and `compare` (write `.\a`).
 
@@ -57,8 +57,8 @@ pairs, exact paths) and `background_run` (reads a call made with `background: tr
 | Delete, move and undo | `filedo delete <target>.. --yes --json`; `filedo move <src>.. <dst> [--replace] [--exact] --yes --json`; `filedo undo [list \| <runId>] --json` | Moves to Windows Recycle Bin and returns `runId` for `filedo undo <runId>` |
 | Read or append in a zip | MCP `read_archive(path, entry[])`; `filedo archive list\|test <zip> --json`; `filedo archive extract <zip> --entry <path> (--out <file>\|--text\|--base64) [--no-undo] --json`; `filedo archive add <zip> <file>.. [--create] --json` | `.msix`, `.aab`, `.apk` too; names are case-sensitive |
 | Search text (instead of Grep, `rg`, `grep`, `Select-String`) | MCP `find_text(paths, pattern[], regex?, ignore-case?, multiline?, context?, before?, after?, name?, type?, gitignore?, exclude?, exclude-line?, files-only?, count?, only-matching?, max-matches?, offset?, max-line-chars?, compact?)`; `filedo find-text <path>.. --pattern <text>` takes the same options with `--` | Start with `compact: true` and `max-line-chars: 200`: each file once, hits as `line:column: text`. .NET regex. Git-ignored folders are searched too unless `gitignore: true`. `type` takes ripgrep names (`ts`, `py`, `ps1`, `md`); `count` gives numbers per file. Page by page: `offset: 0` with `max-matches` first, then the next `offset`; without `offset` a capped answer has no fixed order |
-| Read part of a text (instead of `cat`, `sed -n`, `cut`, `grep -v`, `Get-Content`) | MCP `read_text(files=[{path, lines?}], head?, tail?, include-line?, exclude-line?, regex?, max-line-chars?, compact?)`; `filedo read-text` takes the same options | Many files or ranges in one call; the built-in `Read` stays for pictures, PDF and before `Edit` |
-| Read, write or replace text | `filedo read-text <file>.. [--keep-eol] [--base64] [--only text\|lines] --json`; `filedo write-text <file> (--text <s>\|--stdin) [--replace\|--append] [--encoding <n>] [--bom] --json`; `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json> \| --insert-after\|--insert-before\|--append \| --delete-lines <from>-<to> \| --plan <file\|->) [--expect <N\|all>] [--dry-run] --json` | Keeps encoding, BOM, EOLs; atomic writes, count/shrink/binary guards |
+| Read part of a text (instead of `cat`, `sed -n`, `cut`, `grep -v`, `Get-Content`) | MCP `read_text(files=[{path, lines?}], head?, tail?, include-line?, exclude-line?, regex?, max-line-chars?, compact?)`; `filedo read-text` takes the same options | Many files or ranges in one call; the built-in `Read` stays for pictures, PDF and notebooks |
+| Write or replace text (instead of `Edit`, `Write`, `Set-Content`) | MCP `write_text`, `replace_text(paths, pairs=[{old,new,expect}])`; `filedo read-text <file>.. [--keep-eol] [--base64] [--only text\|lines] --json`; `filedo write-text <file> (--text <s>\|--stdin) [--replace\|--append] [--encoding <n>] [--bom] --json`; `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json> \| --insert-after\|--insert-before\|--append \| --delete-lines <from>-<to> \| --plan <file\|->) [--expect <N\|all>] [--dry-run] --json` | Keeps encoding, BOM, EOLs; atomic writes, count/shrink/binary guards |
 | Find a ticket, its blockers or what it waits for, all projects | `pqtickets search <words> [--project <key>] [--status <s>\|open]`, `chain <key>:<id>`, `now <key>:<id>`, `get <key>:<id>`, `[--json]` | Read-only, starts the store itself (10 s); no answer or no program: read the ledgers |
 | Encoding and line endings | `filedo text-info <path>.. [--only-mixed] [--only-issues] --json` | Read-only report of encoding, BOM, line endings, mixed EOLs and broken characters |
 | Wait instead of sleep | `filedo wait [<path>] (--exists\|--absent\|--stable\|--unlocked\|--contains <text> \| --pid <N> \| --name <program> \| --device <text> \| --port <host:port> \| --url <http(s)://..>) --timeout <dur> --json`; `filedo wait --for <dur> --json` | Mandatory `--timeout` (or `--for`); exit 0 met, 2 timed out with last state |
@@ -114,8 +114,9 @@ Operational traps discovered during script migration and live CLI use:
 
 ## 3. What stays with other tools
 
-Version control (`git`, `gh`), compilers and build tools, package managers, the built-in `Read`/`Edit`/`Write` tools,
-web browsers, and low-level `adb` calls for tests stay as they are.
+Version control (`git`, `gh`), compilers and build tools, package managers, web browsers, and low-level `adb` calls for
+tests stay as they are. So does the built-in `Read` for pictures, PDF and notebooks; `Edit` and `Write` serve only where
+`replace_text` and `write_text` are absent or refuse.
 
 Two proven-unequal FileDO exceptions keep the native tool (never stopped by a guard; speed alone is not an exception, §1 item 5):
 
@@ -124,16 +125,14 @@ Two proven-unequal FileDO exceptions keep the native tool (never stopped by a gu
 
 **Text search and listing are FileDO's** (owner, 2026-12-29). `~/.claude/settings.json` denies `Bash`, `Grep` and `Glob`
 on the owner's PC, so a missing tool is intended, not a defect: use `find_text`, `read_text` and `list`. `Monitor` left
-with `Bash`: wait with `filedo wait` or a background PowerShell command. Shell reads and searches (`cat`, `head`,
-`tail`, `sed -n`, `grep`, `rg`, `findstr`, `Get-Content`, `Select-String`) are refused in guard mode.
+with `Bash`: wait with `filedo wait` or a background PowerShell command. Shell reads and searches are
+refused in guard mode.
 
 ## 4. Recording gaps, errors, and friction
 
 Every trouble or shortcoming gets a ticket on first sight (owner, 2026-12-16): a step an owner's program cannot do,
-a slower-than-native answer (owner, 2026-12-23, §1 item 5: include command, timing numbers and output; known slow
-spots `filedo:FILEDO-1115`, `filedo:FILEDO-1108`, `filedo:FILEDO-1116`), an unexpected exit code, malformed JSON, a
-process-vs-JSON `exitCode` mismatch, a missing command or flag, a path/quoting trap, usability friction. Finish the
-step with FileDO when the answer is equal (or natively when unequal, §3); never wait for the fix.
+a slower-than-native answer (§1 item 5), an unexpected exit code, malformed JSON, a process-vs-JSON `exitCode`
+mismatch, a missing command or flag, a path/quoting trap, friction.
 
 - Look for an open ticket in that product's queue (`filedo`, `cyrflip`, `fms-lite` for the Share Manager and the
   exchange client, `fms-web` for the agent client and the server) before filing. One exists: raise the count in the gap list and file nothing.
@@ -177,7 +176,7 @@ The rule travels as one canonical block in `templates/agent-rules.md`, installed
 Code, Codex, Gemini/Antigravity, ZCode, Vibe, Copilot (CLI and VS Code) and Cline by
 `tools/install-agent-rules.ps1` (`-Check` reports any missing or drifted agent).
 
-In a shell, use the CLI commands of §2. With no working shell (absent, denied, or refused by a broken hook) the
+With no working shell (absent, denied, or refused by a broken hook) the
 agent goes on with the MCP functions at once. **When `run_script` is among them, leases, code locks and ticket status
 go through it**: `run_script(action, args?)` starts one script of the list the owner approved, and `data.exitCode` is
 the script's verdict. Renew and release a lease with the `-Handoff <path>` it printed, because the MCP server
@@ -185,8 +184,8 @@ may have no session id. The hooks judge the script as in a shell (`hooks/guard-f
 the function, or with no action for the step, a lock, a lease, a ticket status, a build and a check stay undone and
 are named in the report; the list and its switch are the owner's (§1 item 3).
 An external program with literal arguments and no shell syntax goes to `run_program` (`run_chain` for several), the
-PowerShell tool only for PowerShell itself; the switch is the owner's, and the hooks judge these calls as shell
-commands. Providers that
+PowerShell tool only for PowerShell itself. While the session has neither function, because the owner has not switched
+them on, PowerShell starts the program and nothing more (§1 item 1). The hooks judge these calls as shell commands. Providers that
 support MCP can connect `filedo` (`filedo mcp`, stdio tool server with `--json` parity,
 `APP-COMMANDS` 0.13 item AL; no listening port, same gates and redaction) and the enrolled agent-client as stdio MCP
 servers. With `filedo` MCP tools in the session the order is MCP, CLI, native (§1 item 2):

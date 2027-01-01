@@ -14,8 +14,8 @@ shipped the first public release `v26.1210.1019` on 2026-12-10: public repositor
 new-package PR microsoft/winget-pkgs#502414. `.sza-canon.json` and `repos.json` both say `role: "product"`, and the
 stamp's channels are `github` and `winget`. Microsoft Store / MSIX is out of scope. Also present:
 `Debug.WriteLine`-only logging, run-and-observe at the release tier, and the shipped harness task-flow
-(`tasks/INTIPM-####_<slug>.md`, legacy closed tickets keep `TASK-####`, `.sza-profile.json`,
-`tasks/spec-catalog.jsonl`, `tools/harness.ps1`, `r0`-`r3`, `rs`, `rm`, `rw`).
+(`PLAN/INTIPM-####_<slug>.md`, legacy closed tickets keep `TASK-####`, `.sza-profile.json`,
+`PLAN/spec-catalog.jsonl`, `scripts/harness.ps1`, `r0`-`r3`, `rs`, `rm`, `rw`).
 
 > **Keep this note in the record.** Current facts, edited in place. Never append a dated section to this file,
 > and append nothing under `history/` either: those files are frozen
@@ -64,17 +64,35 @@ Format: Channel | Trigger | Cost | Auth | Signer | Listing source | Frozen ancho
 ## No delta
 
 - **AI_USAGE.md** - CONFIRM.
-- **REPOSITORY_LAYOUT.md** - CONFIRM. `src/`, `publishing/winget/`, `site/`, `docs/` (35 registry records),
-  `tasks/` (gitignored), `temp/` / `tmp/` (gitignored), root `README.md`, `CHANGELOG.md`, `LICENSE`,
+- **REPOSITORY_LAYOUT.md** - CONFIRM. `src/`, `publishing/winget/`, `site/`, `docs/`,
+  `dev/` (registry, contract pointers), `PLAN/` and `temp/` (gitignored), root `README.md`, `CHANGELOG.md`, `LICENSE`,
   `THIRD-PARTY-NOTICES.txt`, `CLAUDE.md`, launchers (`r0`-`r3`, `rs`, `rm`, `rw`). Known warning `SZA-SEC05`
   on `src/UiTokens.vb` (`*token*` glob) is tracked in `INTIPM-0022`.
 - **DEVELOPMENT.md / TESTING_AND_QA.md** - CONFIRM. `Debug.WriteLine`-only logging, ~500-line file budget,
   fast static checks (`build.ps1 check`) between releases, full build / `build.ps1 package` / run-and-observe
-  reserved for release pre-flight (`.sza-profile.json` omits `commands.compileCheck`).
+  reserved for release pre-flight; `commands.compileCheck` in `.sza-profile.json` is `scripts/compile-check.ps1`.
 - **DOCUMENTATION_CONCEPT.md / SITE_CONFIGURATION.md** - CONFIRM. Dedicated static `site/` published via
-  workflow artifact; `docs/DOCUMENT_REGISTRY.jsonl` (35 records); `docs/SECURITY.md` feeds `site/privacy.html`
+  workflow artifact; `dev/DOCUMENT_REGISTRY.jsonl`; `docs/SECURITY.md` feeds `site/privacy.html`
   and `src/AboutPage.vb`.
 - **CONTRACTS.md** - CONFIRM. `PACKAGE-VERSIONING` 0.10 Producer/Consumer; `ipnew.txt` remains private user
-  data (`docs/contracts/NO-ROLE.md`).
+  data (`dev/contracts/NO-ROLE.md`).
 - **WINDOWS_PACKAGING.md / CHANNEL_MATRIX.md** - CONFIRM. Portable `zip` + `portable` WinGet shape with no
   `Scope` or `Dependencies`, CRLF manifests, symlink resolution via `DeviceListStore.ExecutableDirectory()`.
+
+## Vision scenarios
+
+Answered by internal-ip:INTIPM-0119 on 2027-01-01. IP Manager stays outside the circle: it links no device, opens no file of a
+person, listens on no port and has no account. Its part is what the circle does not know - the devices of the home network on which
+none of our programs runs.
+
+- **An old computer or a storage box at home, on which none of my programs runs, is asleep; I wake it from the list on my computer.**
+  Devices: home computer, a device of the home network. Level: `gap`. Proof: the list holds the device's name and MAC address. Missing:
+  nothing sends the packet, internal-ip:INTIPM-0122. CMD-3 is for linked computers; `REMOTE-CONTROL` rule 40 refuses any other.
+- **I look at my list and see what at home is on now, and since when the rest is silent.** Devices: home computer, all devices of the
+  home network. Level: `gap`. Proof: the scan and the check were walked on one test computer on 2026-12-26, build 26.1223.0410, where
+  only that computer answered (internal-ip:INTIPM-0077, internal-ip:INTIPM-0078). Missing: a result has no age and a silent device is
+  called "Offline", internal-ip:INTIPM-0121. The home half of CMD-10 for devices outside the circle.
+- **The router was restarted, and the storage box that my devices know by its address is still there.** Devices: storage box, home
+  computer, router TP-Link Archer BE550. Level: `listed`. Proof: Sync Router reserves the address (`RouterSync.vb`, `ComputePushSet`);
+  reading and writing reservations worked on the real router in June 2026 (internal-ip:INTIPM-0006), the button itself was not pressed
+  there. Weak place: one router model. Linked devices do not need it, they find a changed address by themselves.

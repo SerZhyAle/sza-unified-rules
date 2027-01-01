@@ -81,6 +81,19 @@ No app-store or package-manager channels. The only publishing surfaces:
   or overlay release-mechanics folder. Legitimate - a docs-kit + static site is not a built product.
   The kit *ships* that skeleton as its template; the repo hosting it does not need to *be* one.
 
+## Vision scenarios
+
+Answered by uak:UNAGKT-0107 on 2027-01-01. The kit stays outside the circle: it is a set of text files for an
+agent, links no device, opens no file of a person and sends no command. Its part is the method of a vision, without
+the owner's products (open work: uak:UNAGKT-0108), and the knowledge an agent has gathered about a project.
+
+- **I sit down at my other computer, and the agent goes on with my project: it knows the rules, what we decided and
+  which task is next.** Devices: two computers. Level: `listed`. Proof: uak: `rules-file`, `agent-memory`,
+  `spec-lifecycle`, `task-system` (`scripts/portal/inventory.json`) - rules, memory and tickets are files of the
+  project and travel with its folder; memory was walked across sessions of one computer only (uak:UNAGKT-0064).
+  Weak place: personal preferences stay in the agent's own memory on the first computer, and so does the note of an
+  interrupted task when it was written into the scratch folder. The kit does not say so yet.
+
 ## No delta
 
 Core docs with nothing to add for this repo: PLATFORM_OVERLAYS, RELEASE_AND_DISTRIBUTION,
