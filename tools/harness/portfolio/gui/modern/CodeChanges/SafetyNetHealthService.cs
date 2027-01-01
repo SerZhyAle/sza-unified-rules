@@ -444,7 +444,8 @@ namespace PQShell.Modern.CodeChanges
                 return ParsedBackupState.Empty;
             }
 
-            string pattern = "^" + Regex.Escape(leaf) + @"(-[0-9a-f]{8})?-(\d{10})(_incomplete)?\.zip(\.filedo-partial)?$";
+            // An archive that left files out carries no time in its name since 2026-12-31: <leaf>[-<8 hex>]-incomplete.zip.
+            string pattern = "^" + Regex.Escape(leaf) + @"(-[0-9a-f]{8})?-(?:(\d{10})(_incomplete)?|(?<untimed>incomplete))\.zip(\.filedo-partial)?$";
             var rx = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
             DateTimeOffset? wholeTime = null;
@@ -465,6 +466,18 @@ namespace PQShell.Modern.CodeChanges
                 Match m = rx.Match(normalizedName);
                 if (!m.Success)
                 {
+                    continue;
+                }
+
+                if (m.Groups["untimed"].Success)
+                {
+                    var written = new DateTimeOffset(File.GetLastWriteTime(rawPath));
+                    if (!partialTime.HasValue || written > partialTime.Value)
+                    {
+                        partialTime = written;
+                        partialFile = fileName;
+                    }
+
                     continue;
                 }
 

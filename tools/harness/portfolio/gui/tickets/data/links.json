@@ -1,10 +1,9 @@
 {
-  "format": "sza-link-registry", "schemaVersion": 1, "version": "1.0",
+  "format": "sza-link-registry", "schemaVersion": 1, "version": "1.1",
   "note": "One record per relation, read from both ends (out / in). patterns: capture group 1 holds the ids. reverse: the line stands in the ticket at the other end.",
   "links": [
     { "id": "blocked-by",   "out": "is blocked by", "in": "blocks", "holds": true, "acyclic": true, "attrs": ["was", "since", "released", "waitUntil"],
       "patterns": ["(?:^|[ ;,.*-])(?:Blocker|\u0411\u043b\u043e\u043a\u0435\u0440):(?:\\*\\*)?[ \\t]*([^;\\n]*)"] },
-    { "id": "blocked-by-back", "stores": "blocked-by", "reverse": true, "patterns": ["^[ \\t]*- Blocks:[ \\t]*(.*)$"] },
     { "id": "depends-on",   "out": "depends on", "in": "is needed by", "holds": true, "patterns": ["^[ \\t]*(?:- )?(?:\\*\\*)?Depends on:(?:\\*\\*)?[ \\t]*(.*)$"] },
     { "id": "part-of",      "out": "is part of", "in": "has part", "patterns": ["^[ \\t]*(?:- )?(?:\\*\\*)?Parent(?: ticket)?:(?:\\*\\*)?[ \\t]*(.*)$"] },
     { "id": "split-of",     "out": "was split from", "in": "was split into", "from": "ledger origin + kind split" },

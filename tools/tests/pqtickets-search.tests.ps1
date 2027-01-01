@@ -57,6 +57,29 @@ function Invoke-Ask([string[]]$Arguments) {
 
 function Get-Ids($Answer) { return (@($Answer.tickets | ForEach-Object { "$($_.project):$($_.id)" }) | Sort-Object) -join ',' }
 
+# Many questions over one connection: the command line would start a process for each.
+function Invoke-Pipe([string]$Action, [hashtable]$Arguments) {
+    if (-not $script:reader) {
+        $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', (Get-SzaTicketPipeName), [IO.Pipes.PipeDirection]::InOut)
+        $pipe.Connect(3000)
+        $script:writer = [IO.StreamWriter]::new($pipe, [Text.UTF8Encoding]::new($false))
+        $script:reader = [IO.StreamReader]::new($pipe, [Text.UTF8Encoding]::new($false))
+    }
+    $script:writer.Write((@{ v = 1; id = 1; action = $Action; args = $Arguments } | ConvertTo-Json -Compress) + "`n")
+    $script:writer.Flush()
+    return $script:reader.ReadLine() | ConvertFrom-Json -Depth 20
+}
+
+# The ids of project delta a search returns, or the refusal.
+function Find-Delta([hashtable]$Arguments) {
+    $all = @{ project = 'delta'; limit = 100; maxBytes = 100000 }
+    foreach ($name in $Arguments.Keys) { $all[$name] = $Arguments[$name] }
+    $answer = Invoke-Pipe search $all
+    if (-not $answer.ok) { return $answer.error.code }
+    return (@($answer.data.tickets.id) | Sort-Object) -join ','
+}
+
+. (Join-Path $repo 'tools/harness/lib/ticket-engine.ps1')
 $saved = $env:SZA_PORTFOLIO_ROOT
 try {
     $script:dll = Build-App
@@ -110,6 +133,69 @@ try {
     Assert-That ((Invoke-Ask now, GAMMAX-0001).ticket -eq 'gamma:GAMMAX-0001') 'an id alone finds its project by its prefix'
     $refused = & dotnet $script:dll now S0001 2>&1 | Out-String
     Assert-That ($LASTEXITCODE -eq 1 -and $refused -match 'use <key>:<id>') "an id without a prefix says what is missing: $refused"
+
+    # CANONR-1525, the audit fixes: a project of its own, so the counts above stay as they are.
+    $delta = Join-Path $work 'delta'
+    Write-Text "$portfolio/repos.json" (@{ repos = @(@{ key = 'alpha'; path = $alpha }, @{ key = 'beta'; path = $beta }, @{ key = 'gamma'; path = "$work/gamma"; prefix = 'GAMMAX' }, @{ key = 'delta'; path = $delta; prefix = 'DELTAX' }) } | ConvertTo-Json -Depth 4)
+    $row = { param($number, $status, $more) "{`"id`":`"DELTAX-000$number`",`"name`":`"t$number`",`"status`":`"$status`",`"file`":`"PLAN/DELTAX-000$($number)_t.md`",$more}" }
+    Write-Text "$delta/PLAN/spec-catalog.jsonl" (@(
+            & $row 1 'Draft' '"priority":90,"updated":"2026-12-31 10:00"'
+            & $row 2 'Implemented' '"priority":5,"updated":"2026-12-01","formerIds":["S0100"]'
+            & $row 3 'Draft' '"priority":5,"updated":"2026-12-01","origin":"DELTAX-0001","kind":"split"'
+            & $row 4 'BlockByOtherTask' '"priority":5,"updated":"2026-12-01"'
+            & $row 5 'Archived' '"priority":5,"updated":"2026-12-01"'
+            & $row 6 'Implemented' '"priority":5,"updated":"2026-12-01","statusNote":"Blocker: DELTAX-0001"'
+        ) -join "`n")
+    $audit = "`n## Last Audit`n`n"
+    Write-Text "$delta/PLAN/DELTAX-0001_t.md" "# t1`n**Complexity:** 5`n$audit**Date:** 2026-12-30`n**Verdict:** Implemented - the release run is left.`n`n### A note of 2027-01-05`n`nNothing was run.`n`n### Earlier run`n`n**Date:** 2026-12-28 | **Outcome:** Partial`n"
+    Write-Text "$delta/PLAN/DELTAX-0002_t.md" "# t2`n**Complexity:** 35`nformerword`n$audit**Outcome:** Verified (by hand)`n"
+    Write-Text "$delta/PLAN/DELTAX-0003_t.md" "# t3`n**Depends on:** S0100`n$audit**Date:** 2026-10-01 | **Outcome:** Partial`n`n### A later check`n`n**Date:** 2026-12-31`n**Outcome:** Verified`n"
+    # A token outside section 10 is a mention; in it the list ends at the first word that is no id.
+    Write-Text "$delta/PLAN/DELTAX-0004_t.md" "# t4`nBlocker: DELTAX-0003`n`n## 10. Blockers`n`n**Blocker:** DELTAX-0001 - see DELTAX-0005`n"
+    Write-Text "$delta/PLAN/DELTAX-0005_t.md" "# t5`n## Blocked tickets`n`n- Blocks: DELTAX-0001 | since: 2026-12-01 | released: 2026-12-02 -> Draft`n"
+    Write-Text "$delta/PLAN/DELTAX-0006_t.md" "# t6`n"
+    Write-Text "$delta/PLAN/S0100_t/notes.md" "formerword`n"
+    Write-Text "$delta/PLAN/DONE/100/FINDINGS.md" "numberedword`n"
+    Write-Text "$delta/PLAN/DONE/Idea_Spec_v1.md" "looseword`n"
+    Write-Text "$delta/PLAN/reports/study.md" "reportword`n"
+    Write-Text "$delta/PLAN/notes/copy/.git" 'gitdir: elsewhere'
+    Write-Text "$delta/PLAN/notes/copy/README.md" "copyword`n"
+    [void][IO.Directory]::CreateDirectory("$delta/PLAN/DELTAX-0006_t")
+    [IO.File]::WriteAllText("$delta/PLAN/DELTAX-0006_t/wide.txt", "wideword`n", [Text.Encoding]::Unicode)
+    Write-Text "$delta/PLAN/DELTAX-0001_t/fix.patch" "patchword`n"
+    Write-Text "$delta/PLAN/DELTAX-0001_t/big.log" ("startword`n" + ('x ' * 300000) + "endword`n")
+
+    for ($i = 0; $i -lt 50 -and (Find-Delta @{ words = 'startword' }) -ne 'DELTAX-0001'; $i++) { Start-Sleep -Milliseconds 100 }
+    Assert-That ((Find-Delta @{ words = 'startword' }) -eq 'DELTAX-0001' -and (Find-Delta @{ words = 'endword' }) -eq '') 'the start of a large text file'
+    Assert-That ((Find-Delta @{ words = 'patchword' }) -eq 'DELTAX-0001') 'a .patch companion'
+    Assert-That ((Find-Delta @{ words = 'wideword' }) -eq 'DELTAX-0006') 'a UTF-16 file'
+    Assert-That ((Find-Delta @{ words = 'numberedword' }) -eq 'DELTAX-0002') 'a folder named by the old number'
+    Assert-That ((Find-Delta @{ words = 'looseword' }) -ceq 'DONE/Idea_Spec_v1' -and (Find-Delta @{ words = 'reportword' }) -ceq 'reports/study' -and (Find-Delta @{ words = 'copyword' }) -eq '') 'documents outside the ledger, not those of a source copy'
+
+    Assert-That ((Find-Delta @{ field = 'priority=90' }) -eq 'DELTAX-0001' -and (Find-Delta @{ field = 'status=Implemented' }) -eq 'DELTAX-0002,DELTAX-0006') 'a field of a ledger column'
+    Assert-That ((Find-Delta @{ field = 'grade=5' }) -eq 'DELTAX-0001') 'a grade is a number, not a part of one'
+    Assert-That ((Find-Delta @{ since = '2026-12-31T00:00' }) -eq 'DELTAX-0001' -and (Find-Delta @{ since = '31.12.2026' }) -eq 'bad-args') 'since is a date'
+    $refused = @(@{ status = 'InProgress' }, @{ field = 'nonsense=1' }, @{ link = 'nonsense' }, @{ type = 'nonsense' }, @{ category = 'nonsense' }, @{ waits = 'nonsense' },
+        @{ waits = 'delta:DELTAX-0999' }, @{ project = 'nonsense' }, @{ words = 'how to' }) | Where-Object { (Find-Delta $_) -ne 'bad-args' } | ForEach-Object { $_.Values }
+    Assert-That (@($refused).Count -eq 0) "an unknown value is refused: $($refused -join ', ')"
+    Assert-That ((Find-Delta @{ category = 'todo' }) -eq 'DELTAX-0001,DELTAX-0003' -and (Find-Delta @{ type = 'split' }) -eq 'DELTAX-0003') 'category of the scheme and type'
+
+    Assert-That ((Invoke-Pipe get @{ id = 'delta:deltax-0001' }).data.id -ceq 'DELTAX-0001') 'an id in small letters'
+    Assert-That ((Find-Delta @{ cites = 'delta:DELTAX-0002' }) -match 'DELTAX-0003' -and (Find-Delta @{ cites = 'delta:S0100' }) -match 'DELTAX-0003') 'cites by the present and the former id'
+    Assert-That ((Find-Delta @{ waits = 'delta:DELTAX-0002' }) -eq 'DELTAX-0003' -and (Find-Delta @{ link = 'depends-on' }) -eq 'DELTAX-0002,DELTAX-0003') 'a former id in an edge'
+    $once = (Invoke-Pipe search @{ words = 'formerword'; project = 'delta' }).data
+    Assert-That ($once.total -eq 1 -and $once.tickets[0].id -eq 'DELTAX-0002') 'one ticket with files under a former id is listed once'
+    Assert-That ((Find-Delta @{ waits = 'any' }) -eq 'DELTAX-0004') 'waits any leaves out closed tickets'
+
+    $blockers = @((Invoke-Pipe now @{ id = 'delta:DELTAX-0004' }).data.blockers)
+    $back = @((Invoke-Pipe now @{ id = 'delta:DELTAX-0001' }).data.blockers)
+    Assert-That ($blockers.Count -eq 1 -and $blockers[0] -eq 'delta:DELTAX-0001 Draft' -and $back.Count -eq 0) "blockers by the harness grammar, none from a Blocks line: $($blockers -join '; ') / $($back -join '; ')"
+
+    $audits = foreach ($n in 1, 2, 3) { (Invoke-Pipe now @{ id = "delta:DELTAX-000$n" }).data.lastAudit }
+    Assert-That (($audits -join ' / ') -ceq '2026-12-30 Implemented / Verified / 2026-12-31 Verified') "the newest run of the audit: $($audits -join ' / ')"
+
+    $tree = (Invoke-Pipe chain @{ id = 'delta:DELTAX-0001' }).data
+    Assert-That ($tree.total.waitedForBy -eq 2 -and $tree.total.children -eq 1 -and $tree.children[0].ticket -eq 'delta:DELTAX-0003' -and $tree.children[0].relation -eq 'split-of' -and $tree.total.openChildren -eq 1 -and -not $tree.truncated) "chain totals and branches: $($tree | ConvertTo-Json -Compress -Depth 5)"
 
     $null = & dotnet $script:dll stop
     $null = & dotnet $script:dll load

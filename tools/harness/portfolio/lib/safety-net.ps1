@@ -8,6 +8,7 @@
 #     "diskGuard": { "warnFreeGb": 20, "stopBuildFreeGb": 10, "extraPaths": [] } }
 
 $script:SzaSnapshotRefs = 'refs/backup/autosnap'
+$script:SzaTicketSnapshotRefs = 'refs/backup/tickets'
 if (-not (Test-Path -LiteralPath 'Function:\Get-SzaFileDoText')) { . (Join-Path $PSScriptRoot '..\..\lib\filedo-cli.ps1') }
 . (Join-Path $PSScriptRoot 'disk-guard.ps1')
 
@@ -90,31 +91,90 @@ function New-SzaTreeSnapshot {
         $tree = Invoke-SzaSnapshotGit $RepoRoot @('write-tree') -IndexFile $index -TimeoutSeconds $TimeoutSeconds
         if ($tree.code -ne 0) { return & $done 'failed' $null "write-tree: $($tree.err)" }
 
-        $last = Invoke-SzaSnapshotGit $RepoRoot @('for-each-ref', '--sort=-refname', '--count=1', '--format=%(tree)', $script:SzaSnapshotRefs)
-        if (-not $Force -and $last.out -ceq $tree.out) { return & $done 'unchanged' $null $null }
-
-        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-        $name = $stamp
-        $clean = ([string]$Label -replace '[^A-Za-z0-9_-]+', '-').Trim('-')
-        if ($clean) { $name = "$stamp-$clean" }
         $head = Invoke-SzaSnapshotGit $RepoRoot @('rev-parse', '--verify', '-q', 'HEAD')
-        $commitArgs = @('-c', 'user.name=autosnap', '-c', 'user.email=autosnap@localhost', 'commit-tree', $tree.out)
-        if ($head.code -eq 0 -and $head.out) { $commitArgs += @('-p', $head.out) }
-        $commit = Invoke-SzaSnapshotGit $RepoRoot $commitArgs -StdIn "autosnap $name"
-        if ($commit.code -ne 0) { return & $done 'failed' $null "commit-tree: $($commit.err)" }
-        $ref = "$($script:SzaSnapshotRefs)/$name"
-        $update = Invoke-SzaSnapshotGit $RepoRoot @('update-ref', $ref, $commit.out)
-        if ($update.code -ne 0) { return & $done 'failed' $null "update-ref: $($update.err)" }
+        $saved = Save-SzaSnapshotTree -RepoRoot $RepoRoot -Tree $tree.out -Refs $script:SzaSnapshotRefs -Label $Label -KeepDays $KeepDays -Force:$Force -Parent $(if ($head.code -eq 0) { $head.out })
+        return & $done $saved.state $saved.ref $saved.message
+    }
+    catch { return & $done 'failed' $null $_.Exception.Message }
+    finally {
+        if ($index) { foreach ($f in $index, "$index.lock") { try { Remove-SzaFileDoItem -Path $f -Permanent -NoUndo -IgnoreErrors } catch { } } }
+    }
+}
 
-        # The stamp starts the name, so a name below the cutoff is older. The newest one is always kept.
-        $cutoff = (Get-Date).AddDays(-$KeepDays).ToString('yyyyMMdd-HHmmss')
-        $refs = Invoke-SzaSnapshotGit $RepoRoot @('for-each-ref', '--sort=-refname', '--format=%(refname)', $script:SzaSnapshotRefs)
-        foreach ($old in @($refs.out -split "`n" | Where-Object { $_ } | Select-Object -Skip 1)) {
-            if ([string]::CompareOrdinal(($old.Trim() -split '/')[-1], $cutoff) -lt 0) {
-                $null = Invoke-SzaSnapshotGit $RepoRoot @('update-ref', '-d', $old.Trim())
-            }
+# Writes a tree as <Refs>/<stamp>[-<label>], unless the newest ref holds it already, and drops the refs past KeepDays.
+function Save-SzaSnapshotTree([string]$RepoRoot, [string]$Tree, [string]$Refs, [string]$Label, [string]$Parent, [int]$KeepDays, [switch]$Force) {
+    $last = Invoke-SzaSnapshotGit $RepoRoot @('for-each-ref', '--sort=-refname', '--count=1', '--format=%(tree)', $Refs)
+    if (-not $Force -and $last.out -ceq $Tree) { return @{ state = 'unchanged'; ref = $null; message = $null } }
+
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $name = $stamp
+    $clean = ([string]$Label -replace '[^A-Za-z0-9_-]+', '-').Trim('-')
+    if ($clean) { $name = "$stamp-$clean" }
+    $commitArgs = @('-c', 'user.name=autosnap', '-c', 'user.email=autosnap@localhost', 'commit-tree', $Tree)
+    if ($Parent) { $commitArgs += @('-p', $Parent) }
+    $commit = Invoke-SzaSnapshotGit $RepoRoot $commitArgs -StdIn "autosnap $name"
+    if ($commit.code -ne 0) { return @{ state = 'failed'; ref = $null; message = "commit-tree: $($commit.err)" } }
+    $ref = "$Refs/$name"
+    $update = Invoke-SzaSnapshotGit $RepoRoot @('update-ref', $ref, $commit.out)
+    if ($update.code -ne 0) { return @{ state = 'failed'; ref = $null; message = "update-ref: $($update.err)" } }
+
+    # The stamp starts the name, so a name below the cutoff is older. The newest one is always kept.
+    $cutoff = (Get-Date).AddDays(-$KeepDays).ToString('yyyyMMdd-HHmmss')
+    $all = Invoke-SzaSnapshotGit $RepoRoot @('for-each-ref', '--sort=-refname', '--format=%(refname)', $Refs)
+    foreach ($old in @($all.out -split "`n" | Where-Object { $_ } | Select-Object -Skip 1)) {
+        if ([string]::CompareOrdinal(($old.Trim() -split '/')[-1], $cutoff) -lt 0) {
+            $null = Invoke-SzaSnapshotGit $RepoRoot @('update-ref', '-d', $old.Trim())
         }
-        return & $done 'created' $ref $null
+    }
+    return @{ state = 'created'; ref = $ref; message = $null }
+}
+
+# The ticket folder of a repository, relative to its root (profile paths.specsDir, else PLAN).
+function Get-SzaTicketFolder([string]$RepoRoot) {
+    $folder = 'PLAN'
+    $file = Join-Path $RepoRoot '.sza-profile.json'
+    if ([IO.File]::Exists($file)) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        try {
+            $own = ([IO.File]::ReadAllText($file) | ConvertFrom-Json -AsHashtable)['paths'] # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+            if ($own -and $own['specsDir']) { $folder = [string]$own['specsDir'] }
+        } catch { }
+    }
+    return $folder.Replace('\', '/').Trim('/')
+}
+
+# The texts of the ticket folder (ledgers and Markdown) under refs/backup/tickets (CANONR-1525). Git ignores that folder in
+# every repository, so New-SzaTreeSnapshot never holds a ticket. Its index stays in the git folder between runs: a file
+# that did not change is not read again. Bytes are stored as they are: no line-ending conversion, no .gitattributes.
+# Same answer as New-SzaTreeSnapshot. Never throws.
+function New-SzaTicketSnapshot {
+    param([Parameter(Mandatory)][string]$RepoRoot, [int]$KeepDays = 7, [int]$TimeoutSeconds = 120)
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $done = {
+        param($State, $Ref, $Message)
+        [pscustomobject]@{ state = $State; ref = $Ref; seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 2); message = $Message }
+    }
+    $index = $null
+    $emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+    try {
+        $folder = Get-SzaTicketFolder $RepoRoot
+        if (-not [IO.Directory]::Exists((Join-Path $RepoRoot $folder))) { return & $done 'skipped' $null 'no ticket folder' } # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+        $dir = Invoke-SzaSnapshotGit $RepoRoot @('rev-parse', '--absolute-git-dir')
+        if ($dir.code -ne 0) { return & $done 'skipped' $null 'not a git repository' }
+        $kept = Join-Path $dir.out 'sza-tickets.index'
+        $index = "$kept.$PID"
+        if (Test-SzaFileDoPath -Path $kept -PathType Leaf -DotNet) { Copy-SzaFileDoItem -Source $kept -Destination $index -Replace -Permanent }
+
+        $asIs = @("--attr-source=$emptyTree", '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', '-c', 'core.longpaths=true')
+        foreach ($kind in 'md', 'jsonl') {
+            $add = Invoke-SzaSnapshotGit $RepoRoot ($asIs + @('add', '-f', '-A', '--ignore-errors', '--', ":(glob)$folder/**/*.$kind")) -IndexFile $index -TimeoutSeconds $TimeoutSeconds
+            if ($add.code -eq -1) { return & $done 'failed' $null "add: $($add.err)" }
+        }
+        $tree = Invoke-SzaSnapshotGit $RepoRoot @('write-tree') -IndexFile $index -TimeoutSeconds $TimeoutSeconds
+        if ($tree.code -ne 0) { return & $done 'failed' $null "write-tree: $($tree.err)" }
+        if ($tree.out -ceq $emptyTree) { return & $done 'skipped' $null 'no ticket texts' }
+        $saved = Save-SzaSnapshotTree -RepoRoot $RepoRoot -Tree $tree.out -Refs $script:SzaTicketSnapshotRefs -KeepDays $KeepDays
+        if ($saved.state -cne 'failed') { Move-SzaFileDoItem -Source $index -Destination $kept -Replace -Permanent -NoUndo; $index = $null }
+        return & $done $saved.state $saved.ref $saved.message
     }
     catch { return & $done 'failed' $null $_.Exception.Message }
     finally {
@@ -157,14 +217,20 @@ function Save-PqSafetyNetSeen([hashtable]$Keys, [string]$Root) {
 }
 
 # A backup is <folder name, '_' written as '-'>[-<8 hex>]-<yyMMddHHmm>.zip; an unfinished one adds .filedo-partial.
+# One that left files out is <..>_incomplete.zip, since 2026-12-31 <folder name>[-<8 hex>]-incomplete.zip: no time in the name.
 function Get-PqBackupState([string]$BackupDir, [string]$RepoPath) {
     $leaf = (Split-Path -Leaf $RepoPath.TrimEnd('\', '/')) -replace '_', '-'
-    $rx = '^' + [regex]::Escape($leaf) + '(-[0-9a-f]{8})?-(\d{10})(_incomplete)?\.zip(\.filedo-partial)?$'
+    $rx = '^' + [regex]::Escape($leaf) + '(-[0-9a-f]{8})?-(?:(\d{10})(_incomplete)?|(?<untimed>incomplete))\.zip(\.filedo-partial)?$'
     $whole = $null; $partial = $null
     foreach ($file in @(Get-SzaFileDoChildFiles -Path $BackupDir -IncludeHidden | ForEach-Object { $_.FullName })) {
         $m = [regex]::Match(([IO.Path]::GetFileName($file) -replace '_(?!incomplete)', '-'), $rx, 'IgnoreCase')
         if (-not $m.Success) { continue }
         $time = [datetime]::MinValue
+        if ($m.Groups['untimed'].Success) {
+            $time = [IO.File]::GetLastWriteTime($file) # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+            if ($null -eq $partial -or $time -gt $partial) { $partial = $time }
+            continue
+        }
         if (-not [datetime]::TryParseExact($m.Groups[2].Value, 'yyMMddHHmm', [cultureinfo]::InvariantCulture, 'None', [ref]$time)) { continue }
         # An incomplete archive misses files: it is not a whole backup.
         if ($m.Groups[4].Success -or $m.Groups[3].Success) { if ($null -eq $partial -or $time -gt $partial) { $partial = $time } }
@@ -202,6 +268,11 @@ function Get-PqSafetyNetLines {
                 $time = $snap.time
                 if ($seen[$repo.key] -and [datetime]$seen[$repo.key] -gt $time) { $time = [datetime]$seen[$repo.key] }
                 if (($Now - $time).TotalDays -gt $max) { "WARN $($repo.key) snapshot - newest is $(& $age $time)" }
+            }
+            if ([IO.Directory]::Exists((Join-Path $repo.path (Get-SzaTicketFolder $repo.path)))) { # native-guard: loop or polled path, the wrapper costs about 21 ms per call
+                $tickets = $seen["tickets:$($repo.key)"]
+                if (-not $tickets) { "WARN $($repo.key) tickets - no snapshot of the ticket texts" }
+                elseif (($Now - [datetime]$tickets).TotalDays -gt $max) { "WARN $($repo.key) tickets - newest snapshot is $(& $age ([datetime]$tickets))" }
             }
         }
         if (-not $backupDir -or @($config['noBackup']) -ccontains $repo.key) { continue }

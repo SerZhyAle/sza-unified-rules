@@ -28,7 +28,7 @@ pins it by itself), a priority number, `pin`/`первым` (put any other ticke
 
 ## Step 0 - Resolve the plugin root
 
-The same resolution as [spec-all](../spec-all/SKILL.md) Step 0. **Print the resolved path and paste it literally** into
+For the script of Step 3 only. The same resolution as [spec-all](../spec-all/SKILL.md) Step 0. **Print the resolved path and paste it literally** into
 the command in Step 3. The script is `<root>/tools/harness/portfolio/spec-draft.ps1`.
 
 ## Step 1 - Decide four things, and say them in one line
@@ -49,20 +49,30 @@ the command in Step 3. The script is `<root>/tools/harness/portfolio/spec-draft.
 4. **Dedup.** When the text carries an error class, an exception or a distinctive symptom, pass it as
    `-DedupQuery "<that>"`. Several distinct problems in one message -> one capture each.
    To look for an existing ticket first, ask the [ticket program](../spec-to-audit/SKILL.md#ticket-questions)
-   (`pqtickets search <words>`) instead of reading ledgers or ticket files.
+   (`search`) instead of reading ledgers or ticket files.
 
 **Release-prep switch.** A task whose subject is a full run (interface matrix, scenario walk or campaign, load
 or soak run, inventing scenarios) or only documentation and pictures, in a product with releases, is filed with
 `-ReleasePrep` (writes `**Stage:** release-prep`; not available in batch form). Building a load tool and fixing
 a found defect are ordinary tasks.
 
-## Step 2 - Write the owner's words to a file
+## Step 2 - The owner's words
 
-Use `write_text`, to a UTF-8 file **outside every repository** (the session scratchpad), named
-`draft-<slug>.txt`. The content is the owner's text and every excerpt they gave, verbatim. Do not pass the text as
-a command-line argument: quotes, newlines and encodings do not survive it.
+The owner's text and every excerpt they gave, verbatim, are the argument `text` of the function. For the script, put
+them with `write_text` into a UTF-8 file **outside every repository** (the session scratchpad), `draft-<slug>.txt`:
+quotes, newlines and encodings do not survive a command line.
 
 ## Step 3 - One call
+
+First the FileDO MCP function `tickets` - no shell, no plugin root, the same rules and the same files:
+
+```json
+{"action": "draft", "args": {"project": "<key|full path>", "slug": "<slug>", "text": "<words>", "dedup": "<symptom>", "complexity": "<grade> - <reason>"}}
+```
+
+Its other arguments are the script's parameters below in lower camel case (`help` lists them). `data.tickets` holds what
+the `drafted` lines say; `error.code` stands for the exit codes: `refused` 1, `bad-args` 2, `closed-duplicate` 3,
+`throttled` 4. The script is for a session without the function, an answer `not-running`, and a tracker (`-Tracking`):
 
 ```powershell
 pwsh -NoProfile -File "<root>/tools/harness/portfolio/spec-draft.ps1" -Project <key|path> -Slug <slug> -TextFile <file> [-Complexity "<level> - <reason>"] [-Verify stage] [-DedupQuery "<symptom>"] [-Priority <n>] [-Pin] [-CriticalDefect data-loss|build-break] [-FollowUpKind finding|split] [-AwaitApproval [-ApprovalSummary "<one-line summary>"]]
@@ -81,15 +91,12 @@ every project: each file (a screenshot, a phone log, a build log) is copied byte
 a file already there is never overwritten. A missing, unreadable, folder or repeated path is refused before anything
 is created.
 
-The script uses the project's own `scripts/utils/capture-draft.ps1` when it has one (FastMediaSorter_mob_v2 does:
-its templates, tier and attachments), else the canon's, which uses the project's `PLAN/TICKET_TEMPLATE.md` when it
-has one, else the canon's scaffold form (S0098) - so a profiled project with no form of its own still receives work.
+The project's own `scripts/utils/capture-draft.ps1` and `PLAN/TICKET_TEMPLATE.md` are used when it has them, else the
+canon's (S0098).
 
 **A project with no `.sza-profile.json` is not refused.** It gets a *plain capture*: one file,
-`PLAN/<id>_<slug>.md`, numbered the way the project already numbers its tickets (`SP-0255` after `SP-0254`, `S0001`
-when nothing is numbered yet), from the project's own `PLAN/TICKET_TEMPLATE.md` or the canon's. No profile, ledger or
-queue row is written, so `pq` cannot work it - the result line says `pq=no-task-flow` and `priority=-`. `-Attach` works
-there too; `-DedupQuery` searches the ticket files' names and first lines.
+`PLAN/<id>_<slug>.md`, numbered the way the project numbers its tickets, and no ledger or queue row, so `pq` cannot
+work it: `pq=no-task-flow`, `priority=-`. `-DedupQuery` searches the ticket files' names and first lines.
 
 **One text for several projects is one call, not a loop.** In place of `-Project`, pass `-Projects <key1,key2,..>`
 (registered keys only) or `-AllEnabled [-Skip <key,..>]`: the same slug and text are captured into each target, then
@@ -99,10 +106,8 @@ Exit 1 means at least one target was not filed; the line above the last names it
 only those keys. `-AllEnabled` leaves out a project whose key contains `sandbox`; name it in `-Projects` to file
 there. Add `-Parent <key>:<id>` when an existing ticket must wait for all of them: one `Blocker: <key>:<id>` line per
 child is written into that ticket's spec, and its status is left alone. A child releases the ticket from `Implemented`
-on, once its tactical plan is finished (TASK-FLOW 0.54).
-`pq` already holds a ticket whose spec names
-an unreleased ticket of another project (TASK-FLOW rule 52); move it to `BlockByOtherTask` with that project's
-`update.ps1` when the wait should also show in its status. A campaign never pins (`-Pin` is refused and a `hotfix-`
+on, once its tactical plan is finished (TASK-FLOW 0.54). `pq` already holds such a ticket (TASK-FLOW rule 52); move it
+to `BlockByOtherTask` when the wait should also show in its status. A campaign never pins (`-Pin` is refused and a `hotfix-`
 slug is not pinned), lifts no hold and enables nothing. It is a desk command: run it from a session the owner is in, not
 from an unattended robot pass.
 
@@ -125,7 +130,7 @@ If capture reports a missing child, file it separately and add its reference to 
 | --- | --- | --- |
 | 0 | the ticket exists | Step 4 |
 | 1 | the catalog refused, or the spec file could not be written | quote the message; do not retry blindly - a row without its file is named in it |
-| 2 | bad invocation, unknown project, trailing `-`/`_` slug, or profiled repo with no ledger | fix argument; a profile with no ledger needs [task-flow-init](../task-flow-init/SKILL.md) (or write `PLAN/<next id>_<slug>.md` from canon template). Missing `PLAN/TICKET_TEMPLATE.md` falls back to the canon scaffold (S0098) |
+| 2 | bad invocation, unknown project, trailing `-`/`_` slug, or profiled repo with no ledger | fix argument; a profile with no ledger needs [task-flow-init](../task-flow-init/SKILL.md) (or write `PLAN/<next id>_<slug>.md` from canon template) |
 | 3 | the dedup query hit a **closed** ticket | the defect is already dealt with: name that ticket, create nothing; add `-AllowClosedDuplicate` only if the owner says it came back |
 | 4 | robot filing throttle refused the filing (TASK-FLOW section 71) | in a robot pass, an expected queue-growth throttle (not a defect or yield trigger): do not retry blindly; pass `-CriticalDefect data-loss\|build-break` strictly for genuine data-loss or build-break defects, or `-FollowUpKind split` for grade/ceiling split children |
 
@@ -134,9 +139,8 @@ owner and, unless they say otherwise, stop. A draft the owner asked for is other
 
 ## Step 4 - Report, in Russian, from the script's own lines
 
-The last line is the result: `drafted <key>:<id> file=<path> priority=<n> pq=<verdict> position=<p>/<total>`.
-`position` is always `0/0`: the capture runs no queue check, so quote no position and do not run `pq dry-run` to find
-one. Give the owner: the ticket id and file, the project, and what `pq` will do:
+The last line is the result: `drafted <key>:<id> file=<path> priority=<n> pq=<verdict>`.
+It names no place in the queue; do not run `pq dry-run` to find one. Give the owner: the ticket id and file, the project, and what `pq` will do:
 
 | `pq=` | Say |
 | --- | --- |

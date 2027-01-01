@@ -16,14 +16,30 @@ internal static class TextIndex
 {
     private const int MaxText = 512 * 1024;
     private const int Batch = 200;
+    /// <summary>Part of every document stamp: a change in how a text is read makes every document read again.</summary>
+    private const string Reading = "4";
 
-    private static readonly HashSet<string> TextTypes = new(StringComparer.OrdinalIgnoreCase)
-        { ".md", ".txt", ".log", ".json", ".jsonl", ".ps1", ".py", ".cs", ".kt", ".java", ".csv", ".xml", ".yml", ".yaml", ".html", ".go", ".vb", ".ts", ".js" };
+    /// <summary>The file types whose text is indexed; the watcher marks a project for each of them.</summary>
+    public static readonly HashSet<string> TextTypes = new(StringComparer.OrdinalIgnoreCase)
+        { ".md", ".txt", ".log", ".json", ".jsonl", ".ps1", ".py", ".cs", ".kt", ".java", ".csv", ".xml", ".yml", ".yaml", ".html", ".go", ".vb", ".ts", ".js",
+          ".sh", ".patch", ".diff", ".mjs", ".cjs", ".tsv" };
+
+    // A folder with one of these is a copy of a source tree: its documents are not ticket notes.
+    private static readonly string[] SourceMarks = { ".git", "go.mod", "package.json", "settings.gradle", "settings.gradle.kts", "*.sln", "*.slnx" };
+    private static readonly Regex NumberedFolder = new(@"^(\d{2,4})(?:_.*)?$", RegexOptions.Compiled);
 
     private static readonly Regex TicketFile = new(@"^([A-Z][A-Z0-9]{5}-\d{4}|SP-\d{4}|TASK-\d{4}|[SLET]\d{4})(?:[ _-].*)?$", RegexOptions.Compiled);
     private static readonly Regex PlainFile = new(@"^\d{2,3}_.+$", RegexOptions.Compiled);
     private static readonly Regex Date = new(@"\b(?:20)?\d{2}-\d{2}-\d{2}(?: \d{2}:\d{2})?", RegexOptions.Compiled);
-    private static readonly Regex Verdict = new(@"(?:Verdict|Outcome):\**[ \t]*\**([A-Za-z][A-Za-z ]{2,30}?)\**(?=[.,;|\r\n]|$)", RegexOptions.Compiled | RegexOptions.Multiline);
+    private static readonly Regex DateLabel = new(@"\bDate\b[^:\r\n|]{0,20}:\**[ \t]*((?:20)?\d{2}-\d{2}-\d{2}(?: \d{2}:\d{2})?)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    // The status ends at punctuation, a bracket, a spaced dash or the line.
+    private const string Said = @"(?:Verdict|Outcome):\**[ \t]*\**(?<v>[A-Za-z][A-Za-z ]{2,30}?)\**(?=[ \t]*(?:[.,;:|(\r\n]|[-\u2013\u2014\u00b7][ \t]|$))";
+    private static readonly Regex Verdict = new(Said, RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase);
+    // A verdict that heads its line or stands in the header row, not one quoted in the middle of a sentence.
+    private static readonly Regex Labelled = new(@"(?:^[ \t]*(?:(?:[-*>]|\d+\.)[ \t]+)?|[|\u00b7][ \t]*)\**" + Said, RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase);
+    // Where another run starts inside the section, and the words of a heading that says it is an old one.
+    private static readonly Regex RunHead = new(@"^(?:#{3,}[ \t]|\**Previous audit\b)[^\r\n]*", RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase);
+    private static readonly Regex OldRun = new(@"earlier|previous|prior|history|\u043f\u0440\u0435\u0434\u044b\u0434\u0443\u0449|\u0440\u0430\u043d\u0435\u0435", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     public static string Fold(string text) => text.Replace('\u0451', '\u0435').Replace('\u0401', '\u0415');
 
@@ -36,12 +52,40 @@ internal static class TextIndex
         return end < 0 ? body[at..] : body[at..end];
     }
 
+    /// <summary>The date and verdict of the newest run in the section, both from that one run. A run is the top of the
+    /// section or a sub-heading with a date or a verdict of its own; one that calls itself earlier is not asked.</summary>
     public static (string? Date, string? Verdict) LastAudit(string body)
     {
         if (AuditSection(body) is not { } section) return (null, null);
-        var date = Date.Match(section);
-        var verdict = Verdict.Matches(section).LastOrDefault();
-        return (date.Success ? date.Value : null, verdict?.Groups[1].Value.Trim());
+        var heads = RunHead.Matches(section).ToList();
+        var runs = new List<(string? Date, string? Verdict, bool Old)>();
+        for (var i = -1; i < heads.Count; i++)
+        {
+            var from = i < 0 ? 0 : heads[i].Index;
+            var text = section[from..(i + 1 < heads.Count ? heads[i + 1].Index : section.Length)];
+            var head = i < 0 ? "" : heads[i].Value;
+            var (label, line) = (DateLabel.Match(text), Labelled.Match(text));
+            // A date in a sub-heading alone makes a note, not a run.
+            var run = i < 0 || label.Success || line.Success;
+            var date = label.Success ? label.Groups[1].Value : run && Date.Match(i < 0 ? text : head) is { Success: true } found ? found.Value : null;
+            var verdict = !run ? Match.Empty : line.Success ? line : Verdict.Match(text);
+            runs.Add((date, verdict.Success ? verdict.Groups["v"].Value.Trim() : null, OldRun.IsMatch(head)));
+        }
+
+        static string When(string? date) => date == null ? "" : date[2] == '-' ? "20" + date : date;
+        var best = 0;
+        for (var i = 1; i < runs.Count; i++)
+        {
+            if (runs[i].Old || (runs[i].Date == null && runs[i].Verdict == null)) continue;
+            // The top of the section is the newest unless another run is dated later, as appended runs are. Of two
+            // runs of one day the one that says how it ended counts.
+            var later = string.CompareOrdinal(When(runs[i].Date), When(runs[best].Date));
+            if ((runs[best].Date == null && runs[best].Verdict == null) || (runs[best].Date != null && (later > 0 || (later == 0 && runs[best].Verdict == null)))) best = i;
+        }
+        var said = runs[best].Verdict;
+        // The verdict may stand under an undated sub-heading of the same run.
+        for (var i = best + 1; said == null && i < runs.Count && !runs[i].Old && runs[i].Date == null; i++) said = runs[i].Verdict;
+        return (runs[best].Date, said);
     }
 
     public static void Remove(Sqlite db, string project)
@@ -52,7 +96,8 @@ internal static class TextIndex
 
     private sealed record Doc(string Kind, string Tid, string Path, string Stamp, string Title, string Note);
 
-    public static void Refresh(Sqlite db, Project project)
+    /// <summary>False: a file could not be read now; it keeps its old document, or none, and is tried again.</summary>
+    public static bool Refresh(Sqlite db, Project project)
     {
         var wanted = new Dictionary<(string Kind, string Tid, string Path), Doc>();
         var shipments = new List<(string Tid, string Version, string Date)>();
@@ -87,7 +132,7 @@ internal static class TextIndex
             }
             var title = r[2]?.ToString() ?? "";
             var note = (r[3]?.ToString() ?? "") + " " + versions.GetValueOrDefault((long)r[0]!, "");
-            var stamp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(title + "\n" + note + "\n" + r[5] + "\n" + path)))[..24];
+            var stamp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Reading + "\n" + title + "\n" + note + "\n" + r[5] + "\n" + path)))[..24];
             wanted.TryAdd(("t", tid, ""), new Doc("t", tid, path, stamp, title, note));
         }
 
@@ -95,6 +140,16 @@ internal static class TextIndex
         var folders = ledgers.Select(l => Path.GetDirectoryName(l)!).Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(f => !string.Equals(f.TrimEnd('\\'), project.Root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)).ToList();
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        var numbers = Numbers(db, project.Key);
+        var copies = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool SourceCopy(DirectoryInfo dir, string top)
+        {
+            if (dir.FullName.Length <= top.Length) return false;
+            if (copies.TryGetValue(dir.FullName, out var known)) return known;
+            var one = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
+            return copies[dir.FullName] = dir.Name == "node_modules" || SourceMarks.Any(m => dir.EnumerateFileSystemInfos(m, one).Any())
+                || (dir.Parent is { } parent && SourceCopy(parent, top));
+        }
         foreach (var folder in folders)
         {
             var info = new DirectoryInfo(folder);
@@ -110,15 +165,25 @@ internal static class TextIndex
                 }
                 var stem = Path.GetFileNameWithoutExtension(file.Name);
                 var kind = "a";
+                var relative = Path.GetRelativePath(folder, file.FullName).Replace('\\', '/');
+                // A folder kept under the number the ticket had before: PLAN/<n>_.. or PLAN/DONE/<n>.
+                if (owner == null && relative.Split('/') is var parts && parts.Length > 1)
+                {
+                    var at = parts[0].Equals("DONE", StringComparison.OrdinalIgnoreCase) && parts.Length > 2 ? 1 : 0;
+                    if (NumberedFolder.Match(parts[at]) is { Success: true } numbered) numbers.TryGetValue(int.Parse(numbered.Groups[1].Value), out owner);
+                }
                 if (owner == null)
                 {
                     if (!file.Extension.Equals(".md", StringComparison.OrdinalIgnoreCase)) continue;
                     var shaped = TicketFile.Match(stem);
-                    if (!shaped.Success && !PlainFile.IsMatch(stem)) continue;
                     kind = "n";
-                    owner = shaped.Success ? shaped.Groups[1].Value : stem;
+                    if (shaped.Success) owner = shaped.Groups[1].Value;
+                    else if (PlainFile.IsMatch(stem)) owner = stem;
+                    // Any other document of a folder below the ledger; the ledger folder's own pages are not ticket text.
+                    else if (relative.Contains('/') && !SourceCopy(file.Directory!, folder)) owner = relative[..^3];
+                    else continue;
                 }
-                wanted.TryAdd((kind, owner, file.FullName), new Doc(kind, owner, file.FullName, file.Length + ":" + file.LastWriteTimeUtc.Ticks, stem, ""));
+                wanted.TryAdd((kind, owner, file.FullName), new Doc(kind, owner, file.FullName, Reading + ":" + file.Length + ":" + file.LastWriteTimeUtc.Ticks, stem, ""));
             }
         }
 
@@ -137,6 +202,7 @@ internal static class TextIndex
             db.Rows("delete from shipment where project=?", project.Key);
             foreach (var s in shipments) db.Rows("insert into shipment values(?,?,?,?)", project.Key, s.Tid, s.Version, s.Date);
         });
+        var whole = true;
         foreach (var chunk in fresh.Chunk(Batch))
         {
             var read = chunk.AsParallel().AsOrdered().Select(w => (w.Key, w.Value, Body: ReadText(w.Value))).ToList();
@@ -144,28 +210,57 @@ internal static class TextIndex
             {
                 foreach (var (key, doc, body) in read)
                 {
+                    // Not read: no stamp is written, so it is read at a later look.
+                    if (body == null)
+                    {
+                        whole = false;
+                        continue;
+                    }
                     if (known.TryGetValue(key, out var old)) Delete(db, old.Id);
                     db.Rows("insert into doc(project,tid,kind,path,stamp) values(?,?,?,?,?)", project.Key, doc.Tid, doc.Kind, doc.Path, doc.Stamp);
                     db.Rows("insert into fts(rowid,title,note,body) values(?,?,?,?)", db.LastId, Fold(doc.Title), Fold(doc.Note), Fold(body));
                     if (doc.Kind != "t") continue;
                     db.Rows("delete from audit where project=? and tid=?", project.Key, doc.Tid);
+                    if (AuditSection(body) == null) continue;
                     var (date, verdict) = LastAudit(body);
-                    if (date != null) db.Rows("insert into audit values(?,?,?,?)", project.Key, doc.Tid, date, verdict);
+                    db.Rows("insert into audit values(?,?,?,?)", project.Key, doc.Tid, date ?? "", verdict);
                 }
             });
         }
+        return whole;
     }
 
-    private static string ReadText(Doc doc)
+    /// <summary>The number of a folder to the ticket that had it: an old one-letter id first, else the present number.
+    /// A number two tickets have names neither.</summary>
+    private static Dictionary<int, string> Numbers(Sqlite db, string project)
+    {
+        var old = new Dictionary<int, HashSet<string>>();
+        var present = new Dictionary<int, HashSet<string>>();
+        foreach (var r in db.Rows("select a.id, a.kind, t.id from alias a join ticket t on t.key=a.ticket where a.project=? and t.id is not null and a.kind<>'spent'", project))
+        {
+            var id = (string)r[0]!;
+            var into = (string)r[1]! == "former" && id.Length == 5 ? old : (string)r[1]! == "display" ? present : null;
+            if (into == null || id.Length < 4 || !int.TryParse(id[^4..], out var number)) continue;
+            if (!into.TryGetValue(number, out var tickets)) into[number] = tickets = new HashSet<string>(StringComparer.Ordinal);
+            tickets.Add(r[2]!.ToString()!);
+        }
+        var result = present.Where(p => p.Value.Count == 1).ToDictionary(p => p.Key, p => p.Value.First());
+        foreach (var (number, tickets) in old)
+            if (tickets.Count == 1) result[number] = tickets.First();
+            else result.Remove(number);
+        return result;
+    }
+
+    private static string? ReadText(Doc doc)
     {
         if (doc.Path.Length == 0 || (doc.Kind != "t" && !TextTypes.Contains(Path.GetExtension(doc.Path)))) return "";
         try
         {
-            if (doc.Kind == "a" && new FileInfo(doc.Path).Length > MaxText) return "";
-            var data = Portfolio.Read(doc.Path);
-            return data == null ? "" : Encoding.UTF8.GetString(data).TrimStart('\uFEFF');
+            // A ticket file is read whole, any other document by its start.
+            var data = Portfolio.Read(doc.Path, doc.Kind == "t" ? int.MaxValue : MaxText);
+            return data == null ? "" : Portfolio.Text(data);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static void Delete(Sqlite db, long id)

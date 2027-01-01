@@ -125,7 +125,7 @@ internal static class NextCheck
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
                 StandardOutputEncoding = new UTF8Encoding(false), StandardInputEncoding = new UTF8Encoding(false),
             };
-            foreach (var word in new[] { "-NoProfile", "-NonInteractive", "-File", Find(projects) }) start.ArgumentList.Add(word);
+            foreach (var word in new[] { "-NoProfile", "-NonInteractive", "-File", Portfolio.HarnessFile(projects, "portfolio/picker-answers.ps1") }) start.ArgumentList.Add(word);
             // The caller's own pass must not make its lease invisible to one of the two.
             foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("SZA_PASS_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(name);
             foreach (var name in new[] { "SZA_PROJECT_ROOT", "SZA_PROFILE_PATH" }) start.Environment.Remove(name);
@@ -136,13 +136,6 @@ internal static class NextCheck
             // Seconds of script work for a check nobody waits for: behind everything else on the computer.
             try { _process.PriorityClass = ProcessPriorityClass.BelowNormal; }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-        }
-
-        private static string Find(IEnumerable<Project> projects)
-        {
-            var roots = new[] { Environment.GetEnvironmentVariable("SZA_HARNESS_ROOT") }.Concat(projects.Select(p => p.Full("tools/harness")));
-            return roots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => Path.Combine(r!, "portfolio", "picker-answers.ps1")).FirstOrDefault(File.Exists)
-                ?? throw new InvalidOperationException("no portfolio/picker-answers.ps1 in SZA_HARNESS_ROOT or a registered project");
         }
 
         public JsonObject Ask(string root)

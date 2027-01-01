@@ -13,7 +13,8 @@ namespace PQShell.Tickets;
 
 internal sealed record Link(string AProject, string AId, string Type, string BProject, string BId, string? Was, string? Since, string? Released, string Source);
 
-internal sealed record LoadResult(bool Changed, int Rows, int BodyLost, int Unreadable);
+/// <summary>Unread: ticket files that could not be opened this time; they are not stamped, so the next load reads them.</summary>
+internal sealed record LoadResult(bool Changed, int Rows, int BodyLost, int Unreadable, int Unread = 0);
 
 internal sealed class Loader
 {
@@ -21,6 +22,7 @@ internal sealed class Loader
     private const string IdShapes = @"[A-Z][A-Z0-9]{5}-\d{4}|SP-\d{4}|TASK-\d{4}|[SLET]\d{4}";
 
     private static readonly Regex HeaderLine = new(@"^[ \t]*(?:[-*] )?\*\*([^*:\n]{1,40}):\*\*[ \t]*(.*?)[ \t]*\r?$", RegexOptions.Compiled);
+    private static readonly Regex WholeId = new("^(?:" + IdShapes + ")$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex NoteClosure = new(@"^(duplicate of|done in) (.+)", RegexOptions.Compiled);
     private static readonly Regex Was = new(@"was: *([^|]+?) *(?:\||$)", RegexOptions.Compiled);
     private static readonly Regex Since = new(@"since: *([^ |]+)", RegexOptions.Compiled);
@@ -93,7 +95,9 @@ internal sealed class Loader
             var (size, time) = now[path];
             if (size == old.Size && time == old.Time) continue;
             if (size != old.Size || size < 0) return false;
-            var data = Portfolio.Read(path);
+            byte[]? data;
+            try { data = Portfolio.Read(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
             if (data == null || Sha(data) != old.Sha) return false;
             _db.Rows("update stamp set mtime=? where project=? and path=?", Stamp.Kept(time, looked), project.Key, path);
         }
@@ -110,7 +114,7 @@ internal sealed class Loader
         public readonly List<string> Former = new();
         public string? KeyOrder, Id, FileSha, FilePath, Origin, Kind;
         public long? FileSize, Grade;
-        public bool BodyLost;
+        public bool BodyLost, Unread;
         public List<Link> Links = new();
     }
 
@@ -163,13 +167,20 @@ internal sealed class Loader
         if (ticket.Ledger != "burned" && !string.IsNullOrWhiteSpace(relative))
         {
             ticket.FilePath = project.Full(relative);
-            var data = Portfolio.Read(ticket.FilePath);
-            if (data == null) ticket.BodyLost = true;
+            byte[]? data = null;
+            // A file another program holds closed is one ticket's matter, not the project's.
+            try { data = Portfolio.Read(ticket.FilePath); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                ticket.Unread = true;
+                Console.Error.WriteLine($"{project.Key}: {relative} is not read ({e.Message})");
+            }
+            if (data == null) ticket.BodyLost = !ticket.Unread;
             else
             {
                 ticket.FileSha = Sha(data);
                 ticket.FileSize = data.Length;
-                text = Encoding.UTF8.GetString(data).TrimStart('\uFEFF');
+                text = Portfolio.Text(data);
             }
         }
         var index = 0;
@@ -216,20 +227,47 @@ internal sealed class Loader
 
         void Add(string type, bool reverse, string refs, string source, string? was = null, string? since = null, string? released = null)
         {
-            foreach (var (p, id) in Refs(refs, home))
+            foreach (var (p, id) in Refs(refs, home)) One(type, reverse, p, id, source, was, since, released);
+        }
+
+        void One(string type, bool reverse, string p, string id, string source, string? was = null, string? since = null, string? released = null)
+        {
+            if (p == home && (id == ticket.Id || ticket.Former.Contains(id))) return;
+            if (!seen.Add((type, reverse, p, id))) return;
+            linked.Add((p, id));
+            ticket.Links.Add(reverse
+                ? new Link(p, id, type, home, ticket.Id!, was, since, released, source)
+                : new Link(home, ticket.Id!, type, p, id, was, since, released, source));
+        }
+
+        // A project the portfolio does not know stays as written: such a blocker never releases.
+        void Blockers(string part, string source, bool local)
+        {
+            foreach (var (key, written) in PickSpec.Tokens(part))
             {
-                if (p == home && (id == ticket.Id || ticket.Former.Contains(id))) continue;
-                if (!seen.Add((type, reverse, p, id))) continue;
-                linked.Add((p, id));
-                ticket.Links.Add(reverse
-                    ? new Link(p, id, type, home, ticket.Id!, was, since, released, source)
-                    : new Link(home, ticket.Id!, type, p, id, was, since, released, source));
+                if (!WholeId.IsMatch(written)) continue;
+                var id = written.ToUpperInvariant();
+                if (key.Length > 0) One("blocked-by", false, key.ToLowerInvariant(), id, source);
+                // A bare id with the prefix of another project is no blocker of this one.
+                else if (local && (id.IndexOf('-') is var dash && (dash < 0 || _prefixes.GetValueOrDefault(id[..dash], home) == home)))
+                    One("blocked-by", false, home, id, source);
             }
         }
 
         var note = ticket.Core[Array.IndexOf(Columns.Core, "statusNote")] as string ?? "";
+        Blockers(note, "statusNote", local: true);
+        // A token without a project counts in section 10 and the note only; one with a project anywhere (rules 9, 52).
+        if (text.Contains("blocker", StringComparison.OrdinalIgnoreCase) || text.Contains("\u0431\u043b\u043e\u043a\u0435\u0440", StringComparison.OrdinalIgnoreCase))
+        {
+            if (PickSpec.Section10.Match(text) is { Success: true } section) Blockers(section.Groups[1].Value, "spec", local: true);
+            Blockers(text, "spec", local: false);
+        }
+        // The line as the harness reads it, wrapped lines and the list under it included.
+        if (PickSpec.Depends(text) is { } needed) Add("depends-on", false, needed, "spec");
         foreach (var (type, reverse, pattern) in _flow.Patterns)
         {
+            // Blockers have the harness's grammar, not a registry pattern: see above.
+            if (type == "blocked-by" && !reverse) continue;
             foreach (Match m in pattern.Matches(text))
             {
                 var value = m.Groups[1].Value.TrimEnd('\r');
@@ -335,6 +373,14 @@ internal sealed class Loader
         Parallel.ForEach(fresh, t => ReadTicketFile(project, t));
         foreach (var t in fresh.Where(t => t.FilePath != null))
             stamps[t.FilePath!] = Stamp.Of(t.FileSha, fileStat[t.FilePath!], looked);
+        var unread = fresh.Where(t => t.Unread).ToList();
+        // A row that did not change keeps the record made from its file as it was, until the file opens again.
+        foreach (var t in unread)
+            if (old.TryGetValue(RowKey(t.Ledger, t.Line.Body), out var queue) && queue.Count > 0)
+            {
+                kept.Add((queue.Dequeue().Key, t));
+                fresh.Remove(t);
+            }
         // A rewritten ticket lost its own links with its record, whatever its name is.
         _allDue = !same;
         foreach (var name in fresh.Select(t => t.Core[1]?.ToString()).Concat(old.Values.SelectMany(q => q).Select(r => r.Name)))
@@ -368,7 +414,7 @@ internal sealed class Loader
             throw;
         }
         var lost = (long)_db.Rows("select coalesce(sum(body_lost),0) from ticket where project=?", project.Key)[0][0]!;
-        return new LoadResult(true, tickets.Count, (int)lost, tickets.Count(t => t.KeyOrder == null));
+        return new LoadResult(true, tickets.Count, (int)lost, tickets.Count(t => t.KeyOrder == null), unread.Count);
     }
 
     private static string RowKey(string ledger, byte[] row) => ledger + "\n" + Encoding.Latin1.GetString(row);

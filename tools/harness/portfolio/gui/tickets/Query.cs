@@ -18,12 +18,17 @@ internal static class Query
     public static List<(long Key, JsonObject Ticket)> Lookup(Sqlite db, string project, string id)
     {
         var result = new List<(long, JsonObject)>();
+        // An id typed in small letters is the same id.
+        if (db.Rows("select 1 from alias where project=? and id=?", project, id).Count == 0) id = id.ToUpperInvariant();
         foreach (var r in db.Rows("select t.key, a.kind, t.id, t.status, t.ledger, t.body_lost, t.grade from alias a join ticket t on t.key=a.ticket where a.project=? and a.id=? order by a.kind", project, id))
         {
             var attrs = new JsonObject();
             foreach (var a in db.Rows("select name, value from attr where ticket=? order by kind, idx", r[0])) attrs.TryAdd((string)a[0]!, (string)a[1]!);
             var links = new JsonArray();
-            foreach (var l in db.Rows("select distinct a_project||':'||a_id, type, b_project||':'||b_id from link where (a_project=? and a_id=?) or (b_project=? and b_id=?)", project, r[2], project, r[2]))
+            var names = Ask.Names(db, project, r[2]?.ToString() ?? id);
+            var listed = string.Join(",", names.Select(_ => "?"));
+            var ends = names.Prepend(project).Cast<object?>().ToList();
+            foreach (var l in db.Rows($"select distinct a_project||':'||a_id, type, b_project||':'||b_id from link where (a_project=? and a_id in ({listed})) or (b_project=? and b_id in ({listed}))", ends.Concat(ends).ToArray()))
                 links.Add((JsonNode)new JsonObject { ["from"] = (string)l[0]!, ["type"] = (string)l[1]!, ["to"] = (string)l[2]! });
             result.Add(((long)r[0]!, new JsonObject
             {

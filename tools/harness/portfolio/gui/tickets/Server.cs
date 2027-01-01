@@ -20,6 +20,8 @@ internal sealed class RequestError : Exception
 {
     public RequestError(string code, string message) : base(message) => Code = code;
     public string Code { get; }
+    /// <summary>What the caller may still use of a refused call (Relay).</summary>
+    public JsonObject? Detail { get; init; }
 }
 
 internal sealed class Server
@@ -111,7 +113,18 @@ internal sealed class Server
         _reader = Store.Open(path);
         // The pipe opens before the files are read again (that takes tens of seconds): search, chain and now answer
         // from the store of the last run at once, every other action waits for the read.
-        _projects = Portfolio.Projects();
+        // A registry or profile that another program holds closed for a moment does not end the start.
+        for (var attempt = 0; ; attempt++)
+            try
+            {
+                _projects = Portfolio.Projects();
+                break;
+            }
+            catch (IOException e) when (attempt < 60)
+            {
+                Console.Error.WriteLine("pqtickets: " + e.Message);
+                Thread.Sleep(500);
+            }
         for (var i = 0; i < Listeners; i++) _ = Accept(NewPipe());
         _modes = ModeStore.Read();
         Reconcile(false);
@@ -127,12 +140,20 @@ internal sealed class Server
         while (!_stop.IsCancellationRequested)
         {
             var wait = next - DateTime.UtcNow;
+            lock (_retry)
+                if (_retry.Count > 0 && _retry.Values.Min(r => r.Due) - DateTime.UtcNow is var due && due < wait) wait = due;
             _wake.WaitOne(wait > TimeSpan.Zero ? wait : TimeSpan.Zero);
             if (_stop.IsCancellationRequested) break;
             Thread.Sleep(30); // one write is several events
             try
             {
                 Drain();
+                if (_rearm)
+                {
+                    _rearm = false;
+                    Watch();
+                }
+                RetryDue();
                 CheckModes();
                 _writes.Sweep();
                 if (DateTime.UtcNow < next) continue;
@@ -193,7 +214,7 @@ internal sealed class Server
     {
         List<Project> projects;
         try { projects = Portfolio.Projects(); }
-        catch (Exception e) when (_loader != null && e is IOException or JsonException or InvalidOperationException) { projects = _projects; }
+        catch (Exception e) when (_projects.Count > 0 && e is IOException or JsonException or InvalidOperationException) { projects = _projects; }
         var signature = Signature(projects);
         var changed = signature != _registry;
         if (changed)
@@ -225,11 +246,14 @@ internal sealed class Server
         }
         else if (sweep)
         {
+            // A watcher holds the folder it was made on: a folder removed and made anew is not that one. Every sweep
+            // makes them again, before the files are read, so nothing falls between.
+            Watch();
             // The watcher already indexes what it sees; the walk over every text file is for what it missed.
             var walk = _sweeps++ % 5 == 0;
             foreach (var project in projects) Refresh(project, text: walk);
-            if (_watchers.Count <= 2) Watch();
-            lock (_write) TextIndex.LoadPasses(_writer);
+            try { lock (_write) TextIndex.LoadPasses(_writer); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException) { Console.Error.WriteLine("passes: " + e.Message); }
             _indexed = true;
         }
     }
@@ -249,18 +273,24 @@ internal sealed class Server
             var clock = Stopwatch.StartNew();
             try
             {
-                if (_loader.Load(project, force).Changed && link && _loader.SiblingsDue) _loader.LinkDueSiblings();
+                var load = _loader.Load(project, force);
+                if (load.Changed && link && _loader.SiblingsDue) _loader.LinkDueSiblings();
+                var whole = load.Unread == 0;
                 var now = _steps.Snapshot(_writer, project);
                 var known = _states.TryGetValue(project.Key, out var was);
                 _states[project.Key] = now;
                 if (!baseline) Publish(project.Key, Steps.Diff(known ? was! : new(), now));
                 // After the change is published: indexing never delays a waiting call.
-                if (_indexing && text) TextIndex.Refresh(_writer, project);
+                var walked = _indexing && text;
+                if (walked) whole &= TextIndex.Refresh(_writer, project);
+                Retry(project.Key, whole, walked);
                 return true;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException or JsonException or ArgumentException)
+            // Whatever goes wrong stays with its project: the others are read, and this one is tried again.
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                Console.Error.WriteLine($"{project.Key}: {e.Message}");
+                Console.Error.WriteLine($"{project.Key}: {(e is AggregateException a ? a.InnerException?.Message : e.Message)}");
+                Retry(project.Key, false, false);
                 return false;
             }
             finally
@@ -272,6 +302,35 @@ internal sealed class Server
                 }
             }
         }
+    }
+
+    // Projects with a file that could not be read, and when to look again: no event says it opened.
+    private readonly Dictionary<string, (DateTime Due, int Tries)> _retry = new();
+
+    private void Retry(string key, bool whole, bool walked)
+    {
+        lock (_retry)
+        {
+            if (whole)
+            {
+                if (walked) _retry.Remove(key);
+                return;
+            }
+            // The wait doubles with each failed retry, up to a minute; a look an event asked for meanwhile counts none.
+            var known = _retry.TryGetValue(key, out var was);
+            if (known && was.Due > DateTime.UtcNow) return;
+            var tries = was.Tries + 1;
+            _retry[key] = (DateTime.UtcNow.AddSeconds(Math.Min(60, 1 << Math.Min(tries - 1, 6))), tries);
+        }
+    }
+
+    private void RetryDue()
+    {
+        List<string> due;
+        lock (_retry) due = _retry.Where(r => r.Value.Due <= DateTime.UtcNow).Select(r => r.Key).ToList();
+        foreach (var key in due)
+            if (_projects.FirstOrDefault(p => p.Key == key) is { } project) Refresh(project);
+            else lock (_retry) _retry.Remove(key);
     }
 
     private void Publish(string project, IEnumerable<(string Id, string[] Kinds, string? Status)> found)
@@ -304,9 +363,12 @@ internal sealed class Server
         _wake.Set();
     }
 
+    private readonly HashSet<string> _lost = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool _rearm;
+
     private void Watch()
     {
-        foreach (var w in _watchers) w.Dispose();
+        var before = _watchers.ToList();
         _watchers.Clear();
         if (Directory.Exists(ModeStore.Folder()))
         {
@@ -333,10 +395,20 @@ internal sealed class Server
             foreach (var folder in project.Ledgers.Select(l => Path.GetDirectoryName(project.Full(l.Relative))!).Distinct(StringComparer.OrdinalIgnoreCase))
                 Add(folder, "*", !string.Equals(folder.TrimEnd('\\'), project.Root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase), project.Key);
         }
+        // The new ones stand before the old ones go.
+        foreach (var w in before) w.Dispose();
 
         void Add(string folder, string filter, bool deep, string? key)
         {
-            if (!Directory.Exists(folder)) return;
+            if (!Directory.Exists(folder))
+            {
+                lock (_lost) _lost.Add(folder);
+                return;
+            }
+            // A folder that is back was not watched while it was away: its project is read again.
+            bool back;
+            lock (_lost) back = _lost.Remove(folder);
+            if (back) Mark(key);
             try
             {
                 var w = new FileSystemWatcher(folder, filter)
@@ -347,14 +419,23 @@ internal sealed class Server
                 };
                 FileSystemEventHandler on = (_, e) =>
                 {
-                    // Tickets, ledgers, profiles and folders; nothing else a project writes there counts.
-                    if (Path.GetExtension(e.Name) is null or "" or ".md" or ".jsonl" or ".json") Mark(key);
+                    // Folders and every file whose text is indexed (tickets, ledgers and profiles among them).
+                    if (Path.GetExtension(e.Name) is not { Length: > 0 } extension || TextIndex.TextTypes.Contains(extension)) Mark(key);
                 };
                 w.Changed += on;
                 w.Created += on;
                 w.Deleted += on;
                 w.Renamed += (_, _) => Mark(key);
-                w.Error += (_, _) => Mark(key);
+                w.Error += (_, e) =>
+                {
+                    // A watcher that lost its folder is made again at once; one that only overflowed still stands.
+                    if (e.GetException() is not InternalBufferOverflowException)
+                    {
+                        lock (_lost) _lost.Add(folder);
+                        _rearm = true;
+                    }
+                    Mark(key);
+                };
                 w.EnableRaisingEvents = true;
                 _watchers.Add(w);
             }
@@ -479,7 +560,9 @@ internal sealed class Server
 
     private static async Task Send(NamedPipeServerStream pipe, JsonObject answer)
     {
-        await pipe.WriteAsync(Encoding.UTF8.GetBytes(answer.ToJsonString() + "\n")).ConfigureAwait(false);
+        // An answer without `v` goes to an agent (Relay).
+        var line = answer.ContainsKey("v") ? answer.ToJsonString() : answer.ToJsonString(Relay.Readable);
+        await pipe.WriteAsync(Encoding.UTF8.GetBytes(line + "\n")).ConfigureAwait(false);
         await pipe.FlushAsync().ConfigureAwait(false);
     }
 
@@ -496,6 +579,7 @@ internal sealed class Server
             try { request = JsonNode.Parse(line) as JsonObject; }
             catch (JsonException e) { throw new RequestError("bad-request", e.Message); }
             if (request == null) throw new RequestError("bad-request", "a request is one JSON object");
+            if (request.ContainsKey("relayVersion")) return (await Relayed(request, clock).ConfigureAwait(false), false);
             id = request["id"]?.DeepClone();
             var action = Text(request, "action") ?? throw new RequestError("bad-request", "no action");
             var args = request["args"] as JsonObject ?? new JsonObject();
@@ -526,11 +610,62 @@ internal sealed class Server
         catch (Exception e) { return (Failure(id, "internal", e.Message), false); }
     }
 
+    /// <summary>A call of an agent through FileDO (contract LOCAL-RELAY). Only the actions of Relay are open to it.</summary>
+    private async Task<JsonObject> Relayed(JsonObject request, Stopwatch clock)
+    {
+        RequestError fault;
+        try
+        {
+            var (action, args) = Relay.Read(request);
+            var caller = request["caller"] as JsonObject;
+            JsonNode data = action switch
+            {
+                "help" => Relay.Help(),
+                "search" => Search(args),
+                "chain" => Ticket(args, (db, project, ticket) => Ask.Chain(db, project, ticket, FlowsOf())),
+                "now" => Ticket(args, (db, project, ticket) => Ask.Now(db, project, ticket, FlowsOf())),
+                "draft" => await Relay.Draft(args, caller, _projects).ConfigureAwait(false),
+                "status" => await RelayedStatus(args, caller).ConfigureAwait(false),
+                _ => await RelayedGet(args).ConfigureAwait(false),
+            };
+            return new JsonObject { ["ok"] = true, ["data"] = data, ["ms"] = Math.Round(clock.Elapsed.TotalMilliseconds, 2) };
+        }
+        catch (RequestError e) { fault = e; }
+        catch (Exception e) { fault = new RequestError("internal", e.Message); }
+        var answer = new JsonObject { ["ok"] = false, ["error"] = new JsonObject { ["code"] = fault.Code, ["message"] = fault.Message } };
+        if (fault.Detail != null) answer["data"] = fault.Detail;
+        return answer;
+    }
+
+    /// <summary>The ticket from the files as they are now, with the full path of its file.</summary>
+    private async Task<JsonObject> RelayedGet(JsonObject args)
+    {
+        await _ready.Task.ConfigureAwait(false);
+        var ticket = Get(new JsonObject { ["id"] = Text(args, "id"), ["fresh"] = true }).AsObject();
+        ticket.Remove("row");
+        ticket.Remove("fresh");
+        if (Text(ticket, "file") is { Length: > 0 } file) ticket["path"] = Find(Text(ticket, "project")).Full(file);
+        return ticket;
+    }
+
+    private async Task<JsonObject> RelayedStatus(JsonObject args, JsonObject? caller)
+    {
+        var (key, id) = Name(args);
+        if (id == null) throw new RequestError("bad-args", "status needs the id as <key>:<id>");
+        var project = Find(key);
+        var data = await Relay.Status(args, caller, _projects, project, id).ConfigureAwait(false);
+        // What stands in the files after the change, not what was asked for.
+        if (!_ready.Task.IsCompleted || Node.True(args["check"])) return data;
+        var now = await RelayedGet(new JsonObject { ["id"] = project.Key + ":" + id }).ConfigureAwait(false);
+        foreach (var name in new[] { "id", "status", "file", "path" }) data[name] = now[name]?.DeepClone();
+        return data;
+    }
+
     private static string? Text(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private static long? Number(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<long>(out var n) ? n : null;
 
-    private Project Find(string? key) => _projects.FirstOrDefault(p => p.Key == key)
+    private Project Find(string? key) => _projects.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase))
         ?? throw new RequestError("bad-args", key == null ? "no project is named and the id does not tell it: use <key>:<id>" : "no registered project " + key);
 
     /// <summary>An id without its project belongs to the project that has its prefix.</summary>
@@ -541,7 +676,7 @@ internal sealed class Server
         if (colon > 0) return (id![..colon], id[(colon + 1)..]);
         var key = Text(args, "project");
         var dash = id?.IndexOf('-') ?? -1;
-        if (key == null && dash > 0) key = _projects.FirstOrDefault(p => p.Prefix == id![..dash])?.Key;
+        if (key == null && dash > 0) key = _projects.FirstOrDefault(p => p.Prefix.Equals(id![..dash], StringComparison.OrdinalIgnoreCase))?.Key;
         return (key, id);
     }
 
@@ -552,8 +687,8 @@ internal sealed class Server
         ["get"] = "project, id (or id as <key>:<id>): one ticket; a former or spent id is found too; fresh: true reads changed files first",
         ["rows"] = "project, ledger (active|archive): the ledger rows byte for byte and the stamp of their file",
         ["counts"] = "no arguments: tickets by project, ledger and status",
-        ["search"] = "words, project, status (or open), category, type, since, cites, waits (id or any), field (id=value), link (type), limit (20), maxBytes (4096): best tickets",
-        ["chain"] = "id as <key>:<id>: what blocks a ticket and what waits for it, and the parts of its record, across projects",
+        ["search"] = "words, project, status (or open), category, type, since (yyyy-MM-dd or yyyy-MM-dd HH:mm), cites (<key>:<id> or a text), waits (<key>:<id> or any), field (id=value), link (type), limit (20), maxBytes (4096): best tickets; a value it does not know is bad-args",
+        ["chain"] = "id as <key>:<id>: what blocks a ticket and what waits for it, its parents and children, and the parts of its record, across projects; total counts all, a list holds 100",
         ["now"] = "id as <key>:<id>: status, what it waits for, open steps, blockers, questions, last audit, the parts of its record",
         ["wait"] = "since, project, id, kinds (status|steps|content|row|mode), timeoutMs: holds until a change",
         ["next"] = "project (or every project), exclude, compare: the queue in the answer shape of spec-next-preflight.ps1 -Format json; supported:false says why the scripts must be asked",

@@ -5,9 +5,9 @@
       "package": "sza",
       "flavor": "default",
       "kind": "release",
-      "version": "2027.101.2",
-      "builtAt": "2027-01-01T17:25:49+01:00",
-      "note": "CANONR-1573, CANONR-1585, CANONR-1586, CANONR-1587, CANONR-1588, CANONR-1589, CANONR-1590, CANONR-1591"
+      "version": "2027.101.3",
+      "builtAt": "2027-01-01T19:04:50+01:00",
+      "note": "CANONR-1593, CANONR-1594"
     }
   ]
 }

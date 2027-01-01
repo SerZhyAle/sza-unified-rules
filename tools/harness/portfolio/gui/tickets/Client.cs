@@ -116,10 +116,13 @@ internal static class Client
         else if (command == "chain")
         {
             Console.WriteLine($"{data["ticket"]} | {data["status"]}");
-            foreach (var (name, head) in new[] { ("waitsFor", "waits for"), ("waitedForBy", "waited for by") })
+            foreach (var (name, head) in new[] { ("waitsFor", "waits for"), ("waitedForBy", "waited for by"), ("parents", "came from"), ("children", "led to") })
             {
-                Console.WriteLine($"{head}: {data[name]!.AsArray().Count}");
-                foreach (var t in data[name]!.AsArray())
+                if (data[name] is not JsonArray list) continue;
+                var all = data["total"]?[name]?.GetValue<int>() ?? list.Count;
+                var open = data["total"]?["open" + char.ToUpperInvariant(name[0]) + name[1..]]?.GetValue<int>() ?? 0;
+                Console.WriteLine($"{head}: {all}" + (open > 0 ? $", {open} open" : "") + (all > list.Count ? $" (the nearest {list.Count} shown)" : ""));
+                foreach (var t in list)
                     Console.WriteLine($"{new string(' ', 2 * t!["depth"]!.GetValue<int>())}{T(t["ticket"])} | {T(t["status"])} | {T(t["title"])}");
             }
             if (data["record"] is JsonObject record)

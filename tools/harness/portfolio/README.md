@@ -1355,8 +1355,14 @@ were, an ordinary push never carries the ref, an unchanged tree is skipped and r
 `<stamp>-<ticket>-<pass>`, so `git diff` between two of them shows what the ticket did. Restore one file with
 `git show <ref>:<path>`.
 
-`pq doctor` and `pq brief` warn when the newest snapshot or the newest whole backup of a repository is older than
-`maxAgeDays`, and when an unfinished backup file has no whole backup after it. An unchanged tree counts as covered at
+Git ignores the ticket folder, so the same timer writes the ticket texts (`*.md` and `*.jsonl` below `paths.specsDir`,
+byte for byte, no pictures) into refs of their own, `refs/backup/tickets/<yyyyMMdd-HHmmss>`. Restore a ticket or a whole
+ledger with `git show <ref>:PLAN/<file>`, and list what a snapshot holds with `git ls-tree -r --name-only <ref>`. These
+snapshots and the whole backups are what protects tickets. The store of `pqtickets` is in neither: it is built again
+from those files and `runs.jsonl` in under a minute, by itself, when it is missing or damaged.
+
+`pq doctor` and `pq brief` warn when the newest snapshot, the newest snapshot of the ticket texts or the newest whole
+backup of a repository is older than `maxAgeDays`, and when an unfinished backup file has no whole backup after it. An unchanged tree counts as covered at
 the timer's last run (`safety-net-seen.json`). The machine's values live in
 `<portfolio root>\safety-net.json`: `backupDir`, `maxAgeDays` (2), `keepDays` (7), `noBackup` (repository keys),
 `forceInclude` (ignored folders to keep, by key), `extraRepos` (key to path) and `afterPassOff` (folder names whose
@@ -1508,6 +1514,42 @@ builds leaves it without a processor for longer than its callers wait.
 
 Before and after a pass the runner reads the ticket's ledger row with `get` and `fresh: true`: the program reads changed
 files first, or refuses when it cannot. `select.ps1` starts only when the program does not give the row.
+
+### What the answers hold
+
+`search` refuses (`bad-args`, naming the allowed values) an unknown `--status`, `--project`, `--category`, `--type`,
+`--link`, field name or enum value, a ticket of `--waits` that does not exist or that several projects carry under one
+bare id, and words that are all dropped. `--since` takes `yyyy-MM-dd` or `yyyy-MM-dd HH:mm` (a `T` is read too).
+`--field` reads the ledger columns (`id`, `name`, `title`, `status`, `priority`, `source`, `created`, `updated`,
+`statusNote`, `file`) and the parsed grade from the store; a number or an enum is compared whole, a text by a part of it.
+`--cites <key>:<id>` is the tickets that name or link that ticket, under its present or a former id; any other value is a
+text. Ids are read in either case and a former id names the same ticket in edges and filters. `--waits any` is the tickets
+that are not closed and hold a blocker that is not closed (a spent or unknown id stays waited for).
+
+Blockers follow the grammar of the harness: a `**Depends on:**` line, a `Blocker:` token without a project in section
+`## 10.` or the status note, `Blocker: <key>:<id>` anywhere; the id list ends at the first word that is no id or
+separator. `chain` also shows the branches - `parents` and `children` over the split, spawn and part links - with
+`total` (every ticket of each walk and how many are open) and `truncated`; a list holds the nearest 100. The last audit
+of `now` is the date and verdict of the newest run of the `## Last Audit` section.
+
+Text is indexed from ticket files, their folders (a folder kept under the ticket's old number included), and, as a
+"file outside the ledger", other Markdown below the ledger folder except copies of source trees. UTF-16 is read by its
+byte order mark; of a text file over 512 KB the first 512 KB count. A change of any of these types is indexed at once.
+A file another program holds closed is left as it was and read again shortly; no other ticket waits for it.
+
+### The function of agents: `tickets` of FileDO
+
+`install-ticket-engine.ps1` also writes the `relay` object into FileDO's `cli-settings.json` (`-RelayOnly` writes just
+that, with `-Remove` takes it out). From then on every session with the FileDO MCP server has the function
+`tickets(action, args)`, and a shell has `filedo relay tickets <action> --args <json>`: `help`, `search`, `get`, `chain`,
+`now`, `draft`, `status` (contract `LOCAL-RELAY`, `gui/tickets/Relay.cs`). The caller names a project, a ticket and the
+words; the program works out folders, harness and environment. No other action of the pipe is open to it.
+
+`draft` runs `spec-draft.ps1` and `status` runs `spec_catalog/update.ps1`, each in one process started through
+`lib/ticket-agent-run.ps1`, so rules, refusals and written files are those of the scripts; the write itself goes through
+the warm process as always. The parameters travel as JSON, and the words of a ticket meet no shell quoting. A call from
+a robot pass carries the ticket of the pass and keeps its filing limit. Trackers and batch files stay a script call.
+With the program stopped FileDO answers `not-running` and names the scripts.
 
 ### One record over several projects
 

@@ -202,6 +202,62 @@ try {
     Assert-That ($null -eq (Invoke-SzaTicketEngine -Action info) -and $null -eq (Get-SzaTicketRow -Project alpha -Id S0001)) 'off: the client returns $null'
     $env:SZA_TICKET_ENGINE = $null
 
+    # CANONR-1525: one ticket file held closed stops neither another project nor its own rows, and what could not be
+    # read is read once the file opens, with no further write.
+    function Find-Word([string]$Word, [int]$Tries) {
+        for ($i = 0; $i -lt $Tries; $i++) {
+            if ((Invoke-SzaTicketEngine -Action search -Arguments @{ words = $Word }).total -ge 1) { return $true }
+            Start-Sleep -Milliseconds 100
+        }
+        return $false
+    }
+    $held = [IO.File]::Open("$alpha/PLAN/S0001_first.md", 'Open', 'ReadWrite', 'None')
+    $mark = (Invoke-SzaTicketEngine -Action wait -Arguments @{ timeoutMs = 0 }).change
+    Write-Text "$beta/PLAN/spec-catalog.jsonl" "{`"id`":`"S0002`",`"name`":`"b`",`"status`":`"Approved`",`"file`":`"PLAN/S0002_b.md`"}`n"
+    $other = Invoke-SzaTicketEngine -Action wait -Arguments @{ since = $mark; project = 'beta'; kinds = @('status'); timeoutMs = 3000 }
+    Assert-That (-not $other.timedOut) 'a locked file holds no other project'
+    Write-Text $journal "$third`n$($first.Replace('Draft', 'Tactical'))`n"
+    $own = Invoke-SzaTicketEngine -Action wait -Arguments @{ since = $mark; project = 'alpha'; kinds = @('status'); timeoutMs = 3000 }
+    Assert-That (-not $own.timedOut -and (Invoke-SzaTicketEngine -Action get -Arguments @{ id = 'alpha:S0001'; fresh = $true }).status -eq 'Tactical') 'a locked file holds no row of its own project'
+    $held.Dispose()
+
+    $notes = "$alpha/PLAN/S0003_third/notes.md"
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $notes))
+    # Moved in while held against readers: the move is the only event, so nothing later says it opened.
+    Write-Text "$work/held.md" "heldword`n"
+    $held = [IO.File]::Open("$work/held.md", 'Open', 'ReadWrite', 'Delete')
+    [IO.File]::Move("$work/held.md", $notes)
+    Start-Sleep -Milliseconds 200
+    $held.Dispose()
+    Assert-That (Find-Word 'heldword' 120) 'a file that was locked while indexed is read later'
+
+    # A text companion marks its project at once, and a ledger folder made anew is watched again.
+    Write-Text "$alpha/PLAN/S0003_third/run.log" "loggedword`n"
+    Assert-That (Find-Word 'loggedword' 30) 'a .log companion is indexed at once'
+    [IO.Directory]::Delete("$beta/PLAN", $true)
+    Start-Sleep -Milliseconds 100
+    Write-Text "$beta/PLAN/spec-catalog.jsonl" "{`"id`":`"S0002`",`"name`":`"b`",`"status`":`"Draft`",`"file`":`"PLAN/S0002_b.md`"}`n"
+    Write-Text "$beta/PLAN/S0002_b.md" "# b`n"
+    # The sweep makes a lost watcher again; waiting for it is not for a test.
+    Write-Text "$portfolio/repos.json" (@{ repos = @(@{ key = 'alpha'; path = $alpha }, @{ key = 'beta'; path = $beta }, @{ key = 'gone'; path = "$work/gone" }) } | ConvertTo-Json -Depth 4)
+    Start-Sleep -Milliseconds 300
+    Write-Text "$beta/PLAN/S0002_b/notes.txt" "remadeword`n"
+    Assert-That (Find-Word 'remadeword' 30) 'a folder made anew is watched'
+
+    # A start with a ticket file locked reads everything else.
+    $null = Invoke-SzaTicketEngine -Action stop
+    $null = $server.WaitForExit(5000)
+    Close-SzaTicketEngine
+    $held = [IO.File]::Open("$alpha/PLAN/S0001_first.md", 'Open', 'ReadWrite', 'None')
+    $server = Start-Serve
+    $info = $null
+    for ($i = 0; $i -lt 50 -and $null -eq $info; $i++) { $info = Invoke-SzaTicketEngine -Action info; if ($null -eq $info) { Start-Sleep -Milliseconds 100 } }
+    Assert-That (-not $server.HasExited -and (Invoke-SzaTicketEngine -Action get -Arguments @{ id = 'alpha:S0003' }).id -eq 'S0003') 'a start with a locked file serves'
+    $mark = (Invoke-SzaTicketEngine -Action wait -Arguments @{ timeoutMs = 0 }).change
+    $held.Dispose()
+    $read = Invoke-SzaTicketEngine -Action wait -Arguments @{ since = $mark; id = 'alpha:S0001'; kinds = @('content'); timeoutMs = 10000 }
+    Assert-That (-not $read.timedOut) 'the file is read once it opens, with no write'
+
     # Killed during a wait: $null, no error and no hang. The kill runs on another thread while the client waits.
     $now = (Invoke-SzaTicketEngine -Action wait -Arguments @{ timeoutMs = 0 }).change
     $killer = [Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{ FileName = 'pwsh'; Arguments = "-NoProfile -Command `"Start-Sleep -Milliseconds 100; Stop-Process -Id $($server.Id) -Force`""; CreateNoWindow = $true })

@@ -255,7 +255,7 @@ internal sealed class PickSpec
     private static readonly Regex StageYamlLine = new(@"^\s*stage\s*:\s*([^\r\n#]+?)\s*$", RegexOptions.Multiline | RegexOptions.Compiled);
     private static readonly Regex DependsLine = new(@"\*\*Depends on:\*\*[ \t]*(?<v>[^\r\n]*(?:\r?\n(?![ \t]*(?:\r?$|#|\*\*|[-*+][ \t]|\||>))[^\r\n]*)*)", RegexOptions.Multiline | RegexOptions.Compiled);
     private static readonly Regex DependsList = new(@"\*\*Depends on:\*\*[ \t]*\r?\n(?:[ \t]*\r?\n)*(?<v>(?:[ \t]*[-*+][ \t][^\r\n]*(?:\r?\n|$))+)", RegexOptions.Multiline | RegexOptions.Compiled);
-    private static readonly Regex Section10 = new(@"^##\s+10\.[^\n]*\n(.+?)(?:\r?\n##\s|\z)", RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.Compiled);
+    internal static readonly Regex Section10 = new(@"^##\s+10\.[^\n]*\n(.+?)(?:\r?\n##\s|\z)", RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.Compiled);
 
     private const string Item = @"(?:[A-Za-z][A-Za-z0-9-]*:)?[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*";
     private const string Separator = @"\**(?:[ \t]*(?:[,;+&]|\band\b)[ \t]*(?:\r?\n[ \t]*)?|[ \t]+)\**";
@@ -307,14 +307,16 @@ internal sealed class PickSpec
     private static bool Names(string text) =>
         text.Contains("**Depends on:**", StringComparison.Ordinal) || text.Contains("blocker", StringComparison.OrdinalIgnoreCase) || text.Contains("блокер", StringComparison.OrdinalIgnoreCase);
 
-    private static string? Depends(string text)
+    internal static string? Depends(string text)
     {
         if (DependsLine.Match(text) is not { Success: true } line) return null;
         if (line.Groups["v"].Value.Trim().Length > 0) return line.Groups["v"].Value;
         return DependsList.Match(text) is { Success: true } list ? list.Groups["v"].Value : "";
     }
 
-    private static List<(string Key, string Id)> Tokens(string text) =>
+    /// <summary>The ids of every blocker token, by the harness grammar: the list ends at the first word that is neither an
+    /// id nor a separator. The loader of the store reads the same (CANONR-1525).</summary>
+    internal static List<(string Key, string Id)> Tokens(string text) =>
         text.Length == 0 ? new() : Token.Matches(text).SelectMany(m => One.Matches(m.Groups["list"].Value)).Select(m => (m.Groups["k"].Value, m.Groups["i"].Value)).ToList();
 
     /// <summary>The ids of this project that the ticket waits for, and whether it names one of another project.</summary>

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -30,11 +31,18 @@ internal static class Portfolio
     public static string StorePath() => Path.Combine(Root(), "tickets", "store.db");
 
     /// <summary>Every file of a project is opened so that no writer is ever held up. Null: no such file.</summary>
-    public static byte[]? Read(string path)
+    public static byte[]? Read(string path, int max = int.MaxValue)
     {
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            // Of a file over the limit only its start is read.
+            if (stream.Length > max)
+            {
+                var start = new byte[max];
+                stream.ReadExactly(start);
+                return start;
+            }
             using var buffer = new MemoryStream();
             stream.CopyTo(buffer);
             return buffer.ToArray();
@@ -44,6 +52,11 @@ internal static class Portfolio
             return null;
         }
     }
+
+    /// <summary>The text of a file: UTF-16 when its byte order mark says so, else UTF-8; the mark is dropped.</summary>
+    public static string Text(byte[] data) => (data is [0xFF, 0xFE, ..] ? Encoding.Unicode.GetString(data)
+        : data is [0xFE, 0xFF, ..] ? Encoding.BigEndianUnicode.GetString(data)
+        : Encoding.UTF8.GetString(data)).TrimStart('\uFEFF');
 
     /// <summary>Whether the size and time of a file tell every later write apart from the content read at `looked` or after.
     /// The system clock moves in steps of up to 16 ms: a second write of the same size within one step changes neither, so
@@ -73,6 +86,14 @@ internal static class Portfolio
                     projects.Add(Describe(key, Path.GetFullPath(path)));
         }
         return projects;
+    }
+
+    /// <summary>A file of the harness: of SZA_HARNESS_ROOT, or of the registered project that holds the harness.</summary>
+    public static string HarnessFile(IEnumerable<Project> projects, string relative)
+    {
+        var roots = new[] { Environment.GetEnvironmentVariable("SZA_HARNESS_ROOT") }.Concat(projects.Select(p => p.Full("tools/harness")));
+        return roots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => Path.GetFullPath(Path.Combine(r!, relative))).FirstOrDefault(File.Exists)
+            ?? throw new InvalidOperationException($"no {relative} in SZA_HARNESS_ROOT or a registered project");
     }
 
     private static string Folder(string path) => Path.GetFullPath(path).TrimEnd('\\', '/');

@@ -46,7 +46,8 @@ Moved verbatim from [CLAUDE.md](../../CLAUDE.md) on 2026-11-25. The always-on ru
   itself. `portfolio/gui/modern/` is PQ Control Panel (`PQShellModern.exe`, WPF), the panel over the same
   commands; `portfolio/gui/src/` is the retired classic one (`PQShell.exe`), installable as `(Legacy)` only.
 - **The ticket program `pqtickets`** (`portfolio/gui/tickets/`, installed by `portfolio/install-ticket-engine.ps1`)
-  answers search, chain and "what now", and per project the picker and writes. Modes (`files` | `program`),
+  answers search, chain and "what now", and per project the picker and writes. Agents call it as the FileDO function
+  `tickets` (contract `LOCAL-RELAY`, `gui/tickets/Relay.cs`). Modes (`files` | `program`),
   `ticket-switch.ps1`, `pqtickets evidence` and the way back (`-Back`, `SZA_TICKET_ENGINE=off`):
   [operator's guide](../../tools/harness/portfolio/README.md#ticket-store-pqtickets).
 - **This repo is also a consumer of its own harness**, with its own profile, a `PLAN/` ledger and the

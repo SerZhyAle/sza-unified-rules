@@ -19,6 +19,7 @@
 {"path": "docs/contracts/DOC-EXTERNAL-QUALITY.md", "topic": "DOC-EXTERNAL-QUALITY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/DOC-INTERNAL-QUALITY.md", "topic": "DOC-INTERNAL-QUALITY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/HARNESS-PROFILE.md", "topic": "HARNESS-PROFILE - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
+{"path": "docs/contracts/LOCAL-RELAY.md", "topic": "LOCAL-RELAY - pointer", "area": "docs", "update_triggers": ["Changes to the LOCAL-RELAY contract, Relay.cs of pqtickets, or the relay setting install-ticket-engine.ps1 writes"], "role": "source"}
 {"path": "docs/contracts/OUTREACH-REGISTRY.md", "topic": "OUTREACH-REGISTRY - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/README.md", "topic": "Contract pointers", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}
 {"path": "docs/contracts/RELEASE-LEDGER.md", "topic": "RELEASE-LEDGER - pointer", "area": "docs", "update_triggers": ["Changes to the documented interface or workflow"], "role": "source"}

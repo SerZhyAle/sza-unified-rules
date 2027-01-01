@@ -75,7 +75,7 @@ dispatcher's order, the panel's #), then priority; every other scope puts the cu
 
 There is no ticket cap: the sitting takes every listed ticket in the list's order, and an owner who stops early
 leaves the rest waiting, untouched (Quiz mode step 7). Tickets that name each other as prerequisites in their notes
-(`S0024` after `S0023`) go in that order; what blocks what comes from `pqtickets chain <key>:<id>`
+(`S0024` after `S0023`) go in that order; what blocks what comes from `chain`
 ([ticket program](../spec-to-audit/SKILL.md#ticket-questions)), not from opening the other ticket files.
 
 **A shared decision or owner action is settled once.** Every `shared:` line is one item. Pending specification
@@ -193,7 +193,7 @@ Follow Quiz mode steps 2-8. The parts a project-independent skill must pin down:
   here while keeping `- **APPROVE:**` unmarked and re-asking immediately; on **Отклонить**, keep `- **APPROVE:**`
   unmarked and archive with a valid rule 17 archive reason. Section 0 (the owner's capture) and
   every unrelated section stay untouched. Do not edit the ledger or the `**Status:**` line by hand.
-- **Restore one level (or archive on rejection)** through the project's ticket tool, which also rewrites the spec's status line and clears the
+- **Restore one level (or archive on rejection)** with `status` of the function `tickets`, else the script; both rewrite the spec's status line and clear the
   block's note:
   ```powershell
   pwsh -NoProfile -WorkingDirectory "<project root>" -File "<root>/tools/harness/spec_catalog/update.ps1" -Id <id> -Status <restored>

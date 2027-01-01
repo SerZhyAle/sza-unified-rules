@@ -21,6 +21,7 @@ of truth; these files are concise pointers, not local copies.
 | `WINDOWS-FILE-ENGINE` | 0.1, draft | `windows-file-engine/` | consumer (`Sza.FileEngineKit` in PQShell legacy and modern) | [WINDOWS-FILE-ENGINE.md](WINDOWS-FILE-ENGINE.md) |
 | `AGENT-MESSAGES` | 0.2, draft | `agent-messages/` | producer and consumer (activity stream schema 1 in harness and PQShell; sibling messages/acks delivery hooks at 0.2 with via and session-host dedup) | [AGENT-MESSAGES.md](AGENT-MESSAGES.md) |
 | `DEVICE-LEASE` | 0.1, draft | `device-lease/` | producer and consumer, partial (schema-1 lease store and caller policy in `tools/harness/devices/`; `.lease.lock`, `ownerPid`/`ownerPidStartTicks`, and FileDO delegation planned under `filedo:FILEDO-1912`) | [DEVICE-LEASE.md](DEVICE-LEASE.md) |
+| `LOCAL-RELAY` | 0.1, draft | `local-relay/` | the called program: `pqtickets` answers the FileDO function `tickets` | [LOCAL-RELAY.md](LOCAL-RELAY.md) |
 
 It also implements two contracts it does not own: `TASK-FLOW` (domain `task-flow/`, owner `shared`), through the
 harness - see [TASK-FLOW.md](TASK-FLOW.md) - and `ABOUT-PAGE` (domain `about-page/`, owner `shared`) in PQ Control

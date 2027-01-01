@@ -36,6 +36,35 @@ try {
     $null = New-SzaTreeSnapshot -RepoRoot $repo
     Check 'old ref dropped' (-not (git -C $repo for-each-ref $old))
 
+    # CANONR-1525: the ticket folder is ignored by git, so its texts have snapshots of their own, byte for byte.
+    Check 'no ticket folder is skipped' ((New-SzaTicketSnapshot -RepoRoot $repo).state -eq 'skipped')
+    Set-Content (Join-Path $repo '.gitignore') "kept/`nPLAN/`nlog/"
+    Set-Content (Join-Path $repo '.gitattributes') '* text=auto eol=lf'
+    git -C $repo config core.autocrlf true
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $repo 'PLAN\DONE\T-2_done'), (Join-Path $repo 'PLAN\none')
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN\spec-catalog.jsonl'), "{`"id`":`"T-1`"}`r`n")
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN\T-1_открыт.md'), "ёж`r`nтекст`n")
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN\DONE\T-2_done\T-2.md'), 'done')
+    [IO.File]::WriteAllText((Join-Path $repo 'PLAN\DONE\T-2_done\shot.png'), 'picture')
+    $before = & $state
+    $tickets = New-SzaTicketSnapshot -RepoRoot $repo
+    Check 'tickets created' ($tickets.state -eq 'created' -and $tickets.ref -match '^refs/backup/tickets/\d{8}-\d{6}$')
+    Check 'tickets leave the repository unchanged' ($before -ceq (& $state))
+    $names = @(git -C $repo -c core.quotepath=false ls-tree -r --name-only $tickets.ref)
+    Check 'tickets hold ledger, live and done texts, no picture' (($names -join '|') -ceq 'PLAN/DONE/T-2_done/T-2.md|PLAN/T-1_открыт.md|PLAN/spec-catalog.jsonl')
+    Check 'ticket bytes as they are' (@('PLAN/T-1_открыт.md', 'PLAN/spec-catalog.jsonl' | Where-Object {
+        (git -C $repo rev-parse "$($tickets.ref):$_") -cne (git -C $repo hash-object --no-filters (Join-Path $repo $_)) }).Count -eq 0)
+    Check 'unchanged tickets skipped' ((New-SzaTicketSnapshot -RepoRoot $repo).state -eq 'unchanged')
+    Start-Sleep -Milliseconds 1100
+    [IO.File]::Move((Join-Path $repo 'PLAN\T-1_открыт.md'), (Join-Path $repo 'PLAN\DONE\T-1_открыт.md'))
+    [IO.File]::Delete((Join-Path $repo 'PLAN\spec-catalog.jsonl'))
+    $moved = New-SzaTicketSnapshot -RepoRoot $repo
+    $names = @(git -C $repo -c core.quotepath=false ls-tree -r --name-only $moved.ref)
+    Check 'moved and deleted tickets followed' (($names -join '|') -ceq 'PLAN/DONE/T-1_открыт.md|PLAN/DONE/T-2_done/T-2.md')
+    Check 'a deleted ledger can be read back' ((git -C $repo show "$($tickets.ref):PLAN/spec-catalog.jsonl") -ceq '{"id":"T-1"}')
+    Check 'only the kept index stays' (@(Get-ChildItem (Join-Path $repo '.git') -Filter 'sza-tickets*').Name -join '|' -ceq 'sza-tickets.index')
+    Check 'code snapshots hold no ticket' (-not (@(git -C $repo ls-tree -r --name-only (New-SzaTreeSnapshot -RepoRoot $repo).ref) -match '^PLAN/'))
+
     $now = Get-Date
     Set-Content (Join-Path $backups ('My-repo-0123abcd-{0:yyMMddHHmm}.zip' -f $now.AddDays(-30))) x
     Set-Content (Join-Path $backups ('My-repo-0123abcd-{0:yyMMddHHmm}.zip.filedo-partial' -f $now.AddDays(-1))) x
@@ -44,13 +73,23 @@ try {
     $lines = @(Get-PqSafetyNetLines $registry -Root $box) -join "`n"
     Check 'stale backup named' ($lines -match 'mine backup - newest whole one is 30\.')
     Check 'unfinished named' ($lines -match 'mine backup - unfinished')
-    Check 'fresh snapshot quiet' ($lines -notmatch 'snapshot')
+    Check 'missing ticket snapshot named' ($lines -match 'mine tickets - no snapshot')
+    Save-PqSafetyNetSeen @{ 'tickets:mine' = $now.ToString('s') } -Root $box
+    Check 'fresh snapshot quiet' (((Get-PqSafetyNetLines $registry -Root $box) -join "`n") -notmatch 'snapshot')
     Set-Content (Join-Path $backups ('My-repo-{0:yyMMddHHmm}.zip' -f $now)) x
     Check 'quiet after repair' (@(Get-PqSafetyNetLines $registry -Root $box).Count -eq 0)
+    # An archive that left files out carries no time in its name since 2026-12-31.
+    $left = Join-Path $backups 'My-repo-0123abcd-incomplete.zip'
+    Set-Content $left x; [IO.File]::SetLastWriteTime($left, $now.AddMinutes(5))
+    Check 'incomplete without a time named' ((@(Get-PqSafetyNetLines $registry -Root $box) -join '') -match 'mine backup - unfinished file')
+    [IO.File]::SetLastWriteTime($left, $now.AddDays(-1))
+    Check 'an older incomplete one is quiet' (@(Get-PqSafetyNetLines $registry -Root $box).Count -eq 0)
     $later = $now.AddDays(5)
     Set-Content (Join-Path $backups ('My-repo-{0:yyMMddHHmm}.zip' -f $later)) x
-    Check 'old snapshot named' ((@(Get-PqSafetyNetLines $registry -Root $box -Now $later) -join '') -match 'mine snapshot')
-    Save-PqSafetyNetSeen @{ mine = $later.ToString('s') } -Root $box
+    $lines = @(Get-PqSafetyNetLines $registry -Root $box -Now $later) -join ''
+    Check 'old snapshot named' ($lines -match 'mine snapshot')
+    Check 'old ticket snapshot named' ($lines -match 'mine tickets - newest snapshot is 5\.0')
+    Save-PqSafetyNetSeen @{ mine = $later.ToString('s'); 'tickets:mine' = $later.ToString('s') } -Root $box
     Check 'unchanged tree stays covered' (@(Get-PqSafetyNetLines $registry -Root $box -Now $later).Count -eq 0)
 }
 finally { if (Test-Path $box) { Remove-Item -Recurse -Force $box } }

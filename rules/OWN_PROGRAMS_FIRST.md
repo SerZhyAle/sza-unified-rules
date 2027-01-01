@@ -59,7 +59,7 @@ pairs, exact paths) and `background_run` (reads a call made with `background: tr
 | Search text (instead of Grep, `rg`, `grep`, `Select-String`) | MCP `find_text(paths, pattern[], regex?, ignore-case?, multiline?, context?, before?, after?, name?, type?, gitignore?, exclude?, exclude-line?, files-only?, count?, only-matching?, max-matches?, offset?, max-line-chars?, compact?)`; `filedo find-text <path>.. --pattern <text>` takes the same options with `--` | Start with `compact: true` and `max-line-chars: 200`: each file once, hits as `line:column: text`. .NET regex. Git-ignored folders are searched too unless `gitignore: true`. `type` takes ripgrep names (`ts`, `py`, `ps1`, `md`); `count` gives numbers per file. Page by page: `offset: 0` with `max-matches` first, then the next `offset`; without `offset` a capped answer has no fixed order |
 | Read part of a text (instead of `cat`, `sed -n`, `cut`, `grep -v`, `Get-Content`) | MCP `read_text(files=[{path, lines?}], head?, tail?, include-line?, exclude-line?, regex?, max-line-chars?, compact?)`; `filedo read-text` takes the same options | Many files or ranges in one call; the built-in `Read` stays for pictures, PDF and notebooks |
 | Write or replace text (instead of `Edit`, `Write`, `Set-Content`) | MCP `write_text`, `replace_text(paths, pairs=[{old,new,expect}])`; `filedo read-text <file>.. [--keep-eol] [--base64] [--only text\|lines] --json`; `filedo write-text <file> (--text <s>\|--stdin) [--replace\|--append] [--encoding <n>] [--bom] --json`; `filedo replace-text <file>.. (--old-file <f> --new-file <f> \| --pairs <json> \| --insert-after\|--insert-before\|--append \| --delete-lines <from>-<to> \| --plan <file\|->) [--expect <N\|all>] [--dry-run] --json` | Keeps encoding, BOM, EOLs; atomic writes, count/shrink/binary guards |
-| Find a ticket, its blockers or what it waits for, all projects | `pqtickets search <words> [--project <key>] [--status <s>\|open]`, `chain <key>:<id>`, `now <key>:<id>`, `get <key>:<id>`, `[--json]` | Read-only, starts the store itself (10 s); no answer or no program: read the ledgers |
+| Tickets of all projects: file, find, move, what blocks them | MCP `tickets(action, args)`: `draft {project, slug, text, dedup?}`, `status {id, status, note?}`, `search {words, project?, status?}`, `get`, `chain`, `now {id}`, `help`; `filedo relay tickets <action> --args <json>`; reading also `pqtickets` | `id` is `<key>:<id>`. `spec-draft.ps1` and `update.ps1` stay for `not-running`, a session without it and a robot pass's own status |
 | Encoding and line endings | `filedo text-info <path>.. [--only-mixed] [--only-issues] --json` | Read-only report of encoding, BOM, line endings, mixed EOLs and broken characters |
 | Wait instead of sleep | `filedo wait [<path>] (--exists\|--absent\|--stable\|--unlocked\|--contains <text> \| --pid <N> \| --name <program> \| --device <text> \| --port <host:port> \| --url <http(s)://..>) --timeout <dur> --json`; `filedo wait --for <dur> --json` | Mandatory `--timeout` (or `--for`); exit 0 met, 2 timed out with last state |
 | Run commands with timeout, log and lock | `filedo run [--timeout <dur>] [--silence-timeout <dur>] [--log <path>] [--tail <N>] [--max-errors <N>] [--detach] [--lock <file>] --json -- <program> [args..]`; `filedo run status\|wait\|cancel\|list --json`; `filedo job run --place queue --queue <name> --json -- <cmd>` | Replaces timeout/log wrappers and `Start-Process`/`Start-Job` polling; passes child or limit failure into verdict (§9) |
@@ -137,27 +137,18 @@ mismatch, a missing command or flag, a path/quoting trap, friction.
 - Look for an open ticket in that product's queue (`filedo`, `cyrflip`, `fms-lite` for the Share Manager and the
   exchange client, `fms-web` for the agent client and the server) before filing. One exists: raise the count in the gap list and file nothing.
 - **Defects** (regression, JSON or exit-code bug, e.g. `nohist` refused) and **missing capabilities** (missing
-  command, flag, or `--json`) go straight to `Draft` (`spec-draft.ps1 -Project <key>`) with command, output and fix -
+  command, flag, or `--json`) go straight to `Draft` (`tickets`, action `draft`) with command, output and fix -
   never `-AwaitApproval` unless crossing a safety/opt-in boundary or major scope.
 - Record it in the shared gap list `~/.claude/memory/own-programs-gaps.md`, one table per program: step, count,
   fallback used, ticket/status.
-- **No shell to run `spec-draft.ps1`:** file the ticket as a packet through the FileDO MCP function `write_text`
-  (`create-parents: true`, `mode: create`). Write one file, `C:\GD\SZA\ticket-inbox\new\<packetId>\manifest.json`:
+- **Neither `tickets` nor a shell:** a packet. `write_text` (`create-parents: true`) one file,
+  `C:\GD\SZA\ticket-inbox\new\<packetId>\manifest.json`:
 
   ```json
-  {
-    "schemaVersion": 2,
-    "payloadKind": "TICKET",
-    "packetId": "<the folder name, [A-Za-z0-9_-], up to 64>",
-    "createdAtEpochMs": 1798507690000,
-    "senderDeviceName": "<agent> on <computer>",
-    "fileNames": [],
-    "totalSizeBytes": 0,
-    "ttlSeconds": 604800,
-    "files": [],
-    "project": "<registry key: filedo, cyrflip, fms-lite, canon ..>",
-    "text": "<what was observed, what is wanted, how to check>"
-  }
+  {"schemaVersion": 2, "payloadKind": "TICKET", "packetId": "<the folder name, [A-Za-z0-9_-], up to 64>",
+   "createdAtEpochMs": 1798507690000, "senderDeviceName": "<agent> on <computer>", "fileNames": [], "files": [],
+   "totalSizeBytes": 0, "ttlSeconds": 604800, "project": "<registry key>",
+   "text": "<what was observed, what is wanted, how to check>"}
   ```
 
   Then `wait` for `done\<packetId>\result.json`, which names the ticket; `failed\<packetId>\reason.json` names the

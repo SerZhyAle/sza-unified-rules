@@ -159,6 +159,8 @@ internal sealed class Flow
     public HashSet<string> Anywhere { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> LedgerFields { get; } = new(Columns.Core);
     public HashSet<string> Indexed { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The fields of the registry: how a value of each is compared, and the values an enum names.</summary>
+    public Dictionary<string, (string Type, string[] Values)> Fields { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsClosed(string status) =>
         Scheme?.Category(status) is { } category ? category is "done" or "removed" : BuiltInClosed.Contains(status);
@@ -196,6 +198,7 @@ internal sealed class Flow
         foreach (var field in Node.Objects(registry["fields"]))
         {
             var id = Node.Str(field["id"]) ?? throw new JsonException("a field without an id");
+            Fields[id] = (Node.Str(field["type"]) ?? "text", Node.Strings(field["values"]).ToArray());
             foreach (var label in Node.Strings(field["labels"]))
             {
                 HeaderFields.TryAdd(label, id);

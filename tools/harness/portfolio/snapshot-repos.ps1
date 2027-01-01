@@ -4,6 +4,7 @@
 .DESCRIPTION
     Files, index, HEAD and branches are not touched; an unchanged tree is skipped; snapshots older than keepDays
     are dropped. Restore one file by hand: git show refs/backup/autosnap/<stamp>:<path>
+    Ticket texts, which git ignores, go to refs/backup/tickets/<stamp> the same way (CANONR-1525).
 .PARAMETER Key
     Only these repository keys.
 #>
@@ -28,6 +29,13 @@ foreach ($repo in Get-PqSafetyNetRepos $read.registry $config) {
     if ($r.state -cne 'unchanged') { Add-SzaFileDoText -Path $log -Content (('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $line) + [Environment]::NewLine) -NoBom }
     if ($r.state -ceq 'failed') { $failed++ }
     elseif ($r.state -cne 'skipped') { $covered[$repo.key] = (Get-Date).ToString('s') }
+
+    $t = New-SzaTicketSnapshot -RepoRoot $repo.path -KeepDays $config['keepDays']
+    if ($t.state -ceq 'skipped') { continue }
+    $line = '{0} tickets {1} {2:0.00}s {3}{4}' -f $repo.key, $t.state, $t.seconds, $t.ref, $t.message
+    $line
+    if ($t.state -cne 'unchanged') { Add-SzaFileDoText -Path $log -Content (('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $line) + [Environment]::NewLine) -NoBom }
+    if ($t.state -ceq 'failed') { $failed++ } else { $covered["tickets:$($repo.key)"] = (Get-Date).ToString('s') }
 }
 Save-PqSafetyNetSeen $covered
 

@@ -1,6 +1,7 @@
 // Rebuilds every row from the columns and holds it against the file on disk.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
@@ -89,7 +90,10 @@ internal static class Comparer
         Parallel.For(0, rows.Count, i =>
         {
             var relative = (string)rows[i][1]!;
-            var data = Portfolio.Read(project.Full(relative));
+            byte[]? data;
+            // A file another program holds closed cannot be compared now; it is not a difference.
+            try { data = Portfolio.Read(project.Full(relative)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
             var disk = data == null ? null : Convert.ToHexString(SHA256.HashData(data));
             if (disk != rows[i][2] as string) found[i] = new Difference(rows[i][0]?.ToString() ?? "-", disk == null ? "ticket file is gone" : "ticket file hash differs", relative);
         });

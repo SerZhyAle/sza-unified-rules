@@ -28,7 +28,7 @@ Load the known-broken list before running anything so you never chase or "fix" a
 
 ## Ticket questions
 
-Search, dependency chain and "what now" are asked of the ticket program, not read from ledgers and ticket files: `pqtickets search <words>`, `chain <key>:<id>`, `now <key>:<id>` (one record: `get`). Status and capture commands are unchanged; the program answers them itself. No program or no answer: the same commands and files as before.
+Ask the FileDO MCP function `tickets`, not ledgers and ticket files: `search {words}`, `get`, `chain` and `now {id}`; `draft` files a ticket, `status` moves one (a robot pass keeps `update.ps1`); `help` lists the arguments. No function: `pqtickets search|get|chain|now`. No answer: the scripts and the files.
 
 ---
 
@@ -93,7 +93,7 @@ A pass may end `In Progress` after a phase or two: a ticked `[x]` step is real p
 
 **In-flight disciplines:**
 - **Fix on the spot:** a trivial defect in a file the pass already edits is fixed when it is about 10 lines or fewer, touches no contract, string set, schema or layout, and a check under 5 s proves it; list it under `### Fixed on the way`.
-- **Park the rest:** any other out-of-scope finding, and every one outside the edited files or in one of the owner's own programs, is deduped by symptom and filed as a `Draft` (`spec-draft.ps1 [-Project <key>]`); report `parked: <id>` and never switch tickets.
+- **Park the rest:** any other out-of-scope finding, and every one outside the edited files or in one of the owner's own programs, is deduped by symptom and filed as a `Draft` (`tickets`, else `spec-draft.ps1 [-Project <key>]`); report `parked: <id>` and never switch tickets.
 - **Scratch & locks:** scratch goes to `temp/<ticket>/` (never repo root); serialize expensive shared operations via the repo's advisory lock.
 - **Probes:** ticket-id debug probes exist in code iff the ticket sits in `BlockNeedUserTest`.
 - **Per-phase gate:** audit each finished phase before the next; fix P0/P1 and in-scope real bugs now with evidence, never ask the owner ([AI_USAGE.md](../../rules/AI_USAGE.md) §1).
