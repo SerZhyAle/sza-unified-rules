@@ -136,23 +136,7 @@ devices of one person as the phone in the backpack and the watch on the wrist, a
 file. It keeps the numbers of a walk and the places the person marked, not the route. No story below was walked: the walks with a
 paired watch are open in tourist-mob:TOURST-0291 and tourist-mob:TOURST-0339.
 
-- **I marked with my phone where the car stands, and the watch leads me back while the phone stays in the backpack.** Devices: phone,
-  watch. Level: `listed`. Proof: `programs-tools.tourist-saved-spots-and-return-arrow`. Weak place: a place deleted on one device goes
-  from the other too, and the question does not say so, tourist-mob:TOURST-0427.
-- **I saved the walk on my watch, and it is in the log on my phone by itself.** Devices: watch, phone. Level: `listed`. Proof:
-  `programs-tools.tourist-safe-trip-reset-hike-log-and-summary`. Weak place: a walk deleted on the phone can come back from the watch,
-  tourist-mob:TOURST-0427.
-- **I need help: I start the signal on my wrist, and the phone in the backpack sounds too; either one ends both.** Devices: watch,
-  phone. Level: `listed`. Proof: `programs-tools.sos-distress-signal-on-phone-and-watch`,
-  `programs-tools.sos-watch-start-on-a-backgrounded-phone`. Weak place: it holds while the two see each other; the signal is light and
-  sound, it makes no call.
-- **On the trail I see on my wrist how much charge the phone has left, and on the phone how much the watch has.** Devices: phone,
-  watch. Level: `listed`. Proof: `wear-os.battery-slot-and-runtime-dialogs`. The same wish as CMD-10 for two devices and no network.
-- **My walks and places are at home before I am, and my new phone has them all.** Devices: phone, home computer, new phone. Level:
-  `gap`. Proof: today one walk at a time goes out by hand as a text file and nothing is read back. Missing: one file of mine with all
-  of it, tourist-mob:TOURST-0428.
-- **JOIN-6** Level: unchanged. Proof: Tourist's part is missing, the walks and places do not move to the new phone,
-  tourist-mob:TOURST-0428.
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-02.
 
 ## Open questions for the owner
 

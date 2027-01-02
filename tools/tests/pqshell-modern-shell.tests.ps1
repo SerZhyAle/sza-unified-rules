@@ -1479,6 +1479,16 @@ beta:BET-0001   26-12-25 10:10  Approved
         Assert-That ($nsCtrl.TryBuildDraftRequest('alpha', '', 'Fix button', 'exact', 8, $true, $true, $reqRef, $errRef)) 'Blank slug must be allowed'
         Assert-That ($reqRef.Value.Complexity -eq '08 pinned' -and $reqRef.Value.AllowClosedDuplicate -and $reqRef.Value.Attachments.Count -eq 2) 'Draft request fields mismatch'
 
+        foreach ($prefix in @('', 'bugfix-', 'hotfix-')) {
+            $named = [ref]$null
+            Assert-That ($nsCtrl.TryBuildDraftRequest('beta', ($prefix + 'For  local models'), 'Fix button', 'auto', 50, $false, $false, $named, $errRef)) 'Spaced short name refused'
+            Assert-That ($named.Value.Slug -ceq ($prefix + 'for-local-models') -and $named.Value.ProjectKey -eq 'beta' -and $named.Value.Attachments.Count -eq 2) 'Draft name, project or attachments changed'
+            Assert-That ($nsCtrl.TryBuildDraftRequest('beta', $prefix, 'Fix button', 'auto', 50, $false, $false, $named, $errRef) -and $named.Value.Slug -ceq $prefix) 'Automatic type name lost'
+        }
+        foreach ($badName in @('spec_reserved', 'bad/name', 'trailing-')) {
+            Assert-That (-not $nsCtrl.TryBuildDraftRequest('beta', $badName, 'Fix button', 'auto', 50, $false, $false, $named, $errRef) -and $errRef.Value -like 'Short name:*') 'Invalid short name needs guidance'
+        }
+
         # Verify FilePortfolioDataService.DraftSpecAsync accepts blank slug and omits -Slug
         $draftCalls = New-Object 'System.Collections.Generic.List[string]'
         $draftRunner = [System.Func[string, System.Collections.Generic.IReadOnlyList[string], System.Threading.CancellationToken, System.Threading.Tasks.Task[PQShell.Modern.Data.PortfolioCliResult]]]{

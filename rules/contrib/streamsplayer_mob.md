@@ -172,27 +172,7 @@ SUPPORT_AND_FEEDBACK, TESTING_AND_QA, UI_UX; WINDOWS_PACKAGING is not applicable
 Answered by streams-mob:STRMOB-0918 on 2027-01-01, by reading the code; no device was used. This product neither opens nor offers files.
 What it carries between the devices of one person is sound and picture that is happening now. Open work on rule 5: streams-mob:STRMOB-0949.
 
-- **All my cameras on one wall: the old phone in the hall and the tablet in the yard, side by side on the screen I have here.**
-  Devices: two or more old phones or tablets, any phone or TV. Level: `listed`. Proof: the live wall takes the broadcasts of one's own
-  devices beside the channels, up to four pictures (`LiveWallEligibility.kt`). Missing: a broadcast has to be started at the camera
-  itself; starting it from afar was never tried in personal mode.
-- **The station I starred on the phone is on my watch and my tablet.** Devices: phone, watch, tablet. Level: `listed`. Proof:
-  `STREAM-MARKS-SYNC` 0.2 in streams-mob:STRMOB-0546 and its parts; the records are sealed for one's own devices. Not checked:
-  StreamsPlayer for Windows.
-- **I come home with the radio in my ears, and the same station goes on in the kitchen; from bed I see that it still plays, and stop
-  it.** Devices: phone, any device with a speaker. Level: `gap`. Proof: a command opens a station on another device, but its address has
-  to be typed; stopping and pausing from afar are there. Missing: no device says what it plays, and there is no common command for "play
-  this station" (`REMOTE-CONTROL`): streams-mob:STRMOB-0950.
-- **My door camera answers only at home; I look through it from the road.** Devices: a camera in the home network, a device that stays at
-  home, phone. Level: `gap`. Proof: the player opens such a camera at home; nothing passes its picture on to the other devices.
-- **SEE-9** Level: `listed`. Proof: the camera broadcast of a phone to one's own devices is in this product too, under "From my
-  devices". Weak place: an old phone that lies idle does not answer commands, so the broadcast is started at the phone itself.
-- **SEE-10** Level: `listed`. Proof: the watch app broadcasts its microphone to one's own devices (streams-mob:STRMOB-0069).
-- **CMD-9** Level: `gap` in this product. Proof: stopping from afar is there, seeing what plays is not: streams-mob:STRMOB-0950.
-- **CMD-11** Level: `listed`. Proof: the watch app of StreamsPlayer sends the commands itself, one entry per computer
-  (streams-mob:STRMOB-0945). Waking is missing: streams-mob:STRMOB-0947, streams-mob:STRMOB-0948.
-- **JOIN-4** Level: `listed` for a TV, `gap` for glasses. Proof: a device without a camera shows a picture, and a linked phone scans it
-  over the home network (streams-mob:STRMOB-0727); both have to be in one network.
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-02.
 
 ## Open questions for the owner
 

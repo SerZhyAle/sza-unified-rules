@@ -35,6 +35,8 @@ $null = [IO.Directory]::CreateDirectory($project)
 $origEnv = $env:SZA_PORTFOLIO_ROOT
 $env:SZA_PORTFOLIO_ROOT = Join-Path $scratch 'portfolio'
 $null = [IO.Directory]::CreateDirectory((Join-Path $env:SZA_PORTFOLIO_ROOT 'run'))
+$origCommitReader = Get-Variable -Name PqCommitReader -Scope Global -ValueOnly -ErrorAction Ignore
+$global:PqCommitReader = { @{ ok = $true; commitGb = 10.0; limitGb = 96.0; availableGb = 86.0 } }
 $script:case = 0
 function Check([bool]$Cond, [string]$What) { if (-not $Cond) { throw "case $($script:case): $What" } }
 function Case([string]$Name) { $script:case++; Write-Host "Case $($script:case): $Name.." -NoNewline }
@@ -98,7 +100,7 @@ try {
     Write-Host ' PASS' -ForegroundColor Green
 
     Case 'the dry run names a launch that asks before every edit and command'
-    $plan = (& $launcher -Path $project -Model 'qwen4' -DryRun) -join "`n" | ConvertFrom-Json
+    $plan = (& $launcher -Path $project -Model 'qwen4' -Terminal -DryRun) -join "`n" | ConvertFrom-Json
     $line = @($plan.arguments) -join ' '
     Check ($line -match '^--permission-mode default --model qwen4 --effort low --settings \S+') "arguments: $line"
     Check ($plan.env.ANTHROPIC_DEFAULT_OPUS_MODEL -ceq 'qwen4' -and $plan.env.ANTHROPIC_DEFAULT_HAIKU_MODEL -ceq 'qwen4') 'the aliases are not pinned to the chosen model'
@@ -112,7 +114,7 @@ try {
     Write-Host ' PASS' -ForegroundColor Green
 
     Case 'a launch runs in the project folder with the record environment and cleans up'
-    & $launcher -Path $project -Model 'muse-glimmer' -SettleMs 1 6>$null
+    & $launcher -Path $project -Model 'muse-glimmer' -Terminal -SettleMs 1 6>$null
     $ran = [IO.File]::ReadAllText($stubReport) | ConvertFrom-Json
     Check ($ran.cwd -ceq $project -and $ran.token -ceq 'from-record' -and $ran.opus -ceq 'muse-glimmer') "session ran in '$($ran.cwd)' with '$($ran.token)'"
     Check ($ran.markers -eq 1) "markers during the session: $($ran.markers)"
@@ -120,9 +122,21 @@ try {
     Check (-not (Test-PqOwnerWindow 'local') -and -not $env:PQ_OWNER_WINDOW_TEST) 'the window left its marker or environment behind'
     Write-Host ' PASS' -ForegroundColor Green
 
+    Case 'the default launch is an editor window that talks to the local address only'
+    $local.env['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:1'
+    [IO.File]::WriteAllText($regPath, (([ordered]@{ schemaVersion = '1.0'; gradeScale = 100; repos = @(); agents = @($local, $other); agentOrder = @('local', 'other') }) | ConvertTo-Json -Depth 12))
+    $edit = (& $launcher -Path $project -EditorPath 'editor-stub.exe' -DryRun) -join "`n" | ConvertFrom-Json
+    Check ($edit.mode -ceq 'editor' -and $edit.env.ANTHROPIC_BASE_URL -ceq 'http://127.0.0.1:1' -and $edit.env.ANTHROPIC_MODEL -ceq 'muse-glimmer') "editor plan: $($edit.env | ConvertTo-Json -Compress)"
+    Check ((@($edit.arguments) -join ' ') -like "*--user-data-dir*local-vscode*--new-window*") 'the editor does not get its own data folder'
+    $passed = @($edit.settings.'claudeCode.environmentVariables' | Where-Object { $_.name -ceq 'ANTHROPIC_BASE_URL' })
+    Check ($passed.Count -eq 1) 'the panel does not get the local address'
+    Check (-not (Test-PqOwnerWindow 'local')) 'the dry run left a marker'
+    Write-Host ' PASS' -ForegroundColor Green
+
     Write-Host "All $($script:case) cases passed." -ForegroundColor Green
 }
 finally {
+    $global:PqCommitReader = $origCommitReader
     $env:SZA_PORTFOLIO_ROOT = $origEnv
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Ignore
 }

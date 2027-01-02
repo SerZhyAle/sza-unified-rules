@@ -494,7 +494,8 @@ function Select-PqCrossAuditAgent {
         [string]$ImplementerModel = '',
         [int]$ImplementerRouteMax = -1,
         [string[]]$Skip = @(),
-        [string]$Status = 'Implemented'
+        [string]$Status = 'Implemented',
+        [string[]]$AllowedAgents = @()
     )
     $cfg = Get-PqCrossAuditConfig -Registry $Registry
     $score = Get-PqSelectScore $Score $Level
@@ -509,8 +510,9 @@ function Select-PqCrossAuditAgent {
     $busy = [Collections.Generic.List[string]]::new()
     $hasTempUnavailable = $false
 
-    # Preference 1: distinct eligible provider in agentOrder, bypassing cheap-audit model caps.
+    # A declared lane requires a distinct reviewer even when stronger same-provider routes exist.
     foreach ($name in $order) {
+        if ($AllowedAgents.Count -gt 0 -and $AllowedAgents -cnotcontains $name) { continue }
         if (-not $byName.ContainsKey($name)) { continue }
         $a = $byName[$name]
         if ($ImplementerAgent -and $name -ceq $ImplementerAgent) {
@@ -561,6 +563,12 @@ function Select-PqCrossAuditAgent {
             $hasTempUnavailable = $true
             continue
         }
+        $lm = Get-PqLocalMemoryVerdict -Record $a
+        if ($lm.blocked) {
+            $fallbacks.Add(@{ from = $name; why = 'localMemory'; detail = $lm.detail })
+            $hasTempUnavailable = $true
+            continue
+        }
         $reserve = Get-PqWeeklyReserveVerdict -Agent $a
         if ($reserve.blocked) {
             $fallbacks.Add(@{ from = $name; why = 'weeklyReserve'; until = ([DateTimeOffset]$reserve.until).ToString('o'); used = $reserve.used; reserve = $reserve.reserve; mark = $reserve.mark })
@@ -598,7 +606,7 @@ function Select-PqCrossAuditAgent {
     }
 
     # Preference 2: strictly stronger route row inside implementerAgent (only if still in agentOrder).
-    if ($cfg.allowSameProviderStronger -and $ImplementerAgent -and $byName.ContainsKey($ImplementerAgent) -and ($order -ccontains $ImplementerAgent)) {
+    if ($AllowedAgents.Count -eq 0 -and $cfg.allowSameProviderStronger -and $ImplementerAgent -and $byName.ContainsKey($ImplementerAgent) -and ($order -ccontains $ImplementerAgent)) {
         $impl = $byName[$ImplementerAgent]
         $implCostTier = [string](Get-PqValue $impl 'costTier' '')
         if ($implCostTier -ceq 'metered' -and -not $cfg.allowMetered) {
@@ -644,6 +652,10 @@ function Select-PqCrossAuditAgent {
                 }
                 elseif ((Get-PqClaudeModeVerdict -Record $impl).blocked) {
                     $fallbacks.Add(@{ from = $ImplementerAgent; why = 'claudeMode' })
+                    $hasTempUnavailable = $true
+                }
+                elseif (($lm = Get-PqLocalMemoryVerdict -Record $impl).blocked) {
+                    $fallbacks.Add(@{ from = $ImplementerAgent; why = 'localMemory'; detail = $lm.detail })
                     $hasTempUnavailable = $true
                 }
                 else {

@@ -770,6 +770,7 @@ function Invoke-PqAgents {
                 elseif ($row.holdKind -ceq 'resets') { "usage limit spent, back at $at" } else { "usage limit spent, probed again at $at" })
         }
         elseif ($row.modeHold) { $state += "held - $($row.modeHold)" }
+        elseif ($row.localMemoryHold) { $state += "held - $($row.localMemoryHold)" }
         elseif ($null -ne $row.reserve -and $row.reserve.blocked) {
             # TASK-FLOW 0.70: the owner's weekly reserve, one line with the reset time.
             $at = ([DateTimeOffset]::Parse([string]$row.reserve.until)).LocalDateTime.ToString('yyyy-MM-dd HH:mm')
@@ -804,6 +805,19 @@ function Format-PqDependencyArrange($Result, [string]$Word = 'arrange') {
     if (@($Result.cycles).Count -gt 0) { $tail += "cycle left as found: $(@($Result.cycles) -join ', ')" }
     if ([int]$Result.violations -gt 0) { $tail += "$($Result.violations) waits left above their blocker (pinned)" }
     if ($Result.ContainsKey('unreadable') -and [int]$Result.unreadable -gt 0) { $tail += "$($Result.unreadable) rows unreadable" }
+    if ($Result.ContainsKey('agentLaneWaiting') -and [int]$Result.agentLaneWaiting -gt 0) {
+        $lc = $Result.agentLaneCounts
+        $laneDesc = ''
+        if ($null -ne $lc -and $lc.Count -eq 1) {
+            $onlyLane = @($lc.Keys)[0]
+            $laneDesc = " ($onlyLane)"
+        }
+        elseif ($null -ne $lc -and $lc.Count -gt 1) {
+            $parts = @(foreach ($lk in $lc.Keys) { "$lk`: $($lc[$lk])" })
+            $laneDesc = " ($($parts -join ', '))"
+        }
+        $tail += "$($Result.agentLaneWaiting) waiting for lane$laneDesc"
+    }
     $note = if ($tail.Count -gt 0) { '; ' + ($tail -join '; ') } else { '' }
     if ($Result.changed) { "$Word by dependency - $(Format-PqMovedCount $Result)$note" } else { "$Word by dependency - no change$note" }
 }
@@ -1570,6 +1584,123 @@ function Invoke-PqTail {
     return 0
 }
 
+function Get-PqStatusAgentLanes {
+    param(
+        $Registry,
+        [object[]]$Tickets = @(),
+        [string[]]$StoppedAgents = @(),
+        [string[]]$DisabledRepos = @(),
+        $LiveSnapshot = $null
+    )
+    if ($null -eq $Registry -or @($Tickets).Count -eq 0) { return @() }
+    $active = @(foreach ($t in @($Tickets)) {
+        if ($null -eq $t) { continue }
+        $rk = [string](Get-PqValue $t 'repo' '')
+        if ($DisabledRepos -ccontains $rk) { continue }
+        $lanes = [string[]]@(Get-PqValue $t 'agentLane' @())
+        if (@($lanes).Count -eq 0) { continue }
+        $t
+    })
+    if ($active.Count -eq 0) { return @() }
+    if ($null -eq $LiveSnapshot) {
+        if (-not (Test-Path -LiteralPath 'Function:\Test-PqOwnerWindow')) {
+            $owLib = Join-Path $PSScriptRoot 'lib\owner-window.ps1'
+            if ([IO.File]::Exists($owLib)) { . $owLib } # native-guard: lazy-load guard
+        }
+        if (-not (Test-Path -LiteralPath 'Function:\Get-PqLiveProviderSnapshot')) {
+            $agLib = Join-Path $PSScriptRoot 'lib\agents.ps1'
+            if ([IO.File]::Exists($agLib)) { . $agLib } # native-guard: lazy-load guard
+        }
+    }
+    $snap = if ($null -ne $LiveSnapshot) { $LiveSnapshot } else { Get-PqLiveProviderSnapshot -Registry $Registry -Skip $StoppedAgents }
+    $fullOrder = [string[]]@(Get-PqValue $snap 'agentOrder' @())
+    $agentMap = Get-PqValue $snap 'agents' @{}
+    $groups = [ordered]@{}
+    foreach ($t in $active) {
+        $lanes = [string[]]@(Get-PqValue $t 'agentLane' @())
+        $laneKey = $lanes -join ','
+        if (-not $groups.Contains($laneKey)) {
+            $inOrder = @($fullOrder | Where-Object { $lanes -ccontains [string]$_ })
+            $state = 'unavailable'
+            if (@($inOrder).Count -gt 0) {
+                $anyReady = $false
+                $anyBusy = $false
+                $anyLimit = $false
+                $anyStopped = $false
+                $anyMemory = $false
+                foreach ($an in $inOrder) {
+                    if (-not ($agentMap -is [Collections.IDictionary]) -or -not $agentMap.Contains($an)) { continue }
+                    $info = $agentMap[$an]
+                    if ($null -eq $info) { continue }
+                    $memoryBlocked = [bool](Get-PqValue (Get-PqValue $info 'localMemory') 'blocked' $false)
+                    $blocked = [bool]$info.stopped -or [bool]$info.held -or [bool]$info.claudeMode.blocked -or [bool]$info.weeklyReserve.blocked -or $memoryBlocked
+                    if (-not $blocked -and [int]$info.live -lt [int]$info.maxParallel) { $anyReady = $true; break }
+                    if (-not $blocked -and [int]$info.live -ge [int]$info.maxParallel) { $anyBusy = $true }
+                    elseif ([bool]$info.held) { $anyLimit = $true }
+                    elseif ([bool]$info.stopped) { $anyStopped = $true }
+                    elseif ($memoryBlocked) { $anyMemory = $true }
+                }
+                $state = if ($anyReady) { 'ready' }
+                    elseif ($anyBusy) { 'busy' }
+                    elseif ($anyLimit) { 'limit' }
+                    elseif ($anyStopped) { 'stopped' }
+                    elseif ($anyMemory) { 'memory' }
+                    else { 'unavailable' }
+            }
+            $groups[$laneKey] = [ordered]@{
+                lane    = $laneKey
+                agents  = [string[]]$lanes
+                state   = $state
+                waiting = ($state -cne 'ready')
+                tickets = 0
+                ids     = [Collections.Generic.List[string]]::new()
+            }
+        }
+        $g = $groups[$laneKey]
+        $g.tickets = [int]$g.tickets + 1
+        $rk = [string](Get-PqValue $t 'repo' '')
+        $tid = [string](Get-PqValue $t 'id' '')
+        if ($rk -and $tid) { $g.ids.Add("$rk`:$tid") }
+    }
+    $out = [Collections.Generic.List[object]]::new()
+    foreach ($g in $groups.Values) {
+        $out.Add([ordered]@{
+            lane    = $g.lane
+            agents  = [string[]]$g.agents
+            state   = $g.state
+            waiting = [bool]$g.waiting
+            tickets = [int]$g.tickets
+            ids     = [string[]]$g.ids.ToArray()
+        })
+    }
+    return $out.ToArray()
+}
+
+function Format-PqStatusAgentLanesLine([object[]]$Lanes) {
+    if (@($Lanes).Count -eq 0) { return $null }
+    $waiting = @($Lanes | Where-Object { [bool](Get-PqValue $_ 'waiting' $false) })
+    $ready = @($Lanes | Where-Object { -not [bool](Get-PqValue $_ 'waiting' $false) })
+    $fmt = {
+        param($x, [bool]$IncludeState)
+        $n = [int](Get-PqValue $x 'tickets' 0)
+        $tw = if ($n -eq 1) { 'ticket' } else { 'tickets' }
+        $ln = [string](Get-PqValue $x 'lane' '')
+        if ($IncludeState) { "$ln ($n $tw - $([string](Get-PqValue $x 'state' 'unavailable')))" }
+        else { "$ln ($n $tw)" }
+    }
+    if ($waiting.Count -gt 0) {
+        $wParts = @(foreach ($x in $waiting) { & $fmt $x $true })
+        $line = "Waiting for lane: $($wParts -join ', ')"
+        if ($ready.Count -gt 0) {
+            $rParts = @(foreach ($x in $ready) { & $fmt $x $false })
+            $line += "; ready: $($rParts -join ', ')"
+        }
+        return $line
+    }
+    $rParts = @(foreach ($x in $ready) { & $fmt $x $true })
+    return "Agent lanes: $($rParts -join ', ')"
+}
+
 function Invoke-PqStatus {
     $root = Get-PqRoot
     $stopFile = Join-Path $root 'STOP'
@@ -1673,6 +1804,7 @@ function Invoke-PqStatus {
     # The blockers no robot will take (CANONR-0869): what waits behind them waits for the owner.
     $heldBlockers = @()
     $releasePrepList = [Collections.Generic.List[object]]::new()
+    $agentLaneTickets = @()
     # One ledger snapshot per repository, shared by the counts, the held blockers and release preparation (CANONR-1475).
     $ledgerSnaps = @{}
     # The rank's memo (CANONR-1187): one call asks each repository's paths and blocker specs many times.
@@ -1683,6 +1815,7 @@ function Invoke-PqStatus {
             $waiting = $repoBundle.waiting
             $closedUnbuilt = $repoBundle.closedUnbuilt
             $releasePrepList = $repoBundle.releasePrep
+            $agentLaneTickets = @($repoBundle.agentLaneTickets)
             try {
                 $heldBlockers = @(Get-PqStatusHeldBlockersCached -Registry $reg -Cache $statusCache -LedgerSnaps $ledgerSnaps -BtSig $repoBundle.btSig)
             } catch { }
@@ -1752,6 +1885,10 @@ function Invoke-PqStatus {
 
     $claudeMode = Get-PqClaudeModeVerdict -Record ([pscustomobject]@{ name = 'claude' })
 
+    $stoppedAgents = [string[]]@($targetStops | Where-Object { $_.kind -ceq 'agent' } | ForEach-Object { [string]$_.target })
+    $agentLanes = @()
+    try { $agentLanes = @(Get-PqStatusAgentLanes -Registry $reg -Tickets $agentLaneTickets -StoppedAgents $stoppedAgents -DisabledRepos $disabled) } catch { Write-Verbose "PqStatusAgentLanes: $($_.Exception.Message)"; $agentLanes = @() }
+
     if ($statusCache.dirty) { Save-PqStatusCache -Root $root -Cache $statusCache }
     $global:SzaRankMemo = $null
 
@@ -1772,6 +1909,7 @@ function Invoke-PqStatus {
             next = $nextCandidate
             nextRanked = [bool]$Next
             waiting = $waiting
+            agentLanes = @($agentLanes)
             heldBlockers = @($heldBlockers)
             inboxSpool = $(if ($null -ne $spool) { $spool } else { @{ present = $false; waiting = 0; processing = 0; stale = 0; duplicates = @() } })
             inboxDrain = $(if ($null -ne $drain) { $drain } else { @{ present = $false; new = 0; filedWaiting = 0; oldestAge = 'none' } })
@@ -1907,6 +2045,8 @@ function Invoke-PqStatus {
     if ($caEnabled -or [int]$caSum.pending -gt 0 -or [int]$caSum.skipped -gt 0 -or [int]$caSum.capped -gt 0) {
         "Cross-audit: $(if ($caEnabled) { 'on' } else { 'off' }) | pending $($caSum.pending), skipped $($caSum.skipped) (noQualifyingReviewer $($caSum.skippedNoReviewer), auditFailed $($caSum.skippedFailed)), capped $($caSum.capped)"
     }
+    $agentLaneLine = Format-PqStatusAgentLanesLine $agentLanes
+    if ($agentLaneLine) { $agentLaneLine }
     # CANONR-0641: the machine-wide phone spool (S0047). Only the machine's own portfolio shows it - against an
     # overridden SZA_PORTFOLIO_ROOT the default spool belongs to the real portfolio, not the one on screen -
     # while a caller-set SZA_INBOX_ROOT (tests, drain tooling) is part of the inspected world and stays visible.

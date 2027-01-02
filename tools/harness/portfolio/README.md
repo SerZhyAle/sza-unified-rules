@@ -731,15 +731,22 @@ You choose who spends tokens, and in what order. Six providers are known:
 | `mistral` | `mistral` | the **Mistral Vibe** extension in VS Code, signed in (the subscription at admin.mistral.ai/subscription); the pass is `vibe-acp-pass.ps1` driving the extension's `vibe-acp.exe` |
 | `meta` (also `muse`) | `muse` | **Muse Code** (`irm https://dev.meta.ai/install.ps1 \| iex`), signed in with `muse login` on a Muse Code subscription; the pass is `muse-exec-pass.ps1` driving `muse exec` |
 | `gemini-plan` (also `opencode`) | `gemini-plan` | **OpenCode 2** (`npm install -g @opencode/cli`), signed in once with `opencode auth login google-ai-plan` on a Google AI Ultra plan; Google asks to sign in again every 7 days |
-| `local` (also `llama`) | `local` | Claude Code and a **llama.cpp** router (`llama-server --models-preset`) on `http://127.0.0.1:8931` that serves `muse-glimmer` and `qwen4`; free, one pass at a time, grades to 24. A stopped server holds the provider, which is probed again after 10 minutes; pq then says the local server does not answer (never a spent usage limit) and asks the watcher, `%USERPROFILE%\.sza\local-llm\local-llm.ps1 start`, to start it - the watcher starts the server only while the committed memory is 60 GB or less, so it may wait |
+| `local` (also `llama`) | `local` | Claude Code and a **llama.cpp** router (`llama-server --models-preset`) on `http://127.0.0.1:8931` that serves `muse-glimmer` and `qwen4`; free, one pass at a time, grades to 19 (`qwen4` 0-9, `muse-glimmer` 10-19; 2027-01-02 route review). A stopped server holds the provider, which is probed again after 10 minutes; pq then says the local server does not answer (never a spent usage limit) and asks the watcher, `%USERPROFILE%\.sza\local-llm\local-llm.ps1 start`, to start it |
+
+**Local memory holds.** Before each `local` pass, pq checks the host's committed memory. With the server down or
+no model loaded, pq waits above the watcher's start gate (60 GB by default). With a model loaded, pq waits above
+72 GB by default, leaving 6 GB below the 78 GB stop gate. `pq agents` and `pq brief` show the measured value
+and the gate. `pq status` shows `memory` for a ticket pinned to `local`. With active-pass protection, the watcher
+defers stopping `llama-server` until the local pass ends unless memory pressure becomes critical.
 
 **Talking to the local models.** **Chat with local models** on a project's row in PQ Control Panel, or
-`pwsh -NoProfile -File tools/harness/portfolio/local-chat.ps1 -Path <project>`, opens an interactive Claude Code
-session in that folder with the `local` record's environment; the window asks which model. It reads freely and asks
-before every edit and command, whatever your own settings allow. While the window is open the robots do not take
-`local` and go to the next provider; a pass that already runs on it finishes first and the window waits for it. A
-server that does not answer is started through `%USERPROFILE%\.sza\local-llm\local-llm.ps1` and stays up after the
-window closes.
+`pwsh -NoProfile -File tools/harness/portfolio/local-chat.ps1 -Path <project> [-Model qwen4]`, opens a separate VS
+Code instance on that folder whose Claude Code panel talks to the local server only: your normal settings, rights and
+MCP servers, no Claude tokens. The window is titled `LOCAL <model>` and has a red title bar; its editor data lives in
+`local-vscode` of the portfolio folder, so your other VS Code windows are untouched. While it is open the robots do not
+take `local` and go to the next provider. `-Terminal` opens the console session instead, which reads freely and asks
+before every edit and command. A server that does not answer is started through
+`%USERPROFILE%\.sza\local-llm\local-llm.ps1` and stays up after the window closes.
 
 ```powershell
 pq agents                                  # the providers, with their place in the order, CLI and limit hold
@@ -821,13 +828,13 @@ the GLM model itself (`glm-5.3`) and pins Claude Code's `opus`, `sonnet` and `ha
 `ANTHROPIC_DEFAULT_*_MODEL`, because z.ai echoes whatever name it was asked for: left to its own mapping of `opus`,
 the console, the events log and the transcript all say `opus` and nothing shows which GLM model ran. `GET
 https://api.z.ai/api/anthropic/v1/models` lists the names the account accepts; `model` in the record switches it.
-Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and all Google Gemini 4 models share one quota pool in Antigravity (confirmed by the 2026-11-28 logs, where Hydrogen, Argon, Neon and Carbon returned the same second-exact reset timestamp), while the "Claude and GPT models" pool is separate. So the provider ships two records that follow each other in the order, with the Claude pool spent first: `gemini-claude` (`claude-sonnet-5-5-high`) routes `0-59` to `claude-sonnet-5-5-*` and `60-100` to `claude-opus-5-5-*` and stands ahead of `gemini`; `gemini` (default `gemini-4-neon-high`) routes grades `0-29` to `gemini-helium-medium/high` (Helium replaced Hydrogen on 2026-12-19; 0-19 `medium`, 20-29 `high`), `30-59` to `gemini-4-neon-low/medium/high`, `60-89` to `gemini-pro-orchestrator-neon`, and `90-100` to `gemini-pro-orchestrator`, and takes grades above `gemini-claude`'s ceiling or tickets once the Claude pool is held (`gpt-oss-120b-medium`, the pool's open-weights model, is not shipped as a record). On audit statuses (`Implemented`, `BlockNeedUserTest`) both `agy` records cap their route at grade 40 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`) so audits never spend Orchestrator or Opus. Any moved `child-failed` pass whose `statusAfter` is not `Broken` skips `escalateBy` (TASK-FLOW 0.58) so teardown or quota exits after forward progress never inflate a ticket's complexity grade. Each record has its own limit hold. The slug carries the effort, `agy models` lists the others, and `model` in a record switches it. For `pq agents` and the Providers dialog the two records are one provider: `-Order` keeps them together, `-Release gemini` clears both holds, and the row shows the provider held only when both are held. A registry without `gemini-claude` keeps working as it is; `pq agents -Order <the current providers>` adds the missing record (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is not used: it needs the desktop app's runtime files.
+Gemini runs as `agy --model <slug> --dangerously-skip-permissions --print`, and all Google Gemini 4 models share one quota pool in Antigravity (confirmed by the 2026-11-28 logs, where Hydrogen, Argon, Neon and Carbon returned the same second-exact reset timestamp), while the "Claude and GPT models" pool is separate. So the provider ships two records that follow each other in the order, with the Claude pool spent first: `gemini-claude` (`claude-sonnet-5-5-high`) routes `0-59` to `claude-sonnet-5-5-*` and `60-100` to `claude-opus-5-5-*` and stands ahead of `gemini`; `gemini` (default `gemini-4-neon-high`) routes grades `0-29` to `gemini-helium-medium/high` (Helium replaced Hydrogen on 2026-12-19; 0-19 `medium`, 20-29 `high`), `30-59` to `gemini-4-neon-low/medium/high`, `60-89` to `gemini-pro-orchestrator-neon`, and `90-100` to `gemini-pro-orchestrator`, and takes grades above `gemini-claude`'s ceiling (49 since 2027-01-02: its Opus and high Sonnet rows closed at 50-57 % against 70-81 % for `gemini` at the same grades) or tickets once the Claude pool is held (`gpt-oss-120b-medium`, the pool's open-weights model, is not shipped as a record). On audit statuses (`Implemented`, `BlockNeedUserTest`) both `agy` records cap their route at grade 40 (`gemini-4-neon-medium`, `claude-sonnet-5-5-medium`) so audits never spend Orchestrator or Opus. Any moved `child-failed` pass whose `statusAfter` is not `Broken` skips `escalateBy` (TASK-FLOW 0.58) so teardown or quota exits after forward progress never inflate a ticket's complexity grade. Each record has its own limit hold. The slug carries the effort, `agy models` lists the others, and `model` in a record switches it. For `pq agents` and the Providers dialog the two records are one provider: `-Order` keeps them together, `-Release gemini` clears both holds, and the row shows the provider held only when both are held. A registry without `gemini-claude` keeps working as it is; `pq agents -Order <the current providers>` adds the missing record (and leaves every record that exists, its grade routes included, untouched). ZCode's own CLI is not used: it needs the desktop app's runtime files.
 
 **Models the runners use (the owner's rules of 2026-11-19, 2026-11-27 and 2026-11-30).** Each provider contributes its models across the light, medium and hard bands so every pool of the subscription is spent at its grade tier and cascades on quota holds.
 
 | Provider (plan) | Light (grades 0-39) | Medium (grades 40-69) | Hard (grades 70-100) | Not used |
 |---|---|---|---|---|
-| Codex (ChatGPT Plus) | `gpt-6.2-sol` (`low` 0-24, `medium` 25-39), one pass at a time | - | - | astra, terra, luna - the owner's order of 2026-12-26: astra does not fit the plan's window, only Sol runs |
+| Codex (ChatGPT Plus) | `gpt-6.2-sol` (`medium` 0-29), one pass at a time - the 2027-01-02 review cut it from 39: at grades 30-39 it ended 27 % `Broken` and 39 % self-yield (178 passes) against 89 % clean at 20-29 | - | - | astra, terra, luna - the owner's order of 2026-12-26: astra does not fit the plan's window, only Sol runs |
 | Gemini (Google AI Ultra) | `gemini-helium-medium/high` (`gemini`, 0-29), `gemini-4-neon-low` (`gemini`, 30-39), `claude-sonnet-5-5-*` (`gemini-claude`, 0-39) | `gemini-4-neon-medium/high` (`gemini`, 40-59), `gemini-pro-orchestrator-neon` (`gemini`, 60-69), `claude-sonnet-5-5-*` (`gemini-claude`, 40-59), `claude-opus-5-5-low` (`gemini-claude`, 60-69) | `gemini-pro-orchestrator-neon` (`gemini`, 70-89), `gemini-pro-orchestrator` (`gemini`, 90-100), `claude-opus-5-5-*` (`gemini-claude`, 70-100) | `gemini-4-argon-*`, `gpt-oss-120b-medium` |
 | z.ai (GLM Coding plan) | `glm-5.3-flash` - weaker, nearly free to the owner | `glm-5.3` - the record's model | - | `glm-5.4` - withdrawn by the owner on 2026-11-27: one or two requests spent the plan's 5-hour window |
 
@@ -848,8 +855,8 @@ supported when using Codex with a ChatGPT account` (checked 2026-11-19). `agy mo
 `gemini-4-hydrogen-low` and `gemini-pro-orchestrator-neon`. `agy` 1.6.1 also lists
 `gemini-helium-low/medium/high/xhigh` (checked 2026-12-19). The owner's registry gives each grade
 its own step - the model and its effort rise inside a band, so 75 is Opus at `medium` and 95 is Opus at `max` with the
-`ultracode` axis (parallel only on a ticket that carries the `**Parallel:**` flag) - and Codex's routes stop at 49: it takes
-no hard grade.
+`ultracode` axis (parallel only on a ticket that carries the `**Parallel:**` flag) - and Codex's routes stop at 29: it takes
+no medium or hard grade.
 
 The z.ai pattern follows z.ai's error code list (1308, 1310, 1316-1321 `Usage limit reached` / `Limit Exhausted`, 1113
 `Insufficient balance`, 1302 `Rate limit reached`); its observed limit message and reset time are recognized with the
@@ -1163,6 +1170,30 @@ route ceiling (`0-100`).
   rater escalation (`rater.ps1`), loop (`selfYield` in `pass.end`, no `ticket.dropped`, `ticket.complexity` `by:
   'selfYield'`), and analytics (excluded from `okShare` failure denominators). Automatic `escalateBy` remains the safety
   net for models that fail to yield.
+
+### Ticket agent lane (`**Agent:**`)
+
+A ticket header (within the first 40 lines of the spec) may pin the ticket to one or more exact provider names from
+`repos.json` (`TASK-FLOW` 0.108):
+
+```markdown
+**Agent:** local
+**Agent:** local, codex - keep on local or codex
+```
+
+- **Strict lane, no spillover, no escalation:** selection filters `agentOrder` to the declared names (preserving
+  `agentOrder` precedence); `any`, `none`, or an empty value leaves routing unrestricted. When every declared lane
+  provider is busy (`maxParallel`), held on limit, stopped, in an owner window, above its route ceiling, or missing
+  from `agentOrder`, the ticket never spills over to another provider - workers pass over it when another provider is
+  free, or wait in place when none is. Post-pass `escalateBy` score bumps and spec writes are suppressed for
+  lane-pinned tickets.
+- **Cross-audit:** cross-model audit stays inside the declared lane and requires a distinct in-lane reviewer; a
+  single-provider lane is skipped (`noQualifyingReviewer`) rather than crossing to an outside provider.
+- **Telemetry:** `pass.launch` events and `runs.jsonl` rows record `agentLane` with the declared names in spec order.
+- **Visibility:** `pq status` prints a `Waiting for lane:` (or `Agent lanes:`) summary line and exposes structured
+  `agentLanes` in `pq status -Json`. `PORTFOLIO_QUEUE.md` shows `[agent:<lane>]` in the row tail after status (before
+  any `# pin` or owner comment), and `pq order list` / `pq arrange` includes `; N waiting for lane (<lane>)` in its
+  summary line when lane-pinned rows are present.
 
 ### Route breaker
 

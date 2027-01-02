@@ -359,10 +359,20 @@ namespace PQShell.Modern.Dialogs
                 return false;
             }
 
+            string cleanSlug = Regex.Replace((slug ?? string.Empty).Trim().ToLowerInvariant(), @"\s+", "-");
+            // A type prefix alone asks spec-draft to generate the rest from the description.
+            if (cleanSlug.Length > 0 && cleanSlug != "bugfix-" && cleanSlug != "hotfix-"
+                && (!Regex.IsMatch(cleanSlug, @"^[a-z0-9][a-z0-9_-]*[a-z0-9]$|^[a-z0-9]$")
+                    || cleanSlug.StartsWith("spec_", StringComparison.Ordinal)))
+            {
+                error = "Short name: use letters a-z, digits, spaces, - or _. Start and end with a letter or digit and avoid the spec_ prefix.";
+                return false;
+            }
+
             request = new DraftSpecRequest
             {
                 ProjectKey = projectKey.Trim(),
-                Slug = (slug ?? string.Empty).Trim(),
+                Slug = cleanSlug,
                 TextContent = cleanDesc,
                 Complexity = MapComplexitySelection(complexitySelection, exactGrade),
                 Pin = pin,

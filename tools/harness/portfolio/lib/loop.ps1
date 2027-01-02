@@ -2624,7 +2624,9 @@ function Select-PqPendingCrossAuditCandidate {
         $caGrade = [int](Get-PqValue $entry 'grade' 50)
         if ($caGrade -lt 0 -or $caGrade -gt 100) { $caGrade = 50 }
         $implRouteMax = [int](Get-PqValue $entry 'implementerRouteMax' 100)
-        $caPick = Select-PqCrossAuditAgent -Registry $Registry -RepoPath $repoPath -Score $caGrade -ImplementerAgent $implAgent -ImplementerModel $implModel -ImplementerRouteMax $implRouteMax -Skip $StopAgents -Status $curStatus
+        $caInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $tId
+        $caAllowed = [string[]]@(Get-PqValue $caInfo 'agentLane' @())
+        $caPick = Select-PqCrossAuditAgent -Registry $Registry -RepoPath $repoPath -Score $caGrade -ImplementerAgent $implAgent -ImplementerModel $implModel -ImplementerRouteMax $implRouteMax -Skip $StopAgents -Status $curStatus -AllowedAgents $caAllowed
         if ($null -ne $caPick.agent) {
             return @{ entry = $entry; repo = $repoRec; record = $rec; pick = $caPick }
         }
@@ -3559,7 +3561,8 @@ function Start-PqLoop {
                     $tr = $transient[$mk]
                     $due = ($tr.until -le $nowUtc)
                     if (-not $due -and -not $rerankAfterSkip -and [string]$tr.why -ceq 'noAgent' -and $tr.repoPath) {
-                        $due = ($null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score) -Avoid ([string]$tr.avoid)).agent)
+                        $trAllowed = [string[]]@(Get-PqValue $tr 'allowedAgents' @())
+                        $due = ($null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score) -Avoid ([string]$tr.avoid) -AllowedAgents $trAllowed).agent)
                     }
                     if ($due) { $transient.Remove($mk); $transientSaid.Remove($mk) }
                 }
@@ -3797,7 +3800,8 @@ function Start-PqLoop {
                                     $tScore = Get-PqInfoGrade $lvlInfo
                                     $raterDue = Test-PqRaterDue -Registry $regForFilter -Info $lvlInfo -Key "$k`:$i" -Tried $availRaterTried
                                     $avoid = Get-PqYieldedAgent -Root $availRoot -RepoKey $k -TicketId $i
-                                    $provCheck = Test-PqProviderAvailableForCandidate -Snapshot $availProvSnap -Registry $regForFilter -RepoPath $rPath -Level $tLevel -Score $tScore -Avoid $avoid -RaterDue:$raterDue
+                                    $tAllowed = [string[]]@(Get-PqValue $lvlInfo 'agentLane' @())
+                                    $provCheck = Test-PqProviderAvailableForCandidate -Snapshot $availProvSnap -Registry $regForFilter -RepoPath $rPath -Level $tLevel -Score $tScore -Avoid $avoid -RaterDue:$raterDue -AllowedAgents $tAllowed
                                     if (-not $provCheck.ok) {
                                         return @{
                                             kind       = 'provider'
@@ -4225,8 +4229,11 @@ function Start-PqLoop {
                             foreach ($mk in @($transient.Keys)) {
                                 $tr = $transient[$mk]
                                 if ($tr.until -le $pollUtc) { $markDue = $true; break }
-                                if ([string]$tr.why -ceq 'noAgent' -and $tr.repoPath -and $null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score) -Avoid ([string]$tr.avoid)).agent) {
-                                    $markDue = $true; break
+                                if ([string]$tr.why -ceq 'noAgent' -and $tr.repoPath) {
+                                    $trAllowed = [string[]]@(Get-PqValue $tr 'allowedAgents' @())
+                                    if ($null -ne (Select-PqAgent -Registry $Registry -RepoPath ([string]$tr.repoPath) -Level ([string]$tr.level) -Skip $stopAgents -Score ([int]$tr.score) -Avoid ([string]$tr.avoid) -AllowedAgents $trAllowed).agent) {
+                                        $markDue = $true; break
+                                    }
                                 }
                             }
                         }
@@ -4364,11 +4371,18 @@ function Start-PqLoop {
                 # CANONR-0681: a changed CLI version is checked before this pass and before its rating.
                 Update-PqClaudeMode -Registry $Registry
                 $levelInfo = Get-PqTicketLevelInfo -RepoPath $repoPath -TicketId $ticketId
+                $allowedAgents = [string[]]@(Get-PqValue $levelInfo 'agentLane' @())
                 $ticketRated = $false
                 if ($isCrossAuditPass) {
                     $ticketLevel = [string]$levelInfo.level
                     $ticketScore = [int]$caCand.pick.score
                     $pick = $caCand.pick
+                    # The header can change while the candidate waits for admission.
+                    if ($allowedAgents.Count -gt 0 -and $allowedAgents -cnotcontains $pick.agent) {
+                        $caBackoff["$repoKey`:$ticketId"] = [DateTime]::UtcNow.AddSeconds(60)
+                        $rerankAfterSkip = $true
+                        continue
+                    }
                 }
                 else {
                     # CANONR-1261: a background grade whose spec the owner changed since is rated again.
@@ -4391,9 +4405,10 @@ function Start-PqLoop {
                     }
                     $ticketLevel = [string]$levelInfo.level
                     $ticketScore = Get-PqInfoGrade $levelInfo
+                    $allowedAgents = [string[]]@(Get-PqValue $levelInfo 'agentLane' @())
                     # TASK-FLOW 0.78 section 54 item D: the pass after a yield goes to another agent, unless the owner named the ticket.
                     $avoidAgent = if ($null -ne $named) { '' } else { Get-PqYieldedAgent -Root $root -RepoKey $repoKey -TicketId $ticketId }
-                    $pick = Select-PqAgent -Registry $Registry -RepoPath $repoPath -Level $(if ($ticketLevel) { $ticketLevel } else { 'medium' }) -Skip $stopAgents -Score $ticketScore -Avoid $avoidAgent
+                    $pick = Select-PqAgent -Registry $Registry -RepoPath $repoPath -Level $(if ($ticketLevel) { $ticketLevel } else { 'medium' }) -Skip $stopAgents -Score $ticketScore -Avoid $avoidAgent -AllowedAgents $allowedAgents
                 }
                 # A pass-over is one event per ranking for every reason but a limit, which is written when its hold starts
                 # and ends (TASK-FLOW 0.50).
@@ -4424,10 +4439,10 @@ function Start-PqLoop {
                     $noAgentWhy = Get-PqNoAgentSummary -Pick $pick -Registry $Registry
                     if ($null -ne $named) { $namedFail = "no provider of the order may take it now ($noAgentWhy)"; break }
                     $busyAgents = @(Get-PqBusyFallbackAgents -Pick $pick)
-                    $noAgentHold = Get-PqNoAgentHold -Pick $pick -Registry $Registry
+                    $noAgentHold = Get-PqNoAgentHold -Pick $pick -Registry $Registry -AllowedAgents $allowedAgents -Skip $stopAgents
                     if ($noAgentHold.passOver) {
                         $tk = "$repoKey`:$ticketId"
-                        $transient[$tk] = @{ until = $noAgentHold.until; why = 'noAgent'; repoPath = $repoPath; level = $(if ($ticketLevel) { $ticketLevel } else { 'medium' }); score = $ticketScore; busyAgents = $busyAgents; avoid = $avoidAgent }
+                        $transient[$tk] = @{ until = $noAgentHold.until; why = 'noAgent'; repoPath = $repoPath; level = $(if ($ticketLevel) { $ticketLevel } else { 'medium' }); score = $ticketScore; busyAgents = $busyAgents; avoid = $avoidAgent; allowedAgents = $allowedAgents }
                         foreach ($ba in $busyAgents) { $slotYielded.Remove($ba) }
                         if (-not $transientSaid.ContainsKey($tk)) {
                             $transientSaid[$tk] = $true
@@ -4768,6 +4783,7 @@ function Start-PqLoop {
                     }
                     if ($pickEffort) { $launchD.effort = $pickEffort }
                     if ($pickParallel) { $launchD.parallel = $pickParallel }
+                    if ($allowedAgents.Count -gt 0) { $launchD.agentLane = [string[]]@($allowedAgents) }
                     $launchDomainMode = [string](Get-PqValue $effectiveDomainClaim 'domainMode' '')
                     if ($launchDomainMode) {
                         $launchD.domainMode = $launchDomainMode
@@ -5023,6 +5039,7 @@ function Start-PqLoop {
                 if ($passFallback) { $runRow.fallbackReason = $passFallback }
                 $passDomainDrift = Get-PqValue $outcomeRes 'domainDrift' $null
                 if ($null -ne $passDomainDrift) { $runRow.domainDrift = $passDomainDrift }
+                if ($allowedAgents.Count -gt 0) { $runRow.agentLane = [string[]]@($allowedAgents) }
                 if ($isCrossAuditPass -and $null -ne $crossAuditEntry) {
                     $runRow.passKind = 'cross-audit'
                     $caVerdict = switch ([string]$outcomeRes.outcome) {

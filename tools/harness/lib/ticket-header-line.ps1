@@ -30,3 +30,20 @@ function Invoke-SzaProgramHeaderLine {
     }
     catch { return $null }
 }
+
+function Set-SzaTicketAgentLine {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Line,
+        [string]$Root = ''
+    )
+    $full = [IO.Path]::GetFullPath($Path)
+    if (-not $Root) { $Root = Get-SzaHeaderLineRoot $full }
+    $asked = Invoke-SzaProgramHeaderLine -Root $Root -Change @{ Kind = 'Agent'; Path = $full; Line = $Line }
+    if ($null -ne $asked -and $asked.lines.Count -eq 1) { return ($asked.lines[0] -ceq 'True') }
+
+    $headerScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'spec_catalog\header-line.ps1'
+    $out = & $headerScript -Kind Agent -Path $full -Line $Line
+    $last = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) | Select-Object -Last 1
+    return ($last -ceq 'True')
+}

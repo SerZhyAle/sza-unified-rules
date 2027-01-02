@@ -125,6 +125,11 @@
     for a project without releases: registry role (else the .sza-canon.json role) `portfolio` or `canon-home`.
     Not available with -BatchFile/-BatchJson.
 
+.PARAMETER Agent
+    Comma-separated provider lane name(s) (TASK-FLOW 0.108) written into the new ticket's header as
+    `**Agent:** <names>` directly after `**Complexity:**` / `**Created:**` / `**Status:**`. Validated as non-empty
+    trimmed names and forwarded to campaign children.
+
 .PARAMETER NoQueueReport
     Capture only: no sync, no project verdict, the result line says pq=deferred. The campaign form passes it to its children.
 
@@ -159,6 +164,7 @@ param(
     [string] $Complexity = '',
     [ValidateSet('', 'edit', 'build', 'emulator', 'device', 'stage')]
     [string] $Verify = '',
+    [string] $Agent = '',
     [string] $DedupQuery = '',
     [switch] $AllowClosedDuplicate,
     [string] $Attach = '',
@@ -245,6 +251,19 @@ function Add-DraftStageLine([string] $SpecPath) {
     }
     $at = if ($head) { $head.Index + $head.Length } else { $header.TrimEnd().Length }
     Set-SzaFileDoText -Path $SpecPath -Content $text.Insert($at, "$eol**Stage:** release-prep") -Replace
+}
+# -Agent: the `**Agent:** <names>` header line (TASK-FLOW 0.108). Preserves BOM and line endings idempotently.
+function Add-DraftAgentLine([string] $SpecPath, [string[]] $AgentNames) {
+    if ($null -eq $AgentNames -or $AgentNames.Count -eq 0 -or -not (Test-SzaFileDoPath -Path $SpecPath -PathType Leaf -DotNet)) { return }
+    if (-not (Test-SzaFunction Set-SzaAgentLineInText)) { . (Join-Path $harness 'spec_catalog/lib/complexity-grade.ps1') }
+    $bytes = Read-SzaFileDoBytes -Path $SpecPath
+    $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+    $skip = if ($bom) { 3 } else { 0 }
+    $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes, $skip, $bytes.Length - $skip)
+    $res = Set-SzaAgentLineInText -Text $text -Line (Format-SzaAgentLine $AgentNames)
+    if (-not $res.changed) { return }
+    if ($bom) { Set-SzaFileDoText -Path $SpecPath -Content $res.text -Bom -Replace }
+    else { Set-SzaFileDoText -Path $SpecPath -Content $res.text -Replace }
 }
 # queue-file.ps1, ledger-watch.ps1, campaign-tracking.ps1, attachment-capture.ps1, and _quiz-questions.ps1 load lazily where used (CANONR-1207, CANONR-1219).
 . (Join-Path $harness 'lib/command-timing.ps1')
@@ -493,6 +512,12 @@ function Add-DraftParentBlockers([string] $File, [string[]] $Pairs, [string] $Na
 }
 
 # ---- 1. the invocation, checked before anything is created ----
+$agentNames = @()
+if ($PSBoundParameters.ContainsKey('Agent')) {
+    if (-not (Test-SzaFunction ConvertTo-SzaAgentLaneList)) { . (Join-Path $harness 'spec_catalog/lib/complexity-grade.ps1') }
+    try { $agentNames = @(ConvertTo-SzaAgentLaneList $Agent) }
+    catch { Stop-Draft 2 "invalid -Agent: $($_.Exception.Message)" }
+}
 if ($CriticalDefect -cnotin @('', 'data-loss', 'build-break')) { Stop-Draft 2 "invalid -CriticalDefect '$CriticalDefect' - expected '', 'data-loss' or 'build-break'" }
 if ($FollowUpKind -cnotin @('', 'finding', 'split')) { Stop-Draft 2 "invalid -FollowUpKind '$FollowUpKind' - expected '', 'finding' or 'split'" }
 $hasNeedsWork = $PSBoundParameters.ContainsKey('NeedsWork')
@@ -744,11 +769,17 @@ if ($isBatch) {
         if ($it.PSObject.Properties['tier'] -and $null -ne $it.tier) { $payloadItem['tier'] = [int]$it.tier }
         if ($pCx) { $payloadItem['complexity'] = $pCx }
         if ($pAttach) { $payloadItem['attach'] = $pAttach }
+        $pAgentNames = $agentNames
+        if ($it.PSObject.Properties['agent'] -and $null -ne $it.agent) {
+            if (-not (Test-SzaFunction ConvertTo-SzaAgentLaneList)) { . (Join-Path $harness 'spec_catalog/lib/complexity-grade.ps1') }
+            try { $pAgentNames = @(ConvertTo-SzaAgentLaneList ([string]$it.agent)) }
+            catch { Stop-Draft 2 "batch item [$bi]: invalid agent: $($_.Exception.Message)" }
+        }
         if ($pAwait) { $payloadItem['awaitApproval'] = $true }
         if ($pSum) { $payloadItem['approvalSummary'] = $pSum }
         $entryIdx = $groups[$rootKey].items.Count
         $groups[$rootKey].items.Add($payloadItem)
-        $orderedBatch.Add([pscustomobject]@{ groupKey = $rootKey; groupIdx = $entryIdx; slug = $pSlug; priority = $pPri; complexity = $pCx })
+        $orderedBatch.Add([pscustomobject]@{ groupKey = $rootKey; groupIdx = $entryIdx; root = $tRoot; specTemplate = (Get-Prop (Get-Prop $tProf 'grammar') 'specFileTemplate' $script:PqRepoDefaults.grammar.specFileTemplate); slug = $pSlug; priority = $pPri; complexity = $pCx; agentNames = $pAgentNames })
     }
 
     if ($WhatIfPreference) {
@@ -859,6 +890,9 @@ if ($isBatch) {
         $gr = $groupResults[$ob.groupKey]
         $tid = $gr.ids[$ob.groupIdx]
         $fRel = $gr.specTemplate -f $tid, $ob.slug
+        if ($ob.agentNames -and $ob.agentNames.Count -gt 0) {
+            Add-DraftAgentLine (Join-Path $ob.root $fRel) $ob.agentNames
+        }
         $v = if ($NoQueueReport) { 'deferred' } elseif ($null -eq $gr.rec) { 'unregistered' } else { Get-DraftVerdict $gr.rec $heldKeys }
         Write-Host ("drafted {0}:{1} file={2} priority={3} pq={4}" -f $gr.label, $tid, $fRel, $ob.priority, $v)
     }
@@ -992,6 +1026,9 @@ else {
             if ($isTrackingSpec) {
                 $argsForTarget[4] = "$Slug-tracking"
                 $argsForTarget = @($argsForTarget | Where-Object { $_ -cne '-ReleasePrep' })
+            }
+            elseif ($agentNames.Count -gt 0) {
+                $argsForTarget += @('-Agent', ($agentNames -join ', '))
             }
             $out = & $pwshExe @argsForTarget '-Project' $k 2>&1
             $code = $LASTEXITCODE
@@ -1242,6 +1279,7 @@ if (-not $hasProfile -and $rowPrefix -cnotmatch '^[A-Z][A-Z0-9]{5}$') {
             Set-SzaFileDoText -Path $fileFull -Content $body -Replace
             Add-DraftVerifyLine $fileFull $Verify
             if ($ReleasePrep) { Add-DraftStageLine $fileFull }
+            if ($agentNames.Count -gt 0) { Add-DraftAgentLine $fileFull $agentNames }
         }
         catch { Stop-Draft 1 "could not complete $fileRel or its attachments: $($_.Exception.Message); inspect the ticket folder before retrying" }
     }
@@ -1388,6 +1426,10 @@ Add-DraftVerifyLine (Join-Path $root $fileRel) $Verify
 if ($ReleasePrep) {
     try { Add-DraftStageLine (Join-Path $root $fileRel) }
     catch { Stop-Draft 1 "ticket ${id} ($fileRel) was captured without its release-prep header: $($_.Exception.Message); add '**Stage:** release-prep' by hand" }
+}
+if ($agentNames.Count -gt 0) {
+    try { Add-DraftAgentLine (Join-Path $root $fileRel) $agentNames }
+    catch { Stop-Draft 1 "ticket ${id} ($fileRel) was captured without its agent lane header: $($_.Exception.Message); add '$(Format-SzaAgentLine $agentNames)' by hand" }
 }
 # Keep warnings or dedup hits from the capture script, but drop its redundant file/complexity/bare-id echoes.
 foreach ($l in $lines) {

@@ -6,7 +6,30 @@
 # (Length:LastWriteTimeUtc.Ticks) file stamps; any missing, corrupt, version-mismatched or unwritable cache
 # fails open cleanly to recomputing live.
 
-$script:PqStatusCacheVersion = 1
+$script:PqStatusCacheVersion = 2
+
+$script:PqStatusClosedStatuses = [Collections.Generic.HashSet[string]]::new(
+    [string[]]@('Implemented', 'Verified', 'Archived', 'Rejected', 'Cancelled', 'Canceled', 'Superseded', 'Duplicate', 'Done'),
+    [StringComparer]::OrdinalIgnoreCase
+)
+
+function Get-PqStatusSpecAgentLane([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.File]::Exists($Path)) { return [string[]]@() } # native-guard: status cache open-spec header check
+    if (-not (Test-Path -LiteralPath 'Function:\Get-SzaAgentLane')) {
+        $cg = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'spec_catalog\lib\complexity-grade.ps1'
+        if ([IO.File]::Exists($cg)) { . $cg } # native-guard: lazy-load guard
+    }
+    if (-not (Test-Path -LiteralPath 'Function:\Get-SzaAgentLane')) { return [string[]]@() }
+    try {
+        $lines = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextLines') {
+            @(Get-SzaFileDoTextLines -Path $Path -Head 40)
+        } else {
+            @([System.Linq.Enumerable]::Take([IO.File]::ReadLines($Path), 40))
+        }
+        return [string[]]@(Get-SzaAgentLane -Lines $lines)
+    }
+    catch { return [string[]]@() }
+}
 
 function Get-PqStatusCachePath([string]$Root) {
     $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Root).ToLowerInvariant())
@@ -213,7 +236,7 @@ function Get-PqStatusRepoBundle {
             }
         }
 
-        # Batch-read all BlockQuestions + release-prep-eligible specs across dirty repos in one FileDO call.
+        # Batch-read all open specs (for **Agent:** lane detection, BlockQuestions, and release-prep) across dirty repos in one FileDO call.
         $specPaths = [Collections.Generic.List[string]]::new()
         foreach ($r in $dirtyExisting) {
             $key = [string]$r.key
@@ -221,7 +244,7 @@ function Get-PqStatusRepoBundle {
             $snap = $LedgerSnaps[$key]
             if ($null -eq $snap) { continue }
             foreach ($rec in $snap.tickets.Values) {
-                if ($rec.file -and ($rec.status -ceq 'BlockQuestions' -or $script:ReleasePrepEligibleStatuses -ccontains $rec.status)) {
+                if ($rec.file -and (-not $script:PqStatusClosedStatuses.Contains([string]$rec.status) -or $rec.status -ceq 'BlockQuestions' -or $script:ReleasePrepEligibleStatuses -ccontains $rec.status)) {
                     $specPaths.Add([IO.Path]::Combine([string]$snap.root, [string]$rec.file))
                 }
             }
@@ -255,6 +278,7 @@ function Get-PqStatusRepoBundle {
                     unbuilt          = $null
                     releasePrep      = $null
                     blockByOtherTask = @()
+                    agentLaneTickets = @()
                 }
                 $Cache.dirty = $true
                 continue
@@ -278,6 +302,7 @@ function Get-PqStatusRepoBundle {
             $unbuiltEntry = $null
             $rpEntry = $null
             $btList = [Collections.Generic.List[string]]::new()
+            $laneList = [Collections.Generic.List[object]]::new()
 
             if ($dirtySnapOk[$key]) {
                 $repoRows = @($dirtyRowsByKey[$key])
@@ -304,8 +329,20 @@ function Get-PqStatusRepoBundle {
                 if ($null -ne $snap) {
                     $notes = $snap.statusNotes
                     foreach ($rec in $snap.tickets.Values) {
-                        if ($rec.file -and ($rec.status -ceq 'BlockQuestions' -or $script:ReleasePrepEligibleStatuses -ccontains $rec.status)) {
-                            Add-PqStampEntry $stamps ([IO.Path]::Combine([string]$snap.root, [string]$rec.file))
+                        $isOpenTicket = -not $script:PqStatusClosedStatuses.Contains([string]$rec.status)
+                        if ($rec.file -and ($isOpenTicket -or $rec.status -ceq 'BlockQuestions' -or $script:ReleasePrepEligibleStatuses -ccontains $rec.status)) {
+                            $specFull = [IO.Path]::Combine([string]$snap.root, [string]$rec.file)
+                            Add-PqStampEntry $stamps $specFull
+                            if ($isOpenTicket) {
+                                $lanes = Get-PqStatusSpecAgentLane $specFull
+                                if (@($lanes).Count -gt 0) {
+                                    $laneList.Add([ordered]@{
+                                        id        = [string]$rec.id
+                                        status    = [string]$rec.status
+                                        agentLane = [string[]]$lanes
+                                    })
+                                }
+                            }
                         }
                         if ([string]$rec.status -ceq 'BlockByOtherTask') {
                             $rid = [string]$rec.id
@@ -369,6 +406,7 @@ function Get-PqStatusRepoBundle {
                 unbuilt          = $unbuiltEntry
                 releasePrep      = $rpEntry
                 blockByOtherTask = $btArr
+                agentLaneTickets = $laneList.ToArray()
             }
             $Cache.dirty = $true
         }
@@ -379,6 +417,7 @@ function Get-PqStatusRepoBundle {
     $closedUnbuilt = [ordered]@{}
     $releasePrepList = [Collections.Generic.List[object]]::new()
     $btSigParts = [Collections.Generic.List[string]]::new()
+    $agentLaneTicketsList = [Collections.Generic.List[object]]::new()
 
     foreach ($r in $repoList) {
         $key = [string]$r.key
@@ -422,13 +461,26 @@ function Get-PqStatusRepoBundle {
         }
         $btItems = @(foreach ($b in @(Get-PqValue $entry 'blockByOtherTask' @())) { if ($null -ne $b) { [string]$b } })
         $btSigParts.Add("$key`:$($btItems -join "`n")")
+        foreach ($lt in @(Get-PqValue $entry 'agentLaneTickets' @())) {
+            if ($null -eq $lt) { continue }
+            $ltLanes = [string[]]@(foreach ($ln in @(Get-PqValue $lt 'agentLane' @())) { if ($null -ne $ln -and [string]$ln) { [string]$ln } })
+            if (@($ltLanes).Count -gt 0) {
+                $agentLaneTicketsList.Add([ordered]@{
+                    repo      = $key
+                    id        = [string](Get-PqValue $lt 'id' '')
+                    status    = [string](Get-PqValue $lt 'status' '')
+                    agentLane = $ltLanes
+                })
+            }
+        }
     }
 
     return @{
-        waiting       = $waiting
-        closedUnbuilt = $closedUnbuilt
-        releasePrep   = $releasePrepList
-        btSig         = ($btSigParts -join "`n---`n")
+        waiting          = $waiting
+        closedUnbuilt    = $closedUnbuilt
+        releasePrep      = $releasePrepList
+        btSig            = ($btSigParts -join "`n---`n")
+        agentLaneTickets = $agentLaneTicketsList
     }
 }
 

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Contract | `TASK-FLOW` |
-| Version | 0.106, draft |
+| Version | 0.108, draft |
 | Home | the shared contracts catalog, domain `task-flow/` (the path is in [CLAUDE.md](../../CLAUDE.md)) |
 | Role | **shared implementation, partial**: `tools/harness/` supplies the ticket tools, repository runner and day-0 scaffold; `tools/harness/portfolio/` supplies the dispatcher, registry, queue, rank and event log. The open differences are the dated exceptions of the registry. The owner is `shared`, so this repository edits the contract only through the canon session |
 
@@ -172,6 +172,9 @@
   (reader auto-flush). Fast suites: `tools/tests/pq-async-queue-sync-e2e.tests.ps1`, `pq-dirty-spool`,
   `pq-sync-flusher`, `pq-writers-async-mode`, `pq-readers-auto-flush`. Release suites that assert inline projection
   (`block-links`, `lease-queue-visibility`, `catalog-lock-order`, `portfolio-queue`) pin `SZA_SYNC_MODE=sync`.
+- 0.108 (2027-01-02, CANONR-1606, section 82): the ticket field registry indexes `Agent`. The dispatcher must
+  keep selection, retries and audit inside the lane, report lane waits and carry `agentLane` in launch and run
+  records. CANONR-1607 through CANONR-1610 track implementation and queue tooling.
 - 0.106 (2027-01-01, CANONR-1578, section 81): a ticket whose published files were written inside the release
   preparation window closes after the release closed it (`spec_catalog/_published-docs.ps1`,
   `check-published-docs.ps1`). Fast suite `tools/tests/published-docs.tests.ps1`.

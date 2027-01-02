@@ -64,14 +64,7 @@ Answered by filler-mob:FILLER-0282 on 2027-01-01. Filler stays outside the circl
 free space of the device it runs on, and it meets two devices of one person only as a phone and the watch on the wrist. Filling a
 linked device from afar belongs to FMS Android, which carries the same Filler.
 
-- **Before a trip I fill the free space of my phone and my watch, put the phone on the charger and am told when it is done.**
-  Devices: phone, watch. Level: `gap`. Proof: both apps fill with the screen dark and delete what they wrote (phone
-  `ManualFillService.kt`, watch `FillerRunService.kt`); the background fill of the phone was not tried on a device yet. Missing:
-  neither app says that a fill has ended, filler-mob:FILLER-0289.
-- **At night my old videos move from the phone to the computer at home, and the space they left is filled once and freed again.**
-  Devices: phone, home computer. Level: `listed`. Proof: fms-a: `file-operations.scheduled-operations-over-exchange-and-drive` and
-  `file-operations.scheduled-fill-free-space`, or Filler's own schedule for the second half. Weak place: the two start times do not
-  know of each other, so a long move can still be running when the fill begins.
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-02.
 
 ## Open questions for the owner
 

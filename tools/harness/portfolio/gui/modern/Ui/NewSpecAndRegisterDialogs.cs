@@ -224,17 +224,69 @@ namespace PQShell.Modern.Ui
             bool isSubmitting = false;
             KitAnswerRow? footerRow = null;
             KitWindow? attachedWindow = null;
+            var projectKeys = new List<string>();
+            bool loadingProjects = true;
+            bool loadStarted = false;
+
+            async Task LoadProjectsAsync(IPageSession session)
+            {
+                if (loadStarted) return;
+                loadStarted = true;
+                try
+                {
+                    // The file service reads the registry and queue before returning its task.
+                    CancellationToken ct = session.Cancel;
+                    var repos = await Task.Run(() => _dataService.GetRepositoriesAsync(ct), ct)
+                        .ConfigureAwait(true);
+                    ct.ThrowIfCancellationRequested();
+                    projectKeys.AddRange(repos.Select(r => r.Key).Where(k => !string.IsNullOrWhiteSpace(k))
+                        .Distinct(StringComparer.OrdinalIgnoreCase));
+                    selectedProject = projectKeys.Count == 0 ? _defaultProjectKey : ResolveDefaultProject(projectKeys);
+                }
+                catch (OperationCanceledException) when (session.Cancel.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (session.Cancel.IsCancellationRequested) return;
+                    PqTraceLogListener.LogException("newspec.projects", ex);
+                    session.Notify("Could not load projects. Enter the registered project key.", Tone.Warning);
+                }
+                loadingProjects = false;
+                try
+                {
+                    RefreshFooter();
+                    await session.RefreshAsync().ConfigureAwait(true);
+                }
+                catch (Exception ex)
+                {
+                    PqTraceLogListener.LogException("newspec.projects-refresh", ex);
+                }
+            }
+
+            void RefreshFooter()
+            {
+                try
+                {
+                    footerRow?.Refresh();
+                }
+                catch (Exception footerEx)
+                {
+                    PqTraceLogListener.LogException("newspec.footer-refresh", footerEx);
+                }
+            }
 
             async Task SubmitModelessAsync(IPageSession? session)
             {
-                if (isSubmitting || session == null)
+                if (isSubmitting || loadingProjects || session == null)
                 {
                     return;
                 }
 
                 FlushActiveTextInput(attachedWindow);
                 isSubmitting = true;
-                footerRow?.Refresh();
+                RefreshFooter();
                 bool scriptSucceeded = false;
                 try
                 {
@@ -270,14 +322,6 @@ namespace PQShell.Modern.Ui
                             msg += " Use 'View error details..' for full output.";
                         }
                         session.Notify(msg, Tone.Danger);
-                        try
-                        {
-                            await session.RefreshAsync().ConfigureAwait(true);
-                        }
-                        catch (Exception refreshEx)
-                        {
-                            PqTraceLogListener.LogException("newspec.refresh", refreshEx);
-                        }
                     }
                 }
                 catch (OperationCanceledException)
@@ -298,14 +342,19 @@ namespace PQShell.Modern.Ui
                 }
                 finally
                 {
-                    isSubmitting = false;
+                    // Keep a successful draft locked even if closing its window failed.
+                    isSubmitting = scriptSucceeded;
+                    RefreshFooter();
                     try
                     {
-                        footerRow?.Refresh();
+                        if (!scriptSucceeded && !session.Cancel.IsCancellationRequested)
+                        {
+                            await session.RefreshAsync().ConfigureAwait(true);
+                        }
                     }
-                    catch (Exception footerEx)
+                    catch (Exception refreshEx)
                     {
-                        PqTraceLogListener.LogException("newspec.footer-refresh", footerEx);
+                        PqTraceLogListener.LogException("newspec.refresh", refreshEx);
                     }
                 }
             }
@@ -348,7 +397,7 @@ namespace PQShell.Modern.Ui
                         LiveCaption = () => isSubmitting
                             ? NewSpecController.CreatingSpecificationCaption
                             : NewSpecController.CreateSpecificationPrimaryCaption,
-                        CanRun = _ => !isSubmitting
+                        CanRun = _ => !isSubmitting && !loadingProjects
                     },
                     new KitCommand("newspec.cancel", NewSpecController.CancelCaption, ctx =>
                     {
@@ -376,7 +425,7 @@ namespace PQShell.Modern.Ui
                 AutomationProperties.SetAutomationId(footerRow, "pq.newspec.footer.actions");
 
                 footerSurface = new KitBarSurface(hairlineAtTop: true) { Child = footerRow };
-                footerSurface.Loaded += (_, _) =>
+                footerSurface.Loaded += async (_, _) =>
                 {
                     KitWindow? win = Window.GetWindow(footerSurface) as KitWindow;
                     if (!ReferenceEquals(attachedWindow, win))
@@ -391,7 +440,11 @@ namespace PQShell.Modern.Ui
                             attachedWindow.PreviewKeyDown += OnWindowPreviewKeyDown;
                         }
                     }
-                    footerRow?.Refresh();
+                    RefreshFooter();
+                    if (attachedWindow?.Session is IPageSession session)
+                    {
+                        await LoadProjectsAsync(session).ConfigureAwait(true);
+                    }
                 };
                 footerSurface.Unloaded += (_, _) =>
                 {
@@ -404,11 +457,22 @@ namespace PQShell.Modern.Ui
                 return footerSurface;
             }
 
+            var addFile = new KitCommand("newspec.add-file", "Add file..", async ctx =>
+            {
+                AddFilesViaOpenDialog((msg, tone) => ctx.Session.Notify(msg, tone));
+                await ctx.Session.RefreshAsync().ConfigureAwait(true);
+            }) { Glyph = "action.attach", Place = CommandPlace.Bar };
+            var paste = new KitCommand("newspec.paste", "Paste", async ctx =>
+            {
+                PasteFromClipboard(null, ctx.Session);
+                await ctx.Session.RefreshAsync().ConfigureAwait(true);
+            }) { Glyph = "action.paste", Place = CommandPlace.Bar, Hint = "Attach a screenshot or copied files" };
+
             var page = new SettingsPage
             {
                 ShowRowCounts = false,
                 Groups = BuildGroups(
-                    Array.Empty<string>(),
+                    projectKeys,
                     () => selectedProject, v => selectedProject = v,
                     () => selectedComplexity, v => selectedComplexity = v,
                     () => exactGrade, v => exactGrade = v,
@@ -422,7 +486,8 @@ namespace PQShell.Modern.Ui
                     },
                     () => slug, v => slug = v,
                     () => pin, v => pin = v,
-                    () => description, v => description = v)
+                    () => description, v => description = v,
+                    () => loadingProjects, new[] { addFile, paste })
                     .Concat(new[]
                     {
                         new SettingGroup("newspec.actions", "Actions")
@@ -459,7 +524,7 @@ namespace PQShell.Modern.Ui
                     LiveCaption = () => isSubmitting
                         ? NewSpecController.CreatingSpecificationCaption
                         : NewSpecController.CreateSpecificationCaption,
-                    CanRun = _ => !isSubmitting
+                    CanRun = _ => !isSubmitting && !loadingProjects
                 },
                 new KitCommand("newspec.dictate", "Dictate", async ctx =>
                 {
@@ -480,24 +545,8 @@ namespace PQShell.Modern.Ui
                     CanRun = _ => _voiceProvider.IsAvailable,
                     Description = "Dictate task text and automatically attach the preserved audio clip."
                 },
-                new KitCommand("newspec.add-file", "Add file..", async ctx =>
-                {
-                    AddFilesViaOpenDialog();
-                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
-                })
-                {
-                    Glyph = "action.attach",
-                    Place = CommandPlace.Bar
-                },
-                new KitCommand("newspec.paste", "Paste image", async ctx =>
-                {
-                    PasteFromClipboard(null, ctx.Session);
-                    await ctx.Session.RefreshAsync().ConfigureAwait(true);
-                })
-                {
-                    Glyph = "action.paste",
-                    Place = CommandPlace.Bar
-                },
+                addFile,
+                paste,
                 new KitCommand("newspec.clear-attachments", "Clear files", async ctx =>
                 {
                     _controller.ClearAttachments();
@@ -535,26 +584,62 @@ namespace PQShell.Modern.Ui
             Func<string> getType, Action<string> setType,
             Func<string> getSlug, Action<string> setSlug,
             Func<bool> getPin, Action<bool> setPin,
-            Func<string> getDescription, Action<string> setDescription)
+            Func<string> getDescription, Action<string> setDescription,
+            Func<bool>? loadingProjects = null, KitCommand[]? attachmentCommands = null)
         {
-            var projectChoices = projectKeys.Count > 0
-                ? projectKeys.Select(k => new ChoiceItem(k, k)).ToArray()
-                : Array.Empty<ChoiceItem>();
+            bool modeless = loadingProjects != null;
+            bool HasProjects() => projectKeys.Count > 0;
+            var projectRow = new ChoiceSetting("newspec.project", "Target project")
+            {
+                Style = ChoiceStyle.DropDown,
+                Choices = () => projectKeys.Select(k => new ChoiceItem(k, k)).ToArray(),
+                VisibleWhen = () => HasProjects() || loadingProjects?.Invoke() == true,
+                EnabledWhen = () => loadingProjects?.Invoke() != true,
+                Read = getProject,
+                Write = setProject
+            };
+            var manualProject = new TextSetting(modeless ? "newspec.project.manual" : "newspec.project", "Target project")
+            {
+                Placeholder = "Registered project key",
+                VisibleWhen = () => !HasProjects() && loadingProjects?.Invoke() != true,
+                Read = getProject,
+                Write = setProject
+            };
 
-            SettingBase projectRow = projectChoices.Length > 0
-                ? new ChoiceSetting("newspec.project", "Target project")
+            SettingBase[] projectRows = modeless
+                ? new SettingBase[] { projectRow, manualProject }
+                : new SettingBase[] { HasProjects() ? projectRow : manualProject };
+
+            FrameworkElement CreateTypeRow()
+            {
+                KitAnswerRow? row = null;
+                KitCommand TypeCommand(NewSpecTicketType type, string caption)
                 {
-                    Style = ChoiceStyle.DropDown,
-                    Choices = () => projectChoices,
-                    Read = getProject,
-                    Write = setProject
+                    string key = type.ToString();
+                    return new KitCommand("newspec.type." + key, caption, async ctx =>
+                    {
+                        FlushActiveTextInput(Window.GetWindow(row!));
+                        setType(key);
+                        row?.Refresh();
+                        await ctx.Session.RefreshAsync().ConfigureAwait(true);
+                    })
+                    {
+                        Checked = () => getType() == key,
+                        LiveCaption = () => getType() == key ? caption + " (selected)" : caption
+                    };
                 }
-                : new TextSetting("newspec.project", "Target project")
+
+                var commands = new[]
                 {
-                    Placeholder = "Registered project key",
-                    Read = getProject,
-                    Write = setProject
+                    TypeCommand(NewSpecTicketType.Feature, "Feature"),
+                    TypeCommand(NewSpecTicketType.Bug, "Bug"),
+                    TypeCommand(NewSpecTicketType.Hotfix, "Hotfix")
                 };
+                row = new KitAnswerRow(commands, () => new CommandContext(
+                    Array.Empty<string>(), Array.Empty<object>(), (row == null ? null : (Window.GetWindow(row) as KitWindow)?.Session)!));
+                AutomationProperties.SetName(row, "Type");
+                return row;
+            }
 
             return new[]
             {
@@ -562,9 +647,8 @@ namespace PQShell.Modern.Ui
                 {
                     InitiallyOpen = true,
                     Collapsible = false,
-                    Rows = new SettingBase[]
+                    Rows = projectRows.Concat(new SettingBase[]
                     {
-                        projectRow,
                         new ChoiceSetting("newspec.complexity", "Complexity")
                         {
                             Style = ChoiceStyle.DropDown,
@@ -585,7 +669,11 @@ namespace PQShell.Modern.Ui
                             Write = setGrade,
                             DefaultValue = () => 50
                         },
-                        new ChoiceSetting("newspec.type", "Type")
+                        modeless ? new CustomSetting("newspec.type", "Type")
+                        {
+                            Arrangement = CustomRowArrangement.Wide,
+                            Create = CreateTypeRow
+                        } : new ChoiceSetting("newspec.type", "Type")
                         {
                             Style = ChoiceStyle.Radio,
                             Choices = () => new[]
@@ -600,7 +688,7 @@ namespace PQShell.Modern.Ui
                         },
                         new TextSetting("newspec.slug", "Short name (optional)")
                         {
-                            Placeholder = "Leave blank to name automatically",
+                            Placeholder = "Spaces become hyphens. Leave blank for an automatic name.",
                             Monospace = true,
                             Read = getSlug,
                             Write = setSlug
@@ -618,7 +706,7 @@ namespace PQShell.Modern.Ui
                             Write = v => _allowClosedDupChecked = v,
                             DefaultValue = () => false
                         }
-                    }
+                    }).ToArray()
                 },
                 new SettingGroup("newspec.body", "Description")
                 {
@@ -639,7 +727,13 @@ namespace PQShell.Modern.Ui
                 {
                     InitiallyOpen = true,
                     Collapsible = true,
-                    Rows = new SettingBase[]
+                    Rows = (attachmentCommands == null ? Array.Empty<SettingBase>() : new SettingBase[]
+                    {
+                        new ActionSetting("newspec.attachments.actions", "Attach files")
+                        {
+                            Commands = attachmentCommands
+                        }
+                    }).Concat(new SettingBase[]
                     {
                         new InfoSetting("newspec.attachments.list", "Attached files")
                         {
@@ -648,7 +742,7 @@ namespace PQShell.Modern.Ui
                                 : string.Join("; ", _controller.Attachments.Select(a => a.DisplayName)),
                             IsData = true
                         }
-                    }
+                    }).ToArray()
                 }
             };
         }
@@ -688,7 +782,10 @@ namespace PQShell.Modern.Ui
                 out DraftSpecRequest? request,
                 out string? error))
             {
-                string rowId = string.IsNullOrWhiteSpace(projectKey) ? "newspec.project" : "newspec.description";
+                bool invalidSlug = error?.StartsWith("Short name:", StringComparison.Ordinal) == true;
+                string rowId = invalidSlug ? "newspec.slug"
+                    : string.IsNullOrWhiteSpace(projectKey) ? "newspec.project" : "newspec.description";
+                _lastErrorFullText = string.Empty;
                 _lastSaveError = error ?? "Missing required fields.";
                 return DraftResult.Refused(_lastSaveError, rowId);
             }
@@ -740,7 +837,7 @@ namespace PQShell.Modern.Ui
             return DraftResult.Refused(outcome.Message, "newspec.description");
         }
 
-        private void AddFilesViaOpenDialog()
+        private void AddFilesViaOpenDialog(Action<string, Tone>? notify = null)
         {
             var dlg = new OpenFileDialog
             {
@@ -752,7 +849,10 @@ namespace PQShell.Modern.Ui
             {
                 foreach (string file in dlg.FileNames)
                 {
-                    _controller.TryAddAttachment(file, isPasted: false, out _);
+                    if (!_controller.TryAddAttachment(file, isPasted: false, out string? error))
+                    {
+                        notify?.Invoke(error ?? "Could not attach the file.", Tone.Warning);
+                    }
                 }
             }
         }
@@ -786,12 +886,12 @@ namespace PQShell.Modern.Ui
                 {
                     foreach (string? file in Clipboard.GetFileDropList())
                     {
-                        if (!string.IsNullOrWhiteSpace(file))
+                        if (!string.IsNullOrWhiteSpace(file)
+                            && !_controller.TryAddAttachment(file, isPasted: false, out string? error))
                         {
-                            _controller.TryAddAttachment(file, isPasted: false, out _);
+                            Notify(error ?? "Could not attach the copied file.", Tone.Warning);
                         }
                     }
-                    Notify("Attached file(s) from clipboard.", Tone.Ok);
                 }
                 else
                 {

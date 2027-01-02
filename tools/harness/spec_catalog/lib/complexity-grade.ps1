@@ -18,6 +18,10 @@
 #   Find-SzaComplexityLine -Lines <string[]> @{ index; value } of the line within the first 40 lines, index -1 if none
 #   Format-SzaComplexityLine -Score -Reason [-Pinned]   the whole header line
 #   Get-SzaParallelFlag -Lines <string[]>    @{ flagged; reason } of the `**Parallel:**` line (S0140)
+#   Get-SzaAgentLane -Lines <string[]>       [string[]] of exact agent names from `**Agent:**` (TASK-FLOW 0.108)
+#   ConvertTo-SzaAgentLaneList -Value <str>  validates comma-separated agent names and returns deduplicated [string[]]
+#   Format-SzaAgentLine -Names <string[]>    `**Agent:** <names>` header line
+#   Set-SzaAgentLineInText -Text -Line       @{ changed; text } inserting or replacing `**Agent:**` within first 40 lines
 
 $script:SzaComplexityHeaderWindow = 40
 
@@ -114,6 +118,108 @@ function Get-SzaParallelFlag([string[]]$Lines) {
         }
     }
     return @{ flagged = $false; reason = '' }
+}
+
+# The `**Agent:**` line (TASK-FLOW 0.108, CANONR-1607): strict provider-lane list within the header window.
+# Strips an optional trailing ` - <reason>`, splits on `,`, trims whitespace, deduplicates in order.
+# Empty, `any`, or `none` returns an empty [string[]].
+function Get-SzaAgentLane([string[]]$Lines) {
+    $n = [Math]::Min(@($Lines).Count, $script:SzaComplexityHeaderWindow)
+    for ($i = 0; $i -lt $n; $i++) {
+        $line = [string]$Lines[$i]
+        if (-not $line.StartsWith('**Agent:**', [StringComparison]::Ordinal)) { continue }
+        $m = [regex]::Match($line, '^\*\*Agent:\*\*\s*(.*?)\s*$')
+        if (-not $m.Success) { return [string[]]@() }
+        $v = ($m.Groups[1].Value -replace '\s+-(?:\s.*)?$', '').Trim()
+        if ([string]::IsNullOrWhiteSpace($v) -or [regex]::IsMatch($v, '^(any|none)$', 'IgnoreCase')) {
+            return [string[]]@()
+        }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $out = [Collections.Generic.List[string]]::new()
+        foreach ($part in $v.Split(',')) {
+            $name = $part.Trim()
+            if (-not $name) { continue }
+            if ([regex]::IsMatch($name, '^(any|none)$', 'IgnoreCase')) { continue }
+            if ($seen.Add($name)) { [void]$out.Add($name) }
+        }
+        return [string[]]@($out.ToArray())
+    }
+    return [string[]]@()
+}
+
+function ConvertTo-SzaAgentLaneList([string]$Value) {
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        throw [ArgumentException]::new('agent list is empty - expected comma-separated agent name(s)')
+    }
+    if ($Value -match '[\r\n\x00-\x1f]') {
+        throw [ArgumentException]::new('agent list must be a single line without control characters')
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $out = [Collections.Generic.List[string]]::new()
+    foreach ($part in $Value.Split(',')) {
+        $name = $part.Trim()
+        if (-not $name) {
+            throw [ArgumentException]::new("invalid agent list '$Value' - empty entry between commas")
+        }
+        if ([regex]::IsMatch($name, '^(any|none)$', 'IgnoreCase')) {
+            throw [ArgumentException]::new("invalid agent name '$name' - pass concrete provider name(s)")
+        }
+        if ($name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
+            throw [ArgumentException]::new("invalid agent name '$name' - expected [A-Za-z0-9][A-Za-z0-9_-]*")
+        }
+        if ($seen.Add($name)) { [void]$out.Add($name) }
+    }
+    return [string[]]@($out.ToArray())
+}
+
+function Format-SzaAgentLine([string[]]$Names) {
+    return ('**Agent:** ' + ($Names -join ', '))
+}
+
+function Set-SzaAgentLineInText([string]$Text, [string]$Line) {
+    $parts = [Collections.Generic.List[string]]::new([string[]][regex]::Split($Text, '(\r\n|\n)'))
+    $lines = [string[]]@(for ($i = 0; $i -lt $parts.Count; $i += 2) { $parts[$i] })
+    $limit = [Math]::Min($lines.Count, $script:SzaComplexityHeaderWindow)
+    for ($i = 0; $i -lt $limit; $i++) {
+        if ($lines[$i].StartsWith('**Agent:**', [StringComparison]::Ordinal)) {
+            if ($lines[$i] -ceq $Line) { return @{ changed = $false; text = $Text } }
+            $parts[2 * $i] = $Line
+            return @{ changed = $true; text = ($parts.ToArray() -join '') }
+        }
+    }
+    $at = -1
+    $byName = @{}
+    $lastLabel = -1
+    for ($i = 0; $i -lt $limit; $i++) {
+        $cur = $lines[$i]
+        if ($cur -match '^##\s') { break }
+        foreach ($name in @('Complexity', 'Created', 'Status')) {
+            if (-not $byName.ContainsKey($name) -and $cur -cmatch ('^\*\*' + $name + ':\*\*')) {
+                $byName[$name] = $i
+            }
+        }
+        if ($cur -match '^\*\*[^*]+:\*\*') { $lastLabel = $i }
+    }
+    foreach ($name in @('Complexity', 'Created', 'Status')) {
+        if ($byName.ContainsKey($name)) { $at = [int]$byName[$name]; break }
+    }
+    if ($at -lt 0) { $at = if ($lastLabel -ge 0) { $lastLabel } else { 0 } }
+    if ($at -ge ($script:SzaComplexityHeaderWindow - 1)) {
+        $idx = 2 * $at
+        $nl = if ($idx + 1 -lt $parts.Count) { $parts[$idx + 1] } elseif ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $parts.InsertRange($idx, [string[]]@($Line, $nl))
+    }
+    else {
+        $end = 2 * $at + 1
+        if ($end -lt $parts.Count) {
+            $parts.InsertRange($end + 1, [string[]]@($Line, $parts[$end]))
+        }
+        else {
+            $nl = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+            $parts.AddRange([string[]]@($nl, $Line))
+        }
+    }
+    return @{ changed = $true; text = ($parts.ToArray() -join '') }
 }
 
 function Format-SzaComplexityLine([int]$Score, [string]$Reason, [switch]$Pinned) {

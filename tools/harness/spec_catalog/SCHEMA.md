@@ -96,6 +96,20 @@ Two further checks warn and never fail: a `source` outside the known list, and a
 {"id":"S0023","name":"bugfix-vr-player-activity-stale-references","status":"Verified","priority":90,"tier":1,"file":"PLAN/S0023_bugfix-vr-player-activity-stale-references.md","created":"2026-04-28","updated":"2026-04-28 12:55"}
 ```
 
+## Optional spec header for dispatch
+
+TASK-FLOW 0.108 section 82 defines `**Agent:** <name>[, <name>...]` in the first 40 lines of the spec
+beside `**Complexity:**` and `**Parallel:**`. For example, `**Agent:** local, spare - background work`
+allows only those two agent records. The indexed text field `agent` lives in the spec. The ledger needs
+no new column. The dispatch window is narrower than the general 60-line header index.
+
+Strip the optional trailing reason after ` - `, trim comma-separated names and keep the first occurrence
+of each in declaration order. Names match `repos.json` `agents[].name` exactly, including case. An absent
+line, an empty list, `any` or `none` leaves routing unrestricted. Otherwise only matching agents in
+`agentOrder` qualify, in that order. If none qualify the ticket waits, even on retry. The rater skips
+automatic escalation and an audit requires a distinct eligible reviewer in the lane. The optional
+`agentLane` array on `pass.launch` and `runs.jsonl` records the declared names in spec order.
+
 ## Optional fields
 
 All fields below are optional. Absence in any record - old or new - is valid and passes `validate.ps1` without error. `tags` and `type` are read by `search.ps1` and written by no shipped tool; `closed_at` has no reader and, from TASK-FLOW 0.52, no writer. A value an older row holds is kept. The plan fields `package*` and `shipments` are described under "Release plan" below.

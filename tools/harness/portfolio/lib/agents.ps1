@@ -86,11 +86,13 @@ $script:PqFastFailureSeconds = 120
 . (Join-Path $PSScriptRoot 'breaker.ps1')
 # The owner's window to a provider, which the robots leave alone while it is open (CANONR-1524).
 . (Join-Path $PSScriptRoot 'owner-window.ps1')
+# The local LLM committed-memory launch guard (CANONR-1612).
+. (Join-Path $PSScriptRoot 'local-memory.ps1')
 function Get-PqTicketLevelInfo {
     # CANONR-0823: a caller that loops over tickets passes its Get-PqLedgerSnapshot; without it each call reads the
     # whole ledger and archive again.
     param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$TicketId, $Snapshot = $null)
-    $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; grade = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false }
+    $info = [pscustomobject]@{ id = $TicketId; level = ''; why = 'noLine'; captureDefault = $false; grade = -1; numeric = $false; pinned = $false; spec = ''; parallel = $false; agentLane = [string[]]@() }
     try {
         $snap = if ($null -ne $Snapshot) { $Snapshot } else { Get-PqLedgerSnapshot -RepoPath $RepoPath }
         # An old id (formerIds) or the owner's short number names the same ticket (TASK-FLOW 0.37).
@@ -107,6 +109,8 @@ function Get-PqTicketLevelInfo {
         $head = @(Get-SzaFileDoTextLines -Path $spec -Head 40)
         # S0140: the decomposable flag is read whatever the grade line holds.
         $info.parallel = [bool](Get-SzaParallelFlag $head).flagged
+        # TASK-FLOW 0.108 (CANONR-1607): strict agent-lane list, read whatever the grade line holds.
+        $info.agentLane = [string[]]@(Get-SzaAgentLane $head)
         foreach ($line in $head) {
             if ($line -match '^\*\*Complexity:\*\*\s*(.+?)\s*$') { $raw = $Matches[1]; break }
         }
@@ -749,10 +753,12 @@ function Get-PqHoldResume($Hold, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
 }
 
 # True when an agent of agentOrder other than $Name has the level and a route for the grade, whatever holds it now.
-function Test-PqOtherAgentCanTake($Registry, [string]$Name, [string]$Level, [int]$Score) {
+function Test-PqOtherAgentCanTake($Registry, [string]$Name, [string]$Level, [int]$Score, [string[]]$AllowedAgents = @()) {
+    $allowed = @($AllowedAgents | ForEach-Object { [string]$_ } | Where-Object { $_ })
     foreach ($a in @($Registry.agents)) {
         $n = [string]$a.name
         if ($n -ceq $Name -or @($Registry.agentOrder) -cnotcontains $n) { continue }
+        if ($allowed.Count -gt 0 -and $allowed -cnotcontains $n) { continue }
         if (@(Get-PqValue $a 'levels' @('light', 'medium', 'hard')) -cnotcontains $Level) { continue }
         if ((Get-PqAgentRoute $a $Score).ok) { return $true }
     }
@@ -775,12 +781,23 @@ function Select-PqAgent {
     # -Skip names agents the owner's `STOP-agent__<name>` keeps out of new work while a pass of it is still running (rule 47).
     # -Score (-Grade) is the ticket's grade 0-100 (TASK-FLOW 0.32, 0.71 item C); -1 (the default) tests the grade of
     # -Level's word (light 15, medium 50, hard 80), 50 without one.
-    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Level, [string[]]$Skip = @(), [Alias('Grade')][int]$Score = -1, [string]$Avoid = '')
+    param([Parameter(Mandatory)]$Registry, [Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Level, [string[]]$Skip = @(), [Alias('Grade')][int]$Score = -1, [string]$Avoid = '', [string[]]$AllowedAgents = @())
     # TASK-FLOW 0.78 section 54 item D: -Avoid is the agent that yielded this ticket last.
     $score = Get-PqSelectScore $Score $Level
+    $allowed = @($AllowedAgents | ForEach-Object { [string]$_ } | Where-Object { $_ })
     $byName = @{}
     foreach ($a in @($Registry.agents)) { $byName[[string]$a.name] = $a }
     $fallbacks = [Collections.Generic.List[object]]::new()
+    $order = if ($allowed.Count -gt 0) {
+        @(@($Registry.agentOrder) | Where-Object { $allowed -ccontains [string]$_ })
+    }
+    else {
+        @($Registry.agentOrder)
+    }
+    if ($allowed.Count -gt 0 -and $order.Count -eq 0) {
+        foreach ($lane in $allowed) { $fallbacks.Add(@{ from = $lane; why = 'agentNotInOrder' }) }
+        return @{ agent = $null; record = $null; template = $null; fallbacks = $fallbacks; route = $null; score = $score; grade = $score }
+    }
     # TASK-FLOW 0.57 item B: the agents passed over only for their maxParallel, each of which would take the ticket.
     $busy = [Collections.Generic.List[string]]::new()
     # TASK-FLOW 0.75 section 51: the routes that are tripped or waiting for their probe.
@@ -796,10 +813,10 @@ function Select-PqAgent {
         }
         return ,$hostSessionsByPath[$pKey]
     }
-    foreach ($name in @($Registry.agentOrder)) {
+    foreach ($name in $order) {
         $a = $byName[[string]$name]
         if ($null -eq $a) { continue }
-        if ($Avoid -and [string]$name -ceq $Avoid -and (Test-PqOtherAgentCanTake $Registry $Avoid $Level $score)) { $fallbacks.Add(@{ from = $name; why = 'yielded' }); continue }
+        if ($Avoid -and [string]$name -ceq $Avoid -and (Test-PqOtherAgentCanTake $Registry $Avoid $Level $score $allowed)) { $fallbacks.Add(@{ from = $name; why = 'yielded' }); continue }
         # An open owner window keeps the provider for the owner, as the owner's stop does.
         if (@($Skip) -ccontains [string]$name -or (Test-PqOwnerWindow $name)) { $fallbacks.Add(@{ from = $name; why = 'stopped' }); continue }
         if (Test-PqAgentHeld (Get-PqAgentHold $name) $a) { $fallbacks.Add(@{ from = $name; why = 'limit' }); continue }
@@ -811,6 +828,10 @@ function Select-PqAgent {
         $reserve = Get-PqWeeklyReserveVerdict -Agent $a
         if ($reserve.blocked) {
             $fallbacks.Add(@{ from = $name; why = 'weeklyReserve'; until = ([DateTimeOffset]$reserve.until).ToString('o'); used = $reserve.used; reserve = $reserve.reserve; mark = $reserve.mark }); continue
+        }
+        $lm = Get-PqLocalMemoryVerdict -Record $a
+        if ($lm.blocked) {
+            $fallbacks.Add(@{ from = $name; why = 'localMemory'; reason = $lm.reason; detail = $lm.detail; commitGb = $lm.commitGb; limitGb = $lm.limitGb; stopAboveGb = $lm.stopAboveGb; mode = $lm.mode }); continue
         }
         $levels = @(Get-PqValue $a 'levels' @('light', 'medium', 'hard'))
         # TASK-FLOW 0.70 item C: a record with no routes takes opus for the level `hard`, so noOpus refuses that level.
@@ -899,6 +920,7 @@ function Get-PqLiveProviderSnapshot {
             }
         }
         $mode = Get-PqClaudeModeVerdict -Record $a
+        $localMem = Get-PqLocalMemoryVerdict -Record $a
         $reserve = [ordered]@{ active = $false; reserve = 0; mark = 100; used = $null; until = $null; blocked = $false; unread = $false; why = '' }
         if ($name -ceq $script:PqWeeklyAgent) {
             $rPct = 0
@@ -933,6 +955,7 @@ function Get-PqLiveProviderSnapshot {
             hold = $hold
             held = $held
             claudeMode = $mode
+            localMemory = $localMem
             weeklyReserve = $reserve
             levels = $levels
             noOpus = $noOpus
@@ -962,11 +985,14 @@ function Test-PqProviderAvailableForCandidate {
         [AllowEmptyString()][string]$Level = 'medium',
         [Alias('Grade')][int]$Score = -1,
         [string]$Avoid = '',
-        [switch]$RaterDue
+        [switch]$RaterDue,
+        [string[]]$AllowedAgents = @()
     )
     $effLevel = if ($Level) { $Level } else { 'medium' }
     $score = Get-PqSelectScore $Score $effLevel
-    $order = @(Get-PqValue $Snapshot 'agentOrder' @($Registry.agentOrder))
+    $allowed = @($AllowedAgents | ForEach-Object { [string]$_ } | Where-Object { $_ })
+    $fullOrder = @(Get-PqValue $Snapshot 'agentOrder' @($Registry.agentOrder))
+    $order = if ($allowed.Count -gt 0) { @($fullOrder | Where-Object { $allowed -ccontains [string]$_ }) } else { $fullOrder }
     $agentMap = Get-PqValue $Snapshot 'agents' @{}
     $breaker = Get-PqValue $Snapshot 'breaker' @{}
     $promptCache = Get-PqValue $Snapshot 'promptCache'
@@ -985,13 +1011,27 @@ function Test-PqProviderAvailableForCandidate {
     }
 
     $fallbacks = [Collections.Generic.List[object]]::new()
+    if ($allowed.Count -gt 0 -and $order.Count -eq 0) {
+        foreach ($lane in $allowed) { $fallbacks.Add(@{ from = $lane; why = 'agentNotInOrder' }) }
+        $otherFree = $false
+        foreach ($oNameRaw in $fullOrder) {
+            $oName = [string]$oNameRaw
+            if ($allowed -ccontains $oName) { continue }
+            if (-not ($agentMap -is [Collections.IDictionary]) -or -not $agentMap.Contains($oName)) { continue }
+            $oInfo = $agentMap[$oName]
+            if ($null -ne $oInfo -and -not $oInfo.stopped -and -not $oInfo.held -and -not $oInfo.claudeMode.blocked -and -not $oInfo.weeklyReserve.blocked -and -not $oInfo.localMemory.blocked -and $oInfo.live -lt $oInfo.maxParallel) {
+                $otherFree = $true; break
+            }
+        }
+        return @{ ok = $false; agent = $null; passOver = $otherFree; busyAgents = [string[]]@(); why = 'agentNotInOrder'; fallbacks = @($fallbacks) }
+    }
     $busy = [Collections.Generic.List[string]]::new()
     foreach ($nameRaw in $order) {
         $name = [string]$nameRaw
         if (-not ($agentMap -is [Collections.IDictionary]) -or -not $agentMap.Contains($name)) { continue }
         $info = $agentMap[$name]
         if ($null -eq $info) { continue }
-        if ($Avoid -and $name -ceq $Avoid -and (Test-PqOtherAgentCanTake $Registry $Avoid $effLevel $score)) {
+        if ($Avoid -and $name -ceq $Avoid -and (Test-PqOtherAgentCanTake $Registry $Avoid $effLevel $score $allowed)) {
             $fallbacks.Add(@{ from = $name; why = 'yielded' }); continue
         }
         if ($info.stopped) {
@@ -1005,6 +1045,9 @@ function Test-PqProviderAvailableForCandidate {
         }
         if ($info.weeklyReserve.blocked) {
             $fallbacks.Add(@{ from = $name; why = 'weeklyReserve'; until = $(if ($null -ne $info.weeklyReserve.until) { ([DateTimeOffset]$info.weeklyReserve.until).ToString('o') } else { $null }); used = $info.weeklyReserve.used; reserve = $info.weeklyReserve.reserve; mark = $info.weeklyReserve.mark }); continue
+        }
+        if ($info.localMemory.blocked) {
+            $fallbacks.Add(@{ from = $name; why = 'localMemory'; reason = $info.localMemory.reason; detail = $info.localMemory.detail; commitGb = $info.localMemory.commitGb; limitGb = $info.localMemory.limitGb; stopAboveGb = $info.localMemory.stopAboveGb; mode = $info.localMemory.mode }); continue
         }
         if ($info.levels -cnotcontains $effLevel) {
             $fallbacks.Add(@{ from = $name; why = 'levelNotAllowed' }); continue
@@ -1048,7 +1091,7 @@ function Test-PqProviderAvailableForCandidate {
             $name = [string]$nameRaw
             if (-not ($agentMap -is [Collections.IDictionary]) -or -not $agentMap.Contains($name)) { continue }
             $info = $agentMap[$name]
-            if ($null -eq $info -or $info.stopped -or $info.held -or $info.claudeMode.blocked -or $info.weeklyReserve.blocked) { continue }
+            if ($null -eq $info -or $info.stopped -or $info.held -or $info.claudeMode.blocked -or $info.weeklyReserve.blocked -or $info.localMemory.blocked) { continue }
             if (-not $info.hasRoutes -and $breaker -is [Collections.IDictionary]) {
                 $bKey = Get-PqBreakerKey $name ([string]$info.defaultModel)
                 if ($breaker.Contains($bKey)) {
@@ -1091,8 +1134,19 @@ function Test-PqProviderAvailableForCandidate {
         if ($fbWhy -cin @('aboveCeiling', 'levelNotAllowed', 'noPipelineForm') -and $fbInfo.live -lt $fbInfo.maxParallel) {
             $passOver = $true; break
         }
-        if ($fbWhy -ceq 'yielded' -and -not $fbInfo.stopped -and -not $fbInfo.held -and -not $fbInfo.claudeMode.blocked -and -not $fbInfo.weeklyReserve.blocked -and $fbInfo.live -lt $fbInfo.maxParallel) {
+        if ($fbWhy -ceq 'yielded' -and -not $fbInfo.stopped -and -not $fbInfo.held -and -not $fbInfo.claudeMode.blocked -and -not $fbInfo.weeklyReserve.blocked -and -not $fbInfo.localMemory.blocked -and $fbInfo.live -lt $fbInfo.maxParallel) {
             $passOver = $true; break
+        }
+    }
+    if (-not $passOver -and $allowed.Count -gt 0) {
+        foreach ($oNameRaw in $fullOrder) {
+            $oName = [string]$oNameRaw
+            if ($allowed -ccontains $oName) { continue }
+            if (-not ($agentMap -is [Collections.IDictionary]) -or -not $agentMap.Contains($oName)) { continue }
+            $oInfo = $agentMap[$oName]
+            if ($null -ne $oInfo -and -not $oInfo.stopped -and -not $oInfo.held -and -not $oInfo.claudeMode.blocked -and -not $oInfo.weeklyReserve.blocked -and -not $oInfo.localMemory.blocked -and $oInfo.live -lt $oInfo.maxParallel) {
+                $passOver = $true; break
+            }
         }
     }
     $why = if (@($fallbacks | Where-Object { [string](Get-PqValue $_ 'why' '') -ceq 'spilloverRefused' }).Count -gt 0) { 'spilloverRefused' }
@@ -1286,6 +1340,7 @@ function Get-PqNoAgentSummary {
         }
         elseif ($fb.why -ceq 'weeklyReserve') { Format-PqWeeklyReserveLine $fb }
         elseif ($fb.why -ceq 'claudeMode') { "$($fb.from): held, Claude CLI $(Get-PqValue $fb 'version' ''): $(Get-PqValue $fb 'detail' '')" }
+        elseif ($fb.why -ceq 'localMemory') { "$($fb.from): held, $(Get-PqValue $fb 'detail' 'high committed memory')" }
         elseif ($fb.why -ceq 'aboveCeiling') {
             $ca = $byName[[string]$fb.from]
             "$($fb.from): grade $($Pick.score) above its ceiling $(Get-PqAgentCeiling $ca)$(if (Test-PqAgentNoOpus $ca) { ' (no opus)' })"
@@ -1295,6 +1350,7 @@ function Get-PqNoAgentSummary {
             "$($fb.from): route $(Get-PqValue $fb 'model' '') tripped$(if ($until) { ", back at $(([DateTimeOffset]::Parse([string]$until, [Globalization.CultureInfo]::InvariantCulture)).LocalDateTime.ToString('yyyy-MM-dd HH:mm'))" } else { ', its probe waits for a free slot' })"
         }
         elseif ($fb.why -ceq 'spilloverRefused') { "$($fb.from): no spillover while $(@(Get-PqValue $fb 'behind' @()) -join ', ') at maxParallel" }
+        elseif ($fb.why -ceq 'agentNotInOrder') { "$($fb.from): not in agentOrder" }
         else { "$($fb.from): $($fb.why)" }
     }
     return (@($parts) -join '; ')
@@ -1307,7 +1363,8 @@ function Get-PqNoAgentSummary {
 # waiting behind this ticket; or wait in place (`passOver` $false) when every provider of the order is held by a usage
 # limit, at `maxParallel`, refused a spillover (`spilloverRefused`, TASK-FLOW 0.57) or stopped.
 function Get-PqNoAgentHold {
-    param([Parameter(Mandatory)]$Pick, [Parameter(Mandatory)]$Registry, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
+    param([Parameter(Mandatory)]$Pick, [Parameter(Mandatory)]$Registry, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow, [string[]]$AllowedAgents = @(), [string[]]$Skip = @())
+    $allowed = @($AllowedAgents | ForEach-Object { [string]$_ } | Where-Object { $_ })
     $byName = @{}
     foreach ($a in @($Registry.agents)) { $byName[[string]$a.name] = $a }
     $anyFreeForOther = $false
@@ -1323,7 +1380,7 @@ function Get-PqNoAgentHold {
             if ((Invoke-PqAgentLiveCount -Name $name -AgentRecord $a -Registry $Registry) -lt $max) { $anyFreeForOther = $true }
             else { $hasShortWait = $true }
         }
-        elseif ($why -cin @('maxParallel', 'spilloverRefused', 'claudeMode')) {
+        elseif ($why -cin @('maxParallel', 'spilloverRefused', 'claudeMode', 'localMemory')) {
             # A refused spillover waits for the busy agent's slot, as a full agent does (TASK-FLOW 0.57 item C).
             $hasShortWait = $true
         }
@@ -1346,6 +1403,24 @@ function Get-PqNoAgentHold {
             }
             else {
                 $hasShortWait = $true
+            }
+        }
+    }
+    if (-not $anyFreeForOther -and $allowed.Count -gt 0) {
+        foreach ($otherNameRaw in @($Registry.agentOrder)) {
+            $otherName = [string]$otherNameRaw
+            if (-not $otherName -or $allowed -ccontains $otherName) { continue }
+            $oa = $byName[$otherName]
+            if ($null -eq $oa) { continue }
+            if (@($Skip) -ccontains $otherName -or (Test-PqOwnerWindow $otherName)) { continue }
+            if (Test-PqAgentHeld (Get-PqAgentHold $otherName) $oa) { continue }
+            if ((Get-PqClaudeModeVerdict -Record $oa).blocked) { continue }
+            if ((Get-PqWeeklyReserveVerdict -Agent $oa).blocked) { continue }
+            if ((Get-PqLocalMemoryVerdict -Record $oa).blocked) { continue }
+            $omax = [int](Get-PqValue $oa 'maxParallel' 1)
+            if ((Invoke-PqAgentLiveCount -Name $otherName -AgentRecord $oa -Registry $Registry) -lt $omax) {
+                $anyFreeForOther = $true
+                break
             }
         }
     }
@@ -2202,6 +2277,8 @@ function Get-PqProviderStatus {
             if (-not $mHeld) { $held = $false }
             elseif ($null -eq $first -or ($null -ne $mRel -and ($null -eq $first.rel -or $mRel -lt $first.rel))) { $first = @{ rel = $mRel; hold = $mHold } }
             $mStopLevel = if ($agentStops.ContainsKey($m)) { $agentStops[$m] } else { '' }
+            $mLocalMem = if ($null -ne $mRec -and $m -ceq 'local') { Get-PqLocalMemoryVerdict -Record $mRec } else { $null }
+            $mLocalMemHold = if ($null -ne $mLocalMem -and $mLocalMem.blocked) { [string]$mLocalMem.detail } else { $null }
             $pools.Add([ordered]@{
                 agent = $m
                 record = ($null -ne $mRec)
@@ -2221,6 +2298,8 @@ function Get-PqProviderStatus {
                 limitPollMinutes = $(if ($null -ne $mRec) { [int](Get-PqValue $mRec 'limitPollMinutes' 30) } else { 30 })
                 ceiling = $(if ($null -ne $mRec) { [int](Get-PqAgentCeiling $mRec) } else { 100 })
                 noOpus = $(if ($null -ne $mRec) { [bool](Test-PqAgentNoOpus $mRec) } else { $false })
+                localMemoryHold = $mLocalMemHold
+                localMemory = $mLocalMem
             })
         }
         $rel = $(if ($held -and $first) { $first.rel } else { $null })
@@ -2246,9 +2325,15 @@ function Get-PqProviderStatus {
             }
         }
         $modeHold = $null
+        $localMemRow = $null
+        $localMemHold = $null
         if ($null -ne $rec) {
             $mode = Get-PqClaudeModeVerdict -Record $rec
             if ($mode.blocked) { $modeHold = "Claude CLI $($mode.version): $($mode.why)" }
+            if ([string](Get-PqValue $rec 'name' '') -ceq 'local') {
+                $localMemRow = Get-PqLocalMemoryVerdict -Record $rec
+                if ($localMemRow.blocked) { $localMemHold = [string]$localMemRow.detail }
+            }
         }
         [ordered]@{
             id = $p.id; agent = $p.agent; label = $p.label
@@ -2261,6 +2346,8 @@ function Get-PqProviderStatus {
             holdReason = $(if ($held) { [string](Get-PqValue $first.hold 'reason' '') } else { $null })
             reserve = $reserveRow
             modeHold = $modeHold
+            localMemoryHold = $localMemHold
+            localMemory = $localMemRow
             pools = @($pools)
         }
     }

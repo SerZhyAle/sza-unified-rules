@@ -750,5 +750,30 @@ function Invoke-PqDependencyArrange {
     $r = Sort-PqQueueByDependency -Path $Path -Edges $deps.edges -RepoOrder $repoOrder -Blocked $deps.blocked -Finishing $deps.finishing -NightPriority $nightKeys -Log:$Log
     $r.unreadable = @($deps.unreadable).Count
     $r.edges = @($deps.edges.Keys).Count
+    $laneCounts = [ordered]@{}
+    $laneTotal = 0
+    $repoPathByKey = @{}
+    foreach ($rr in @($Registry.repos)) {
+        $rk = [string](Get-PqValue $rr 'key' '')
+        if ($rk) { $repoPathByKey[$rk] = [string](Get-PqValue $rr 'path' '') }
+    }
+    $hasLevelInfo = Test-Path -LiteralPath 'Function:\Get-PqTicketLevelInfo'
+    foreach ($row in @($q.rows)) {
+        if ($row.kind -cne 'ticket') { continue }
+        $lanes = [string[]]@(Get-PqValue $row 'agentLane' @())
+        if (@($lanes).Count -eq 0 -and $hasLevelInfo -and $repoPathByKey.ContainsKey([string]$row.repo)) {
+            try {
+                $li = Get-PqTicketLevelInfo -RepoPath $repoPathByKey[[string]$row.repo] -TicketId ([string]$row.id)
+                $lanes = [string[]]@(Get-PqValue $li 'agentLane' @())
+            } catch { $lanes = [string[]]@() }
+        }
+        if (@($lanes).Count -gt 0) {
+            $lk = $lanes -join ','
+            if ($laneCounts.Contains($lk)) { $laneCounts[$lk] = [int]$laneCounts[$lk] + 1 } else { $laneCounts[$lk] = 1 }
+            $laneTotal++
+        }
+    }
+    $r.agentLaneWaiting = $laneTotal
+    $r.agentLaneCounts = $laneCounts
     return $r
 }

@@ -85,14 +85,4 @@ Answered by internal-ip:INTIPM-0119 on 2027-01-01. IP Manager stays outside the 
 person, listens on no port and has no account. Its part is what the circle does not know - the devices of the home network on which
 none of our programs runs.
 
-- **An old computer or a storage box at home, on which none of my programs runs, is asleep; I wake it from the list on my computer.**
-  Devices: home computer, a device of the home network. Level: `gap`. Proof: the list holds the device's name and MAC address. Missing:
-  nothing sends the packet, internal-ip:INTIPM-0122. CMD-3 is for linked computers; `REMOTE-CONTROL` rule 40 refuses any other.
-- **I look at my list and see what at home is on now, and since when the rest is silent.** Devices: home computer, all devices of the
-  home network. Level: `gap`. Proof: the scan and the check were walked on one test computer on 2026-12-26, build 26.1223.0410, where
-  only that computer answered (internal-ip:INTIPM-0077, internal-ip:INTIPM-0078). Missing: a result has no age and a silent device is
-  called "Offline", internal-ip:INTIPM-0121. The home half of CMD-10 for devices outside the circle.
-- **The router was restarted, and the storage box that my devices know by its address is still there.** Devices: storage box, home
-  computer, router TP-Link Archer BE550. Level: `listed`. Proof: Sync Router reserves the address (`RouterSync.vb`, `ComputePushSet`);
-  reading and writing reservations worked on the real router in June 2026 (internal-ip:INTIPM-0006), the button itself was not pressed
-  there. Weak place: one router model. Linked devices do not need it, they find a changed address by themselves.
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-02.

@@ -194,8 +194,13 @@ function Read-PqQueueFile {
             continue
         }
         # pinned: the row carries the '# pin' comment of pq pin (TASK-FLOW 0.68 section 44 item F), read from the whole line.
+        $rowBody = if ($line.IndexOf('#') -ge 0) { $line.Substring(0, $line.IndexOf('#')) } else { $line }
+        $rowAgentLane = [string[]]@()
+        if ($null -ne $p.id -and $rowBody -cmatch '\[agent:(?<lane>[^\]\s]+)\]') {
+            $rowAgentLane = [string[]]@($Matches['lane'].Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        }
         $row = [ordered]@{ package = $package; packageText = $pkgText; repo = $p.repo; id = $p.id; kind = $p.kind; line = $lineNo; text = $text
-            pinned = ($null -ne $p.id -and $line -match '(?:^|\s)#\s*pin\b') }
+            pinned = ($null -ne $p.id -and $line -match '(?:^|\s)#\s*pin\b'); agentLane = $rowAgentLane }
         $badKind = $null
         if ($null -ne $known -and -not $known.Contains($p.repo)) { $badKind = 'unknownRepo' }
         elseif ($null -ne $p.id -and $TicketLookup) {
@@ -1213,9 +1218,63 @@ function Repair-PqTicketFileRefs {
     return $out.ToArray()
 }
 
+function Add-PqQueueRowAgentLanes {
+    param($Rows, [string]$RepoPath)
+    if ($null -eq $Rows -or @($Rows).Count -eq 0 -or [string]::IsNullOrWhiteSpace($RepoPath)) { return $Rows }
+    $specsDir = $null
+    try { $specsDir = Get-PqRepoProfilePath -RepoPath $RepoPath -Key 'specsDir' } catch { $specsDir = $null }
+    if ([string]::IsNullOrWhiteSpace($specsDir) -or -not [IO.Directory]::Exists($specsDir)) { return $Rows } # native-guard: queue sync spec lookup
+    if (-not (Test-Path -LiteralPath 'Function:\Get-SzaAgentLane')) {
+        $cg = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'spec_catalog\lib\complexity-grade.ps1'
+        if ([IO.File]::Exists($cg)) { . $cg } # native-guard: lazy-load guard
+    }
+    if (-not (Test-Path -LiteralPath 'Function:\Get-SzaAgentLane')) { return $Rows }
+    $specByIdx = @{}
+    $toCache = [Collections.Generic.List[string]]::new()
+    $arr = @($Rows)
+    for ($i = 0; $i -lt $arr.Count; $i++) {
+        $row = $arr[$i]
+        if ($null -eq $row) { continue }
+        $tok = [string](Get-PqValue $row 'token' '')
+        if (-not $tok) { continue }
+        $sp = Join-Path $specsDir "$tok.md"
+        if ([IO.File]::Exists($sp)) { # native-guard: queue sync spec lookup
+            $specByIdx[$i] = $sp
+            $toCache.Add($sp)
+        }
+    }
+    if ($toCache.Count -gt 0 -and (Test-Path -LiteralPath 'Function:\Add-SzaFileDoTextCache')) {
+        try { Add-SzaFileDoTextCache -Path ([string[]]$toCache.ToArray()) } catch { }
+    }
+    foreach ($kv in $specByIdx.GetEnumerator()) {
+        $row = $arr[[int]$kv.Key]
+        $sp = [string]$kv.Value
+        try {
+            $lines = if (Test-Path -LiteralPath 'Function:\Get-SzaFileDoTextLines') {
+                @(Get-SzaFileDoTextLines -Path $sp -Head 40)
+            } else {
+                @([System.Linq.Enumerable]::Take([IO.File]::ReadLines($sp), 40))
+            }
+            $lanes = [string[]]@(Get-SzaAgentLane -Lines $lines)
+            if (@($lanes).Count -gt 0) {
+                $tag = "[agent:$($lanes -join ',')]"
+                $curTail = [string](Get-PqValue $row 'tail' '')
+                if ($curTail -cnotmatch '\[agent:[^\]]+\]') {
+                    $row['tail'] = if ($curTail) { "$curTail  $tag" } else { $tag }
+                }
+            }
+        } catch { }
+    }
+    return , $arr
+}
+
 function Get-PqQueueSources($Registry) {
     $sources = [ordered]@{}
-    foreach ($r in @($Registry.repos)) { $sources[[string]$r.key] = Read-PqTicketQueueRows -Path (Get-PqTicketQueuePath $r) -RepoPath ([string]$r.path) }
+    foreach ($r in @($Registry.repos)) {
+        $rows = Read-PqTicketQueueRows -Path (Get-PqTicketQueuePath $r) -RepoPath ([string]$r.path)
+        if ($null -ne $rows) { $rows = Add-PqQueueRowAgentLanes -Rows $rows -RepoPath ([string]$r.path) }
+        $sources[[string]$r.key] = $rows
+    }
     return $sources
 }
 

@@ -45,14 +45,7 @@ Answered by hub:HUBSIT-0137 on 2027-01-01. The hub links no device and opens no 
 comes through. Its part is the shared phrase, which programs see each other on which device, and one way in to both portals.
 None of the three is on the page yet; the work is described in `evidence/unfiled-findings.md` of hub:HUBSIT-0137, finding 2.
 
-- **A friend told me about these programs. I open one address on my phone and on my computer, and each shows me what to
-  install there so that they see each other.** Devices: phone, computer; then a watch, glasses, a Mac. Level: `gap`. Proof: hub:
-  the page puts the cards for Windows or for Android first on that device (`orderCatalogCards`, `scripts/hub/template.html`).
-  Missing: nothing says which programs see each other, and a Mac or an iPhone meets an Android app first.
-- **I ask the assistant on my phone how to watch a film from my home computer in my glasses, and it names the programs and
-  what goes on which device.** Devices: the phone that asks, glasses, home computer. Level: `gap`. Proof: hub: `llms.txt`,
-  written for assistants, is served at sza.od.ua and describes every program alone. Missing: one line on which of them belong
-  together. No assistant was asked.
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-02.
 
 ## Open questions for the owner
 

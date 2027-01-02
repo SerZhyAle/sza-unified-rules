@@ -1,10 +1,11 @@
 {
-  "format": "sza-field-registry", "schemaVersion": 1, "version": "1.0",
+  "format": "sza-field-registry", "schemaVersion": 1, "version": "1.1",
   "note": "labels = header keys read from and written to the Markdown body; ledger = the ledger field; indexed = queryable without a scan; where: header (first 60 lines) or anywhere.",
   "fields": [
     { "id": "statusLine",   "type": "text", "labels": ["Status", "\u0421\u0442\u0430\u0442\u0443\u0441"], "writers": ["rule"], "note": "mirror of the core status; read only for a file that has no ledger row" },
     { "id": "grade",        "type": "grade", "core": true, "labels": ["Complexity"], "writers": ["owner", "attended", "robot", "rule"], "pinnedWriters": ["owner"], "since": "0.7" },
     { "id": "parallel",     "type": "grade", "labels": ["Parallel"], "indexed": true, "since": "0.7" },
+    { "id": "agent",        "type": "text",  "labels": ["Agent"], "indexed": true, "since": "0.108" },
     { "id": "tier",         "type": "int",   "labels": ["Tier"], "ledger": "tier", "indexed": true },
     { "id": "verify",       "type": "enum",  "values": ["edit", "build", "emulator", "device", "stage"], "labels": ["Verify"], "indexed": true, "since": "0.7" },
     { "id": "stage",        "type": "enum",  "values": ["release-prep", "release-prep-docs", "after-release"], "labels": ["Stage"], "indexed": true, "since": "0.82" },

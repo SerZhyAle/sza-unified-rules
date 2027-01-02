@@ -309,7 +309,7 @@ namespace PQShell.Modern.Ui.Panels
                     Place = CommandPlace.RowMenu,
                     NeedsSelection = true,
                     SingleSelection = true,
-                    Description = "Talk to a local model in this project. It asks before every edit and command; robots leave it to you while the window is open."
+                    Description = "Open VS Code on this project with a local model in the Claude Code panel. Robots leave the model to you while that window is open."
                 },
                 new KitCommand("projects.code-changes", "Inspect Code Changes", ctx =>
                 {

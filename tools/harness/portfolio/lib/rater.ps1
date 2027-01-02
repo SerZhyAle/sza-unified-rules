@@ -458,6 +458,7 @@ function Test-PqGradeRewritten($Before, $After) {
 function Get-PqEscalatedScore($Info, [string]$Outcome, [string]$StatusAfter, [int]$By, [bool]$Moved = $false) {
     if ($By -le 0 -or $null -eq $Info) { return -1 }
     if (-not $Info.numeric -or $Info.pinned) { return -1 }
+    if (Get-PqValue $Info 'agentLane' @()) { return -1 }
     $Outcome = ConvertTo-PqEscalationOutcome $Outcome
     if ($script:PqRaterNeutralOutcomes -ccontains $Outcome) { return -1 }
     if ($Outcome -ceq 'child-failed' -and $Moved -and $StatusAfter -cne 'Broken') { return -1 }

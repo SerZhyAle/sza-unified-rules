@@ -110,14 +110,7 @@ Answered by oneclickrunner:ONECLK-0227 on 2027-01-01. OneClickRunner stays outsi
 listens on the network, and no screen that names another device. It breaks no rule, and no story of the catalogue stops at it. Both
 entries below are carried on by CyrFlip, which has taken its functions over; nothing is to be built in OneClickRunner for them.
 
-- **From the phone I start on my computer a job that I once set up there for one click.** Devices: phone, computer. Level: `gap`.
-  Proof: the half at the computer exists, CyrFlip starts a saved scenario by its name (`scenario run`). Missing: that command works
-  on the same computer only, and `REMOTE-CONTROL` has no verb for a saved scenario, only `device exec` with a typed command. The
-  phone would send the name of an entry which the person made at the computer, and no command line. No ticket yet.
-- **My old launcher is no longer developed; I turn on Quick launch in CyrFlip, and everything I started with one click is there, in
-  the same order.** Devices: one computer. Level: `listed`. Proof: CyrFlip offers the copy when Quick launch is turned on for the
-  first time and leaves the originals alone (its README, `SCENARIO-FILE` rules 7 and 8). The offer was seen on a test computer
-  (cyrflip:CYRFLP-0303); what came after "Yes" is not recorded there.
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-02.
 
 ## Open questions for the owner
 - **Hardcoded deploy path** `C:\GD\tc\SZA\_APP` in `build.ps1:3` - still open: parameterize (env var /

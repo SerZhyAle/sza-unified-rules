@@ -59,16 +59,7 @@ server. It meets two devices of one person as the phone and the watch on the wri
 heat of each of my devices, from any of them") it takes this pair only; computers and other phones belong to the programs of the circle.
 The watch-to-phone report ran on a pair of emulators (deviceinfo-mob:DEVINF-0199, deviceinfo-mob:DEVINF-0205); no run on real devices is recorded.
 
-- **My watch behaves oddly: I send all it knows about itself to my phone, read it there in large letters, search it and pass it on.**
-  Devices: watch, phone. Level: `listed`. Proof: rows PM-030 and PM-048 of the product's parity matrix. Weak place: when it does not
-  work, the watch names causes it does not know, deviceinfo-mob:DEVINF-0280.
-- **In one look, on whichever I hold, I see how my phone and my watch are: charge, heat, space.** Devices: phone, watch. Level: `gap`.
-  Proof: each app shows only its own device. Missing: the two do not ask each other, deviceinfo-mob:DEVINF-0281, which waits for the
-  owner's approval. The same wish as CMD-10 for two devices and no network.
-- **I have a new phone and see side by side what it has and my old one had not.** Devices: two phones. Level: `gap`. Proof: the
-  comparison of snapshots (PM-050) knows one device only. Missing: a saved report cannot be opened again; no ticket yet.
-- **CMD-10** Level: unchanged. Proof: DeviceInfo would answer it for the phone and the watch only, deviceinfo-mob:DEVINF-0281; the
-  look at all devices stays with FMS Android and FileDO Commander.
+No entry is open: the stories and levels reported here stand in `rules/vision/scenarios.md` since the consolidation round of 2027-01-02.
 
 ## Open questions for the owner
 
